@@ -1,10 +1,10 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side changes the
 //! signature of a Go function or method (`func H(a, b int) int`), the other
 //! passes it as a value to a parameter whose function type is written out
-//! (`Use(H)`, `Use(c.H)`, with `func Use(f func(int) int)`), or gives it to a
-//! variable with such a type (`var F func(int) int = H`). Git merges this
-//! cleanly, but the types are no longer the same, so the result does not
-//! compile.
+//! (`Use(H)`, `Use(c.H)`, with `func Use(f func(int) int)`, or `Use(C.H)`, with
+//! `func Use(f func(C, int) int)`), or gives it to a variable with such a type
+//! (`var F func(int) int = H`). Git merges this cleanly, but the types are no
+//! longer the same, so the result does not compile.
 //!
 //! # What counts
 //!
@@ -16,7 +16,10 @@
 //! - `c.H`, where `H` is a method declared on `C` itself, a defined type of the
 //!   package, and `c` is a variable of the same file whose type is written where
 //!   it is declared (`var c C`, `c *C` as a parameter, result or receiver) or
-//!   built (`c := C{}`, `c := &C{}`, `var c = C{}`).
+//!   built (`c := C{}`, `c := &C{}`, `var c = C{}`);
+//! - the method expression `C.H`, where `H` is a method declared on `C` itself,
+//!   a defined type of the package, with the receiver `C`, not `*C`. The value
+//!   takes the receiver as its first parameter.
 //!
 //! The function called, the function or method that is the value, and `C` must
 //! each be declared exactly once by the merge's files. The written type must be
@@ -33,8 +36,8 @@
 //!
 //! Anything unclear is left out: generic functions and types, a call without an
 //! argument for each parameter, a name that a local, a parameter, an import or a
-//! type parameter hides, a `c` with a second declaration around the use, a
-//! `var` whose type names a local type or a type parameter of the package, a
+//! type parameter hides, a `c` or `C` with a second declaration around the use,
+//! a `var` whose type names a local type or a type parameter of the package, a
 //! package that declares a type like `int` itself, build constraints (another
 //! file may declare the function again), and files that can't be read. So is a
 //! side that changed the function and has such a use itself: it was broken
@@ -44,12 +47,14 @@
 //! did not change, or in another package; a method as the function called
 //! (`s.Use(H)`); promoted methods and those of an interface; a method of
 //! anything but a plain variable (`C{}.H`, `s.c.H`), of a variable declared in
-//! another file or without its type (`c := newC()`, `c := new(C)`), and method
-//! expressions (`C.H`); a parameter or variable with a named function type; a
-//! variadic function called; other uses of the value (`var f = H`, `f = H`, a
-//! `return`, a field); a change to the parameter instead of to the value; and
-//! types that may be the same under two names (aliases, types of other packages)
-//! or that are neither names, pointers nor slices.
+//! another file or without its type (`c := newC()`, `c := new(C)`); the method
+//! expressions `(*C).H` and `(C).H`, those of a method whose receiver is or
+//! becomes `*C`, and those of promoted methods, of interfaces, of generic types
+//! and of other packages' types; a parameter or variable with a named function
+//! type; a variadic function called; other uses of the value (`var f = H`,
+//! `f = H`, a `return`, a field); a change to the parameter instead of to the
+//! value; and types that may be the same under two names (aliases, types of
+//! other packages) or that are neither names, pointers nor slices.
 //!
 //! # Cost
 //!
@@ -285,7 +290,12 @@ impl<'a> Merge<'_, 'a> {
         let value = |pkg: &Pkg<'a>| -> Option<Sig<'a>> {
             let func = pkg.only_func(used.value)?;
             self.unconstrained(func.file).then_some(())?;
-            func.sig.clone()
+            let mut sig = func.sig.clone()?;
+            if used.expr {
+                func.by_value.then_some(())?;
+                sig.params.insert(0, Ty::Name(used.value.recv?));
+            }
+            Some(sig)
         };
         let written = |pkg: &Pkg<'a>| -> Option<Sig<'a>> {
             let (func, index, count) = match &used.taker {
@@ -593,17 +603,23 @@ struct Func<'a> {
     /// For each parameter, the signature its type writes out, if any. Empty for
     /// a method and a generic or variadic function.
     params: Vec<Option<Sig<'a>>>,
+    /// A method whose receiver is a `C`, not a `*C`.
+    by_value: bool,
 }
 
 /// A function or method used as a value.
 struct Use<'a> {
     file: usize,
-    /// The method's type is unknown until [`Use::resolve`] finds it.
+    /// The type of a method is unknown until [`Use::resolve`] finds it.
     value: Value<'a>,
     /// The offset of the value.
     at: usize,
-    /// The variable `c` of the method value `c.H`.
+    /// The variable `c` of the method value `c.H`, or the type `C` of the method
+    /// expression `C.H`.
     operand: Option<&'a str>,
+    /// The value is `C.H` for the type `C`, so it takes the receiver first. Set
+    /// by [`Use::resolve`].
+    expr: bool,
     taker: Taker<'a>,
     /// The call, or the spec of the `var`.
     text: &'a str,
@@ -623,7 +639,8 @@ enum Taker<'a> {
 }
 
 impl<'a> Use<'a> {
-    /// The use of the expression `node`, if it is a plain name or `c.H`.
+    /// The use of the expression `node`, if it is a plain name, `c.H` or
+    /// `C.H`.
     fn new(node: Node, src: &'a str, file: usize, whole: Node, taker: Taker<'a>) -> Option<Self> {
         let node = unwrapped(node);
         let (operand, name) = match node.kind() {
@@ -640,14 +657,17 @@ impl<'a> Use<'a> {
             value: Value::func(name),
             at: node.start_byte(),
             operand,
+            expr: false,
             taker,
             text: text(whole, src)?,
         })
     }
 
     /// Whether the names mean the package's functions, and for `c.H` a variable
-    /// whose type is known, which becomes the method's. `scan` is that of the
-    /// use's file.
+    /// whose type is known, which becomes the method's. An operand that is not
+    /// a variable of the file is taken for the type `C` of `C.H`; that it is one
+    /// is for [`collect`] and [`Merge::judge`] to check, as another file may
+    /// declare it. `scan` is that of the use's file.
     fn resolve(&mut self, scan: &GoUses, vars: &Vars<'a>, locals: &BTreeSet<&str>) -> bool {
         if let Taker::Param { func, at, .. } = self.taker {
             if hidden(scan, at, func) {
@@ -663,11 +683,20 @@ impl<'a> Use<'a> {
         let all = scan.bindings.get(var).into_iter().flatten();
         let mut around = all.filter(|b| b.range.contains(&self.at));
         // With two, `c, err := ..` may have declared a new `c` or not.
-        let (Some(binding), None) = (around.next(), around.next()) else {
+        let (binding, None) = (around.next(), around.next()) else {
             return false;
         };
-        self.value.recv = vars.get(&(self.file, binding.range.start, var)).copied();
-        self.value.recv.is_some()
+        let ty = binding.and_then(|b| vars.get(&(self.file, b.range.start, var)));
+        self.value.recv = match (ty, binding) {
+            (Some(ty), _) => Some(ty),
+            // A local of unknown type.
+            (None, Some(b)) if b.range.start > 0 => return false,
+            _ => {
+                self.expr = true;
+                Some(var)
+            }
+        };
+        true
     }
 
     /// Whether the other use gives the same value to the same parameter or
@@ -684,6 +713,7 @@ impl<'a> Use<'a> {
     /// but a variable may have another name.
     fn same_break(&self, other: &Use) -> bool {
         self.value == other.value
+            && self.expr == other.expr
             && match (&self.taker, &other.taker) {
                 (
                     Taker::Param { func, index, .. },
@@ -794,6 +824,7 @@ impl<'a> Pkg<'a> {
                         file,
                         sig: Sig::new(node, src),
                         params: func_params(node, src).unwrap_or_default(),
+                        by_value: false,
                     };
                     self.funcs.entry(Value::func(name)).or_default().push(func);
                 }
@@ -839,14 +870,16 @@ impl<'a> Pkg<'a> {
             let in_args = in_args || n.kind() == "type_arguments";
             todo.extend(children(n).into_iter().map(|c| (c, in_args)));
         }
+        let recv = only(list)?.child_by_field_name("type")?;
         let value = Value {
-            recv: Some(type_name(only(list)?.child_by_field_name("type")?, src)?),
+            recv: Some(type_name(recv, src)?),
             name: node_field(node, "name", src)?,
         };
         let func = Func {
             file,
             sig: Sig::new(node, src),
             params: Vec::new(),
+            by_value: matches!(Ty::new(recv, src, 0), Some(Ty::Name(_))),
         };
         self.funcs.entry(value).or_default().push(func);
         Some(())
@@ -929,8 +962,8 @@ impl<'a> Pkg<'a> {
         }
     }
 
-    /// Add the plain names and `c.H` among the arguments of a call; `None` if it
-    /// is not a plain call of a plain name.
+    /// Add the plain names, `c.H` and `C.H` among the arguments of a call; `None`
+    /// if it is not a plain call of a plain name.
     fn add_calls(&mut self, call: Node, src: &'a str, file: usize) -> Option<()> {
         let func = call.child_by_field_name("function")?;
         if func.kind() != "identifier" || call.child_by_field_name("type_arguments").is_some() {
@@ -1146,6 +1179,7 @@ mod tests {
             ("c := C{}\nvar f func(int) int = c.H", false, true),
             ("c := &C{}; Use(1, c.H, 2)", false, true),
             ("func (c C) f() { Use(c.H /* é */) }", false, true),
+            ("Use(C.H)", false, true),
             ("var c C\n_ = c.H(1)", false, false),
             ("var c C\n_ = c.Hx", false, false),
             ("var c Cx\nUse(c.H)", false, false),
@@ -1220,6 +1254,26 @@ mod tests {
             ] {
                 assert_eq!(cost(&files), (0, false), "{name}: {what}");
             }
+        }
+    }
+
+    #[test]
+    fn a_method_expression_costs_trees_only_after_a_signature_changed() {
+        const M: &str = "package a\n\ntype C struct{}\n\nfunc (C) H(a int) int { return a }\n";
+        const USE: &str = "package a\n\nfunc Use(f func(C, int) int) {}\n";
+        let wider = M.replace("a int", "a, b int");
+        let edited = M.replace("return a", "return a + 1");
+        let used = format!("{USE}\nfunc U() {{ Use(C.H) }}\n");
+        let called = format!("{USE}\nfunc U() {{ _ = C{{}}.H(1) }}\n");
+        let changed = [M, &wider, M, &wider];
+        let uses = [USE, USE, &used, &used];
+        assert_eq!(cost(&[changed, uses]), (1, true));
+        for (name, files) in [
+            ("an edited body", [[M, &edited, M, &edited], uses]),
+            ("the same side", [changed, [USE, &used, USE, &used]]),
+            ("a call", [changed, [USE, USE, &called, &called]]),
+        ] {
+            assert_eq!(cost(&files), (0, false), "{name}");
         }
     }
 }
