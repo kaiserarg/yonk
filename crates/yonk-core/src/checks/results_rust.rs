@@ -2,19 +2,21 @@
 //! return a `Result` or `Option` where it returned a plain value, and the
 //! other adds a call that uses the plain value (`load() + 1`). Or one side
 //! makes it return the plain value, and the other adds a call with `?`,
-//! `.unwrap()` or `.expect(..)`. Git merges both cleanly, and neither
-//! compiles.
+//! `.unwrap()` or `.expect(..)`. Or one side makes it return a plain value or
+//! the other wrapper, and the other matches a call against the old one (`if let
+//! Some(x) = load()`). Git merges all of them cleanly, and none compiles.
 //!
 //! # What counts
 //!
 //! A free function is followed when every version of the merge defines it once,
 //! in the same place, only one side changed its written return type, and the
-//! merge kept that. One of the two types must be *plain*: a number, `bool`,
-//! `char`, `String` or `()`. The other must be *wrapped*: `Result<T, E>` or
-//! `Option<T>`, also as `std::result::Result<T, E>`. No crate can implement an
-//! operator between a literal and one of those, or `?` for a plain type.
+//! merge kept that. Each of the two types must be *plain* (a number, `bool`,
+//! `char`, `String` or `()`) or *wrapped* (`Result<T, E>` or `Option<T>`, also
+//! as `std::result::Result<T, E>`), and they may not both be plain, both a
+//! `Result` or both an `Option`. No crate can implement an operator between a
+//! literal and a wrapped type, or `?` for a plain type.
 //!
-//! Once the type is wrapped, these new uses of a call are reported:
+//! Once a plain type is wrapped, these new uses of a call are reported:
 //!
 //! - an operand of `-` or `!`, of `&&` or `||`, of `as`, or of any other binary
 //!   operator whose other operand is a literal (`load() + 1`, `"a" == load()`);
@@ -23,16 +25,21 @@
 //! - the value of a `let` with the old type written out, when the call names the
 //!   function by a path (`let x: u32 = crate::a::load();`).
 //!
-//! Once it is plain, these are: `load()?`, `load().unwrap()` and
+//! Once a wrapped type is plain, these are: `load()?`, `load().unwrap()` and
 //! `load().expect(..)`.
+//!
+//! Once an `Option` is plain or a `Result`, so is a call matched directly
+//! against `Some(..)` or `None`; once a `Result` is plain or an `Option`, one
+//! matched against `Ok(..)` or `Err(..)`. That is the value of an `if let`, a
+//! `while let`, a `let .. else` without a type, or a `match` with such an arm.
 //!
 //! A file is reported when the other side added such a use to it and the merged
 //! text has one. The side that changed the type must have none at all:
 //! otherwise it was broken before the merge, or misread here. A path may start
 //! with a module the file imports (`use crate::a; a::load()`).
 //!
-//! A method whose type is wrapped is followed the same way (`k.load() + 1`)
-//! when every version declares it `pub`, in a plain `impl K` next to a `K`
+//! A method is followed the same way (`k.load() + 1`, `k.load().unwrap()`) when
+//! every version declares it `pub`, in a plain `impl K` next to a `K`
 //! without type parameters. Its calls are those on a parameter, or on a `let` before the call, whose written
 //! type is exactly what the method takes: `k: &K` for `&self`, `k: &mut K` for
 //! `&mut self` and `k: K` for `self`. Rust then tries the type's own method
@@ -56,6 +63,9 @@
 //!   one in a file or item that gives a name in it another meaning;
 //! - `.unwrap()` and `.expect(..)` when a text of the merge has a function of
 //!   either name: it may be a trait's, for plain types;
+//! - a pattern when the file declares or imports one of the two names (`Some` and
+//!   `None`, or `Ok` and `Err`) itself, or may import it with a glob in the same
+//!   module; and a `match` arm with an attribute;
 //! - a method that is not plainly `pub` (private, `pub(crate)`, `pub(super)`): a
 //!   call may be of a trait's method, from a file that is not in the merge;
 //! - a method when a file names both its type and `Deref`, or when a trait or a
@@ -63,18 +73,24 @@
 //!
 //! Known misses:
 //!
-//! - `async fn`, and a `Result` that became an `Option`;
-//! - a call that is matched, passed on, or used through a variable, in a
-//!   condition (`if load()`), or with `+=`;
+//! - `async fn`, and `?` after a `Result` that became an `Option` or the other
+//!   way around;
+//! - a call that is passed on, or used through a variable, in a condition (`if
+//!   load()`), or with `+=`;
+//! - a wrapped type matched as the old plain one (`match load() { 1 => .. }`);
+//! - `match &load()`, `matches!(load(), Some(_))`, a constructor with a path
+//!   (`Option::Some(x)`), one that is not the whole pattern (`y @ Some(_)`), `let
+//!   Ok(x) = load();` without an `else`, and a `let .. else` with a type;
 //! - a bare call in a `let` with a type (`use crate::a::load; let x: u32 =
 //!   load();`), and a `let` whose type is not the old one as written: `u64` for
 //!   an old `u32` was broken before, and any other name may be an alias;
 //! - `self.load()`, `K::load(&k)`, and a call on a closure parameter, on a `let`
 //!   without a type, or on any other expression;
 //! - a receiver that is not exactly what the method takes (`k: K` for `&self`),
-//!   or that a macro in the function also uses;
+//!   that a macro in the function also uses, or whose name is bound again there
+//!   (`if let Some(k) = k.load()`);
 //! - a method of a generic type, or of an `impl` in another file or module than
-//!   its type, and a method that no longer returns a `Result` or `Option`;
+//!   its type;
 //! - an operator whose other operand is no literal (`load() + x`, `load() ==
 //!   other()`): it may be valid with two `Result`s, or by the user's own `impl`;
 //! - a last expression inside an `if`, a `match` or a block;
@@ -88,7 +104,7 @@
 //! # Cost
 //!
 //! One text scan for `fn` in the changed files that name `Result` or `Option`.
-//! Only when a side changed a return type to or from one of those: one walk of
+//! Only when a side changed a return type to, from or between those: one walk of
 //! each version of its file, then of the merged files with that name, and then,
 //! only if one has such a use, of the other versions.
 
@@ -205,22 +221,33 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
 /// What to say about `t`, whose first new misuse in a file is on `line`.
 fn message(t: &Target, (line, misuse): (usize, Misuse)) -> String {
     let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let usage = match t.change {
-        Change::Wrapped => format!("uses its result as `{}`", one_line(t.old)),
-        Change::Unwrapped => "uses `?`, `.unwrap()` or `.expect(..)` on its result".to_string(),
+    let usage = match misuse {
+        Misuse::Operand | Misuse::Tail | Misuse::Let => {
+            format!("uses its result as `{}`", one_line(t.old.text))
+        }
+        Misuse::Try | Misuse::Unwrap => {
+            "uses `?`, `.unwrap()` or `.expect(..)` on its result".to_string()
+        }
+        Misuse::Pattern(Wrapper::Option) => {
+            "matches its result with `Some(..)` or `None`".to_string()
+        }
+        Misuse::Pattern(Wrapper::Result) => {
+            "matches its result with `Ok(..)` or `Err(..)`".to_string()
+        }
     };
     let label = match &t.method {
         Some(m) => format!("{}::{}", m.owner, t.name),
         None => t.name.to_string(),
     };
-    let place = match t.method.is_some() || misuse == Misuse::Let {
+    let has_line = t.method.is_some() || matches!(misuse, Misuse::Let | Misuse::Pattern(_));
+    let place = match has_line {
         true => format!(" (line {line})"),
         false => String::new(),
     };
     format!(
         "{} made `{label}` return `{}`, but {} added a call that {usage}{place}",
         t.side.name(),
-        one_line(t.new),
+        one_line(t.new.text),
         t.side.other().name(),
     )
 }
@@ -232,8 +259,8 @@ fn moves_modules(src: &str) -> bool {
 
 // ---------------------------------------------------------------- Text
 
-/// The functions whose return type a side may have changed to or from a
-/// `Result` or `Option`, by a look at the text alone.
+/// The functions whose return type a side may have changed to, from or between
+/// `Result` and `Option`, by a look at the text alone.
 fn candidates<'a>(src: &[&'a str; 4]) -> HashSet<&'a str> {
     let [base, ours, theirs, _] = *src;
     let sides = || [ours, theirs].into_iter().filter(|s| *s != base);
@@ -253,7 +280,11 @@ fn candidates<'a>(src: &[&'a str; 4]) -> HashSet<&'a str> {
                 removed.iter().any(|t| is_wrapped(t) != wrapped)
                     && added.iter().any(|t| is_wrapped(t) == wrapped)
             };
-            if swapped(true) || swapped(false) {
+            let rewrapped = || {
+                let mut old = removed.iter().filter_map(|t| wrapper(t));
+                old.any(|old| added.iter().filter_map(|t| wrapper(t)).any(|w| w != old))
+            };
+            if swapped(true) || swapped(false) || rewrapped() {
                 out.insert(name);
             }
         }
@@ -263,6 +294,16 @@ fn candidates<'a>(src: &[&'a str; 4]) -> HashSet<&'a str> {
 
 fn is_wrapped(text: &str) -> bool {
     text.contains("Result") || text.contains("Option")
+}
+
+/// The wrapper that the written type `text` seems to be.
+fn wrapper(text: &str) -> Option<Wrapper> {
+    let path = text.split('<').next()?;
+    match path.rsplit("::").next()?.trim() {
+        "Result" => Some(Wrapper::Result),
+        "Option" => Some(Wrapper::Option),
+        _ => None,
+    }
 }
 
 /// What `from` has more of than `of`.
@@ -363,13 +404,21 @@ fn is_word(c: char) -> bool {
 
 // ---------------------------------------------------------------- Functions
 
-/// How a function's return type changed.
+/// A standard type that holds a value or none.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Change {
-    /// From a plain type to a `Result` or `Option`.
-    Wrapped,
-    /// The other way around.
-    Unwrapped,
+enum Wrapper {
+    Result,
+    Option,
+}
+
+impl Wrapper {
+    /// The names its values are matched with.
+    fn constructors(self) -> [&'static str; 2] {
+        match self {
+            Wrapper::Result => ["Ok", "Err"],
+            Wrapper::Option => ["Some", "None"],
+        }
+    }
 }
 
 /// How a method takes `self`, or a parameter its type.
@@ -395,10 +444,9 @@ struct Target<'a> {
     file: usize,
     scope: Vec<&'a str>,
     side: MergeSide,
-    change: Change,
-    /// The return types as written.
-    old: &'a str,
-    new: &'a str,
+    /// The return types; never of the same [`Kind`].
+    old: Returns<'a>,
+    new: Returns<'a>,
 }
 
 /// What a written type is.
@@ -407,7 +455,7 @@ enum Kind {
     /// A primitive type, `String` or `()`.
     Plain,
     /// The standard `Result` or `Option`.
-    Wrapped,
+    Wrapped(Wrapper),
 }
 
 /// A known written type. It only is what it looks like when nothing in the file
@@ -513,16 +561,13 @@ fn changed<'a>(
                 (true, false) => (MergeSide::Theirs, theirs),
                 _ => continue,
             };
-            let change = match (base.kind, new.kind) {
-                (Kind::Plain, Kind::Wrapped) => Change::Wrapped,
-                (Kind::Wrapped, Kind::Plain) => Change::Unwrapped,
-                _ => continue,
-            };
+            if base.kind == new.kind {
+                continue;
+            }
             let method = match (owner, via) {
                 (None, None) => None,
                 (Some(owner), Some(via)) => {
                     if !same_via
-                        || change != Change::Wrapped
                         || !types.iter().all(|t| is_plain_type(t, &scope, owner))
                         || may_deref(files, opaque, owner)
                     {
@@ -542,9 +587,8 @@ fn changed<'a>(
                     file,
                     scope,
                     side,
-                    change,
-                    old: base.text,
-                    new: new.text,
+                    old: base,
+                    new,
                 });
             }
         }
@@ -672,12 +716,12 @@ fn known_type<'a>(ty: Node, src: &'a str) -> Option<Returns<'a>> {
             let path = segments(text(ty.child_by_field_name("type")?, src)?);
             let mut arguments = children(ty.child_by_field_name("type_arguments")?);
             arguments.retain(Node::is_named);
-            match (path.as_slice(), arguments.len()) {
-                (["Result"] | ["std" | "core", "result", "Result"], 2)
-                | (["Option"] | ["std" | "core", "option", "Option"], 1) => {}
+            let wrapper = match (path.as_slice(), arguments.len()) {
+                (["Result"] | ["std" | "core", "result", "Result"], 2) => Wrapper::Result,
+                (["Option"] | ["std" | "core", "option", "Option"], 1) => Wrapper::Option,
                 _ => return None,
-            }
-            (Kind::Wrapped, path.first().copied())
+            };
+            (Kind::Wrapped(wrapper), path.first().copied())
         }
         _ => return None,
     };
@@ -776,6 +820,19 @@ enum Misuse {
     Try,
     /// `load().unwrap()` or `load().expect("..")`
     Unwrap,
+    /// Matched against a constructor of that type: `if let Some(x) = load()`.
+    Pattern(Wrapper),
+}
+
+impl Misuse {
+    /// Whether a use like this fits `old`, and no longer fits `new`.
+    fn breaks(self, old: Kind, new: Kind) -> bool {
+        match self {
+            Misuse::Operand | Misuse::Tail | Misuse::Let => old == Kind::Plain,
+            Misuse::Try | Misuse::Unwrap => new == Kind::Plain,
+            Misuse::Pattern(wrapper) => old == Kind::Wrapped(wrapper),
+        }
+    }
 }
 
 /// A call of something with a target's name whose use may not fit its type.
@@ -838,6 +895,9 @@ struct Facts<'a> {
     types: Vec<(&'a str, Option<Vec<&'a str>>)>,
     /// The targets' names that a trait or a trait's `impl` has a method of.
     in_traits: HashSet<&'a str>,
+    /// The constants named like a constructor of a [`Wrapper`]: a pattern may
+    /// mean one of them.
+    constants: HashSet<&'a str>,
 }
 
 impl<'a> Facts<'a> {
@@ -853,6 +913,7 @@ impl<'a> Facts<'a> {
             local_glob: false,
             types: Vec::new(),
             in_traits: HashSet::new(),
+            constants: HashSet::new(),
         }
     }
 
@@ -861,9 +922,15 @@ impl<'a> Facts<'a> {
         match node.kind() {
             "call_expression" => self.add_call(node, src, targets),
             "function_item" | "function_signature_item" | "const_item" | "static_item" => {
-                let Some(name) = name(node, "name", src).filter(|n| targets.contains(n)) else {
+                let Some(name) = name(node, "name", src) else {
                     return;
                 };
+                if node.kind() == "const_item" && matches!(name, "Some" | "None" | "Ok" | "Err") {
+                    self.constants.insert(name);
+                }
+                if !targets.contains(name) {
+                    return;
+                }
                 if is_member(node) {
                     if node.kind().starts_with("function") && is_trait_member(node) {
                         self.in_traits.insert(name);
@@ -1002,11 +1069,22 @@ impl<'a> Facts<'a> {
     /// Whether the name in `returns`, written in the inline module `scope`,
     /// may be of another type than the standard one.
     fn hides(&self, returns: &Returns, scope: &[&str]) -> bool {
-        returns.name.is_some_and(|name| {
-            self.types.iter().any(|(n, _)| *n == name)
-                || self.imports.iter().any(|i| i.alias == name)
-                || self.globs.iter().any(|g| g == scope)
-        })
+        returns.name.is_some_and(|n| self.hides_name(n, scope))
+    }
+
+    /// Whether `name`, written in the inline module `scope`, may be of another
+    /// type than the standard one.
+    fn hides_name(&self, name: &str, scope: &[&str]) -> bool {
+        self.types.iter().any(|(n, _)| *n == name)
+            || self.imports.iter().any(|i| i.alias == name)
+            || self.globs.iter().any(|g| g == scope)
+    }
+
+    /// Whether a constructor of `wrapper` in a pattern in the inline module
+    /// `scope` may be something else.
+    fn hides_constructors(&self, wrapper: Wrapper, scope: &[&str]) -> bool {
+        let mut names = wrapper.constructors().into_iter();
+        names.any(|n| self.constants.contains(n) || self.hides_name(n, scope))
     }
 
     /// The path of `call` with an imported first name written out, as
@@ -1086,11 +1164,11 @@ fn misuses<'a>(
             continue;
         }
         for call in &facts.calls {
-            let change = match call.misuse {
-                Misuse::Operand | Misuse::Tail | Misuse::Let => Change::Wrapped,
+            match call.misuse {
                 Misuse::Unwrap if own_unwrap => continue,
-                Misuse::Try | Misuse::Unwrap => Change::Unwrapped,
-            };
+                Misuse::Pattern(w) if facts.hides_constructors(w, &call.scope) => continue,
+                _ => {}
+            }
             if call.returns.is_some_and(|r| facts.hides(&r, &call.scope)) {
                 continue; // It may return a type that is no plain one.
             }
@@ -1108,13 +1186,13 @@ fn misuses<'a>(
             for ((t, resolver), uses) in targets.iter().zip(&resolvers).zip(&mut out) {
                 let is_target = call.name == t.name
                     && call.via == t.via()
-                    && change == t.change
+                    && call.misuse.breaks(t.old.kind, t.new.kind)
                     && !(bare && facts.shadowed(call, t, file))
                     && resolver.resolve(&path, &at).is_some();
                 let Some(uses) = uses.get_mut(file).filter(|_| is_target) else {
                     continue;
                 };
-                let is_old = || call.returns.is_some_and(|r| r.text == t.old);
+                let is_old = || call.returns.is_some_and(|r| r.text == t.old.text);
                 if call.misuse == Misuse::Let && (bare || !is_old()) {
                     uses.unreported_let = true;
                 } else {
@@ -1193,8 +1271,9 @@ fn receiver<'a>(callee: Node, src: &'a str) -> Option<(Via, Vec<&'a str>)> {
         .then(|| text(ty, src).map(|t| (via, segments(t))))?
 }
 
-/// How `call` uses its result, if only a plain or only a wrapped type allows
-/// that; for [`Misuse::Tail`] and [`Misuse::Let`], with the type written for it.
+/// How `call` uses its result, if only a plain type, only a wrapped one or only
+/// one of the wrappers allows that; for [`Misuse::Tail`] and [`Misuse::Let`],
+/// with the type written for it.
 fn misuse<'a>(call: Node, src: &'a str) -> Option<(Misuse, Option<Returns<'a>>)> {
     let (node, parent) = unwrapped(call)?;
     let is_operand = match parent.kind() {
@@ -1205,6 +1284,11 @@ fn misuse<'a>(call: Node, src: &'a str) -> Option<(Misuse, Option<Returns<'a>>)>
         "block" | "return_expression" => {
             let returns = returns(returned_from(node, parent)?, src)?;
             return (returns.kind == Kind::Plain).then_some((Misuse::Tail, Some(returns)));
+        }
+        "let_condition" | "match_expression" | "let_declaration"
+            if parent.child_by_field_name("value") == Some(node) && is_refutable(parent) =>
+        {
+            return matched(parent, src).map(|w| (Misuse::Pattern(w), None));
         }
         "let_declaration" if parent.child_by_field_name("value") == Some(node) => {
             let written = known_type(parent.child_by_field_name("type")?, src)?;
@@ -1226,6 +1310,61 @@ fn misuse<'a>(call: Node, src: &'a str) -> Option<(Misuse, Option<Returns<'a>>)>
         _ => false,
     };
     is_operand.then_some((Misuse::Operand, None))
+}
+
+/// Whether `node`, which matches a value, is no `let` or a `let .. else` without
+/// a type.
+fn is_refutable(node: Node) -> bool {
+    let has = |field| node.child_by_field_name(field).is_some();
+    node.kind() != "let_declaration" || (has("alternative") && !has("type"))
+}
+
+/// The type whose constructors the patterns of `node` name: a `match`, or a
+/// `let` of any form. `None` when there are none, or of both types.
+fn matched(node: Node, src: &str) -> Option<Wrapper> {
+    let mut todo = Vec::new();
+    if node.kind() == "match_expression" {
+        for arm in children(node.child_by_field_name("body")?) {
+            let has_attribute = || {
+                let mut parts = children(arm).into_iter();
+                parts.any(|n| matches!(n.kind(), "attribute_item" | "inner_attribute_item"))
+            };
+            if arm.kind() != "match_arm" || has_attribute() {
+                continue;
+            }
+            // The pattern comes first in it, then the guard.
+            let parts = arm.child_by_field_name("pattern").map(children);
+            let mut parts = parts.into_iter().flatten();
+            todo.extend(parts.find(|n| n.is_named() && !n.is_extra()));
+        }
+    } else {
+        todo.push(node.child_by_field_name("pattern")?);
+    }
+    let mut found = None;
+    while let Some(pattern) = todo.pop() {
+        let wrapper = match pattern.kind() {
+            "or_pattern" => {
+                todo.extend(children(pattern));
+                continue;
+            }
+            "tuple_struct_pattern" => {
+                let constructor = pattern.child_by_field_name("type");
+                let constructor = constructor.filter(|c| c.kind() == "identifier");
+                match constructor.and_then(|c| text(c, src)) {
+                    Some("Some") => Wrapper::Option,
+                    Some("Ok" | "Err") => Wrapper::Result,
+                    _ => continue,
+                }
+            }
+            "identifier" if text(pattern, src) == Some("None") => Wrapper::Option,
+            _ => continue,
+        };
+        if found.is_some_and(|f| f != wrapper) {
+            return None;
+        }
+        found = Some(wrapper);
+    }
+    found
 }
 
 /// Whether `field` is the callee of `.unwrap()` or `.expect(x)`.
@@ -1424,6 +1563,24 @@ mod tests {
                 "new function",
                 plain,
                 "fn a() -> i32 { b() }\nfn c() -> Option<u8> {}",
+                &[],
+            ),
+            (
+                "another wrapper",
+                "fn a() -> Option<i32> { b() }",
+                result,
+                &["a"],
+            ),
+            (
+                "another wrapper, by path",
+                "fn a() -> std::option::Option<i32> { b() }",
+                result,
+                &["a"],
+            ),
+            (
+                "wrapper inside",
+                "fn a() -> Option<i32> { b() }",
+                "fn a() -> Option<Result<i32, E>> { b() }",
                 &[],
             ),
             ("new method of that name", plain, more, &[]),
