@@ -486,6 +486,104 @@ fn a_new_object_whose_id_the_other_side_deleted_conflicts() {
     }
 }
 
+/// `const Tools = {..}` with these lines, and the same as an `enum`.
+fn definitions(lines: &[&str]) -> [String; 2] {
+    let body = |sep: &str| -> String {
+        let lines = lines.iter().map(|l| format!("  {},\n", l.replace(':', sep)));
+        lines.collect()
+    };
+    [
+        format!("const Tools = {{\n{}}} as const;\n", body(":")),
+        format!("enum Tools {{\n{}}}\n", body(" =")),
+    ]
+}
+
+/// The usual two tools, with `Tools` defined in the file by these lines in
+/// base, ours and theirs. The definition is base's when they merge clean.
+fn defined(lines: [&[&str]; 3], clean: bool) {
+    let import = "import { Tools } from './tools';\n";
+    let (saw, drill) = (&member("Saw"), &member("Drill"));
+    let files = between(member, &[saw], &[drill]);
+    let want = between(member, &[saw, drill], &[drill, saw]);
+    let [b, o, t] = lines.map(definitions);
+    for i in 0..2 {
+        let with = |file: &str, tools: &[String; 2]| file.replace(import, &tools[i]);
+        let texts = [&with(&files[0], &b), &with(&files[1], &o), &with(&files[2], &t)];
+        if clean {
+            assert_clean(
+                TS,
+                texts.map(String::as_str),
+                [&with(&want[1], &b), &with(&want[2], &b)],
+            );
+        } else {
+            assert_conflict(TS, texts.map(String::as_str));
+        }
+    }
+}
+
+const AXE: &str = "AxeV1: 'axe'";
+const HOOK: &str = "HookV1: 'hook'";
+const VISE: &str = "ViseV1: 'vise'";
+const SAW: &str = "SawV1: 'saw'";
+const DRILL: &str = "DrillV1: 'drill'";
+
+#[test]
+fn members_that_both_sides_add_with_the_same_value_conflict() {
+    let base: &[&str] = &[AXE, HOOK, VISE];
+    let same = "DrillV1: 'saw'";
+    // At the same place, and apart.
+    defined([base, &[AXE, SAW, HOOK, VISE], &[AXE, same, HOOK, VISE]], false);
+    defined([base, &[SAW, AXE, HOOK, VISE], &[AXE, HOOK, VISE, same]], false);
+    defined([base, &[AXE, HOOK, VISE, SAW], &[same, AXE, HOOK, VISE]], false);
+}
+
+#[test]
+fn a_constant_that_already_has_a_value_twice_conflicts() {
+    let all: &[&str] = &[AXE, SAW, DRILL, VISE];
+    defined([all; 3], true);
+    defined([&[AXE, SAW, "DrillV1: 'saw'", VISE]; 3], false);
+    // As that of an object in base.
+    defined([&[AXE, SAW, "DrillV1: 'axe'", VISE]; 3], false);
+    // A value that can't be read.
+    defined([&[AXE, SAW, "DrillV1: drillId", VISE]; 3], false);
+}
+
+#[test]
+fn a_value_on_the_line_after_its_key_that_the_other_side_changed_conflicts() {
+    let (saw, now) = ("SawV1:\n    'saw'", "SawV1:\n    'drill'");
+    let base: &[&str] = &[AXE, saw, HOOK, DRILL, VISE];
+    let changed: &[&str] = &[AXE, now, HOOK, DRILL, VISE];
+    defined([base; 3], true);
+    // By the side that doesn't add the object, by the one that does, by both.
+    defined([base, base, changed], false);
+    defined([base, changed, base], false);
+    defined([base, changed, changed], false);
+}
+
+#[test]
+fn a_constant_that_a_side_writes_to_or_imports_from_elsewhere_conflicts() {
+    let [b, o, t] = between(member, &[&member("Saw")], &[&member("Drill")]);
+    let import = "import { Tools } from './tools';\n";
+    for now in [
+        "import { Tools } from './newTools';\n",
+        "import { NewTools as Tools } from './tools';\n",
+        "import { Tools } from './tools';\nTools.HookV1 = 'hook';\n",
+        "import { Tools } from './tools';\nObject.assign(Tools, more);\n",
+    ] {
+        assert_conflict(TS, [&b, &o.replace(import, now), &t]);
+        assert_conflict(TS, [&b, &o, &t.replace(import, now)]);
+    }
+    // Another way to define it, the same in all versions.
+    for tools in [
+        "const Tools = makeTools();\n",
+        "class Tools {\n  static SawV1 = 'saw';\n}\n",
+        "const { Tools } = lib;\nconst Tools = lib.Tools;\n",
+    ] {
+        let [b, o, t] = [&b, &o, &t].map(|file| file.replace(import, tools));
+        assert_conflict(TS, [&b, &o, &t]);
+    }
+}
+
 #[test]
 fn a_cut_off_file_never_panics() {
     let [b, o, t] = between(member, &[&member("Saw")], &[&member("Drill")]);

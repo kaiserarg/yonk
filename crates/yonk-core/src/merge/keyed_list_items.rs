@@ -39,8 +39,10 @@
 //! place, such as `order`. A new object may use a name the other side's list
 //! doesn't, as each side imports its own component: the checks of the whole
 //! file find one that the merge leaves without a definition. They don't look
-//! at the members of a constant, so [`ids_untouched`] does. That two members
-//! have the same value can't be seen here.
+//! at the members of a constant, so [`ids_untouched`] and [`constant_agrees`]
+//! do: a constant that the file defines must be the same in all three versions
+//! and give every `id` another value. That two members of an imported one have
+//! the same value can't be seen here.
 //!
 //! When the two objects go to different places of the list, git's line merge
 //! is clean, also if they are two versions of one entry: the same `name`,
@@ -140,6 +142,7 @@ pub(super) fn merge(
             && names_known_in_call(add_t, &lo.items)
             && ids_untouched(add_o, files[0], files[2])
             && ids_untouched(add_t, files[0], files[1])
+            && constant_agrees(all, lang, files)
     } else {
         all_distinct(all) && names_known(add_o, &lt.items) && names_known(add_t, &lo.items)
     };
@@ -600,6 +603,162 @@ fn ids_untouched(new: &[Item], base: &str, other: &str) -> bool {
         })
 }
 
+/// Whether the constant whose members are the `id`s of `items` is the same in
+/// all three `files`, and each `id` has another value if they define it. Two
+/// sides may each add a member with the same value, which no name shows.
+fn constant_agrees(items: [&[Item]; 3], lang: Language, files: [&str; 3]) -> bool {
+    let ids = || {
+        items
+            .into_iter()
+            .flatten()
+            .filter_map(|it| it.fields.get("id"))
+    };
+    let Some(constant) = ids().find_map(member_of) else {
+        return true; // plain values, which `ids_distinct` compared
+    };
+    let agree = || {
+        let [b, o, t] = files.map(|file| parse_with_tree(lang, file).ok());
+        let (b, o, t) = (b?, o?, t?);
+        let base = Uses::of(constant, b.tree.root_node(), files[0])?;
+        if base != Uses::of(constant, o.tree.root_node(), files[1])?
+            || base != Uses::of(constant, t.tree.root_node(), files[2])?
+        {
+            return None;
+        }
+        let Some(values) = base.values else {
+            return Some(true); // imported
+        };
+        let mut seen = HashSet::new();
+        Some(ids().all(|id| {
+            let member = id.text.rsplit('.').next();
+            let value = member.and_then(|member| values.get(member));
+            value.is_some_and(|value| seen.insert(value))
+        }))
+    };
+    agree().unwrap_or(false)
+}
+
+/// What a file says about a constant, other than reading its members.
+#[derive(PartialEq)]
+struct Uses<'a> {
+    /// The statements that define it or use it whole, and its imports.
+    statements: Vec<[&'a str; 2]>,
+    /// Its members and their values, if the file defines it.
+    values: Option<HashMap<&'a str, &'a str>>,
+}
+
+impl<'a> Uses<'a> {
+    /// `None` if the file writes to `constant`, defines it twice, or defines
+    /// it as anything but an object or `enum` of plain values.
+    fn of(constant: &str, root: Node, src: &'a str) -> Option<Self> {
+        let mut uses = Uses {
+            statements: Vec::new(),
+            values: None,
+        };
+        let mut todo = vec![root];
+        while let Some(node) = todo.pop() {
+            todo.extend(named_children(node));
+            let is_name = matches!(
+                node.kind(),
+                "identifier"
+                    | "type_identifier"
+                    | "shorthand_property_identifier"
+                    | "shorthand_property_identifier_pattern"
+            );
+            if !is_name || src.get(node.byte_range())? != constant {
+                continue;
+            }
+            let parent = node.parent()?;
+            let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+            // A type of that name has no members to read, but a class has.
+            if node.kind() == "type_identifier" && !parent.kind().contains("class") {
+                continue;
+            }
+            let is_member = matches!(parent.kind(), "member_expression" | "subscript_expression")
+                && is("object");
+            if is_written(if is_member { parent } else { node })? {
+                return None;
+            }
+            if is_member {
+                continue;
+            }
+            if parent.kind() == "import_specifier" {
+                let from = enclosing(parent, |n| n.kind() == "import_statement")?;
+                let from = from.child_by_field_name("source")?;
+                uses.statements
+                    .push([src.get(parent.byte_range())?, src.get(from.byte_range())?]);
+                continue;
+            }
+            if is("name") && parent.kind() != "export_specifier" {
+                let values = members(parent, src)?;
+                if uses.values.replace(values).is_some() {
+                    return None;
+                }
+            }
+            let statement = enclosing(node, |n| {
+                n.parent()
+                    .map_or(true, |p| matches!(p.kind(), "program" | "statement_block"))
+            })?;
+            uses.statements.push([src.get(statement.byte_range())?, ""]);
+        }
+        Some(uses)
+    }
+}
+
+/// The nearest node around `node`, or itself, that `is` accepts.
+fn enclosing<'t>(mut node: Node<'t>, is: impl Fn(Node) -> bool) -> Option<Node<'t>> {
+    while !is(node) {
+        node = node.parent()?;
+    }
+    Some(node)
+}
+
+/// Whether the code around `target` assigns to it or deletes it.
+fn is_written(target: Node) -> Option<bool> {
+    let parent = target.parent()?;
+    Some(match parent.kind() {
+        "assignment_expression" | "augmented_assignment_expression" => {
+            parent.child_by_field_name("left")? == target
+        }
+        "update_expression" => true,
+        "unary_expression" => parent.child_by_field_name("operator")?.kind() == "delete",
+        _ => false,
+    })
+}
+
+/// The members that `definition`, a `Tools = { .. }` or `enum Tools { .. }`,
+/// gives plain values.
+fn members<'a>(definition: Node, src: &'a str) -> Option<HashMap<&'a str, &'a str>> {
+    let is_enum = definition.kind() == "enum_declaration";
+    let body = match definition.kind() {
+        "enum_declaration" => definition.child_by_field_name("body")?,
+        "variable_declarator" => bare(definition.child_by_field_name("value")?)?,
+        _ => return None,
+    };
+    if !is_enum && body.kind() != "object" {
+        return None;
+    }
+    let mut members = HashMap::new();
+    for entry in named_children(body) {
+        if entry.kind() == "comment" {
+            continue;
+        }
+        let (key, value) = if is_enum {
+            // One without a value has a number, which may be another's too.
+            let name = entry.child_by_field_name("name")?;
+            let value = entry.child_by_field_name("value")?;
+            (name_of(name, src)?, value)
+        } else {
+            (key_of(entry, src)?, entry_value(entry)?)
+        };
+        let value = value_of(value, src).filter(|value| value.plain)?;
+        if members.insert(key, value.text).is_some() {
+            return None;
+        }
+    }
+    Some(members)
+}
+
 /// [`names_known`] in a call: a new object may also use its own `id`, and a
 /// name that is all of a field's value, such as the component it is for.
 fn names_known_in_call(new: &[Item], other: &[Item]) -> bool {
@@ -762,7 +921,11 @@ fn key_of<'a>(pair: Node, src: &'a str) -> Option<&'a str> {
     if pair.kind() != "pair" {
         return None;
     }
-    let key = pair.child_by_field_name("key")?;
+    name_of(pair.child_by_field_name("key")?, src)
+}
+
+/// The name that the `key` of an object or `enum` stands for.
+fn name_of<'a>(key: Node, src: &'a str) -> Option<&'a str> {
     match key.kind() {
         "property_identifier" => src
             .get(key.byte_range())
