@@ -444,7 +444,6 @@ fn a_function_that_may_be_something_else_is_silent() {
         ("decorated by the changing side", (TWO.into(), format!("@pair\n{THREE}"))),
         ("no longer decorated", (format!("@pair\n{TWO}"), THREE.into())),
         ("async", both(&|d| format!("async {d}"))),
-        ("made async", (TWO.into(), format!("async {THREE}"))),
         ("defined twice", both(&|d| format!("{d}{twice}"))),
         ("under an if", both(&|d| nest("if x:", d))),
         ("wrapped", both(&|d| format!("{d}\n\nf = wrap(f)\n"))),

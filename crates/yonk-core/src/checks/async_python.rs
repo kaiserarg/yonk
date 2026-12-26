@@ -77,8 +77,8 @@
 //! builtins; `*rows()`, unpacking and `in`; `.send()` and `.__next__()`;
 //! `yield from rows()`; and a function that was no generator before the merge.
 //! For a coroutine, every builtin is missed: `list(load())`, `sorted(load())`.
-//! So are `x, y = load() or d`, `[*load()]`, `g(*load())` and
-//! `for x, y in [load()]`.
+//! So are `x, y = load() or d`, `x, y = (r := load())`, `[*load()]`,
+//! `g(*load())` and `for x, y in [load()]`.
 //!
 //! Limits: not reported are a result used through a variable of a module or
 //! class, or one bound more than once; methods of a class with other bases or
