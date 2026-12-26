@@ -173,6 +173,23 @@ fn a_missing_line_is_a_problem() {
 }
 
 #[test]
+fn an_empty_check_must_be_called_too() {
+    const CHECK: &str = "//! Not built yet.\n\npub(super) fn run(\n    _files: &[FileAnalysis],\n    _opaque: &[&str],\n    _repo: Option<&dyn RepoFiles>,\n    _out: &mut Vec<Finding>,\n) {\n}\n";
+    const CALLED: &str =
+        "\nfn run(files: F) {\n    a::run(files, opaque, context.repo, &mut out);\n}\n";
+    const EMPTY: &str = "\nfn run(files: F) {\n    out.sort();\n}\n";
+    let undeclared = "a.rs is not declared";
+    let uncalled = "is not in `run`";
+    // (case, declarations, the rest of mod.rs, source of `a.rs`, problem)
+    let cases = [
+        ("all correct", "mod a;", CALLED, CHECK, None),
+        ("not called", "mod a;", EMPTY, CHECK, Some(uncalled)),
+        ("not declared", "mod b;", CALLED, CHECK, Some(undeclared)),
+    ];
+    assert_problems(&cases);
+}
+
+#[test]
 fn a_missing_line_of_a_file_check_is_a_problem() {
     const CHECK: &str = "//! A check.\n\npub(super) fn run(files: &[FileVersions], _repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {}\n";
     const LONG: &str = "pub(super) fn run(\n    _files: &[FileVersions],\n    _analyses: &[FileAnalysis],\n    _repo: Option<&dyn RepoFiles>,\n    _out: &mut Vec<Finding>,\n) {\n}\n";
