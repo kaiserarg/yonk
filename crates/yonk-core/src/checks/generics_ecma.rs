@@ -21,6 +21,23 @@
 //! `new K()`, `K.make()`, `typeof K` and calls name the value, whose type
 //! arguments TypeScript infers, and never count.
 //!
+//! # Constraints
+//!
+//! Also reported: one side makes a type parameter of such a type, or of a
+//! top-level function, `extend` a primitive type (or narrows the constraint it
+//! had), and the other adds a use that does not fit (`TS2344`, `TS2345`, bead
+//! yonk-1lp83.396): `K<number>`, `f<number>()`, or `f(1)` where the parameter
+//! is written as just `T`. Only `string`, `number`, `boolean`, `symbol` and
+//! unions of them are compared, with a type argument made of these and of
+//! literal types, or with an argument that is a plain literal.
+//!
+//! Any other constraint or type argument is unknown and fits, as do `any`,
+//! `never`, and `null` and `undefined`, which fit everything without
+//! `strictNullChecks`. A call counts only if its number of arguments is right
+//! and it has no spread. Without type arguments, the function's parameters
+//! must be the same in every version, with no rest parameter, and each
+//! argument that `T` is inferred from must be a literal of one kind.
+//!
 //! # What is left out
 //!
 //! The finding can reject a clean merge, so anything unclear is left out: a
@@ -37,11 +54,19 @@
 //! other type arguments of a value; global scripts, whose interfaces merge
 //! across files; and a type or a user in a file outside the merge.
 //!
+//! Of the constraints, still missed: `new K<number>()`, `f<number>` without a
+//! call, `await f<number>()` (the grammar reads `await f` as the function);
+//! methods, arrow functions, generators and `declare function`; constraints
+//! with `bigint`, a literal, an object or a name; one that changed together
+//! with the number of type parameters; and calls without type arguments of a
+//! function whose parameters changed too.
+//!
 //! # Cost
 //!
-//! A text scan for type parameter lists in each file a side changed. Only when
-//! one differs from base, and a file the other side changed has the type's
-//! name, are the syntax trees of these files walked, each distinct text once.
+//! A text scan for type parameter lists in each file a side changed; those of
+//! functions matter only with a primitive constraint. Only when one differs
+//! from base, and a file the other side changed has the name, are the syntax
+//! trees of these files walked, each distinct text once.
 
 use super::keys_ecma::resolves_to;
 use super::moved_import_ecma::before_index;
@@ -57,6 +82,9 @@ use tree_sitter::{Node, Tree};
 /// The most characters a type parameter list is read for, so that text with
 /// many unclosed `<` is not scanned to its end for each.
 const MAX_LIST: usize = 4096;
+
+/// The longest argument, in bytes, that a message quotes.
+const MAX_ARG: usize = 60;
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
@@ -84,7 +112,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
 
 // ------------------------------------------------------------------- Gate
 
-/// A type whose type parameters `side` may have changed.
+/// A type or function whose type parameters `side` may have changed.
 struct Candidate<'s> {
     /// The index of its file.
     home: usize,
@@ -142,12 +170,13 @@ fn users(files: &[&FileAnalysis], name: &str, y: usize) -> Vec<usize> {
 }
 
 /// The name and the `<..>` of each `interface K<..>`, `class K<..>` and
-/// `type K<..>` in `src`; `None` for a list that is not closed. Comments and
+/// `type K<..>` in `src`, and of each `function f<..>` that may have a
+/// primitive constraint; `None` for a list that is not closed. Comments and
 /// strings are read too: this only says where to look.
 fn headers(src: &str) -> Vec<(&str, Option<&str>)> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let mut out = Vec::new();
-    for word in ["interface", "class", "type"] {
+    for word in ["interface", "class", "type", "function"] {
         for (at, _) in src.match_indices(word) {
             let before = src.get(..at).and_then(|s| s.chars().next_back());
             let rest = src.get(at + word.len()..).unwrap_or("");
@@ -158,12 +187,21 @@ fn headers(src: &str) -> Vec<(&str, Option<&str>)> {
             let after = rest.trim_start_matches(is_word);
             let name = rest.strip_suffix(after).unwrap_or("");
             let list = after.trim_start();
-            if !name.is_empty() && list.starts_with('<') {
-                out.push((name, type_list(list)));
+            if name.is_empty() || !list.starts_with('<') {
+                continue;
+            }
+            let list = type_list(list);
+            if word != "function" || list.map_or(true, may_constrain) {
+                out.push((name, list));
             }
         }
     }
     out
+}
+
+/// Whether the type parameter list `list` may have a primitive constraint.
+fn may_constrain(list: &str) -> bool {
+    mentions(list, "extends") && PRIMITIVES.iter().any(|(name, _)| mentions(list, name))
 }
 
 /// The `<..>` that `text` starts with; `None` if it is not closed.
@@ -203,12 +241,117 @@ fn is_augmented(files: &[&FileAnalysis], opaque: &[&str], name: &str) -> bool {
 
 // --------------------------------------------------------------- One file
 
-/// A top-level interface, class or type alias.
-struct Decl {
+/// A top-level interface, class, type alias or function.
+struct Decl<'s> {
     /// Exported under its name by its own statement.
     exported: bool,
-    is_class: bool,
+    kind: DeclKind,
     arity: Arity,
+    type_params: Vec<TypeParam<'s>>,
+    /// The parameters of a function.
+    params: Params<'s>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum DeclKind {
+    Class,
+    /// An interface or a type alias.
+    Type,
+    Function,
+}
+
+/// A type parameter.
+struct TypeParam<'s> {
+    name: &'s str,
+    bound: Bound,
+    /// Its constraint as written; empty without one.
+    text: &'s str,
+}
+
+/// What a type parameter may be.
+#[derive(Clone, Copy, PartialEq)]
+enum Bound {
+    /// It has no constraint.
+    Free,
+    Known(Kinds),
+    Unclear,
+}
+
+impl Bound {
+    /// Whether it surely allows all of `kinds`.
+    fn allows(self, kinds: Kinds) -> bool {
+        match self {
+            Bound::Free => true,
+            Bound::Known(all) => kinds.within(all),
+            Bound::Unclear => false,
+        }
+    }
+}
+
+/// A set of primitive types, never empty: one bit for each of [`PRIMITIVES`].
+#[derive(Clone, Copy, PartialEq)]
+struct Kinds(u8);
+
+const STRING: Kinds = Kinds(1);
+const NUMBER: Kinds = Kinds(2);
+const BOOLEAN: Kinds = Kinds(4);
+const SYMBOL: Kinds = Kinds(8);
+
+const PRIMITIVES: [(&str, Kinds); 4] = [
+    ("string", STRING),
+    ("number", NUMBER),
+    ("boolean", BOOLEAN),
+    ("symbol", SYMBOL),
+];
+
+impl Kinds {
+    fn within(self, all: Kinds) -> bool {
+        self.0 & !all.0 == 0
+    }
+}
+
+/// The parameters of a function, without `this`.
+#[derive(Default, PartialEq)]
+struct Params<'s> {
+    /// The type of each as written (empty without one), and what it takes if
+    /// that is known.
+    types: Vec<(&'s str, Option<Kinds>)>,
+    /// How many arguments a call needs.
+    required: usize,
+    /// Whether the last one is a rest parameter, which is not in `types`.
+    rest: bool,
+}
+
+impl<'s> Params<'s> {
+    fn new(function: Node, src: &'s str) -> Self {
+        let mut out = Params::default();
+        let list = function.child_by_field_name("parameters");
+        for param in list.map_or(Vec::new(), children) {
+            let pattern = param.child_by_field_name("pattern").map(|p| p.kind());
+            match pattern {
+                Some("this") => continue,
+                Some("rest_pattern") => {
+                    out.rest = true;
+                    continue;
+                }
+                _ => {}
+            }
+            let annotation = param.child_by_field_name("type");
+            let ty = annotation.and_then(|a| children(a).first().copied());
+            let text = ty.and_then(|t| src.get(t.byte_range())).unwrap_or("");
+            out.types
+                .push((text, ty.and_then(|t| constraint_kinds(t, src))));
+            if param.kind() == "required_parameter" && param.child_by_field_name("value").is_none()
+            {
+                out.required = out.types.len();
+            }
+        }
+        out
+    }
+
+    fn takes(&self, count: usize) -> bool {
+        count >= self.required && (self.rest || count <= self.types.len())
+    }
 }
 
 /// How many type arguments a type takes.
@@ -220,17 +363,34 @@ struct Arity {
     max: usize,
 }
 
-/// A place that names a type.
+/// A place that names a type, or a call.
 struct Use<'s> {
     /// The `a` of `a.K`.
     space: Option<&'s str>,
     name: &'s str,
     /// How many type arguments it has.
     args: usize,
+    /// Those type arguments; `None` for one that is unknown.
+    types: Vec<Option<Arg<'s>>>,
     /// Counted from 1.
     line: usize,
+    place: Place<'s>,
+}
+
+enum Place<'s> {
+    Type,
     /// The `extends K` of a class, which may name any value.
-    heritage: bool,
+    Heritage,
+    /// A call without a spread, and its arguments; `None` for one that is no
+    /// plain literal.
+    Call(Vec<Option<Arg<'s>>>),
+}
+
+/// A type argument or an argument.
+#[derive(Clone, Copy)]
+struct Arg<'s> {
+    text: &'s str,
+    kinds: Kinds,
 }
 
 impl<'s> Use<'s> {
@@ -249,7 +409,7 @@ struct Module<'s> {
     is_module: bool,
     /// How often each name is bound anywhere in the file.
     bound: HashMap<&'s str, usize>,
-    decls: HashMap<&'s str, Decl>,
+    decls: HashMap<&'s str, Decl<'s>>,
     /// The module and the name there of each named import, by local name.
     imports: HashMap<&'s str, (&'s str, &'s str)>,
     /// The module of each namespace import, by local name.
@@ -271,13 +431,15 @@ impl<'s> Module<'s> {
                 "interface_declaration"
                 | "type_alias_declaration"
                 | "class_declaration"
-                | "abstract_class_declaration" => out.add_decl(node, src),
+                | "abstract_class_declaration"
+                | "function_declaration" => out.add_decl(node, src),
                 "import_specifier" => out.add_import(node, src),
                 "namespace_import" => out.add_space(node, src),
                 "generic_type"
                 | "type_identifier"
                 | "nested_type_identifier"
                 | "extends_clause" => out.uses.extend(type_use(node, src)),
+                "call_expression" => out.uses.extend(call_use(node, src)),
                 _ => {}
             }
         });
@@ -308,12 +470,23 @@ impl<'s> Module<'s> {
             .map_or(Vec::new(), children);
         params.retain(|p| p.kind() == "type_parameter");
         let required = |p: &&Node| p.child_by_field_name("value").is_none();
+        let kind = match node.kind() {
+            "function_declaration" => DeclKind::Function,
+            "class_declaration" | "abstract_class_declaration" => DeclKind::Class,
+            _ => DeclKind::Type,
+        };
         let decl = Decl {
             exported,
-            is_class: node.kind().ends_with("class_declaration"),
+            kind,
             arity: Arity {
                 min: params.iter().filter(required).count(),
                 max: params.len(),
+            },
+            type_params: params.iter().map(|p| type_param(*p, src)).collect(),
+            params: if kind == DeclKind::Function {
+                Params::new(node, src)
+            } else {
+                Params::default()
             },
         };
         self.decls.insert(name, decl);
@@ -345,18 +518,17 @@ impl<'s> Module<'s> {
 /// The use at `node`, unless it only names a declaration or is part of a
 /// larger use.
 fn type_use<'s>(node: Node, src: &'s str) -> Option<Use<'s>> {
-    let arguments = |node: Node| {
-        node.child_by_field_name("type_arguments")
-            .map_or(0, |list| children(list).len())
-    };
-    let (named, args, heritage) = match node.kind() {
-        "generic_type" => (node.child_by_field_name("name")?, arguments(node), false),
+    let (named, types, place) = match node.kind() {
+        "generic_type" => {
+            let named = node.child_by_field_name("name")?;
+            (named, type_args(node, src), Place::Type)
+        }
         "extends_clause" => {
             let value = node.child_by_field_name("value")?;
             if value.kind() != "identifier" {
                 return None;
             }
-            (value, arguments(node), true)
+            (value, type_args(node, src), Place::Heritage)
         }
         _ => {
             let parent = node.parent()?;
@@ -365,7 +537,7 @@ fn type_use<'s>(node: Node, src: &'s str) -> Option<Use<'s>> {
             if is_name {
                 return None;
             }
-            (node, 0, false)
+            (node, Vec::new(), Place::Type)
         }
     };
     let (space, name) = match named.kind() {
@@ -383,10 +555,135 @@ fn type_use<'s>(node: Node, src: &'s str) -> Option<Use<'s>> {
     Some(Use {
         space,
         name,
-        args,
+        args: types.len(),
+        types,
         line: named.start_position().row + 1,
-        heritage,
+        place,
     })
+}
+
+/// The call at `node`, if it names a function (`f(1)`, `a.f<string>()`) and
+/// has no spread.
+fn call_use<'s>(node: Node, src: &'s str) -> Option<Use<'s>> {
+    let callee = node.child_by_field_name("function")?;
+    let (space, name) = match callee.kind() {
+        "identifier" => (None, src.get(callee.byte_range())?),
+        "member_expression" => {
+            let object = callee.child_by_field_name("object")?;
+            if object.kind() != "identifier" {
+                return None;
+            }
+            let space = src.get(object.byte_range())?;
+            (Some(space), node_field(callee, "property", src)?)
+        }
+        _ => return None,
+    };
+    let list = node.child_by_field_name("arguments")?;
+    if list.kind() != "arguments" {
+        return None; // A template string.
+    }
+    let values = children(list);
+    if values.iter().any(|v| v.kind() == "spread_element") {
+        return None;
+    }
+    let types = type_args(node, src);
+    let values = values.into_iter().map(|v| {
+        let (kinds, text) = (literal_kind(v, src)?, src.get(v.byte_range())?);
+        Some(Arg { text, kinds })
+    });
+    Some(Use {
+        space,
+        name,
+        args: types.len(),
+        types,
+        line: callee.start_position().row + 1,
+        place: Place::Call(values.collect()),
+    })
+}
+
+/// The type arguments of `node`; `None` for one that is unknown.
+fn type_args<'s>(node: Node, src: &'s str) -> Vec<Option<Arg<'s>>> {
+    let list = node.child_by_field_name("type_arguments");
+    let args = list.map_or(Vec::new(), children).into_iter().map(|ty| {
+        let kinds = type_kinds(ty, src, &|ty| {
+            let value = children(ty).first().copied()?;
+            Some(literal_kind(value, src)?.0)
+        })?;
+        let text = src.get(ty.byte_range())?;
+        Some(Arg { text, kinds })
+    });
+    args.collect()
+}
+
+fn type_param<'s>(node: Node, src: &'s str) -> TypeParam<'s> {
+    let constraint = node.child_by_field_name("constraint");
+    let ty = constraint.and_then(|c| children(c).first().copied());
+    let bound = match (constraint, ty) {
+        (None, _) => Bound::Free,
+        (_, Some(ty)) => constraint_kinds(ty, src).map_or(Bound::Unclear, Bound::Known),
+        _ => Bound::Unclear,
+    };
+    TypeParam {
+        name: node_field(node, "name", src).unwrap_or(""),
+        bound,
+        text: ty.and_then(|t| src.get(t.byte_range())).unwrap_or(""),
+    }
+}
+
+/// The primitive types that `ty` is made of, beside `null` and `undefined`;
+/// `None` if it has any other part.
+fn constraint_kinds(ty: Node, src: &str) -> Option<Kinds> {
+    type_kinds(ty, src, &|ty| {
+        let value = children(ty).first().map(|n| n.kind());
+        matches!(value, Some("null" | "undefined")).then_some(0)
+    })
+}
+
+/// The primitive types that `ty` is made of; `None` if one is unknown.
+/// `literal` gives the bits of a literal type.
+fn type_kinds(ty: Node, src: &str, literal: &dyn Fn(Node) -> Option<u8>) -> Option<Kinds> {
+    let mut bits = 0;
+    // A long union is nested deeply, so no recursion.
+    let mut stack = vec![ty];
+    while let Some(ty) = stack.pop() {
+        match ty.kind() {
+            "union_type" | "parenthesized_type" => stack.extend(children(ty)),
+            "predefined_type" => {
+                let name = src.get(ty.byte_range())?;
+                bits |= PRIMITIVES.iter().find(|(n, _)| *n == name)?.1 .0;
+            }
+            "literal_type" => bits |= literal(ty)?,
+            _ => return None,
+        }
+    }
+    (bits != 0).then_some(Kinds(bits))
+}
+
+/// The type of a plain literal, also in parentheses.
+fn literal_kind(value: Node, src: &str) -> Option<Kinds> {
+    let mut value = value;
+    while value.kind() == "parenthesized_expression" {
+        let [inner] = children(value)[..] else {
+            return None;
+        };
+        value = inner;
+    }
+    if value.kind() == "unary_expression" {
+        if !matches!(node_field(value, "operator", src)?, "-" | "+") {
+            return None;
+        }
+        value = value.child_by_field_name("argument")?;
+        if value.kind() != "number" {
+            return None;
+        }
+    }
+    match value.kind() {
+        "string" | "template_string" => Some(STRING),
+        // Not the bigint `1n`.
+        "number" => (!src.get(value.byte_range())?.ends_with('n')).then_some(NUMBER),
+        "true" | "false" => Some(BOOLEAN),
+        _ => None,
+    }
 }
 
 // These have twins in `record_ecma.rs`, which are private there.
@@ -469,19 +766,127 @@ struct World<'f, 's> {
     modules: HashMap<usize, Option<[Rc<Module<'s>>; 4]>>,
 }
 
-/// How the type of a [`Candidate`] changed.
-struct Target {
-    old: Arity,
-    new: Arity,
-    is_class: bool,
+/// How the type or function of a [`Candidate`] changed.
+enum Target<'m, 's> {
+    /// It requires more type arguments.
+    Arity {
+        old: Arity,
+        new: Arity,
+        is_class: bool,
+    },
+    /// Some of its type parameters allow less.
+    Constraints {
+        changes: Vec<Change<'s>>,
+        /// The declaration for the side that did not change them.
+        was: &'m Decl<'s>,
+        now: &'m Decl<'s>,
+        /// Whether `T` can be inferred alike from a call in every version.
+        inferable: bool,
+    },
 }
 
-impl Target {
+/// A type parameter that allows less than before.
+struct Change<'s> {
+    index: usize,
+    name: &'s str,
+    old: Bound,
+    new: Kinds,
+    text: &'s str,
+}
+
+impl Change<'_> {
+    /// Whether `arg` was right before and is now wrong.
+    fn breaks(&self, arg: &Arg) -> bool {
+        self.old.allows(arg.kinds) && !arg.kinds.within(self.new)
+    }
+}
+
+impl<'s> Target<'_, 's> {
     /// Whether `u`, if it means this type, was right before and is now wrong.
-    fn breaks(&self, u: &Use) -> bool {
-        (self.old.min..=self.old.max).contains(&u.args)
-            && u.args < self.new.min
-            && (self.is_class || !u.heritage)
+    fn breaks(&self, u: &Use<'s>) -> bool {
+        match self {
+            Target::Arity { old, new, is_class } => {
+                let named = match u.place {
+                    Place::Type => true,
+                    Place::Heritage => *is_class,
+                    Place::Call(_) => false,
+                };
+                named && (old.min..=old.max).contains(&u.args) && u.args < new.min
+            }
+            Target::Constraints { .. } => self.misfit(u).is_some(),
+        }
+    }
+
+    /// The first type parameter that `u` no longer fits, and the argument.
+    fn misfit<'a>(&'a self, u: &Use<'s>) -> Option<(&'a Change<'s>, Arg<'s>)> {
+        let Target::Constraints {
+            changes,
+            was,
+            now,
+            inferable,
+        } = self
+        else {
+            return None;
+        };
+        match (&u.place, was.kind) {
+            (Place::Type, DeclKind::Class | DeclKind::Type)
+            | (Place::Heritage, DeclKind::Class) => {}
+            (Place::Call(values), DeclKind::Function) => {
+                let count = values.len();
+                let fits = was.params.takes(count) && now.params.takes(count);
+                if !fits || was.rejects(u, values) {
+                    return None;
+                }
+                if u.args == 0 {
+                    let inferred = |c: &'a Change<'s>| Some((c, was.inferred(c, values)?));
+                    let mut found = changes.iter().filter_map(inferred);
+                    return found.find(|(c, arg)| *inferable && c.breaks(arg));
+                }
+            }
+            _ => return None,
+        }
+        if !(was.arity.min..=was.arity.max).contains(&u.args) {
+            return None;
+        }
+        let given = |c: &'a Change<'s>| Some((c, (*u.types.get(c.index)?)?));
+        let mut found = changes.iter().filter_map(given);
+        found.find(|(c, arg)| c.breaks(arg))
+    }
+}
+
+impl<'s> Decl<'s> {
+    /// Whether the literals among the arguments `values` of the call `u`
+    /// surely don't fit this function.
+    fn rejects(&self, u: &Use, values: &[Option<Arg>]) -> bool {
+        self.params.types.iter().zip(values).any(|(param, value)| {
+            let (text, known) = *param;
+            let mut params = self.type_params.iter().zip(&u.types);
+            let given = || {
+                let (_, arg) = params.find(|(p, _)| p.name == text)?;
+                arg.map(|arg| arg.kinds)
+            };
+            match (value, known.or_else(given)) {
+                (Some(value), Some(kinds)) => !value.kinds.within(kinds),
+                _ => false,
+            }
+        })
+    }
+
+    /// The first of the arguments `values` that the type parameter of `c` is
+    /// inferred from, if all of those are literals of one kind.
+    fn inferred(&self, c: &Change, values: &[Option<Arg<'s>>]) -> Option<Arg<'s>> {
+        let mut first: Option<Arg> = None;
+        for ((text, _), value) in self.params.types.iter().zip(values) {
+            if !mentions(text, c.name) {
+                continue;
+            }
+            let value = value.filter(|_| *text == c.name)?;
+            if first.is_some_and(|f| f.kinds != value.kinds) {
+                return None;
+            }
+            first = first.or(Some(value));
+        }
+        first
     }
 }
 
@@ -501,24 +906,63 @@ impl<'s> World<'_, 's> {
 
     /// The declaration of the type of `c` in version `v`, if it is the only
     /// one.
-    fn decl(&self, c: &Candidate, v: usize) -> Option<&Decl> {
+    fn decl(&self, c: &Candidate, v: usize) -> Option<&Decl<'s>> {
         let module = self.module(c.home, v)?;
         let only = module.is_module && module.times_bound(c.name) == 1;
         module.decls.get(c.name).filter(|_| only)
     }
 
-    /// `None` unless `c.side` alone changed the type, and it now requires more
-    /// type arguments.
-    fn target(&self, c: &Candidate) -> Option<Target> {
-        let arity = |v: usize| Some(self.decl(c, v)?.arity);
-        let (old, new) = (arity(BASE)?, arity(MERGED)?);
-        let changed = arity(c.side.version())? == new
-            && arity(c.side.other().version())? == old
-            && new.min > old.min;
-        changed.then_some(Target {
-            old,
-            new,
-            is_class: self.decl(c, MERGED)?.is_class,
+    /// `None` unless `c.side` alone changed the type parameters, and now
+    /// requires more type arguments or allows less for one.
+    fn target(&self, c: &Candidate) -> Option<Target<'_, 's>> {
+        let (base, now) = (self.decl(c, BASE)?, self.decl(c, MERGED)?);
+        let changer = self.decl(c, c.side.version())?;
+        let was = self.decl(c, c.side.other().version())?;
+        let all = [base, changer, was, now];
+        let (old, new) = (base.arity, now.arity);
+        if changer.arity != new || was.arity != old {
+            return None;
+        }
+        if old != new {
+            let is_class = now.kind == DeclKind::Class;
+            let types = all.iter().all(|d| d.kind != DeclKind::Function);
+            return (new.min > old.min && types).then_some(Target::Arity { old, new, is_class });
+        }
+        if all.iter().any(|d| d.kind != now.kind) {
+            return None;
+        }
+        let changes: Vec<_> = (0..new.max)
+            .filter_map(|index| {
+                let [b, x, y, m] = all.map(|d| d.type_params.get(index));
+                let (b, x, y, m) = (b?, x?, y?, m?);
+                let Bound::Known(kinds) = m.bound else {
+                    return None;
+                };
+                let changed = y.bound == b.bound && x.bound == m.bound;
+                let narrowed = match b.bound {
+                    Bound::Free => true,
+                    Bound::Known(before) => !before.within(kinds),
+                    Bound::Unclear => false,
+                };
+                (changed && narrowed).then_some(Change {
+                    index,
+                    name: m.name,
+                    old: b.bound,
+                    new: kinds,
+                    text: m.text,
+                })
+            })
+            .collect();
+        let names = |d: &'_ Decl<'s>| d.type_params.iter().map(|p| p.name).collect::<Vec<_>>();
+        let inferable = !now.params.rest
+            && all
+                .iter()
+                .all(|d| d.params == now.params && names(d) == names(now));
+        (!changes.is_empty()).then_some(Target::Constraints {
+            changes,
+            was,
+            now,
+            inferable,
         })
     }
 
@@ -604,7 +1048,7 @@ impl<'s> World<'_, 's> {
                     kind: FindingKind::BrokenReference,
                     symbol: c.name.to_string(),
                     side: Some(c.side),
-                    message: message(c, target.new.min, &merged),
+                    message: message(c, &target, &merged),
                 });
             }
         }
@@ -639,19 +1083,40 @@ fn read_versions<'s>(f: &FileAnalysis<'s>) -> Option<[Rc<Module<'s>>; 4]> {
 }
 
 /// `uses`: those in the merged text.
-fn message(c: &Candidate, required: usize, uses: &[&Use]) -> String {
+fn message(c: &Candidate, target: &Target, uses: &[&Use]) -> String {
     let lines: BTreeSet<usize> = uses.iter().map(|u| u.line).collect();
     let lines: Vec<String> = lines.iter().map(usize::to_string).collect();
     let s = |n: usize| if n == 1 { "" } else { "s" };
-    let added = match uses {
-        [only] => format!("a use with {}", only.args),
-        _ => "uses with fewer".to_string(),
+    let (made, added) = match target {
+        Target::Arity { new, .. } => {
+            let required = new.min;
+            let made = format!("require {required} type argument{}", s(required));
+            let added = match uses {
+                [only] => format!("a use with {}", only.args),
+                _ => "uses with fewer".to_string(),
+            };
+            (format!("`{}` {made}", c.name), added)
+        }
+        Target::Constraints { .. } => {
+            let first = uses.first().and_then(|u| target.misfit(u));
+            let made = first.map_or(String::new(), |(change, _)| {
+                let text: Vec<&str> = change.text.split_whitespace().collect();
+                let text = text.join(" ");
+                format!("`{}` of `{}` extend `{text}`", change.name, c.name)
+            });
+            let short = |text: &&str| text.len() <= MAX_ARG && !text.contains(['\n', '`']);
+            let arg = first.map(|(_, arg)| arg.text).filter(short);
+            let added = match (uses, arg) {
+                ([_], Some(arg)) => format!("a use with `{arg}`"),
+                ([_], None) => "a use that doesn't fit".to_string(),
+                _ => "uses that don't fit".to_string(),
+            };
+            (made, added)
+        }
     };
     format!(
-        "{} made `{}` require {required} type argument{}, but {} added {added} at line{} {}",
+        "{} made {made}, but {} added {added} at line{} {}",
         c.side.name(),
-        c.name,
-        s(required),
         c.side.other().name(),
         s(lines.len()),
         lines.join(", "),
@@ -681,6 +1146,14 @@ mod tests {
             ("étype K<T>", &[]),
             ("typeK<T>", &[]),
             ("enum K<T>", &[]),
+            (
+                "function f<T extends string>() {}",
+                &[("f", Some("<T extends string>"))],
+            ),
+            ("function f<T>() {}", &[]),
+            ("function f<T, U>() {}", &[]),
+            ("function f<T extends A>() {}", &[]),
+            ("function f<T", &[("f", None)]),
             ("type <T>", &[]),
             ("type é", &[]),
             ("type ", &[]),
@@ -740,6 +1213,24 @@ mod tests {
             ),
         ] {
             let files = [("k.ts", home), ("u.ts", user)];
+            assert_eq!(run_dropped(&files), (0, 0), "{name}");
+        }
+
+        let f = "export function f<T>(x: T) {}\n";
+        let narrow = "export function f<T extends string>(x: T) {}\n";
+        let more = "export function f<T, U>(x: T) {}\n";
+        let body = "export function f<T>(x: T) {\n  g(x);\n}\n";
+        let u = "import { f } from './k';\nf(1);\n";
+        let (found, bytes) =
+            run_dropped(&[("k.ts", [f, narrow, f, narrow]), ("u.ts", ["", "", u, u])]);
+        assert_eq!(found, 1);
+        assert!(bytes > 0, "the counter must see a tree that is read");
+        for (name, home, user) in [
+            ("one more type parameter", more, u),
+            ("a function body", body, u),
+            ("a constraint without a use", narrow, other),
+        ] {
+            let files = [("k.ts", [f, home, f, home]), ("u.ts", ["", "", user, user])];
             assert_eq!(run_dropped(&files), (0, 0), "{name}");
         }
     }
