@@ -237,9 +237,19 @@ fn narrowed_or_assigned() {
         "s = q;",
         "s.kind = 'a';",
         "return 0;",
+        // The switch is never reached, so its side doesn't compile alone.
+        "while (true) g();",
+        "for (;;) { g(); }",
+        "for (let i = 0; ; i++) g(i);",
+        "do { g(); } while (true);",
     ];
     for code in before {
         silent(code, [S, S_C], &good.replace("switch", &format!("{code}\nswitch")));
+    }
+    // One that ends hides nothing.
+    for code in ["while (g()) g();", "for (let i = 0; i < 3; i++) g(i);", "do { g(); } while (g());"] {
+        let reached = good.replace("switch", &format!("{code}\nswitch"));
+        found(code, [S, S_C], &reached, "s satisfies");
     }
     #[rustfmt::skip]
     let within = [

@@ -20,8 +20,8 @@
 //!   of it (`s.kind`). The parameter is bound once in its function, never
 //!   assigned there, nor is anything in it, and not mentioned before the switch,
 //!   since any mention may narrow it,
-//! - no `return`, `throw`, `break` or `continue` stands before it in its block
-//!   or one around it,
+//! - no `return`, `throw`, `break` or `continue`, nor a loop without an end, such
+//!   as `while (true)`, stands before it in its block or one around it,
 //! - every case is a plain string or integer, or `E.A` or `E["A"]` for an enum,
 //! - its `default` starts with a variable of type `never` set to the parameter,
 //!   or with `s satisfies never`, alone or in a `return` or a `throw`, or holds
@@ -75,6 +75,9 @@
 //! means than a `switch`, a `never` or a `Record` (such as a table with a key for
 //! each member) that a switch in a new function replaces, if the function it was
 //! in doesn't name the type, or reaches the new one only through other old code.
+//! So is a new switch that is never reached for another reason than the above,
+//! such as a call before it to a function that returns `never`: the side that adds
+//! it doesn't compile alone.
 //!
 //! No syntax tree is read before the entities show that one side changed an
 //! enum or a union, and the other side changed a file that names it beside a
@@ -1279,8 +1282,32 @@ fn jumps_at_end(clause: Node) -> bool {
     end.is_some_and(|end| is_jump(end) || (end.kind() == "statement_block" && last(end)))
 }
 
-/// Whether a jump stands before `node` in its block, or before a block around
-/// it, up to `function`: code after one is never reached.
+/// Whether `node` is a loop whose condition is `true` or left out. A `break` may
+/// still end it, which is not looked for.
+fn is_endless(node: Node) -> bool {
+    if !matches!(
+        node.kind(),
+        "while_statement" | "do_statement" | "for_statement"
+    ) {
+        return false;
+    }
+    let Some(mut condition) = node.child_by_field_name("condition") else {
+        return true;
+    };
+    while matches!(
+        condition.kind(),
+        "parenthesized_expression" | "expression_statement"
+    ) {
+        let Some(inner) = children(condition).pop() else {
+            return true;
+        };
+        condition = inner;
+    }
+    matches!(condition.kind(), "true" | "empty_statement")
+}
+
+/// Whether a jump or an endless loop stands before `node` in its block, or
+/// before a block around it, up to `function`: code after one is never reached.
 fn after_jump(node: Node, function: Node) -> bool {
     let mut child = node;
     while let Some(parent) = child.parent().filter(|_| child != function) {
@@ -1290,7 +1317,7 @@ fn after_jump(node: Node, function: Node) -> bool {
         ) {
             let mut before = children(parent).into_iter();
             let start = child.start_byte();
-            if before.any(|n| n.start_byte() < start && is_jump(n)) {
+            if before.any(|n| n.start_byte() < start && (is_jump(n) || is_endless(n))) {
                 return true;
             }
         }
