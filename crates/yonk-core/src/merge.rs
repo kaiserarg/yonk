@@ -4929,7 +4929,9 @@ fn doubled_name(lang: Language, texts: [&str; 3], merged: &str) -> bool {
 /// [`doubled_entry`] for one unit of `kind`. Imports hold no literals and no
 /// `switch`: save the parse.
 fn doubled_key(lang: Language, kind: EntityKind, texts: [&str; 3], merged: &str) -> bool {
-    kind != EntityKind::Import && doubled_entry(lang, texts, merged)
+    kind != EntityKind::Import
+        && (doubled_entry(lang, texts, merged)
+            || keyed_list_items::doubled(lang, kind, texts, merged))
 }
 
 /// [`unit_merge`] before its result is checked for misplaced list items and
