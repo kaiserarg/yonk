@@ -1,0 +1,282 @@
+[
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "1f3e868b62428c20d2a2f68fbc6ffa926bdc4b23",
+  "path": "litellm/proxy/hooks/parallel_request_limiter_v3.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every line edit of both sides is there: ours' 15 decorators sit on the 15 methods ours chose, not on the methods theirs added next to them",
+  "result_sha256": "1d21e905056bcdc645d7ab119beebecc52d2ad5eeb831e5019c85d4bd7f52462"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "4abbebd4f8c4fc4aae052d929b798643338549fb",
+  "path": "litellm/model_prices_and_context_window_backup.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours added eight models and theirs five: compared key by key, all thirteen are there once with their side's values",
+  "result_sha256": "0ef8d9c435ed8c393466f4d7df01250ff65aed6eabebbd373d0e99d090a66f2d"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "4abbebd4f8c4fc4aae052d929b798643338549fb",
+  "path": "model_prices_and_context_window.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours added eight models and theirs five: compared key by key, all thirteen are there once with their side's values",
+  "result_sha256": "0ef8d9c435ed8c393466f4d7df01250ff65aed6eabebbd373d0e99d090a66f2d"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "607fc4d1bf883a9658c4d136a6392053d2456737",
+  "path": "ui/litellm-dashboard/eslint-suppressions.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides lowered the same count to 2 and ours removed the next entry: count 2, entry gone, every other change of ours there, no doubled key",
+  "result_sha256": "90039d9cb50daef8deb24886d83d79b61611568f20b963b3de9ac813e6f85867"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "607fc4d1bf883a9658c4d136a6392053d2456737",
+  "path": "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/UsagePageView.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every line edit of both sides is there; the names ours stopped importing are no longer used and theirs' new imports are there once",
+  "result_sha256": "4dad5ed07ba4e4d8ee1fc57b5339de109e35062a599d2072fcce124dfe139d97"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "7e1f17b503188867968091a1a1d605a88b4f1b9a",
+  "path": "litellm/proxy/_lazy_openapi_snapshot.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "each side added other routes and fields: compared key by key, the result has every change of both sides and no doubled key",
+  "result_sha256": "2f1f06fd9189270b0fb28c414ca57859c7a42a464e757b2fc14cefa87bb11e6b"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "7e1f17b503188867968091a1a1d605a88b4f1b9a",
+  "path": "tests/test_litellm/proxy/pass_through_endpoints/test_llm_pass_through_endpoints.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "each side added one test class at the end: both there once, with ours' other tests and imports",
+  "result_sha256": "7601f94f61a9947e43f6b464213846b6f38c57cf58db261d28f6a2dd2b5b250f"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "906ed3cad5cf051d95ad14ae4a9112c0ed4e6ef4",
+  "path": "litellm/router.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours added a class and theirs a commented constant before class Router: both there once, with every other line edit of both sides",
+  "result_sha256": "1c71a0a98ac21fa30a96a1bfa44566bb494572b591995a66e6c061f838ce459f"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "906ed3cad5cf051d95ad14ae4a9112c0ed4e6ef4",
+  "path": "tests/e2e/models.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added class SpendLogMetadata with other fields: one class with all three fields below the helper classes they name, and one metadata field on the row",
+  "result_sha256": "59c84e1cd57f343fee4957ea92d57a64e982233a29e8b21860537136ea491ebe"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "ad95a9a7cd0ae2e4fca620c4bd13effd38208811",
+  "path": "litellm/llms/vertex_ai/common_utils.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "each side added other constants and functions after one line: all there once, no name undefined or doubled",
+  "result_sha256": "75197de4e239c498cf36bc224ff451396825a49e49affc04df85a80ee71cc838"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "ad95a9a7cd0ae2e4fca620c4bd13effd38208811",
+  "path": "litellm/llms/vertex_ai/gemini/vertex_and_google_ai_studio_gemini.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours changed the import list and theirs added one name to it: one list with both changes, and theirs' method that uses the name",
+  "result_sha256": "7b92d86ccb02e7b02eb670b195a47b21a4cd6fec99318aa1b3c516d69bb258c8"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "ad95a9a7cd0ae2e4fca620c4bd13effd38208811",
+  "path": "litellm/types/llms/vertex_ai.py",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "both sides gave FunctionResponsePartType a field media_resolution: ours a Literal in the class, theirs a Mapping in a new base class; the result has both, and mypy and pyright reject the class",
+  "result_sha256": "c63e6332e3e9b6ddae3c04d4e606edfc56b9167de26336f665d20316929eddfd"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "b82650d05561de01d75e1b8428649169ed262a5e",
+  "path": "tests/integration/mcp/test_mcp_oauth_flows.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours added a constant and a test and theirs a helper and a test at one place: all there once",
+  "result_sha256": "900f5a9c0d0e5cacb0d9694a4eb7cf37c31a6e9c215559ec74e08d955ecac57a"
+ },
+ {
+  "tool": "weave",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "607fc4d1bf883a9658c4d136a6392053d2456737",
+  "path": "ui/litellm-dashboard/eslint-suppressions.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides lowered the same count to 2 and ours removed the next entry: count 2, entry gone, every other change of ours there, no doubled key",
+  "result_sha256": "90039d9cb50daef8deb24886d83d79b61611568f20b963b3de9ac813e6f85867"
+ },
+ {
+  "tool": "weave",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "607fc4d1bf883a9658c4d136a6392053d2456737",
+  "path": "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/UsagePageView.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every line edit of both sides is there; the names ours stopped importing are no longer used and theirs' new imports are there once",
+  "result_sha256": "4dad5ed07ba4e4d8ee1fc57b5339de109e35062a599d2072fcce124dfe139d97"
+ },
+ {
+  "tool": "weave",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "7e1f17b503188867968091a1a1d605a88b4f1b9a",
+  "path": "tests/test_litellm/proxy/pass_through_endpoints/test_llm_pass_through_endpoints.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "each side added one test class at the end: both there once, with ours' other tests and imports",
+  "result_sha256": "7601f94f61a9947e43f6b464213846b6f38c57cf58db261d28f6a2dd2b5b250f"
+ },
+ {
+  "tool": "weave",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "ad95a9a7cd0ae2e4fca620c4bd13effd38208811",
+  "path": "litellm/llms/vertex_ai/gemini/vertex_and_google_ai_studio_gemini.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours changed the import list and theirs added one name to it: one list with both changes, and theirs' method that uses the name",
+  "result_sha256": "7b92d86ccb02e7b02eb670b195a47b21a4cd6fec99318aa1b3c516d69bb258c8"
+ },
+ {
+  "tool": "weave",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "ad95a9a7cd0ae2e4fca620c4bd13effd38208811",
+  "path": "litellm/types/llms/vertex_ai.py",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "both sides gave FunctionResponsePartType a field media_resolution: ours a Literal in the class, theirs a Mapping in a new base class; the result has both, and mypy and pyright reject the class",
+  "result_sha256": "c63e6332e3e9b6ddae3c04d4e606edfc56b9167de26336f665d20316929eddfd"
+ },
+ {
+  "tool": "weave",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "aef4f43ae72437cd77d5b4499d6c839cb8a3835d",
+  "path": "ui/litellm-dashboard/src/components/AIHub/ModelHubTable.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' changed import and theirs' new import next to it are both there, with both edits below; one blank line is added between the imports",
+  "result_sha256": "61a5180b1881422bd15c522f5981726977b5a01674472276210e7034dbde5ac0"
+ },
+ {
+  "tool": "weave",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "b82650d05561de01d75e1b8428649169ed262a5e",
+  "path": "tests/integration/mcp/test_mcp_oauth_flows.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours added a constant and a test and theirs a helper and a test at one place: all there once",
+  "result_sha256": "cce29ed77e3242b14f84738a0fc3943ddde3c076c43a068de772fd62143f4d26"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "1f3e868b62428c20d2a2f68fbc6ffa926bdc4b23",
+  "path": "litellm/proxy/hooks/parallel_request_limiter_v3.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every line edit of both sides is there: ours' 15 decorators sit on the 15 methods ours chose, not on the methods theirs added next to them",
+  "result_sha256": "1d21e905056bcdc645d7ab119beebecc52d2ad5eeb831e5019c85d4bd7f52462"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "607fc4d1bf883a9658c4d136a6392053d2456737",
+  "path": "ui/litellm-dashboard/eslint-suppressions.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides lowered the same count to 2 and ours removed the next entry: count 2, entry gone, every other change of ours there, no doubled key",
+  "result_sha256": "90039d9cb50daef8deb24886d83d79b61611568f20b963b3de9ac813e6f85867"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "607fc4d1bf883a9658c4d136a6392053d2456737",
+  "path": "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/EntityUsage/EntityUsage.test.tsx",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "theirs made selectedEntities a required prop of EntityUsage and moved the tests to a wrapper that passes it; five tests ours added render EntityUsage without it: does not type-check, and the component reads .length of undefined",
+  "result_sha256": "286e6c4aa55c7a2a3861c9951091e1238c0917115dd73d61f89388b185580b33"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "607fc4d1bf883a9658c4d136a6392053d2456737",
+  "path": "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/UsagePageView.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every line edit of both sides is there; the names ours stopped importing are no longer used and theirs' new imports are there once",
+  "result_sha256": "4dad5ed07ba4e4d8ee1fc57b5339de109e35062a599d2072fcce124dfe139d97"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "607fc4d1bf883a9658c4d136a6392053d2456737",
+  "path": "ui/litellm-dashboard/src/components/EntityUsageExport/types.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' shorter file with theirs' readonly on the one field both sides changed: optional and readonly",
+  "result_sha256": "f0458bdc0d7fc6efd2bfb7ad1b02f4bc728764a5095615738c359350619d12a8"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "7e1f17b503188867968091a1a1d605a88b4f1b9a",
+  "path": "tests/test_litellm/proxy/pass_through_endpoints/test_llm_pass_through_endpoints.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "each side added one test class at the end: both there once, with ours' other tests and imports",
+  "result_sha256": "d25fc05ecb288d6469899cb4887a83a954ad79a1a8fb7b131bdca4a83d52781c"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "906ed3cad5cf051d95ad14ae4a9112c0ed4e6ef4",
+  "path": "litellm/router.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours added a class and theirs a commented constant before class Router: both there once, with every other line edit of both sides",
+  "result_sha256": "1c71a0a98ac21fa30a96a1bfa44566bb494572b591995a66e6c061f838ce459f"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "ad95a9a7cd0ae2e4fca620c4bd13effd38208811",
+  "path": "litellm/llms/vertex_ai/gemini/vertex_and_google_ai_studio_gemini.py",
+  "flagged": false,
+  "verdict": "unsure",
+  "reason": "imports from ..common_utils twice, with seven names in both blocks, and brings back a name ours had stopped importing; it runs, since every name still exists, but neither side wrote it",
+  "result_sha256": "35d414b86fe8132faae19291c2abf504184515096c7aec61b075fcc9aba3c349"
+ }
+]

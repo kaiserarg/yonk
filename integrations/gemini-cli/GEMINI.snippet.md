@@ -3,9 +3,9 @@
 
 [Yonk](https://github.com/kaiserarg/yonk) merges this repository function by
 function, so agents editing different functions of one file do not conflict,
-and it flags what a clean merge can still break. Run `yonk init --agent`
-once: its hooks then do the routine work on their own (merges, the pre-edit
-radar, heads-up when another agent touches what you edit).
+and it flags what a clean merge can still break. Git hooks check each merge.
+No pre-edit hook covers Gemini CLI yet, so before you edit a function run
+`yonk radar <path>::<name>` to see whether another agent is changing it.
 
 **At the start of a session**, run `yonk orient` to see where things stand,
 unless a session-start hook already put that brief in your context.
