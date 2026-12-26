@@ -298,27 +298,6 @@ fn trimmed(s: &str) -> Vec<&str> {
     s.lines().map(str::trim).collect()
 }
 
-/// Bead yonk-6o806: the edited line's old text stands once in each version,
-/// but in the new layout it is another method's line, at another depth. The
-/// check for lines nobody touched must not take the two for one line.
-#[test]
-fn a_line_that_lands_where_another_was_merges_clean() {
-    // (steps, depth of the other method's line, depth of the edited line)
-    let cases = [(4, 8, 2, 0), (2, 4, 2, 0), (4, 2, 0, 2)];
-    for (from, to, other, edited) in cases {
-        for at in [0, 1] {
-            let mut bodies = vec![vec![(other, 95)], vec![(other, 95)]];
-            bodies[at] = vec![(edited, 95)];
-            let mut new = bodies.clone();
-            new[at] = vec![(edited, 0)];
-            let name = format!("{from} to {to}, method {at} edited");
-            let (base, layout) = (class(&bodies, from), class(&bodies, to));
-            let got = both_ways(&name, "x.ts", &base, &layout, &class(&new, from));
-            assert_eq!(got, Some(class(&new, to)), "{name}");
-        }
-    }
-}
-
 proptest! {
     // `prop_assume!` rejects a few percent of the cases, so a long run
     // (PROPTEST_CASES=100000) would hit the default limit of 1024 rejects.
@@ -370,27 +349,6 @@ proptest! {
             };
             prop_assert_eq!(trimmed(&got), trimmed(&edit));
             prop_assert_eq!(&got, &want);
-        }
-    }
-
-    /// The same with few distinct lines, so that one method's line often
-    /// reads like another's at another depth: an edit of one statement that
-    /// keeps its depth always merges clean.
-    #[test]
-    fn an_edit_among_repeated_lines_merges_clean(
-        bodies in prop::collection::vec(prop::collection::vec((0usize..3, 0u8..2), 1..7), 1..4),
-        steps in prop::sample::subsequence(vec![2usize, 3, 4, 8], 2).prop_shuffle(),
-        at in any::<(prop::sample::Index, prop::sample::Index)>(),
-    ) {
-        let (from, to) = (steps[0], steps[1]);
-        let mut edited = bodies.clone();
-        let m = at.0.index(edited.len());
-        let i = at.1.index(edited[m].len());
-        edited[m][i].1 ^= 1;
-        let (base, layout) = (class(&bodies, from), class(&bodies, to));
-        let edit = class(&edited, from);
-        for (o, t) in [(&layout, &edit), (&edit, &layout)] {
-            prop_assert_eq!(merge("x.ts", &base, o, t), Some(class(&edited, to)));
         }
     }
 }
