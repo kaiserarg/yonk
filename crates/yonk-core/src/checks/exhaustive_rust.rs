@@ -49,6 +49,20 @@
 //! another import of that name anywhere in the file, a `#[cfg]` import or glob,
 //! or a macro call as a statement or item, at that level or nearer the match.
 //!
+//! # Macros
+//!
+//! A `match` in the arguments of a standard macro that takes plain values
+//! ([`VALUE_MACROS`]: `println!`, `format!`, `assert!`, `vec!`, ..) is read
+//! too, also in such a macro inside another. The parser gives the arguments as
+//! tokens, so the text of each `match`, up to the end of its `{..}`, is parsed
+//! on its own; its paths and bare names mean what they do at the macro.
+//!
+//! All matches of a macro are left out when its name may not be the standard
+//! one (a `macro_rules!` of that name anywhere in the merge, or an import of it
+//! from another crate or module in the file), and when its arguments hold an
+//! item, an attribute, a `$`, or a statement that calls another macro: these
+//! may change what a name means.
+//!
 //! # Still missed
 //!
 //! `Some(A)` after `use E::*`, `use E::A as X`, a name imported twice in the
@@ -63,6 +77,14 @@
 //! parameter without a type, a variant in a tuple, an or-pattern or a wrapper
 //! (`let (E::A(x), y) = ..`, `let Ok(E::A(x)) = ..`), a variant with a nested
 //! struct or enum pattern in it, and a `let` without a value.
+//!
+//! With macros: a match in any other macro (`matches!`, `log::info!`), in a
+//! `macro_rules!` body, or in a standard macro called by its path inside
+//! another; a `let` or parameter in any macro; a match on a value with a
+//! `{..}` in it, or in the arms of more than [`MAX_DEPTH`] others; and bare
+//! variants in a macro that is a statement (`println!(..);`) of a block between
+//! the match and the import, or beside the import. A standard name that a glob
+//! import, `#[macro_use]` or a file outside the merge redefines is not noticed.
 //!
 //! # Paths
 //!
@@ -88,16 +110,49 @@
 //! name of the one variant such an enum had in base, in the merged text first
 //! and in the other versions only if a match there is bad. A version
 //! with a match that [`Resolver`] can't place, on variants such an enum has,
-//! takes one more walk of every file to collect its imports.
+//! takes one more walk of every file to collect its imports. Each `match` in a
+//! macro that has the name of a variant of such an enum is parsed once more.
 
 use super::paths_rust::{
     children, field_text, may_define, name, scope, segments, text, At, Home, Names, Resolver,
     RustFile, Target, Versions,
 };
-use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use super::{
+    mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+};
+use crate::parse::parse_with_tree;
+use crate::Language;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tree_sitter::Node;
+
+/// The standard macros whose arguments are plain values, as in
+/// `generics_rust.rs`.
+const VALUE_MACROS: &[&str] = &[
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "eprint",
+    "eprintln",
+    "format",
+    "format_args",
+    "panic",
+    "print",
+    "println",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
+
+/// The crates that [`VALUE_MACROS`] come from.
+const STANDARD: &[&str] = &["alloc", "core", "std"];
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
@@ -115,7 +170,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     if enums.is_empty() {
         return;
     }
-    let merge = Merge::new(&files, &enums);
+    let merge = Merge::new(&files, &enums, opaque);
 
     // By enum and file: how many matches miss a variant ours or theirs added.
     let mut broken: BTreeMap<(&str, usize), [Counts; 2]> = BTreeMap::new();
@@ -795,6 +850,8 @@ struct Merge<'m, 't, 'a> {
     moved: bool,
     /// The variant of each enum that has only one in base: a `let` may name it.
     singles: Vec<&'a str>,
+    /// The name of every `macro_rules!` in any version of any file.
+    redefined: HashSet<&'m str>,
 }
 
 /// A match whose arms can all be read, or a `let` or parameter as a match with
@@ -843,6 +900,8 @@ struct Bound<'a> {
     items: HashSet<&'a str>,
     /// How many imports bind each name.
     imports: HashMap<&'a str, usize>,
+    /// The names imported from outside the standard library, or renamed.
+    macros: HashSet<&'a str>,
 }
 
 impl<'a> Bound<'a> {
@@ -878,8 +937,12 @@ impl<'a> Bound<'a> {
             "use_declaration" => {
                 let arg = node.child_by_field_name("argument");
                 for leaf in arg.map(|arg| use_leaves(arg, src)).unwrap_or_default() {
-                    if let Leaf::Name { alias, .. } = leaf {
+                    if let Leaf::Name { alias, path } = leaf {
                         *self.imports.entry(alias).or_default() += 1;
+                        let standard = path.first().is_some_and(|c| STANDARD.contains(c));
+                        if !standard || path.last() != Some(&alias) {
+                            self.macros.insert(alias);
+                        }
                     }
                 }
             }
@@ -893,7 +956,11 @@ impl<'a> Bound<'a> {
 type AllImports<'a> = OnceCell<Option<Vec<Imports<'a>>>>;
 
 impl<'m, 't, 'a> Merge<'m, 't, 'a> {
-    fn new(files: &'m [RustFile<'t, 'a>], enums: &'m BTreeMap<&'a str, Enum<'a>>) -> Self {
+    fn new(
+        files: &'m [RustFile<'t, 'a>],
+        enums: &'m BTreeMap<&'a str, Enum<'a>>,
+        opaque: &[&'m str],
+    ) -> Self {
         Merge {
             resolver: Resolver::new(files, enums),
             places: files
@@ -910,6 +977,12 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
                     [(name, _)] => Some(name),
                     _ => None,
                 })
+                .collect(),
+            redefined: files
+                .iter()
+                .flat_map(|f| f.src.iter().copied())
+                .chain(opaque.iter().copied())
+                .flat_map(macro_rules)
                 .collect(),
         }
     }
@@ -938,6 +1011,7 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
             let mut names = Names::new(Target::Enum);
             let mut matches = Vec::new();
             let mut bound = Bound::default();
+            let mut macros = Vec::new();
             {
                 // Dropped before `read`, which may parse other files again.
                 let tree = f.trees[v].get()?;
@@ -949,8 +1023,25 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
                     _ => {
                         names.add(node, src);
                         bound.add(node, src);
+                        if node.kind() == "macro_invocation" {
+                            macros.extend(value_macro(node, src));
+                        }
                     }
                 });
+                let plain = |name: &str| {
+                    VALUE_MACROS.contains(&name)
+                        && !self.redefined.contains(name)
+                        && !bound.macros.contains(name)
+                };
+                for (tokens, name) in macros {
+                    if !plain(name) {
+                        continue;
+                    }
+                    for m in macro_matches(tokens, plain, src).unwrap_or_default() {
+                        let groups = self.groups_of(m, v);
+                        matches.extend(groups.and_then(|g| placed(tokens, src, Kind::Match, g)));
+                    }
+                }
             }
             for m in matches {
                 let mut on: Vec<(&'a str, HashSet<&'a str>)> = Vec::new();
@@ -987,6 +1078,25 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
             }
         }
         Some(())
+    }
+
+    /// Read the text of a `match`; `None` for one to leave out, and for one
+    /// without the name of a variant that some enum here has in version `v`.
+    fn groups_of(&self, text: &'a str, v: usize) -> Option<Vec<Group<'a>>> {
+        let mut enums = self.resolver.items.values();
+        if !enums.any(|e| e.defs[v].names().any(|n| mentions(text, n))) {
+            return None;
+        }
+        let parsed = parse_with_tree(Language::from_name("rust")?, text).ok()?;
+        let [statement] = children(parsed.tree.root_node())[..] else {
+            return None;
+        };
+        let [node] = children(statement)[..] else {
+            return None;
+        };
+        (node.kind() == "match_expression" && node.byte_range() == (0..text.len()))
+            .then(|| match_groups(node, text))
+            .flatten()
     }
 
     /// What each file binds in version `v`, one syntax tree at a time.
@@ -1088,6 +1198,11 @@ impl<'m, 't, 'a> Merge<'m, 't, 'a> {
 
 /// Read a `match_expression`; `None` for one to leave out.
 fn candidate<'a>(node: Node, src: &'a str) -> Option<Candidate<'a>> {
+    placed(node, src, Kind::Match, match_groups(node, src)?)
+}
+
+/// What the arms of a `match_expression` name; `None` for one to leave out.
+fn match_groups<'a>(node: Node, src: &'a str) -> Option<Vec<Group<'a>>> {
     let mut arms = Arms::default();
     let mut position = None;
     for arm in children(node.child_by_field_name("body")?) {
@@ -1099,7 +1214,110 @@ fn candidate<'a>(node: Node, src: &'a str) -> Option<Candidate<'a>> {
     }
     let mut groups = Vec::new();
     arms.groups(false, &mut groups)?;
-    placed(node, src, Kind::Match, groups)
+    Some(groups)
+}
+
+/// The names of the `macro_rules!` in `src`, by a look at the text alone.
+fn macro_rules(src: &str) -> impl Iterator<Item = &str> {
+    src.split("macro_rules").skip(1).filter_map(|rest| {
+        let name = rest.trim_start().strip_prefix('!')?.trim_start();
+        let name = name.strip_prefix("r#").unwrap_or(name);
+        name.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .filter(|n| !n.is_empty())
+    })
+}
+
+/// The arguments and the name of the macro that `call` runs, if they have a
+/// `match` and its path may lead to the standard library: `println` or
+/// `std::println`.
+fn value_macro<'t, 'a>(call: Node<'t>, src: &'a str) -> Option<(Node<'t>, &'a str)> {
+    let path = segments(field_text(call, "macro", src)?);
+    let (name, before) = path.split_last()?;
+    if before.first().is_some_and(|c| !STANDARD.contains(c)) {
+        return None;
+    }
+    let tokens = children(call)
+        .into_iter()
+        .find(|n| n.kind() == "token_tree")?;
+    text(tokens, src)?
+        .contains("match")
+        .then_some((tokens, *name))
+}
+
+/// The text of each `match` in `tree`, the arguments of a macro that takes
+/// plain values; `plain` says so of a macro called in them. `None` when
+/// something there may give a name another meaning.
+fn macro_matches<'a>(
+    tree: Node,
+    plain: impl Fn(&str) -> bool,
+    src: &'a str,
+) -> Option<Vec<&'a str>> {
+    let mut out = Vec::new();
+    // Groups to read, and how many matches each is in the arms of.
+    let mut todo = vec![(tree, 0)];
+    while let Some((group, depth)) = todo.pop() {
+        let tokens = children(group);
+        let kind = |i: usize| tokens.get(i).map(Node::kind);
+        // The last `match` without its arms so far.
+        let mut open: Option<usize> = None;
+        for (i, &token) in tokens.iter().enumerate() {
+            match token.kind() {
+                "match" => open = Some(token.start_byte()),
+                "token_tree" => {
+                    let called = i.checked_sub(2).filter(|&m| {
+                        kind(i - 1) == Some("!")
+                            && matches!(
+                                kind(m),
+                                Some("identifier" | "primitive_type" | "default" | "gen")
+                            )
+                    });
+                    if let Some(m) = called {
+                        let name = tokens.get(m).and_then(|m| text(*m, src))?;
+                        let bare = m.checked_sub(1).and_then(kind) != Some("::");
+                        if !(bare && plain(name)) {
+                            if is_statement(&tokens, m) {
+                                return None; // It may define or import a name.
+                            }
+                            continue;
+                        }
+                    }
+                    let block = token.child(0).is_some_and(|c| c.kind() == "{");
+                    let start = open.filter(|_| block && called.is_none());
+                    if let Some(start) = start {
+                        open = None;
+                        if depth > MAX_DEPTH {
+                            continue; // It bounds how often a text is parsed.
+                        }
+                        out.extend(src.get(start..token.end_byte()));
+                    }
+                    todo.push((token, depth + usize::from(start.is_some())));
+                }
+                "token_repetition" | "#" | "$" | "metavariable" | "struct" | "enum" | "union"
+                | "type" | "trait" | "use" | "mod" | "fn" | "impl" | "const" | "static" => {
+                    return None;
+                }
+                "identifier" if matches!(text(token, src), Some("macro_rules" | "extern")) => {
+                    return None;
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Whether the call of the macro with its name at `name` in `group`, the tokens
+/// of a group, may be a statement: its path comes first in a block, or after a
+/// `;` or a group there.
+fn is_statement(group: &[Node], name: usize) -> bool {
+    let before = group
+        .iter()
+        .take(name)
+        .rev()
+        .find(|t| !matches!(t.kind(), "identifier" | "::" | "crate" | "self" | "super"));
+    group.first().is_some_and(|t| t.kind() == "{")
+        && before.is_some_and(|t| matches!(t.kind(), "{" | ";" | "token_tree"))
 }
 
 /// Read a `let_declaration` or `parameter` whose pattern is one of the variants
