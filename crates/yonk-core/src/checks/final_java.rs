@@ -28,8 +28,29 @@
 //! There is one finding for each writing file and field, and none if the side
 //! that made the field `final` still writes it.
 //!
+//! An override of a method `m` of such a class `K` that became `final` is
+//! reported too, in any file of the merge (bead yonk-1lp83.308): in a class
+//! body, `new K() { void m() {} }`, or in a `class B extends K`. The same rules
+//! say what `K` means. The method must have the same parameter and return types
+//! as written, and those names must mean the same in both files. `modifiers_java`
+//! has a rule for this as well, which leaves out a class of the default package
+//! used in another file and a declaration it can't tell from the changed lines,
+//! such as `class K { void m() { } }` on one line. What it reports is not
+//! reported here again.
+//!
 //! Not seen, on purpose:
 //!
+//! - an override in a subclass of a subclass of `K`, in `new p.K() {}` or
+//!   `extends p.K`, or of a method of a nested `K`;
+//! - an override with a varargs, generic, annotated or dotted parameter type or
+//!   its own type parameters, with a narrower return type, or with a `throws`
+//!   that differs from the method's;
+//! - an override that names any type but a primitive in its signature, if it is
+//!   in another package, `K` has a supertype or the subclass has an interface;
+//! - an override inside another class with a supertype, which may bring its own
+//!   `K`, and one whose name is on another line than its `(`;
+//! - a method whose `final` is on another line than its name, and a static method,
+//!   which another may only hide;
 //! - a write through `K.n`, a call, `(k).n`, a longer chain (`this.a.k.n`,
 //!   `U.this.k.n`) or a record component;
 //! - a write through a variable of type `K[]`, `K<..>`, `p.K[]`, `p.K<..>` or
@@ -62,10 +83,12 @@
 //!
 //! # Cost
 //!
-//! Without a new `final` on one side and a new write of that name on the other,
-//! only changed lines are compared: nothing is parsed or walked. With both, the
-//! versions of those files are walked once each, whichever rule asks for them,
-//! and other files only if they mention the class.
+//! Without a new `final` on one side and, on the other, a new write of that name,
+//! a new `name(` that is no call `k.name(`, or a new `extends` in a file with a
+//! `name(`, only changed lines are compared: nothing is parsed or walked. With
+//! both, the versions of those files are walked once each, whichever rule asks
+//! for them, and other files only if they mention the class. `modifiers_java`
+//! runs a second time only when an override is about to be reported.
 
 use super::{
     mentions, node_field, unwrapped, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE,
@@ -83,8 +106,11 @@ const MAX_LOOKUPS: usize = 1_000_000;
 const MAX_SNIPPET: usize = 60;
 
 /// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
-    let files: Vec<&FileAnalysis> = files.iter().filter(|f| f.lang.name() == "java").collect();
+pub(super) fn run(all_files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+    let files: Vec<&FileAnalysis> = all_files
+        .iter()
+        .filter(|f| f.lang.name() == "java")
+        .collect();
     let scans: Vec<Scans> = files.iter().map(|_| Scans::default()).collect();
     let start = out.len();
     for (&f, scans) in files.iter().zip(&scans) {
@@ -104,7 +130,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         }
     }
     let reported = start..out.len();
-    other_files(&files, &scans, opaque, reported, out);
+    other_files(all_files, &files, &scans, opaque, reported, out);
 }
 
 /// The versions of one file scanned so far; `None` inside for one that can't
@@ -172,9 +198,11 @@ fn check_side<'a>(
 }
 
 /// Report the writes `k.n = ..` one side adds in a file when the other made the
-/// field `n` of `k`'s class `final`, in another file or the same one.
+/// field `n` of `k`'s class `final`, in another file or the same one, and the
+/// overrides it adds of a method the other made `final`.
 /// `reported` are the findings in `out` about writes `n = ..`.
 fn other_files<'a>(
+    all_files: &[FileAnalysis<'a>],
     files: &[&FileAnalysis<'a>],
     scans: &[Scans<'a>],
     opaque: &[&str],
@@ -199,33 +227,46 @@ fn other_files<'a>(
             .map(|(i, f)| (i, wrote_member(&all, f.src[BASE], f.src[other])))
             .filter(|(_, names)| !names.is_empty())
             .collect();
-        if wrote.is_empty() {
+        let overrode: Vec<(usize, BTreeSet<&str>)> = readable()
+            .map(|(i, f)| (i, wrote_override(&all, f.src[BASE], f.src[other])))
+            .filter(|(_, names)| !names.is_empty())
+            .collect();
+        if wrote.is_empty() && overrode.is_empty() {
             continue;
         }
+        let users = |added: &[(usize, BTreeSet<&str>)], name: &str| -> Vec<usize> {
+            let users = added.iter().filter(|(_, names)| names.contains(name));
+            users.map(|(i, _)| *i).collect()
+        };
         let merge = Merge {
+            all_files,
             files,
             scans,
             opaque,
             side,
             reported: reported.clone(),
+            modifiers: OnceCell::new(),
         };
         for (home, names) in &made {
             for &name in names {
-                let users: Vec<usize> = wrote
-                    .iter()
-                    .filter(|(_, names)| names.contains(name))
-                    .map(|(i, _)| *i)
-                    .collect();
-                if !users.is_empty() {
-                    merge.check_field(*home, name, &users, out);
+                let writers = users(&wrote, name);
+                if !writers.is_empty() {
+                    merge.check_field(*home, name, &writers, out);
+                }
+                let overriders = users(&overrode, name);
+                if !overriders.is_empty() {
+                    merge.check_method(*home, name, &overriders, out);
                 }
             }
         }
     }
 }
 
-/// The Java files of a merge in which `side` may have made a field `final`.
+/// The Java files of a merge in which `side` may have made a field or method
+/// `final`.
 struct Merge<'m, 'a> {
+    /// The files of every language.
+    all_files: &'m [FileAnalysis<'a>],
     files: &'m [&'m FileAnalysis<'a>],
     /// Those of each of `files`.
     scans: &'m [Scans<'a>],
@@ -233,9 +274,11 @@ struct Merge<'m, 'a> {
     side: MergeSide,
     /// The findings about writes `n = ..` in the file of the field.
     reported: Range<usize>,
+    /// What `modifiers_java` reports, once asked for.
+    modifiers: OnceCell<Vec<Finding>>,
 }
 
-/// A field `side` made `final`, of a top-level class.
+/// A field or method `side` made `final`, of a top-level class.
 struct Target<'t> {
     /// The file that declares the class.
     home: usize,
@@ -249,6 +292,16 @@ struct Target<'t> {
     public: bool,
     /// Only code in its own class may use it.
     private: bool,
+}
+
+/// A method `side` made `final`.
+struct MethodTarget<'t, 'a> {
+    target: Target<'t>,
+    method: &'t Method<'a>,
+    /// Who can see it, in the version where most can.
+    vis: Vis,
+    /// Its class has a supertype in some version.
+    inherits: bool,
 }
 
 impl<'a> Merge<'_, 'a> {
@@ -382,6 +435,199 @@ impl<'a> Merge<'_, 'a> {
         writes(merged)?.into_iter().find(|text| added(text))
     }
 
+    /// Report the new overrides in `users` of a method `name` that `side` made
+    /// `final` in the file `home`.
+    fn check_method(
+        &self,
+        home: usize,
+        name: &str,
+        users: &[usize],
+        out: &mut Vec<Finding>,
+    ) -> Option<()> {
+        let x = self.scan(home, self.side.version())?;
+        let made = |m: &&ClassMethod| m.method.name == name && m.method.constant;
+        for method in x.methods.iter().filter(made) {
+            let Some(target) = self.method_target(home, method) else {
+                continue;
+            };
+            let added: Vec<(usize, String)> = users
+                .iter()
+                .filter_map(|&user| Some((user, self.added_override(user, &target)?)))
+                .collect();
+            if added.is_empty() || self.is_certain_method(&target) != Some(true) {
+                continue;
+            }
+            let (by, other) = (self.side.name(), self.side.other().name());
+            for (user, place) in added {
+                let path = self.files.get(user)?.path;
+                let known = self.modifiers.get_or_init(|| {
+                    let mut found = Vec::new();
+                    super::modifiers_java::run(self.all_files, self.opaque, &mut found);
+                    found
+                });
+                if known.iter().any(|f| {
+                    f.symbol == name && f.side == Some(self.side) && f.path.as_deref() == path
+                }) {
+                    continue;
+                }
+                out.push(Finding {
+                    path: path.map(str::to_string),
+                    kind: FindingKind::MissingField,
+                    symbol: name.to_string(),
+                    side: Some(self.side),
+                    message: format!(
+                        "{by} made `{}.{name}` final, but {other} added an override of it in {place}",
+                        target.target.class
+                    ),
+                });
+            }
+        }
+        Some(())
+    }
+
+    /// The method `made`, which `side` has in the file `home`, if only `side`
+    /// made it `final` and a class may override it in every version without that.
+    fn method_target<'t>(
+        &'t self,
+        home: usize,
+        made: &'t ClassMethod<'a>,
+    ) -> Option<MethodTarget<'t, 'a>> {
+        let x = self.side.version();
+        let method = &made.method;
+        let package = self.scan(home, BASE)?.package.as_str();
+        let (mut vis, mut public, mut inherits) = (method.vis, true, false);
+        for v in 0..4 {
+            let scan = self.scan(home, v)?;
+            let found = scan.method(made.class, method)?;
+            let m = &found.method;
+            if scan.package != package
+                || m.constant != (v == x || v == MERGED)
+                || m.is_static
+                || m.vis == Vis::Private
+                || (m.returns, m.throws) != (method.returns, method.throws)
+                || found.closed
+            {
+                return None;
+            }
+            vis = vis.max(m.vis);
+            public &= found.class_public && m.vis >= Vis::Protected;
+            inherits |= found.inherits;
+        }
+        Some(MethodTarget {
+            target: Target {
+                home,
+                path: self.files.get(home)?.path.unwrap_or_default(),
+                package,
+                class: made.class,
+                full: format!("{package}.{}", made.class),
+                name: method.name,
+                public,
+                private: false,
+            },
+            method,
+            vis,
+            inherits,
+        })
+    }
+
+    /// Where the merge has the first override of `made` in the file `user`, if
+    /// the other side added one there.
+    fn added_override(&self, user: usize, made: &MethodTarget) -> Option<String> {
+        let y = self.side.other().version();
+        let target = &made.target;
+        let f = self.files.get(user)?;
+        if !mentions(f.src[y], target.class) {
+            return None;
+        }
+        for v in 0..4 {
+            // At home, `method_target` found the class to be the only type of
+            // its name.
+            if user != target.home && self.scan(user, v)?.types.contains(&target.class) {
+                return None;
+            }
+        }
+        let old = self.scan(user, BASE)?.may_override(made).len();
+        if self.overrides(user, y, made)?.len() <= old {
+            return None;
+        }
+        let merged = self.overrides(user, MERGED, made)?;
+        let (sub, method) = merged.first()?;
+        let line = f.src[MERGED].get(..method.at)?.matches('\n').count() + 1;
+        Some(match sub.label {
+            Some(name) => format!("`class {name}` (line {line})"),
+            None => format!("`new {}() {{ .. }}` (line {line})", target.class),
+        })
+    }
+
+    /// The methods in version `v` of the file `user` that surely override
+    /// `made` and compile while it is not `final`, in order; `None` if one can't
+    /// tell what the class is there.
+    fn overrides(
+        &self,
+        user: usize,
+        v: usize,
+        made: &MethodTarget,
+    ) -> Option<Vec<(&Sub<'a>, &Method<'a>)>> {
+        let target = &made.target;
+        let (here, there) = (self.scan(user, v)?, self.scan(target.home, v)?);
+        let path = self.files.get(user)?.path.unwrap_or_default();
+        if !here.knows(path, target) {
+            return None;
+        }
+        let found = here.may_override(made);
+        if found.len().saturating_mul(here.heirs.len()) > MAX_LOOKUPS {
+            return None;
+        }
+        let same_scope = user == target.home
+            || (here.package == there.package && here.wildcards == there.wildcards);
+        let means_same = |sub: &Sub, name: &str| {
+            same_scope
+                && !made.inherits
+                && !sub.implements
+                && !here.types.contains(&name)
+                && !there.types.contains(&name)
+                && here.imports_of(name) == there.imports_of(name)
+        };
+        let is_sure = |(sub, m): &(&Sub, &Method)| {
+            // A class around it may inherit another type of the name.
+            let mut around = here.heirs.iter().filter(|h| **h != sub.range);
+            m.params.is_some()
+                && !m.is_static
+                && m.vis >= made.vis
+                && m.returns == made.method.returns
+                && (m.throws.is_empty() || m.throws == made.method.throws)
+                && !around.any(|h| h.contains(&sub.range.start))
+                && m.type_names().all(|name| means_same(sub, name))
+        };
+        Some(found.into_iter().filter(is_sure).collect())
+    }
+
+    /// Whether no other class may be meant, and `side` alone compiles: it has
+    /// no override of the method. `None` if a file can't be read.
+    fn is_certain_method(&self, made: &MethodTarget) -> Option<bool> {
+        // A Java file with a syntax error may have such an override.
+        let is_java = |text: &str| {
+            let mut lines = text.lines().map(str::trim_start);
+            lines.any(|line| line.starts_with("package ") && line.contains(';'))
+        };
+        let class = made.target.class;
+        if self.opaque.iter().any(|t| mentions(t, class) || is_java(t))
+            || !self.is_declared_once(class)?
+        {
+            return Some(false);
+        }
+        let x = self.side.version();
+        for (i, f) in self.files.iter().enumerate() {
+            if mentions(f.src[x], class)
+                && mentions(f.src[x], made.target.name)
+                && !self.scan(i, x)?.may_override(made).is_empty()
+            {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
     /// Whether a file of the merge may declare a type `name`, from the text only.
     fn declares_type(&self, name: &str) -> bool {
         let merged = self.files.iter().map(|f| f.src[MERGED]);
@@ -397,21 +643,32 @@ impl<'a> Merge<'_, 'a> {
             && self.is_sound(target) == Some(true)
     }
 
-    /// [`is_certain`](Self::is_certain) for the Java files; `None` if one can't
-    /// be read.
-    fn is_sound(&self, target: &Target) -> Option<bool> {
-        let x = self.side.version();
+    /// Whether the merged Java files declare one type `class`; `None` if a file
+    /// that mentions it can't be read.
+    fn is_declared_once(&self, class: &str) -> Option<bool> {
         let mut declared = 0;
         for (i, f) in self.files.iter().enumerate() {
-            let named = |v: usize| mentions(f.src[v], target.class);
+            let named = |v: usize| mentions(f.src[v], class);
             if (0..4).any(|v| !f.tree_ok(v) && named(v)) {
                 return None;
             }
             if named(MERGED) {
                 let types = &self.scan(i, MERGED)?.types;
-                declared += types.iter().filter(|t| **t == target.class).count();
+                declared += types.iter().filter(|t| **t == class).count();
             }
-            if named(x) && mentions(f.src[x], target.name) {
+        }
+        Some(declared == 1)
+    }
+
+    /// [`is_certain`](Self::is_certain) for the Java files; `None` if one can't
+    /// be read.
+    fn is_sound(&self, target: &Target) -> Option<bool> {
+        if !self.is_declared_once(target.class)? {
+            return Some(false);
+        }
+        let x = self.side.version();
+        for (i, f) in self.files.iter().enumerate() {
+            if mentions(f.src[x], target.class) && mentions(f.src[x], target.name) {
                 let writes = self.scan(i, x)?;
                 let types = [target.class, &target.full];
                 let writes = writes.writes_to(&types, target.name, false)?;
@@ -421,7 +678,7 @@ impl<'a> Merge<'_, 'a> {
             }
         }
         let own = self.scan(target.home, x)?.bad_writes(target.name)?;
-        Some(declared == 1 && own.is_empty())
+        Some(own.is_empty())
     }
 }
 
@@ -473,6 +730,37 @@ fn wrote_member<'n>(names: &BTreeSet<&'n str>, base: &str, other: &str) -> BTree
         }));
     }
     found
+}
+
+/// Those of `names` that `other` may have added an override of: a new line has
+/// `name(`, or a new `extends` may turn an old method into one. From the text
+/// only.
+fn wrote_override<'n>(names: &BTreeSet<&'n str>, base: &str, other: &str) -> BTreeSet<&'n str> {
+    let mut found = BTreeSet::new();
+    if names.is_empty() || other == base {
+        return found;
+    }
+    let lines = changed_lines(base, other);
+    for (line, _) in lines.iter().filter(|(_, n)| **n > 0) {
+        found.extend(declared_methods(line).filter_map(|word| names.get(word)));
+        if words(line).any(|word| word == "extends") {
+            found.extend(declared_methods(other).filter_map(|word| names.get(word)));
+            // No other line can add a name.
+            break;
+        }
+    }
+    found
+}
+
+/// The names in `text` right before a `(`, but not those of calls `k.name(`.
+fn declared_methods(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices('(').filter_map(|(i, _)| {
+        let before = text.get(..i)?.trim_end();
+        let is_name = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+        let name = before.get(before.trim_end_matches(is_name).len()..)?;
+        let start = before.strip_suffix(name)?.trim_end();
+        (!name.is_empty() && !start.ends_with('.')).then_some(name)
+    })
 }
 
 /// Whether `line` may have `k.name = ..`, `k.name += ..`, `k.name++` or the
@@ -622,6 +910,78 @@ struct ClassField<'a> {
     public: bool,
 }
 
+/// Who can see a declaration, fewest first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Vis {
+    Private,
+    Package,
+    Protected,
+    Public,
+}
+
+struct Method<'a> {
+    name: &'a str,
+    /// The type of each parameter as written; `None` if the parameters have a
+    /// form not read, or the method has type parameters.
+    params: Option<Vec<&'a str>>,
+    returns: &'a str,
+    /// The whole `throws ..`, or nothing.
+    throws: &'a str,
+    vis: Vis,
+    is_static: bool,
+    /// It is `final`.
+    constant: bool,
+    /// Where its name starts.
+    at: usize,
+}
+
+impl<'a> Method<'a> {
+    /// The names of the types in its signature.
+    fn type_names(&self) -> impl Iterator<Item = &'a str> + '_ {
+        let params = self.params.iter().flatten().copied();
+        let texts = params.chain([self.returns, self.throws]);
+        texts.flat_map(words).filter(|word| {
+            !matches!(
+                *word,
+                "boolean"
+                    | "byte"
+                    | "char"
+                    | "double"
+                    | "float"
+                    | "int"
+                    | "long"
+                    | "short"
+                    | "throws"
+                    | "void"
+            )
+        })
+    }
+}
+
+/// A method of a top-level class.
+struct ClassMethod<'a> {
+    class: &'a str,
+    class_public: bool,
+    /// The class is `final` or `sealed`.
+    closed: bool,
+    /// The class has a supertype.
+    inherits: bool,
+    method: Method<'a>,
+}
+
+/// A `class B extends K` or `new K() { .. }`.
+struct Sub<'a> {
+    /// `K`.
+    class: &'a str,
+    /// `B`; `None` for an anonymous class.
+    label: Option<&'a str>,
+    /// The whole declaration or expression.
+    range: Range<usize>,
+    /// It has an `implements`.
+    implements: bool,
+    methods: Vec<Method<'a>>,
+}
+
 /// A single import, `import p.K` or `import static p.K.m`.
 struct Import {
     path: String,
@@ -642,7 +1002,11 @@ struct Scan<'a> {
     /// Empty for the default package.
     package: String,
     imports: Vec<Import>,
+    /// The `a.b` of each `import a.b.*`, and whether it is static.
+    wildcards: BTreeSet<(String, bool)>,
     fields: Vec<ClassField<'a>>,
+    methods: Vec<ClassMethod<'a>>,
+    subs: Vec<Sub<'a>>,
 }
 
 impl<'a> Scan<'a> {
@@ -699,8 +1063,39 @@ impl<'a> Scan<'a> {
         found.next().filter(|_| found.next().is_none())
     }
 
+    /// The method of `class` with the name and parameters of `like`, if the file
+    /// has one such class and method.
+    fn method(&self, class: &str, like: &Method) -> Option<&ClassMethod<'a>> {
+        if like.params.is_none() || self.types.iter().filter(|t| **t == class).count() != 1 {
+            return None;
+        }
+        let same = |m: &&ClassMethod| {
+            m.class == class && m.method.name == like.name && m.method.params == like.params
+        };
+        let mut found = self.methods.iter().filter(same);
+        found.next().filter(|_| found.next().is_none())
+    }
+
+    /// The methods in subclasses of a `K` that have the name and parameters of
+    /// `made`, or parameters that can't be read, in order.
+    fn may_override(&self, made: &MethodTarget) -> Vec<(&Sub<'a>, &Method<'a>)> {
+        let subs = self.subs.iter().filter(|s| s.class == made.target.class);
+        let methods = subs.flat_map(|s| s.methods.iter().map(move |m| (s, m)));
+        let same = |(_, m): &(&Sub, &Method)| {
+            m.name == made.method.name && (m.params.is_none() || m.params == made.method.params)
+        };
+        methods.filter(same).collect()
+    }
+
+    /// The single imports of `name`, and whether each is static.
+    fn imports_of(&self, name: &str) -> BTreeSet<(&str, bool)> {
+        let last = |i: &&Import| i.path.rsplit('.').next() == Some(name);
+        let named = self.imports.iter().filter(last);
+        named.map(|i| (i.path.as_str(), i.is_static)).collect()
+    }
+
     /// Whether the name of `target`'s class surely means it in this file, at
-    /// `path`, and the field may be used here. The file declares no other
+    /// `path`, and the member may be used here. The file declares no other
     /// type of that name.
     fn knows(&self, path: &str, target: &Target) -> bool {
         let near = self.package == target.package;
@@ -831,7 +1226,8 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// Note the package, the imports and the fields of the top-level classes.
+    /// Note the package, the imports and the fields and methods of the top-level
+    /// classes.
     fn read_top_level(&mut self, root: Node, src: &'a str) {
         let mut c = root.walk();
         for node in root.named_children(&mut c) {
@@ -840,14 +1236,17 @@ impl<'a> Scan<'a> {
                 "import_declaration" => {
                     let mut c = node.walk();
                     let parts: Vec<&str> = node.children(&mut c).map(|n| n.kind()).collect();
-                    if !parts.contains(&"asterisk") {
-                        self.imports.push(Import {
-                            path: dotted(node, src),
-                            is_static: parts.contains(&"static"),
-                        });
+                    let (path, is_static) = (dotted(node, src), parts.contains(&"static"));
+                    if parts.contains(&"asterisk") {
+                        self.wildcards.insert((path, is_static));
+                    } else {
+                        self.imports.push(Import { path, is_static });
                     }
                 }
-                "class_declaration" => self.read_fields(node, src),
+                "class_declaration" => {
+                    self.read_fields(node, src);
+                    self.read_methods(node, src);
+                }
                 _ => {}
             }
         }
@@ -855,10 +1254,7 @@ impl<'a> Scan<'a> {
 
     /// Note the fields of `class`, unless Lombok may make them `final`.
     fn read_fields(&mut self, class: Node, src: &'a str) {
-        let lombok = modifiers(class).into_iter().any(|m| {
-            let name = node_field(m, "name", src).and_then(|n| n.rsplit('.').next());
-            matches!(name.map(str::trim), Some("Value" | "FieldDefaults"))
-        });
+        let lombok = lombok_may_make_final(class, src);
         let body = class.child_by_field_name("body");
         let (Some(name), Some(body), false) = (node_field(class, "name", src), body, lombok) else {
             return;
@@ -882,6 +1278,27 @@ impl<'a> Scan<'a> {
                     }));
             }
         }
+    }
+
+    /// Note the methods of `class`, unless Lombok may make the class `final`.
+    fn read_methods(&mut self, class: Node, src: &'a str) {
+        let lombok = lombok_may_make_final(class, src);
+        let body = class.child_by_field_name("body");
+        let (Some(name), Some(body), false) = (node_field(class, "name", src), body, lombok) else {
+            return;
+        };
+        let class_public = has_modifier(class, "public");
+        let closed = has_modifier(class, "final") || has_modifier(class, "sealed");
+        let supertype = |field| class.child_by_field_name(field).is_some();
+        let inherits = supertype("superclass") || supertype("interfaces");
+        let methods = methods(body, src).into_iter();
+        self.methods.extend(methods.map(|method| ClassMethod {
+            class: name,
+            class_public,
+            closed,
+            inherits,
+            method,
+        }));
     }
 
     /// Bind the parameters of `owner`: a method, constructor, lambda or record.
@@ -1091,6 +1508,12 @@ fn scan<'a>(tree: &Tree, src: &'a str) -> Scan<'a> {
             "update_expression" => out.write(node, node.named_child(0), src, &frames),
             _ => {}
         }
+        if matches!(
+            node.kind(),
+            "class_declaration" | "object_creation_expression"
+        ) {
+            out.subs.extend(subclass(node, src));
+        }
         match node.kind() {
             "class_declaration"
             | "interface_declaration"
@@ -1117,6 +1540,97 @@ fn scan<'a>(tree: &Tree, src: &'a str) -> Scan<'a> {
     });
     out.read_top_level(tree.root_node(), src);
     out
+}
+
+/// The class body `node` declares for a subclass `B extends K` or `new K() {}`;
+/// `None` for any other class and for a `K` with a dot.
+fn subclass<'a>(node: Node, src: &'a str) -> Option<Sub<'a>> {
+    let (ty, body, label) = if node.kind() == "class_declaration" {
+        let superclass = node.child_by_field_name("superclass")?;
+        let mut c = superclass.walk();
+        let ty = superclass.named_children(&mut c).find(|n| !n.is_extra())?;
+        let name = node_field(node, "name", src)?;
+        (ty, node.child_by_field_name("body")?, Some(name))
+    } else {
+        // Not `outer.new K() {}`, which names a member of `outer`'s type.
+        if node.child(0)?.kind() != "new" {
+            return None;
+        }
+        let mut c = node.walk();
+        let body = node
+            .named_children(&mut c)
+            .find(|n| n.kind() == "class_body")?;
+        (node.child_by_field_name("type")?, body, None)
+    };
+    let ty = match ty.kind() {
+        "generic_type" => ty.named_child(0)?,
+        _ => ty,
+    };
+    if ty.kind() != "type_identifier" {
+        return None;
+    }
+    Some(Sub {
+        class: src.get(ty.byte_range())?,
+        label,
+        range: node.byte_range(),
+        implements: node.child_by_field_name("interfaces").is_some(),
+        methods: methods(body, src),
+    })
+}
+
+/// The methods declared right in the class body `body`.
+fn methods<'a>(body: Node, src: &'a str) -> Vec<Method<'a>> {
+    let mut c = body.walk();
+    let members = body.named_children(&mut c);
+    let methods = members.filter(|n| n.kind() == "method_declaration");
+    methods.filter_map(|n| method(n, src)).collect()
+}
+
+fn method<'a>(node: Node, src: &'a str) -> Option<Method<'a>> {
+    let name = node.child_by_field_name("name")?;
+    let mut c = node.walk();
+    let throws = node.children(&mut c).find(|n| n.kind() == "throws");
+    let readable = ["type_parameters", "dimensions"]
+        .iter()
+        .all(|field| node.child_by_field_name(field).is_none());
+    Some(Method {
+        name: src.get(name.byte_range())?,
+        params: readable.then(|| parameter_types(node, src)).flatten(),
+        returns: node_field(node, "type", src)?,
+        throws: throws.map_or(Some(""), |n| src.get(n.byte_range()))?,
+        vis: match () {
+            () if has_modifier(node, "public") => Vis::Public,
+            () if has_modifier(node, "protected") => Vis::Protected,
+            () if has_modifier(node, "private") => Vis::Private,
+            () => Vis::Package,
+        },
+        is_static: has_modifier(node, "static"),
+        constant: has_modifier(node, "final"),
+        at: name.start_byte(),
+    })
+}
+
+/// The types of the parameters of `method`, if each is a primitive, one plain
+/// name or an array of those.
+fn parameter_types<'a>(method: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    let list = method.child_by_field_name("parameters")?;
+    let mut c = list.walk();
+    let mut types = Vec::new();
+    for p in list.named_children(&mut c) {
+        if p.is_extra() || p.kind() == "receiver_parameter" {
+            continue;
+        }
+        if p.kind() != "formal_parameter" || p.child_by_field_name("dimensions").is_some() {
+            return None;
+        }
+        let ty = node_field(p, "type", src)?;
+        let plain = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '[' | ']');
+        if !ty.chars().all(plain) {
+            return None;
+        }
+        types.push(ty);
+    }
+    Some(types)
 }
 
 /// The class `K` of a `declarator` whose value is `new K(..)`; `None` for an
@@ -1206,6 +1720,15 @@ fn has_modifier(node: Node, word: &str) -> bool {
     modifiers(node).iter().any(|m| m.kind() == word)
 }
 
+/// Whether `class` has a Lombok annotation that may make it or its fields
+/// `final`.
+fn lombok_may_make_final(class: Node, src: &str) -> bool {
+    modifiers(class).into_iter().any(|m| {
+        let name = node_field(m, "name", src).and_then(|n| n.rsplit('.').next());
+        matches!(name.map(str::trim), Some("Value" | "FieldDefaults"))
+    })
+}
+
 /// The modifiers and annotations of the declaration `node`.
 fn modifiers(node: Node) -> Vec<Node> {
     let mut c = node.walk();
@@ -1231,6 +1754,7 @@ fn declared(node: Node) -> Kind {
 mod tests {
     use super::{
         candidates, made_final, may_declare_type, run, snippet, source_root, wrote_member,
+        wrote_override,
     };
     use crate::checks::{analyze_file, FileVersions};
 
@@ -1314,6 +1838,71 @@ mod tests {
         }
         let words = made_final("Class<?> class;\n", "final Class<?> class;\n");
         assert!(wrote_member(&words, "", "c = K.class;\n").is_empty());
+    }
+
+    #[test]
+    fn only_a_new_final_and_a_new_method_or_extends_pass_the_text_gate() {
+        let base = "class K { void m() { } }\n";
+        let made = "class K { final void m() { } }\n";
+        let user = "class U {\n  void m() { }\n}\n";
+        for (side, other, want) in [
+            (
+                made,
+                "class U {\n  void m() { }\n  void m() { a(); }\n}\n",
+                &["m"][..],
+            ),
+            (
+                made,
+                "class U {\n  void m() { }\n  K k = new K() { void m () { } };\n}\n",
+                &["K", "m"],
+            ),
+            (made, "class U extends K {\n  void m() { }\n}\n", &["m"]),
+            // Neither side, or only one, changed anything.
+            (base, "class U extends K {\n  void m() { }\n}\n", &[]),
+            (made, user, &[]),
+            // Not `final`, a new indent, a call, another name, no `(`.
+            (
+                "class K { public void m() { } }\n",
+                "void m() { a(); }\n",
+                &[],
+            ),
+            (made, "class U {\n    void m() { }\n}\n", &[]),
+            (
+                made,
+                "class U {\n  void m() { }\n  { k.m(); k . m (); }\n}\n",
+                &[],
+            ),
+            (made, "class U {\n  void m() { }\n  void mm() { }\n}\n", &[]),
+            (made, "class U {\n  void m() { }\n  int m = 1;\n}\n", &[]),
+            // `extends` without such a method.
+            (made, "class U extends K {\n}\n", &[]),
+        ] {
+            let names = made_final(base, side);
+            let found: Vec<&str> = wrote_override(&names, user, other).into_iter().collect();
+            assert_eq!(found, want, "{side:?} and {other:?}");
+        }
+    }
+
+    #[test]
+    fn an_override_parses_nothing_without_both_changes() {
+        let base = "class K { void m() { } }\n";
+        let made = "class K { final void m() { } }\n";
+        let user = "class U {\n}\n";
+        let wrote = "class U {\n  K k() { return new K() { void m() { } }; }\n}\n";
+        let call = "class U {\n  void f(K k) { k.m(); }\n}\n";
+        for (what, made, wrote, want) in [
+            ("no final", "class K { public void m() { } }\n", wrote, 0),
+            ("no override", made, user, 0),
+            ("only a call", made, call, 0),
+            ("both", made, wrote, 1),
+        ] {
+            let found = count(&[
+                file("K.java", [base, made, base, made]),
+                file("U.java", [user, user, wrote, wrote]),
+            ]);
+            assert_eq!(found.0, want, "{what}");
+            assert_eq!(found.1 > 0, want > 0, "{what}: {} parses", found.1);
+        }
     }
 
     fn file<'a>(path: &'a str, [base, ours, theirs, merged]: [&'a str; 4]) -> FileVersions<'a> {

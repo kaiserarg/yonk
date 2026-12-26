@@ -4871,8 +4871,8 @@ fn unit_rules(
     })
     .or_else(|| {
         offered(
-            "moved_in_body",
-            moved_in_body::merge(texts, kind, opts, lang, files),
+            "name_list_items",
+            name_list_items::merge(texts, kind, lang, files),
         )
     })
 }
@@ -5659,7 +5659,7 @@ mod local_cases_rust; // bead yonk-dmeoz
 mod local_literal; // bead yonk-a1pyn
 mod localized; // bead yonk-pbxqb
 mod moved;
-mod moved_in_body; // bead yonk-cw5k9.45
+mod name_list_items; // bead yonk-cw5k9.41
 mod narrow; // bead yonk-h5zr
 mod object_keys; // bead yonk-slg.23
 mod realigned_literal; // bead yonk-cw5k9.2
@@ -12545,7 +12545,7 @@ function defineGetter(obj, name, getter) {
             ("keyed_list_items", false),
             ("trailing_comment", false),
             ("keyword_args_python", false),
-            ("moved_in_body", false),
+            ("name_list_items", false),
             ("line_endings", true),
             ("same_edit", true),
         ] {
