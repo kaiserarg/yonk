@@ -284,7 +284,6 @@ fn a_use_that_may_be_of_a_promise_is_silent() {
         "return new a.run() + 1;",
         "return a.run`x` + 1;",
         // Not followed.
-        "return a.run().x;",
         "return `${a.run()}`;",
         "return a['run']() + 1;",
     ] {

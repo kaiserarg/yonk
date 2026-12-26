@@ -7,7 +7,9 @@
 //! `run() + 1` after `import { run } from './a'` (yonk-1lp83.159), and for
 //! `this.run() + 1` and `k.run() + 1` after `const k = new K()`
 //! (yonk-1lp83.160), and for `new K().run() + 1`, and `run() + 1` after
-//! `import run from './a'` (yonk-1lp83.295).
+//! `import run from './a'` (yonk-1lp83.295). Such a call is also reported when
+//! its result is used at once in a way no promise allows (yonk-1lp83.366):
+//! `run().x`, `const { x } = run()`, `[...run()]` and `for (const x of run())`.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -28,7 +30,10 @@
 //!   it turns `h` into a string, so nothing can await it later
 //!   ([`is_url_param`]). Or the call of an imported function or of a method is
 //!   itself an operand that must be plain, as in `run() + 1`, `s.run() > 1` or
-//!   `run() === 1` ([`Target::is_broken_operand`]).
+//!   `run() === 1` ([`Target::is_broken_operand`]). Or such a call is read,
+//!   destructured, spread into an array or looped over itself
+//!   ([`is_direct_use`]). The members read must not be `then`, `catch` or
+//!   `finally`. `for await`, `{ ...run() }` and `run().x = 1` don't count.
 //! - The function's name has no other meaning in the calling file, and that
 //!   file mocks no module.
 //! - An import names the declaring file by a relative path, or as
@@ -41,11 +46,11 @@
 //! `export default function run() {..}` ([`is_default`]).
 //!
 //! Through a namespace import the same uses count: a condition, an operand
-//! (`a.run() + 1`), or a variable that is only used as a plain value
-//! (`const h = a.run()`, by the same [`needs_value`]). Every mention of the
-//! namespace's name in the file is its import, the object of a member access
-//! that is only read (`a.run`), or the module of a type (`a.T`). So a
-//! shadowed, reassigned or handed on `a`, or an `a[k]`, silences the file
+//! (`a.run() + 1`), a direct use (`a.run().x`), or a variable that is only used
+//! as a plain value (`const h = a.run()`, by the same [`needs_value`]). Every
+//! mention of the namespace's name in the file is its import, the object of a
+//! member access that is only read (`a.run`), or the module of a type (`a.T`).
+//! So a shadowed, reassigned or handed on `a`, or an `a[k]`, silences the file
 //! ([`Target::namespace_calls`]).
 //!
 //! For a method, also:
@@ -73,25 +78,26 @@
 //! The helpers for classes and receivers mirror those of `member_kind_ecma.rs`;
 //! a fix to one belongs in the other too.
 //!
-//! Limits: a member of a result used without a variable (`f().x`), a call
-//! inside `&&` or `||`, methods whose old return type isn't known to be plain,
-//! methods on a receiver without a written type that is no such `const`, `this`
-//! or `new K(..)` (`let k = new K()`, `const self = this`, `this` in an object
-//! literal), those on `this` and `new K()` in a class with a base or with an
-//! override as above, fields that hold a function, `require`, barrel files,
-//! other package imports and path aliases are not reported. Nor is a default
-//! export in any other form (`export default run;`,
-//! `export { run as default }`, an arrow function, a wrapped value, a function
-//! without a name or with overloads, a class and its methods), or a call
-//! `a.default()`. Nor is a
-//! direct operand (`f() + 1`) of a function that is declared in the same file.
-//! Through a namespace, `a.run().x`, `${a.run()}` and `a['run']()` are missed.
-//! When a side only moves the import of an old call from another module to the
-//! declaring file, `const h = run()` and `if (run())` are reported, but
-//! `run() + 1` and every use through a namespace are not: the old module may be a
-//! barrel file that gave the same function. For a default import that goes for
-//! an old call of anything imported by name. Files the merge did not change are
-//! not seen, so neither is a subclass in one of them.
+//! Limits: a call inside `&&` or `||`, methods whose old return type isn't
+//! known to be plain, methods on a receiver without a written type that is no
+//! such `const`, `this` or `new K(..)` (`let k = new K()`, `const self = this`,
+//! `this` in an object literal), those on `this` and `new K()` in a class with
+//! a base or with an override as above, fields that hold a function, `require`,
+//! barrel files, other package imports and path aliases are not reported. Nor
+//! is a default export in any other form (`export default run;`, `export { run
+//! as default }`, an arrow function, a wrapped value, a function without a name
+//! or with overloads, a class and its methods), or a call `a.default()`. Nor is
+//! a direct operand or use (`f() + 1`, `f().x`) of a function that is declared
+//! in the same file. Of the direct uses, `f()[0]`, `const [a] = f()`,
+//! `g(...f())`, `({ x } = f())`, a pattern with a type or a computed key, and a
+//! cast (`(f() as T).x`) are missed. Through a namespace, `${a.run()}` and
+//! `a['run']()` are missed. When a side only moves the import of an old call
+//! from another module to the declaring file, `const h = run()` and `if
+//! (run())` are reported, but `run() + 1`, `run().x` and every use through a
+//! namespace are not: the old module may be a barrel file that gave the same
+//! function. For a default import that goes for an old call of anything
+//! imported by name. Files the merge did not change are not seen, so neither is
+//! a subclass in one of them.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], the one for a call that no
 //! longer fits its function: the merge acts on a `BrokenReference` as if the
@@ -908,10 +914,10 @@ impl Target<'_, '_> {
         known.then_some(Calls { broken, any })
     }
 
-    /// Whether the result of `call` is itself a condition or an operand that
-    /// has to be a plain value. For methods, and for functions imported by name
-    /// or through a namespace; [`Self::is_broken`] has the uses that count for
-    /// every call.
+    /// Whether the result of `call` is itself a condition, an operand that has
+    /// to be a plain value, or used as [`is_direct_use`] says. For methods, and
+    /// for functions imported by name or through a namespace;
+    /// [`Self::is_broken`] has the uses that count for every call.
     fn is_broken_operand(&self, call: Node, src: &str) -> bool {
         if is_optional(call) {
             return false;
@@ -926,7 +932,7 @@ impl Target<'_, '_> {
         match needs {
             Some(Needs::Always) => true,
             Some(Needs::IfValue) => self.known,
-            None => false,
+            None => is_direct_use(call, src),
         }
     }
 
@@ -1706,6 +1712,67 @@ fn needs_value(node: Node, src: &str) -> Option<Needs> {
     }
 }
 
+/// Whether the result of `call` is itself used in a way that never makes sense
+/// on a promise: `f().x`, `const { x } = f()`, `[...f()]` or
+/// `for (const x of f())`.
+fn is_direct_use(call: Node, src: &str) -> bool {
+    let (value, Some(parent)) = outermost(call, false) else {
+        return false;
+    };
+    match parent.kind() {
+        "member_expression" => {
+            is_field(parent, "object", value)
+                && node_field(parent, "property", src).is_some_and(is_value_member)
+                && !is_written(parent, src)
+        }
+        // Not `{ ...f() }`, which is legal on a promise.
+        "spread_element" => parent.parent().is_some_and(|p| p.kind() == "array"),
+        "for_in_statement" => {
+            is_field(parent, "right", value)
+                && node_field(parent, "operator", src) == Some("of")
+                && !has_child(parent, "await")
+        }
+        "variable_declarator" => {
+            is_field(parent, "value", value)
+                && parent.child_by_field_name("type").is_none()
+                && parent
+                    .child_by_field_name("name")
+                    .is_some_and(|n| n.kind() == "object_pattern" && reads_value_member(n, src))
+        }
+        _ => false,
+    }
+}
+
+/// Whether the object pattern `pattern` reads at least one member, and none
+/// that a promise has or whose name isn't written out.
+fn reads_value_member(pattern: Node, src: &str) -> bool {
+    let mut any = false;
+    let mut c = pattern.walk();
+    for part in pattern.named_children(&mut c) {
+        let name = match part.kind() {
+            "comment" | "rest_pattern" => continue,
+            "shorthand_property_identifier_pattern" => src.get(part.byte_range()),
+            "object_assignment_pattern" => part
+                .child_by_field_name("left")
+                .filter(|l| l.kind() == "shorthand_property_identifier_pattern")
+                .and_then(|l| src.get(l.byte_range())),
+            "pair_pattern" => part
+                .child_by_field_name("key")
+                .and_then(|key| match key.kind() {
+                    "property_identifier" => src.get(key.byte_range()),
+                    "string" => plain_string(key, src),
+                    _ => None,
+                }),
+            _ => None,
+        };
+        if !name.is_some_and(is_value_member) {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
 /// How the binary expression `parent` needs its operand `node` to be plain;
 /// `None` if the operand may be a promise.
 fn operand_needs(parent: Node, node: Node, src: &str) -> Option<Needs> {
@@ -2202,6 +2269,41 @@ mod tests {
         let (peak, found) = cost_of(check_home, &[a(ASYNC, ASYNC_EDITED), u(&user)]);
         assert_eq!((peak, found.len()), (alone, 0), "async before");
         // The counter does see the user's tree when there is something to find.
+        let (peak, found) = cost_of(check_home, &[a(SYNC, ASYNC), u(&user)]);
+        assert_eq!(found.len(), 1);
+        assert!(peak >= user.len());
+    }
+
+    #[test]
+    fn no_file_is_searched_for_direct_uses_unless_a_function_was_made_async() {
+        const SYNC: &str = "export function load() {\n  return { n: 1 };\n}\n";
+        const EDITED: &str = "export function load() {\n  return { n: 2 };\n}\n";
+        const ASYNC: &str = "export async function load() {\n  return { n: 1 };\n}\n";
+        const ASYNC_EDITED: &str = "export async function load() {\n  return { n: 2 };\n}\n";
+        let user = format!(
+            "import {{ load }} from './a';\nexport const v = load().n;\n{}",
+            "// A line that makes this file larger than the others.\n".repeat(20)
+        );
+        assert!(user.len() > 4 * ASYNC.len());
+        let a = |base: &'static str, ours: &'static str| FileVersions {
+            path: "a.ts",
+            base,
+            ours,
+            theirs: base,
+            merged: ours,
+        };
+        let u = |added| FileVersions {
+            path: "u.ts",
+            base: "",
+            ours: "",
+            theirs: added,
+            merged: added,
+        };
+        let (peak, found) = cost_of(check_home, &[a(SYNC, EDITED), u(&user)]);
+        assert_eq!((peak, found.len()), (0, 0), "sync everywhere");
+        let (alone, _) = cost_of(check_home, &[a(ASYNC, ASYNC_EDITED)]);
+        let (peak, found) = cost_of(check_home, &[a(ASYNC, ASYNC_EDITED), u(&user)]);
+        assert_eq!((peak, found.len()), (alone, 0), "async before");
         let (peak, found) = cost_of(check_home, &[a(SYNC, ASYNC), u(&user)]);
         assert_eq!(found.len(), 1);
         assert!(peak >= user.len());
