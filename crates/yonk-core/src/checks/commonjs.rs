@@ -1,13 +1,14 @@
 //! A `require` of a name the other side dropped from `module.exports` (beads
-//! yonk-k7p9r and yonk-1lp83.179). Git merges this clean, and the name is
-//! `undefined` at run time.
+//! yonk-k7p9r, yonk-1lp83.179 and yonk-1lp83.298). Git merges this clean, and
+//! the name is `undefined` at run time.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
 //!
 //! - The module exports with one top-level `module.exports = { .. }` with plain
-//!   keys, or with top-level `exports.h = ..` and `module.exports.h = ..` lines
-//!   only, and nothing else in it mentions `exports` ([`exports`]).
+//!   keys, which top-level `module.exports.h = ..` lines may follow, or with
+//!   top-level `exports.h = ..` and `module.exports.h = ..` lines only, and
+//!   nothing else in it mentions `exports` ([`exports`]).
 //! - The other side added `const { h } = require("./a")` or `require("./a").h`
 //!   where a missing name matters: no default, no test of the name, no `try`
 //!   and no mock ([`Target::uses`]).
@@ -27,10 +28,12 @@
 //! mention of the name in the file is of an unchanged `a.js`
 //! ([`Candidate::all_from`]).
 //!
-//! Limits: not seen are a module that mixes `module.exports = { .. }` with
-//! `exports.h = ..` lines or writes `exports["h"] = ..`, and, after
-//! `const a = require("./a")`, a `const { h } = a`, an `a.h` that is only read as
-//! a value, an `a` that is passed on and an `a` that the file binds twice. An
+//! Limits: not seen are a module that has an `exports.h = ..` line beside
+//! `module.exports = { .. }`, or a `module.exports.h = ..` line before it, or
+//! that writes `exports = module.exports = { .. }`, `exports["h"] = ..` or
+//! `module.exports["h"] = ..`, and, after `const a = require("./a")`, a
+//! `const { h } = a`, an `a.h` that is only read as a value, an `a` that is
+//! passed on and an `a` that the file binds twice. An
 //! `exports.h = ..` in any other merged file counts as an assignment to the
 //! name. [`super::check_merge`] has no repository to ask and still takes
 //! the path for the index file. A `package.json` that the merge changed is not
@@ -288,7 +291,8 @@ fn dropped<'a>(
 }
 
 /// The names a CommonJS module exports. `None` unless each mention of `exports`
-/// is in the one top-level `module.exports = { .. }`, with plain keys only, or
+/// is in the one top-level `module.exports = { .. }`, with plain keys only, or in
+/// a top-level `module.exports.x = ..` after it, or, without such an object,
 /// each is in a top-level `exports.x = ..` or `module.exports.x = ..`.
 fn exports<'a>(tree: &Tree, src: &'a str) -> Option<HashSet<&'a str>> {
     if src.trim().is_empty() {
@@ -311,7 +315,8 @@ fn exports<'a>(tree: &Tree, src: &'a str) -> Option<HashSet<&'a str>> {
         let left = assignment.child_by_field_name("left")?;
         let right = assignment.child_by_field_name("right")?;
         if let Some(tokens) = module_exports(left, src) {
-            if right.kind() != "object" || object.replace(right).is_some() {
+            // The object also discards what earlier lines exported.
+            if right.kind() != "object" || !members.is_empty() || object.replace(right).is_some() {
                 return None;
             }
             own.extend(tokens);
@@ -330,15 +335,15 @@ fn exports<'a>(tree: &Tree, src: &'a str) -> Option<HashSet<&'a str>> {
             } else if target.kind() == "identifier"
                 && src.get(target.byte_range()) == Some("exports")
             {
+                if object.is_some() {
+                    return None; // It writes to the object that was replaced.
+                }
                 own.insert(target.id());
             } else {
                 continue;
             }
             members.insert(name);
         }
-    }
-    if object.is_some() && !members.is_empty() {
-        return None;
     }
 
     let mut known = true;
@@ -378,7 +383,7 @@ fn exports<'a>(tree: &Tree, src: &'a str) -> Option<HashSet<&'a str>> {
         return Some(members);
     };
 
-    let mut keys = HashSet::new();
+    let mut keys = members;
     let mut c = object.walk();
     for entry in object.named_children(&mut c) {
         let key = match entry.kind() {
@@ -1144,6 +1149,27 @@ mod tests {
             assert_eq!(check(&base, &theirs, user), (0, 0), "{name}");
         }
         let (found, parses) = check(&base, g, user);
+        assert_eq!(found, 1);
+        assert!(parses > 0, "the counts above would miss a parse");
+    }
+
+    #[test]
+    fn it_parses_nothing_unless_a_required_line_after_the_object_was_dropped() {
+        let user = "const { h } = require(\"./a\");\n\nmodule.exports = h();\n";
+        let object = "module.exports = {};\n";
+        let h = "module.exports.h = () => 1;\n";
+        let g = "module.exports.g = () => 2;\n";
+        let base = format!("{object}{h}{g}");
+        for (name, theirs) in [
+            ("a function body", base.replace('1', "3")),
+            ("an added line", format!("{base}module.exports.k = 1;\n")),
+            ("reordered lines", format!("{object}{g}{h}")),
+            ("nobody requires it", format!("{object}{h}")),
+        ] {
+            assert_ne!(base, theirs, "{name}");
+            assert_eq!(check(&base, &theirs, user), (0, 0), "{name}");
+        }
+        let (found, parses) = check(&base, &format!("{object}{g}"), user);
         assert_eq!(found, 1);
         assert!(parses > 0, "the counts above would miss a parse");
     }
