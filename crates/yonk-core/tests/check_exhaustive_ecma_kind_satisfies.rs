@@ -1,7 +1,11 @@
 //! A `switch` on `s.kind`, or one whose `default` is `s satisfies never`, added
 //! without the member the other side adds: git merges it clean and it no longer
 //! compiles (bead yonk-1lp83.297).
-use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
+use std::cell::RefCell;
+use yonk_core::checks::{
+    check, check_merge, check_merge_in, is_in_dir, FileVersions, Finding, FindingKind, MergeSide,
+    RepoFiles, MAX_FILE_BYTES,
+};
 use yonk_core::line::{merge_lines, Labels};
 use yonk_core::parse::parse_entities;
 use yonk_core::Language;
@@ -27,8 +31,48 @@ const SATISFIES: &str = "default: s satisfies never; return 3;";
 const FOUND: &str =
     "added `\"c\"` to `S`, but {} added a `switch` with a `never` check that lacks it";
 
+/// The unchanged files of a repository, by path. It records what it is asked.
+#[derive(Default)]
+struct Repo<'a> {
+    files: Vec<(&'a str, &'a str)>,
+    /// A file that can be read, but is not listed: a changed one that is in
+    /// conflict.
+    unlisted: Option<&'a str>,
+    /// A directory whose files are unknown.
+    unknown: Option<&'a str>,
+    listed: RefCell<Vec<String>>,
+    read: RefCell<Vec<String>>,
+}
+
+impl<'a> Repo<'a> {
+    fn of(files: &[(&'a str, &'a str)]) -> Self {
+        Repo {
+            files: files.to_vec(),
+            ..Repo::default()
+        }
+    }
+}
+
+impl RepoFiles for Repo<'_> {
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        self.listed.borrow_mut().push(dir.to_string());
+        let paths = self.files.iter().map(|(path, _)| *path);
+        let here = paths.filter(|p| is_in_dir(p, dir) && self.unlisted != Some(*p));
+        (self.unknown != Some(dir)).then(|| here.map(str::to_string).collect())
+    }
+
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        self.read.borrow_mut().extend_from_slice(paths);
+        let text = |path: &String| self.files.iter().find(|(p, _)| p == path);
+        paths
+            .iter()
+            .map(|path| text(path).map(|(_, text)| text.to_string()))
+            .collect()
+    }
+}
+
 /// Git's clean merge of `files`, checked with the member added by `side`.
-fn findings(name: &str, files: &[File], side: MergeSide) -> Vec<Finding> {
+fn findings(name: &str, files: &[File], side: MergeSide, repo: Option<&Repo>) -> Vec<Finding> {
     let merged: Vec<(&str, [&str; 3], String)> = files
         .iter()
         .map(|(path, [base, member, switch])| {
@@ -51,7 +95,10 @@ fn findings(name: &str, files: &[File], side: MergeSide) -> Vec<Finding> {
             merged,
         })
         .collect();
-    check_merge(&versions)
+    match repo {
+        Some(repo) => check_merge_in(&versions, repo),
+        None => check_merge(&versions),
+    }
 }
 
 /// Every version parses: without this a silent case could pass by accident.
@@ -67,6 +114,18 @@ fn assert_parses(name: &str, files: &[File]) {
 /// Exactly one finding in both side orders, in `path` and with `rest` after the
 /// side's name (`{}` is the other side).
 fn assert_found(name: &str, files: &[File], path: &str, symbol: &str, rest: &str) {
+    assert_found_in(name, files, None, path, symbol, rest);
+}
+
+/// [`assert_found`] with the unchanged files of `repo`.
+fn assert_found_in(
+    name: &str,
+    files: &[File],
+    repo: Option<&Repo>,
+    path: &str,
+    symbol: &str,
+    rest: &str,
+) {
     assert_parses(name, files);
     for (side, label, other) in [
         (MergeSide::Ours, "ours", "theirs"),
@@ -79,14 +138,19 @@ fn assert_found(name: &str, files: &[File], path: &str, symbol: &str, rest: &str
             side: Some(side),
             message: format!("{label} {}", rest.replace("{}", other)),
         };
-        assert_eq!(findings(name, files, side), [want], "{name}");
+        assert_eq!(findings(name, files, side, repo), [want], "{name}");
     }
 }
 
 fn assert_silent(name: &str, files: &[File]) {
+    assert_silent_in(name, files, None);
+}
+
+/// [`assert_silent`] with the unchanged files of `repo`.
+fn assert_silent_in(name: &str, files: &[File], repo: Option<&Repo>) {
     assert_parses(name, files);
     for side in [MergeSide::Ours, MergeSide::Theirs] {
-        let mut found = findings(name, files, side);
+        let mut found = findings(name, files, side, repo);
         found.retain(|f| f.kind == FindingKind::MissingField);
         assert_eq!(found, [], "{name}");
     }
@@ -128,7 +192,8 @@ fn not_new(name: &str, ty: [&str; 2], base: &str, switch: &str) {
     assert_silent(name, &files(ty, N, [base, base, switch]));
 }
 
-/// The bead's `ts-never-member`, with `n.ts` among the files of the merge.
+/// The bead's `ts-never-member`, with `n.ts` among the files of the merge, and
+/// as it is there: unchanged, so that only the repository reader has it.
 #[test]
 fn bead_member() {
     let b = format!(
@@ -139,10 +204,198 @@ fn bead_member() {
     assert_found("bead", &files([S, S_C], N, [Z, Z, &b]), "b.ts", "S", &want);
     let new_helper = [("a.ts", [S, S_C, S]), ("n.ts", ["", "", N]), ("b.ts", [Z, Z, &b])];
     assert_found("added function", &new_helper, "b.ts", "S", &want);
-    // A limit, and what `yonk check` does for the bead's own files, since `n.ts` is
-    // unchanged: this check isn't given the file, so what `never` takes is unknown.
     let two = [("a.ts", [S, S_C, S]), ("b.ts", [Z, Z, b.as_str()])];
-    assert_silent("n.ts is not in the merge", &two);
+    let repo = Repo::of(&[("n.ts", N), ("z.ts", "")]);
+    assert_found_in("n.ts is unchanged", &two, Some(&repo), "b.ts", "S", &want);
+    // Once in each side order.
+    assert_eq!(*repo.read.borrow(), ["n.ts", "n.ts"]);
+    assert_eq!(*repo.listed.borrow(), ["", "n", "", "n"]);
+    assert_silent("no reader", &two);
+}
+
+/// The user file `path` with the import `import` of the function that `default`
+/// calls, checked beside the unchanged files `repo`.
+fn beside(path: &'static str, import: &str, default: &str) -> (&'static str, [String; 2]) {
+    let start = Z.replace("import { never } from \"./n\";", import);
+    let start = match path.contains('/') {
+        true => start.replace("./a", "../a"),
+        false => start,
+    };
+    let new = user("s: S", "s.kind", OLD, default).replace(Z, &start);
+    (path, [start, new])
+}
+
+/// The function that `default` calls is in an unchanged file.
+#[test]
+fn unchanged_function() {
+    let assert_never = N.replace("function never", "function assertNever");
+    let other = N.replace("function never", "function other");
+    let import = "import { never } from \"./n\";";
+    #[rustfmt::skip]
+    let table = [
+        ("b.ts", "import { assertNever } from './n';", "default: return assertNever(s);", "n.ts", &*assert_never),
+        ("b.ts", "import { never } from './n.js';", CALL, "n.ts", N),
+        ("b.ts", "import { never } from './n.ts';", CALL, "n.ts", N),
+        ("b.ts", import, CALL, "n.tsx", N),
+        ("b.ts", import, CALL, "n/index.ts", N),
+        ("b.ts", "import { never } from '.';", CALL, "index.ts", N),
+        ("src/b.ts", "import { never } from '../lib/n';", CALL, "lib/n.ts", N),
+        ("src/b.ts", "import { never } from './n';", CALL, "src/n.ts", N),
+        ("b.ts", "import { other as never } from './n';", CALL, "n.ts", &*other),
+    ];
+    for (path, import, default, home, text) in table {
+        let name = format!("{path}: {import} {home}");
+        let (path, [old, new]) = beside(path, import, default);
+        // A file of a like name, or one deeper, is another one.
+        let repo = Repo::of(&[(home, text), ("n.test.ts", N), ("n/deep/index.ts", N)]);
+        let line = new.lines().position(|l| l == default).unwrap() + 1;
+        let want = format!("{FOUND} (line {line})");
+        let two = [("a.ts", [S, S_C, S]), (path, [&*old, &*old, &*new])];
+        assert_found_in(&name, &two, Some(&repo), path, "S", &want);
+        assert_eq!(*repo.read.borrow(), [home, home], "{name}");
+    }
+}
+
+/// An unchanged file that may not hold a function whose parameter is a `never`.
+#[test]
+fn unchanged_function_in_doubt() {
+    let b = user("s: S", "s.kind", OLD, CALL);
+    let two = [("a.ts", [S, S_C, S]), ("b.ts", [Z, Z, b.as_str()])];
+    let takes = |parameter: &str| N.replace("x: never", parameter);
+    #[rustfmt::skip]
+    let texts = [
+        ("unknown", takes("x: unknown")),
+        ("string", takes("x: string")),
+        ("never or null", takes("x: never | null")),
+        ("optional", takes("x?: never")),
+        ("generic", N.replace("never(x", "never<T>(x")),
+        ("overloads", format!("export function never(x: string): never;\nexport function never(x: never): never;\n{}", takes("x: any"))),
+        ("not exported", N.replace("export ", "")),
+        ("exported below", format!("{}export {{ never }};\n", N.replace("export ", ""))),
+        ("barrel", "export * from './m';\n".to_string()),
+        ("named barrel", "export { never } from './m';\n".to_string()),
+        ("default export", N.replace("export ", "export default ")),
+        ("syntax error", format!("{N}export function (\n")),
+        ("too large", format!("{N}//{}\n", "x".repeat(MAX_FILE_BYTES))),
+        ("empty", String::new()),
+    ];
+    for (name, text) in &texts {
+        assert_silent_in(name, &two, Some(&Repo::of(&[("n.ts", text), ("m.ts", N)])));
+    }
+    // The same file, just small enough.
+    let fits = format!("{N}//{}\n", "x".repeat(MAX_FILE_BYTES - N.len() - 3));
+    let line = b.lines().position(|l| l == CALL).unwrap() + 1;
+    let want = format!("{FOUND} (line {line})");
+    assert_found_in("fits", &two, Some(&Repo::of(&[("n.ts", &fits)])), "b.ts", "S", &want);
+
+    let declared = "export declare function never(x: never): never;\n";
+    let more = "declare module './n' {\n  export function never(x: string): never;\n}\nexport {};\n";
+    #[rustfmt::skip]
+    let repos = [
+        ("missing", Repo::of(&[("m.ts", N)])),
+        ("two files", Repo::of(&[("n.ts", N), ("n/index.ts", N)])),
+        ("two extensions", Repo::of(&[("n.ts", N), ("n.js", N)])),
+        ("only a declaration file", Repo::of(&[("n.d.ts", declared)])),
+        ("beside a declaration file", Repo::of(&[("n.ts", N), ("n.d.ts", declared)])),
+        ("JavaScript", Repo::of(&[("n.js", "export function never(x) {}\n")])),
+        ("package.json", Repo::of(&[("n/index.ts", N), ("n/package.json", "{}")])),
+        ("root unknown", Repo { unknown: Some(""), ..Repo::of(&[("n.ts", N)]) }),
+        ("directory unknown", Repo { unknown: Some("n"), ..Repo::of(&[("n.ts", N)]) }),
+        ("not listed", Repo { unlisted: Some("n.ts"), ..Repo::of(&[("n.ts", N)]) }),
+    ];
+    for (name, repo) in &repos {
+        assert_silent_in(name, &two, Some(repo));
+    }
+
+    let [a, user] = two;
+    let repo = Repo::of(&[("n.ts", N)]);
+    for (name, file) in [
+        ("n.js in the merge", ("n.js", ["", "", "export function never(x) {}\n"])),
+        ("n.js deleted", ("n.js", ["export function never(x) {}\n", "", "export function never(x) {}\n"])),
+        ("declare module", ("m.ts", ["", "", more])),
+    ] {
+        assert_silent_in(name, &[a, user, file], Some(&repo));
+    }
+    // A package, a path alias, and a path above the root.
+    for source in ["n", "@/n", "../n", "../../n"] {
+        let (path, [old, new]) = beside("b.ts", &format!("import {{ never }} from '{source}';"), CALL);
+        let two = [a, (path, [&*old, &*old, &*new])];
+        assert_silent_in(source, &two, Some(&repo));
+    }
+}
+
+/// A changed `n.ts` that doesn't parse is no reason to take `n/index.ts`.
+#[test]
+fn changed_function_does_not_parse() {
+    let b = user("s: S", "s.kind", OLD, CALL);
+    let broken = format!("{N}export function (\n");
+    let version = |path, [base, ours, theirs, merged]: [&'static str; 4]| FileVersions {
+        path,
+        base,
+        ours,
+        theirs,
+        merged,
+    };
+    let files = [
+        version("a.ts", [S, S_C, S, S_C]),
+        FileVersions { path: "b.ts", base: Z, ours: Z, theirs: &b, merged: &b },
+        FileVersions { path: "n.ts", base: N, ours: N, theirs: &broken, merged: &broken },
+    ];
+    let repo = Repo::of(&[("n/index.ts", N)]);
+    let mut found = check_merge_in(&files, &repo);
+    found.retain(|f| f.kind == FindingKind::MissingField);
+    assert_eq!(found, []);
+    // Without the broken file, the other one counts.
+    assert_eq!(check_merge_in(&files[..2], &repo).len(), 1);
+}
+
+/// With the function in an unchanged file, the same doubts give no finding.
+#[test]
+fn unchanged_function_not_new_or_unclear() {
+    let repo = Repo::of(&[("n.ts", N)]);
+    let silent = |name: &str, ty: [&str; 2], versions: [&str; 3]| {
+        let [old, new] = ty;
+        let two = [("a.ts", [old, new, old]), ("b.ts", versions)];
+        assert_silent_in(name, &two, Some(&repo));
+    };
+    let new = user("s: S, q: S", "s.kind", OLD, CALL);
+    let edited = format!("{new}\nexport const y = 1;\n");
+    let renamed = new.replace("function f(", "function h(");
+    let method = format!("{Z}\nclass T {{\nf(s: S) {{\nswitch (s.kind) {{\n{OLD}\n{CALL}\n}}\n}}\n}}\n");
+    let both = format!("{new}{}", renamed.replace(Z, ""));
+    let subscript = new.replace("s.kind", "s['kind']");
+    let lacks_b = new.replace("case 'b': return 2;\n", "");
+    #[rustfmt::skip]
+    let table = [
+        ("one side did both", [Z, &new, Z]),
+        ("old switch", [&new, &new, &new]),
+        ("old switch edited", [&new, &new, &edited]),
+        ("old switch renamed", [&new, &new, &renamed]),
+        ("old switch moved", [&new, &new, &method]),
+        ("beside a broken one", [&new, &new, &both]),
+        ("unreadable before", [&subscript, &subscript, &new]),
+        ("added incomplete", [Z, Z, &lacks_b]),
+    ];
+    for (name, versions) in table {
+        silent(name, [S, S_C], versions);
+    }
+    // To another file.
+    let four = [("a.ts", [S, S_C, S]), ("b.ts", [&*new, &*new, Z]), ("c.ts", ["", "", &*new])];
+    assert_silent_in("moved to another file", &four, Some(&repo));
+
+    for code in ["if (s.kind === 'c') return 0;", "if (!g(s)) return 0;", "s = q;"] {
+        silent(code, [S, S_C], [Z, Z, &new.replace("switch", &format!("{code}\nswitch"))]);
+    }
+    let assigned = new.replace("return 1;", "s = q; return 1;");
+    silent("assigned in it", [S, S_C], [Z, Z, &assigned]);
+
+    let before = "import { T } from './t';\nexport type S = { kind: 'a' } | { kind: 'b' } | T;\n";
+    let after = before.replace("| T", "| { kind: 'c' } | T");
+    silent("imported part", [before, &after], [Z, Z, &new]);
+    silent("no member added", [S, S], [Z, Z, &new]);
+    // Only "beside a broken one" has a new switch: it takes the function to know
+    // that the old one is broken.
+    assert_eq!(*repo.read.borrow(), ["n.ts", "n.ts"]);
 }
 
 /// The bead's `ts-never-satisfies`.

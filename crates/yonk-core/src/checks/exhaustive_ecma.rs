@@ -45,9 +45,17 @@
 //!
 //! The function called may have any name. It must be a top-level `function` of
 //! the switch's own file, or a named import, through a relative path, of one
-//! that another file of the merge exports where it declares it. It has one
-//! declaration, no type parameters, and only plain names as parameters; the
-//! call has only names and plain literals before the subject, and no spread.
+//! that another file exports where it declares it. It has one declaration, no
+//! type parameters, and only plain names as parameters; the call has only names
+//! and plain literals before the subject, and no spread.
+//!
+//! That other file is one of the merge or, if none of these has the import's
+//! path, an unchanged one from the repository reader ([`RepoFiles`]). The
+//! reader is asked only for a new switch that lacks just what the other side
+//! added: it lists the directories that the path can mean, then reads the one
+//! file that fits. Two that fit, an `index` file beside a `package.json`, a
+//! listing that is unknown, or a file that is too large or doesn't parse give no
+//! finding.
 //!
 //! Anything else, or a name bound twice in a file, is unknown, and unknown gives
 //! no finding: the merge driver rejects a clean merge that has one.
@@ -60,7 +68,7 @@
 //! `default`; a call beside any other statement, such as a `break`; a function
 //! that is an arrow function or another `const`, a method, a default export, a
 //! `declare function`, exported by `export { f }` or through a barrel, or in a
-//! file that the merge doesn't change, which this check never sees; subjects
+//! file that the merge doesn't change when there is no repository reader; subjects
 //! that are no parameter or property of one (`x.y.kind`, `s["kind"]`, `s?.kind`,
 //! a local), and optional and defaulted parameters; a `never` check on the
 //! property itself (`s.kind satisfies never`); a switch after any other mention
@@ -71,10 +79,13 @@
 //! namespace import or a path alias; and a file that has another such switch
 //! that was already broken.
 //!
-//! One kind of code that was already broken is still reported: a check by other
-//! means than a `switch`, a `never` or a `Record` (such as a table with a key for
-//! each member) that a switch in a new function replaces, if the function it was
-//! in doesn't name the type, or reaches the new one only through other old code.
+//! An accepted limit: a finding may still appear when an old function that
+//! already checked the type loses that code and calls the new function holding
+//! the switch. The rules above catch most of these. What is left is a check by
+//! other means than a `switch`, a `never` or a `Record` (such as a table with a
+//! key for each member) that a switch in a new function replaces, if the function
+//! it was in doesn't name the type, or reaches the new one only through other old
+//! code.
 //! So is a new switch that is never reached for another reason than the above,
 //! such as a call before it to a function that returns `never`: the side that adds
 //! it doesn't compile alone.
@@ -82,30 +93,40 @@
 //! No syntax tree is read before the entities show that one side changed an
 //! enum or a union, and the other side changed a file that names it beside a
 //! `switch` and either a `never`, or a `default` and the name of a function of
-//! the merge whose text has a `never`.
+//! the merge whose text has a `never`, or, with a repository reader, an `import`
+//! and new code with a `switch` and a `default`.
 
 use super::keys_ecma::resolves_to;
 use super::{
-    enum_member_name, mentions, node_field, plain_string, strip_dup_suffix, walk, FileAnalysis,
-    Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+    enum_member_name, is_in_dir, mentions, node_field, plain_string, strip_dup_suffix, walk,
+    FileAnalysis, Finding, FindingKind, MergeSide, RepoFiles, BASE, MAX_FILE_BYTES, MERGED, OURS,
+    THEIRS,
 };
+use crate::parse::parse_with_tree;
 use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
+use std::rc::Rc;
 use tree_sitter::{Node, Tree};
 
 /// The largest integer JavaScript prints exactly.
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 /// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
-    let files: Vec<&FileAnalysis> = files
+pub(super) fn run(
+    all: &[FileAnalysis],
+    opaque: &[&str],
+    repo: Option<&dyn RepoFiles>,
+    out: &mut Vec<Finding>,
+) {
+    let files: Vec<&FileAnalysis> = all
         .iter()
         .filter(|f| matches!(f.lang, Language::TypeScript | Language::Tsx))
         .collect();
-    // The `never` may be in another file than the `switch`.
+    // The `never` may be in another file than the `switch`, even an unchanged one.
     let any = |word: &str| files.iter().any(|f| f.src[MERGED].contains(word));
-    if !any("switch") || !any("never") {
+    if !any("switch") || (repo.is_none() && !any("never")) {
         return;
     }
     let mut changed = Vec::new();
@@ -122,7 +143,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     let mut candidates = Vec::new();
     for (home, side, name) in changed {
         let y = side.other().version();
-        let users = users(&files, &helpers, name, y);
+        let users = users(&files, &helpers, name, y, repo.is_some());
         if !users.is_empty()
             && !lost_code(&files, name, y)
             && !declared_elsewhere(&files, opaque, home, name)
@@ -143,6 +164,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         files: &files,
         opaque,
         modules: HashMap::new(),
+        outside: HashMap::new(),
     };
     for file in candidates
         .iter()
@@ -153,6 +175,9 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     let users: BTreeSet<usize> = candidates.iter().flat_map(|c| &c.users).copied().collect();
     for file in world.imported_helpers(&users) {
         world.read(file, false);
+    }
+    if let Some(repo) = repo {
+        world.outside = world.read_outside(&candidates, all, repo);
     }
     for candidate in &candidates {
         world.report(candidate, out);
@@ -236,9 +261,25 @@ fn changed_types<'s>(f: &'s FileAnalysis, x: usize) -> BTreeSet<&'s str> {
 
 /// The files that version `y` changed and whose merged text may hold a
 /// `switch` with a `never` check on the type `name`, its own or by a call to
-/// one of `helpers`.
-fn users(files: &[&FileAnalysis], helpers: &HashSet<&str>, name: &str, y: usize) -> Vec<usize> {
+/// one of `helpers` or, if `outside`, to a function of an unchanged file.
+fn users(
+    files: &[&FileAnalysis],
+    helpers: &HashSet<&str>,
+    name: &str,
+    y: usize,
+    outside: bool,
+) -> Vec<usize> {
     let calls = |text: &str| text.contains("default") && helpers.iter().any(|h| mentions(text, h));
+    // `assertNever` has no `never`, so only the new code can tell.
+    let imports = |f: &FileAnalysis| {
+        let merged = f.src[MERGED];
+        merged.contains("import")
+            && merged.contains("default")
+            && f.entities[y].iter().any(|e| {
+                let text = f.src[y].get(e.span.clone()).unwrap_or("");
+                text.contains("switch") && text.contains("default") && !f.src[BASE].contains(text)
+            })
+    };
     files
         .iter()
         .enumerate()
@@ -248,7 +289,7 @@ fn users(files: &[&FileAnalysis], helpers: &HashSet<&str>, name: &str, y: usize)
                 && merged.contains("switch")
                 && !merged.contains("@ts-nocheck")
                 && mentions(merged, name)
-                && (merged.contains("never") || calls(merged))
+                && (merged.contains("never") || calls(merged) || (outside && imports(f)))
         })
         .map(|(i, _)| i)
         .collect()
@@ -607,11 +648,9 @@ fn declares(text: &str, keyword: &str, name: &str) -> bool {
     })
 }
 
-/// Whether another file may add to the type or function `name` of file `home`:
-/// one with a `declare module` or the like that names it, or, when `home` seems
-/// to be a script (whose declarations are global), any that declares the name
-/// too.
-fn declared_elsewhere(files: &[&FileAnalysis], opaque: &[&str], home: usize, name: &str) -> bool {
+/// Whether a file of the merge has a `declare module` or the like and names
+/// `name`, so that it may add to the type or function.
+fn augmented(files: &[&FileAnalysis], opaque: &[&str], name: &str) -> bool {
     let augments = |text: &str| {
         mentions(text, name)
             && text.split("declare").skip(1).any(|rest| {
@@ -622,7 +661,14 @@ fn declared_elsewhere(files: &[&FileAnalysis], opaque: &[&str], home: usize, nam
             })
     };
     let all = files.iter().flat_map(|f| f.src);
-    if all.chain(opaque.iter().copied()).any(augments) {
+    all.chain(opaque.iter().copied()).any(augments)
+}
+
+/// Whether another file may add to the type or function `name` of file `home`:
+/// one that [`augmented`] finds, or, when `home` seems to be a script (whose
+/// declarations are global), any that declares the name too.
+fn declared_elsewhere(files: &[&FileAnalysis], opaque: &[&str], home: usize, name: &str) -> bool {
+    if augmented(files, opaque, name) {
         return true;
     }
     let module = |f: &&FileAnalysis| {
@@ -1414,6 +1460,112 @@ fn silenced(site: Node, src: &str) -> bool {
         .map_or(true, turns_off)
 }
 
+/// The exported functions of an unchanged file, by name.
+type Functions = Rc<HashMap<String, Function>>;
+
+/// The directory of the repository-relative `path`: `""` is the root.
+fn directory(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+/// The directories whose files the relative import `source` in the file at
+/// `importer` can name: that of the target, and the target as a directory.
+/// `None` for one above the repository's root.
+fn directories(importer: &str, source: &str) -> Option<Vec<String>> {
+    let mut parts: Vec<&str> = directory(importer)
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    for part in source.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    let target = parts.join("/");
+    let mut out = Vec::new();
+    // Else the source names a directory, never a file.
+    if !matches!(source.rsplit('/').next(), Some("" | "." | "..")) {
+        out.push(directory(&target).to_string());
+    }
+    out.push(target);
+    Some(out)
+}
+
+/// Whether the relative import `source` in the file at `importer` can name the
+/// file at `path`, which may be a declaration file (`n.d.ts` for `./n`). `None`
+/// for a package or a path alias.
+fn can_name(importer: Option<&str>, source: &str, path: &str) -> Option<bool> {
+    let code = [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .find_map(|end| path.strip_suffix(end))
+        .map(|stem| format!("{stem}.ts"));
+    resolves_to(importer, source, Some(code.as_deref().unwrap_or(path)))
+}
+
+/// The only unchanged file that the relative import `source` in the file at
+/// `importer` can name. `listed` has the files of each directory asked for.
+/// `None` when that is unsure.
+fn outside_file(
+    importer: &str,
+    source: &str,
+    repo: &dyn RepoFiles,
+    listed: &mut HashMap<String, Option<Vec<String>>>,
+) -> Option<String> {
+    let mut found = BTreeSet::new();
+    let mut packages = Vec::new();
+    for dir in directories(importer, source)? {
+        let files = listed
+            .entry(dir)
+            .or_insert_with_key(|dir| repo.files_in(dir))
+            .as_ref()?;
+        for path in files {
+            if can_name(Some(importer), source, path) == Some(true) {
+                found.insert(path.clone());
+            } else if path.rsplit('/').next() == Some("package.json") {
+                packages.push(directory(path).to_string());
+            }
+        }
+    }
+    let mut found = found.into_iter();
+    let path = found.next().filter(|_| found.next().is_none())?;
+    // An `index` file, where a `package.json` may name another one.
+    let is_index = path
+        .rsplit('/')
+        .next()
+        .is_some_and(|file| file.starts_with("index."));
+    if is_index && packages.iter().any(|dir| is_in_dir(&path, dir)) {
+        return None;
+    }
+    Some(path)
+}
+
+/// The functions that the unchanged file at `path` exports by their names,
+/// each bound once there. `None` when it can't be read.
+fn exported_functions(path: &str, src: &str) -> Option<Functions> {
+    let lang = Language::from_path(Path::new(path))
+        .filter(|lang| matches!(*lang, Language::TypeScript | Language::Tsx))?;
+    if src.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let tree = parse_with_tree(lang, src).ok()?.tree;
+    if tree.root_node().has_error() {
+        return None;
+    }
+    let mut module = Module::new(&tree, src);
+    let functions = std::mem::take(&mut module.functions);
+    Some(Rc::new(
+        functions
+            .into_iter()
+            .filter(|(name, f)| f.exported && module.times_bound(name) == 1)
+            .map(|(name, f)| (name.to_string(), f))
+            .collect(),
+    ))
+}
+
 /// The files of the merge, and what was read from those that matter.
 struct World<'f, 's> {
     files: &'f [&'f FileAnalysis<'s>],
@@ -1421,11 +1573,34 @@ struct World<'f, 's> {
     opaque: &'f [&'f str],
     /// Each file's versions. `None`: one of them is unknown.
     modules: HashMap<usize, Option<[Module<'s>; 4]>>,
+    /// The functions of the unchanged file that an import names, by the file of
+    /// the import and its source. They are the same in every version.
+    outside: HashMap<(usize, &'s str), Functions>,
 }
 
 /// What the type of a [`Candidate`] has in each version, by the property that a
 /// `switch` is on, if any.
 type Tables<'s> = HashMap<Option<&'s str>, [Option<Members<'s>>; 4]>;
+
+/// Whether version `x` alone added `key` to what a `switch` on `property` tells
+/// apart, version `y` did not, and all versions are known.
+fn added(tables: &Tables, property: Option<&str>, key: &Key, x: usize, y: usize) -> bool {
+    let Some(versions) = tables.get(&property) else {
+        return false;
+    };
+    let [Some(base), Some(with), Some(without), Some(merged)] =
+        [BASE, x, y, MERGED].map(|v| versions.get(v).and_then(Option::as_ref))
+    else {
+        return false;
+    };
+    [base, with, without]
+        .iter()
+        .all(|m| m.is_enum == merged.is_enum)
+        && merged.has(key)
+        && with.has(key)
+        && !base.has(key)
+        && !without.has(key)
+}
 
 /// A switch of one version on the type of a [`Candidate`].
 struct Resolved<'m, 's> {
@@ -1521,27 +1696,99 @@ impl<'s> World<'_, 's> {
         out
     }
 
-    /// The file that declares the function `name` of version `v` of `file`, its
-    /// name there, and the function.
+    /// What [`World::outside`] needs for the new switches on the types of
+    /// `candidates`. `all` has every file of the merge: an import that can name
+    /// one of them, in any language or version, is not looked up. Without such a
+    /// switch, `repo` is not asked.
+    fn read_outside(
+        &self,
+        candidates: &[Candidate],
+        all: &[FileAnalysis],
+        repo: &dyn RepoFiles,
+    ) -> HashMap<(usize, &'s str), Functions> {
+        let mut wanted = BTreeSet::new();
+        for c in candidates {
+            let tables = self.tables(c);
+            for &file in &c.users {
+                let importer = self.files.get(file).and_then(|f| f.path);
+                let source = |v: usize, site: &Site<'s>| {
+                    let (source, _) = self.module(file, v)?.imports.get(site.helper?.0)?;
+                    let known = |f: &FileAnalysis| {
+                        f.path
+                            .map_or(Some(true), |path| can_name(importer, source, path))
+                    };
+                    // Also not for a package, which can name none of them.
+                    all.iter()
+                        .all(|f| known(f) == Some(false))
+                        .then_some(*source)
+                };
+                let sites = self.sites(file, MERGED, c, &tables).unwrap_or_default();
+                if !sites.iter().any(|s| {
+                    source(MERGED, s.site).is_some() && self.lacks_added(c, file, s, &tables)
+                }) {
+                    continue;
+                }
+                // An old switch may be broken already, by another function.
+                for v in [BASE, OURS, THEIRS, MERGED] {
+                    let sites = self.module(file, v).map_or(&[][..], |m| &m.sites);
+                    wanted.extend(sites.iter().filter_map(|s| Some((file, source(v, s)?))));
+                }
+            }
+        }
+        let mut listed = HashMap::new();
+        let mut importers: BTreeMap<String, Vec<(usize, &'s str)>> = BTreeMap::new();
+        for (file, source) in wanted {
+            let importer = self.files.get(file).and_then(|f| f.path);
+            let path = importer.and_then(|i| outside_file(i, source, repo, &mut listed));
+            if let Some(path) = path {
+                importers.entry(path).or_default().push((file, source));
+            }
+        }
+        let mut out = HashMap::new();
+        if importers.is_empty() {
+            return out;
+        }
+        let paths: Vec<String> = importers.keys().cloned().collect();
+        let texts = repo.read(&paths);
+        if texts.len() != paths.len() {
+            return out;
+        }
+        for ((path, imports), text) in importers.into_iter().zip(texts) {
+            let Some(functions) = text.and_then(|text| exported_functions(&path, &text)) else {
+                continue;
+            };
+            out.extend(imports.into_iter().map(|key| (key, Rc::clone(&functions))));
+        }
+        out
+    }
+
+    /// The file of the merge that declares the function `name` of version `v` of
+    /// `file`, or `None` for an unchanged one, its name there, and the function.
     fn function(
         &self,
         file: usize,
         v: usize,
         name: &'s str,
-    ) -> Option<(usize, &'s str, &Function)> {
+    ) -> Option<(Option<usize>, &'s str, &Function)> {
         let module = self.module(file, v)?;
         if module.times_bound(name) != 1 {
             return None;
         }
         if let Some(function) = module.functions.get(name) {
-            return Some((file, name, function));
+            return Some((Some(file), name, function));
         }
         let (source, original) = module.imports.get(name)?;
-        let home = self.imported_file(file, v, source)?;
+        let Some(home) = self.imported_file(file, v, source) else {
+            let there = self.outside.get(&(file, *source))?;
+            return Some((None, *original, there.get(*original)?));
+        };
         let there = self.module(home, v)?;
         let function = there.functions.get(original)?;
-        (function.exported && there.times_bound(original) == 1)
-            .then_some((home, *original, function))
+        (function.exported && there.times_bound(original) == 1).then_some((
+            Some(home),
+            *original,
+            function,
+        ))
     }
 
     /// Whether the parameter of `helper` in version `v` of `file` is known to be
@@ -1554,8 +1801,17 @@ impl<'s> World<'_, 's> {
     /// Whether another file may add an overload to `helper` in the merge.
     fn overloaded_elsewhere(&self, file: usize, (name, _): Helper<'s>) -> bool {
         self.function(file, MERGED, name)
-            .map_or(true, |(home, name, _)| {
-                declared_elsewhere(self.files, self.opaque, home, name)
+            .map_or(true, |(home, name, _)| match home {
+                Some(home) => declared_elsewhere(self.files, self.opaque, home, name),
+                // A changed file that doesn't parse has no path here, and may be
+                // the one that the import names.
+                None => {
+                    augmented(self.files, self.opaque, name)
+                        || self
+                            .opaque
+                            .iter()
+                            .any(|text| text.contains("export") && mentions(text, name))
+                }
             })
     }
 
@@ -1599,27 +1855,28 @@ impl<'s> World<'_, 's> {
         Some(found.collect())
     }
 
-    fn report(&self, c: &Candidate, out: &mut Vec<Finding>) {
+    /// Whether the merged switch `found` of `file` is new and lacks only members
+    /// that the side of `c` added.
+    fn lacks_added(
+        &self,
+        c: &Candidate,
+        file: usize,
+        found: &Resolved<'_, 's>,
+        tables: &Tables<'s>,
+    ) -> bool {
+        let Resolved { site, missing, .. } = found;
         let (x, y) = (c.side.version(), c.side.other().version());
-        let tables = self.tables(c);
-        // Whether the side of `c` alone added `key`, and all versions are known.
-        let added = |property: Option<&str>, key: &Key| {
-            let Some(versions) = tables.get(&property) else {
-                return false;
-            };
-            let [Some(base), Some(with), Some(without), Some(merged)] =
-                [BASE, x, y, MERGED].map(|v| versions.get(v).and_then(Option::as_ref))
-            else {
-                return false;
-            };
-            [base, with, without]
+        !missing.is_empty()
+            && !site.silenced
+            && missing
                 .iter()
-                .all(|m| m.is_enum == merged.is_enum)
-                && merged.has(key)
-                && with.has(key)
-                && !base.has(key)
-                && !without.has(key)
-        };
+                .all(|key| added(tables, site.property, key, x, y))
+            && is_new(self.files, file, site, x, y)
+    }
+
+    fn report(&self, c: &Candidate, out: &mut Vec<Finding>) {
+        let y = c.side.other().version();
+        let tables = self.tables(c);
         for &file in &c.users {
             let [Some(base), Some(ours), Some(theirs), Some(merged)] =
                 [BASE, OURS, THEIRS, MERGED].map(|v| self.sites(file, v, c, &tables))
@@ -1631,11 +1888,9 @@ impl<'s> World<'_, 's> {
             if inputs.any(|s| s.checked && !s.missing.is_empty()) {
                 continue;
             }
-            for Resolved { site, missing, .. } in merged.iter().filter(|s| s.checked) {
-                if missing.is_empty()
-                    || site.silenced
-                    || !missing.iter().all(|key| added(site.property, key))
-                    || !is_new(self.files, file, site, x, y)
+            for found in merged.iter().filter(|s| s.checked) {
+                let Resolved { site, missing, .. } = found;
+                if !self.lacks_added(c, file, found, &tables)
                     || site
                         .helper
                         .is_some_and(|helper| self.overloaded_elsewhere(file, helper))
@@ -1689,6 +1944,10 @@ mod tests {
     /// The findings, and the most source bytes parsed again at once, with every
     /// syntax tree dropped: 0 means the check read no tree.
     fn run_dropped(files: &[(&str, [&str; 4])]) -> (usize, usize) {
+        run_dropped_in(files, None)
+    }
+
+    fn run_dropped_in(files: &[(&str, [&str; 4])], repo: Option<&dyn RepoFiles>) -> (usize, usize) {
         let files: Vec<FileAnalysis> = files
             .iter()
             .map(|(path, [base, ours, theirs, merged])| {
@@ -1703,7 +1962,7 @@ mod tests {
             })
             .collect();
         let mut out = Vec::new();
-        let bytes = reparsed::peak_of(|| run(&files, &[], &mut out));
+        let bytes = reparsed::peak_of(|| run(&files, &[], repo, &mut out));
         (out.len(), bytes)
     }
 
@@ -1824,6 +2083,65 @@ mod tests {
             ),
         ] {
             assert_eq!(run_dropped(&files), (0, 0), "{name}");
+        }
+    }
+
+    /// A repository whose only file is `n.ts`, that counts how often it is asked.
+    #[derive(Default)]
+    struct Counting(std::cell::Cell<usize>);
+
+    impl RepoFiles for Counting {
+        fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+            self.0.set(self.0.get() + 1);
+            Some(match dir {
+                "" => vec!["n.ts".to_string()],
+                _ => Vec::new(),
+            })
+        }
+
+        fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+            self.0.set(self.0.get() + 1);
+            let text = "export function assertNever(x: never): never {\n  throw x;\n}\n";
+            paths.iter().map(|_| Some(text.to_string())).collect()
+        }
+    }
+
+    #[test]
+    fn asks_the_repository_only_after_both_changes() {
+        let s = "export type S = { k: 'a' } | { k: 'b' };\n";
+        let s2 = "export type S = { k: 'a' } | { k: 'b' } | { k: 'c' };\n";
+        let head = "import { S } from './s';\nimport { assertNever } from './n';\n";
+        let l = format!(
+            "{head}export function g(s: S) {{\n  switch (s.k) {{\n    case 'a':\n    case 'b':\n      \
+             return 1;\n    default:\n      return assertNever(s);\n  }}\n}}\n"
+        );
+        let l = l.as_str();
+        let run_in = |files: &[(&str, [&str; 4])]| {
+            let repo = Counting::default();
+            let (found, bytes) = run_dropped_in(files, Some(&repo));
+            (found, bytes, repo.0.get())
+        };
+        let (found, bytes, asked) = run_in(&[("s.ts", [s, s2, s, s2]), ("b.ts", ["", "", l, l])]);
+        assert_eq!((found, asked), (1, 3), "two directories and one file");
+        assert!(bytes > 0, "the counter must see a tree that is read");
+
+        let old = l.replace("g(", "h(");
+        let edited = format!("{l}export const y = 1;\n");
+        for (name, files) in [
+            (
+                "no member added",
+                [("s.ts", [s; 4]), ("b.ts", ["", "", l, l])],
+            ),
+            (
+                "no new switch",
+                [("s.ts", [s, s2, s, s2]), ("b.ts", [l, l, &edited, &edited])],
+            ),
+            (
+                "an old switch that was renamed",
+                [("s.ts", [s, s2, s, s2]), ("b.ts", [&old, &old, l, l])],
+            ),
+        ] {
+            assert_eq!(run_in(&files), (0, 0, 0), "{name}");
         }
     }
 }
