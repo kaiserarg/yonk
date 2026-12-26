@@ -1420,6 +1420,7 @@ mod tests {
             "app.ts",
             "m.py",
             "go.sum",
+            "go.work.sum",
             "CHANGELOG-1.x.md",
         ] {
             assert!(crate::bench::replay::routed_to_yonk(path), "{path}");
@@ -1441,6 +1442,7 @@ mod tests {
             "package-lock.json merge=yonk",
             "pnpm-lock.yaml merge=yonk",
             "go.sum merge=yonk",
+            "go.work.sum merge=yonk",
             "CHANGELOG* merge=yonk",
             "History* merge=yonk",
             "NEWS* merge=yonk",
