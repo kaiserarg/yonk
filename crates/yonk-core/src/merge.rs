@@ -4863,6 +4863,12 @@ fn unit_rules(
             trailing_comment::merge(texts, kind, lang, files),
         )
     })
+    .or_else(|| {
+        offered(
+            "keyword_args_python",
+            keyword_args_python::merge(texts, kind, opts, lang, files),
+        )
+    })
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
@@ -5635,6 +5641,7 @@ mod go_struct_fields; // bead yonk-jdlih
 mod groups;
 mod import_edits; // bead yonk-cw5k9.2
 mod keyed_list_items; // bead yonk-cw5k9.39
+mod keyword_args_python; // bead yonk-cw5k9.42
 mod line_endings; // bead yonk-cw5k9.2
 mod list_append; // bead yonk-slg.24
 mod list_removals; // bead yonk-cw5k9.2
@@ -12530,6 +12537,7 @@ function defineGetter(obj, name, getter) {
             ("insert_before_reworded", false),
             ("keyed_list_items", false),
             ("trailing_comment", false),
+            ("keyword_args_python", false),
             ("line_endings", true),
             ("same_edit", true),
         ] {
