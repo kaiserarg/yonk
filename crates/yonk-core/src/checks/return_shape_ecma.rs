@@ -5,7 +5,9 @@
 //!
 //! - `const { x } = load()` after the key `x` is gone from the returned object,
 //!   also when the function now returns an array;
-//! - `const [n, set] = useK()` after an array or tuple became an object.
+//! - `const [n, set] = useK()` after an array or tuple became an object;
+//! - `const [n, s] = f()` after a tuple lost the element that `s` reads, in
+//!   TypeScript only (`TS2493`).
 //!
 //! The use is in the file that declares the function or in one that imports it
 //! by name. It is `await load()` if the function is `async`, and only then.
@@ -14,7 +16,7 @@
 //! object, array or tuple type written in place, or else from its only
 //! `return`, when that is an object or array literal and a statement of the
 //! function's own block (or from the expression that is an arrow function's
-//! body).
+//! body). An array literal is a tuple if it is `as const`.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -28,6 +30,12 @@
 //!   every array has (`length`) from a result that is now an array.
 //! - In JavaScript a key with a default (`{ x = 1 }`) is not reported.
 //!   TypeScript rejects it all the same.
+//! - The length of a tuple with a rest element, or of a literal with a hole,
+//!   is unknown, and an array that is no tuple has none. An optional element
+//!   counts as present.
+//! - Holes, a rest and elements with a default (`[n, s = 1]`) read nothing that
+//!   must be there: TypeScript accepts them on a shorter tuple. A pattern that
+//!   was too long for the old tuple already is not reported.
 //! - A declaration with a type (`const { x }: T = load()`) is not judged.
 //! - Every mention of the name in the file with the use, and in the file that
 //!   declares it, is on a short list of uses that can't give it another
@@ -43,8 +51,9 @@
 //! `Promise<..>`, methods, default and namespace imports, `require`,
 //! re-exports, path aliases, a result kept in a variable first
 //! (`const r = load(); r.x`), assignments (`({ x } = load())`), nested patterns
-//! whose outer key is still there, the length of a tuple, and files outside the
-//! merge.
+//! whose outer key or element is still there, patterns inside a rest
+//! (`[...[a, b]]`), an array that became a tuple, tuples with a rest or a
+//! spread, a tuple whose length both sides changed, and files outside the merge.
 //!
 //! Which function changed is read from the entities' texts, and whether the
 //! other side can have added a destructuring from its text, so a merge without
@@ -159,9 +168,11 @@ fn check_home(files: &[FileAnalysis], home: usize, side: MergeSide, out: &mut Fo
     }
     let results = |v: usize| Some(functions(&*f.tree(v)?, f.src[v], &names));
     let (base, after) = (results(BASE)?, results(x)?);
-    let may_break = names.iter().any(
-        |name| matches!((known(&base, name), known(&after, name)), (Some(b), Some(a)) if b != a),
-    );
+    // Only what breaks a use of the base can break one in the merge.
+    let may_break = names.iter().any(|name| {
+        let (b, a) = (known(&base, name), known(&after, name));
+        matches!((b, a), (Some(b), Some(a)) if change(b, a, b, a).is_some())
+    });
     if !may_break {
         return None;
     }
@@ -326,15 +337,14 @@ fn group_end(text: &str) -> Option<usize> {
 
 type Names<'a> = BTreeSet<&'a str>;
 
-#[derive(PartialEq, Eq)]
 enum Shape<'a> {
     /// An object with these keys.
     Object(Names<'a>),
-    Array,
+    /// An array, with its length if it is a tuple of a known one.
+    Array(Option<usize>),
 }
 
 /// What a function returns.
-#[derive(PartialEq, Eq)]
 struct Returned<'a> {
     shape: Shape<'a>,
     is_async: bool,
@@ -354,6 +364,8 @@ enum Change<'a> {
     Removed(Names<'a>),
     /// It made an array an object.
     ToObject,
+    /// It made a tuple of length `from` one of length `to`.
+    Shorter { from: usize, to: usize },
 }
 
 /// What `x` changed, in the merge too, that breaks a destructuring written for
@@ -371,7 +383,7 @@ fn change<'a>(
         OBJECT_MEMBERS.contains(&key)
             || match &r.shape {
                 Shape::Object(keys) => keys.contains(key),
-                Shape::Array => ARRAY_MEMBERS.contains(&key),
+                Shape::Array(_) => ARRAY_MEMBERS.contains(&key),
             }
     };
     match (&base.shape, &y.shape) {
@@ -383,10 +395,14 @@ fn change<'a>(
                 .collect();
             (!gone.is_empty()).then_some(Change::Removed(gone))
         }
-        (Shape::Array, Shape::Array) => {
-            let is_object = |r: &Returned| matches!(r.shape, Shape::Object(_));
-            (is_object(x) && is_object(merged)).then_some(Change::ToObject)
-        }
+        (Shape::Array(from), Shape::Array(kept)) => match (&x.shape, &merged.shape) {
+            (Shape::Object(_), Shape::Object(_)) => Some(Change::ToObject),
+            (Shape::Array(to), Shape::Array(now)) if from == kept && to == now => {
+                let (from, to) = ((*from)?, (*to)?);
+                (to < from).then_some(Change::Shorter { from, to })
+            }
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -455,7 +471,8 @@ fn type_shape<'a>(mut written: Node, src: &'a str) -> Option<Shape<'a>> {
         written = first_child(written)?;
     }
     match written.kind() {
-        "tuple_type" | "array_type" => Some(Shape::Array),
+        "array_type" => Some(Shape::Array(None)),
+        "tuple_type" => Some(Shape::Array(tuple_length(written, src))),
         "object_type" => ts_object_members(written, src)
             .into_iter()
             .map(|member| member.name.filter(|n| is_plain(n)))
@@ -463,6 +480,39 @@ fn type_shape<'a>(mut written: Node, src: &'a str) -> Option<Shape<'a>> {
             .map(Shape::Object),
         _ => None,
     }
+}
+
+/// The length of a tuple type; `None` if it has a rest element, named or not.
+fn tuple_length(tuple: Node, src: &str) -> Option<usize> {
+    let elements = elements(tuple).0;
+    let fixed = |(_, n): &(usize, Node)| {
+        src.get(n.byte_range())
+            .is_some_and(|text| !text.starts_with("..."))
+    };
+    elements.iter().all(fixed).then_some(elements.len())
+}
+
+/// The length of an array literal without a spread; `None` if it has a hole.
+fn literal_length(array: Node) -> Option<usize> {
+    let (elements, commas) = elements(array);
+    let in_place = elements.iter().enumerate().all(|(i, (at, _))| i == *at);
+    // One comma may trail.
+    (in_place && commas <= elements.len()).then_some(elements.len())
+}
+
+/// The elements of an array literal, array pattern or tuple type, each with its
+/// index, and the number of commas.
+fn elements(list: Node) -> (Vec<(usize, Node)>, usize) {
+    let (mut found, mut commas) = (Vec::new(), 0);
+    let mut c = list.walk();
+    for child in list.children(&mut c) {
+        if child.kind() == "," {
+            commas += 1;
+        } else if child.is_named() && !child.is_extra() {
+            found.push((commas, child));
+        }
+    }
+    (found, commas)
 }
 
 /// The expression that `function` returns; `None` if it has several, or one
@@ -500,17 +550,20 @@ fn result(function: Node) -> Option<Node> {
 
 /// The shape of an object or array literal, also in parentheses or `as const`.
 fn literal_shape<'a>(mut value: Node, src: &'a str) -> Option<Shape<'a>> {
+    let mut constant = false;
     loop {
         match value.kind() {
             "parenthesized_expression" => {}
-            "as_expression" if has_child(value, "const") => {}
+            "as_expression" if has_child(value, "const") => constant = true,
             _ => break,
         }
         value = first_child(value)?;
     }
     match value.kind() {
         "object" => literal_keys(value, src).map(Shape::Object),
-        "array" => (!has_child(value, "spread_element")).then_some(Shape::Array),
+        "array" if has_child(value, "spread_element") => None,
+        "array" if constant => Some(Shape::Array(literal_length(value))),
+        "array" => Some(Shape::Array(None)),
         _ => None,
     }
 }
@@ -679,6 +732,13 @@ impl<'f> Target<'f, '_> {
                 gone
             }
             (Change::ToObject, "array_pattern") => Names::new(),
+            (&Change::Shorter { from, to }, "array_pattern") => {
+                // From `from` on, the old tuple was too short as well.
+                if !(to..from).contains(&last_read(pattern)?) {
+                    return None;
+                }
+                Names::new()
+            }
             _ => return None,
         };
         let mut call = unwrapped(declarator.child_by_field_name("value")?);
@@ -702,7 +762,7 @@ impl<'f> Target<'f, '_> {
             .collect();
         let names = match self.change {
             Change::Removed(_) => "{ .. }",
-            Change::ToObject => "[..]",
+            Change::ToObject | Change::Shorter { .. } => "[..]",
         };
         let wait = if awaited { "await " } else { "" };
         Some(Broken {
@@ -758,6 +818,10 @@ impl<'f> Target<'f, '_> {
             Change::ToObject => {
                 format!("made `{}` return an object instead of an array", self.name)
             }
+            Change::Shorter { from, to } => format!(
+                "made `{}` return a tuple of length {to} instead of {from}",
+                self.name
+            ),
         };
         Some(Finding {
             path: self.files.get(i)?.path.map(str::to_string),
@@ -792,6 +856,16 @@ fn read_keys<'a>(pattern: Node, src: &'a str, typed: bool) -> Names<'a> {
             _ => None,
         })
         .collect()
+}
+
+/// The last index that an array pattern reads and that must be there: not that
+/// of a hole, a rest or an element with a default.
+fn last_read(pattern: Node) -> Option<usize> {
+    elements(pattern)
+        .0
+        .into_iter()
+        .rfind(|(_, n)| !matches!(n.kind(), "rest_pattern" | "assignment_pattern"))
+        .map(|(at, _)| at)
 }
 
 /// Whether a file mocks modules, so that an import may be a stand-in.
@@ -1050,6 +1124,23 @@ mod tests {
         let (found, parses) = check(LOAD, &renamed, USE);
         assert_eq!(found, 1);
         assert!(parses > 0, "the count above would miss a parse");
+    }
+
+    #[test]
+    fn a_tuple_that_is_not_shorter_costs_nothing_more() {
+        let user = "import { load } from \"./a\";\n\nexport const [n, s] = load();\n";
+        let array = |result: &str| format!("export function load() {{\n  return {result};\n}}\n");
+        let grown = check(&array("[1, 2]"), &array("[1, 2, 3]"), user);
+        assert_eq!(grown.0, 0);
+        let (base, longer) = (array("[1, 2] as const"), array("[1, 2, 3] as const"));
+        assert_eq!(check(&base, &longer, user), grown);
+        let (found, parses) = check(&longer, &array("[1] as const"), user);
+        assert_eq!(found, 1);
+        assert!(parses > grown.1, "a tuple that grew stops early");
+
+        let typed = "export function load(): [number, string] {\n  return make(1);\n}\n";
+        let body = typed.replace("make(1)", "make(2)");
+        assert_eq!(check(typed, &body, user), (0, 0));
     }
 
     #[test]
