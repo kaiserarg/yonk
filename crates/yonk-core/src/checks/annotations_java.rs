@@ -4,6 +4,11 @@
 //! cleanly, but the result does not compile (`annotation @A is missing a
 //! default value for the element 'max'`).
 //!
+//! Or one side changes the type of an element between `int`, `long`, `boolean`
+//! and `String`, and the other adds a use that sets it to a literal only the old
+//! type takes: `@K(x = 1)`, where `x` is now a `String` (`incompatible types:
+//! int cannot be converted to String`).
+//!
 //! # What counts
 //!
 //! An annotation is followed when every version of the merge declares its name
@@ -15,12 +20,22 @@
 //! (`@p.A`) is read like `@A`, and so is `@O.A` for an `A` declared directly in
 //! the type `O` of the same file or package.
 //!
+//! A changed type is followed when every version has the element with one of the
+//! four types, written `String` or `java.lang.String`: the old one in base and
+//! on the other side, the new one on the changing side and in the merge. A
+//! value counts when it is a literal, also in parentheses or with a sign. An
+//! `int` takes an `int` or `char` literal, a `long` also a `long` one. So `int`
+//! to `long` breaks nothing, and `long` to `int` breaks `1L`. In what follows, a
+//! use that sets the element to a literal the new type refuses is treated like
+//! one without a required element.
+//!
 //! A file is reported, once for each element, when the other side added such a
 //! use to it and the merged text has one. The use must fit the annotation as
-//! the other side has it: it sets all that is required there, and nothing that
-//! does not exist. The side that changed the annotation must have no use at all
-//! without the element, not even one that may mean another annotation:
-//! otherwise it was broken before the merge, or misread here.
+//! the other side has it: it sets all that is required there, nothing that does
+//! not exist, and nothing to a literal its type refuses. The side that changed
+//! the annotation must have no use at all without the element, not even one
+//! that may mean another annotation: otherwise it was broken before the merge,
+//! or misread here.
 //!
 //! # What is left out
 //!
@@ -31,7 +46,8 @@
 //! another source tree (see [`sees`]), or of another package without `public`;
 //! and a use inside a type with a supertype the merge doesn't show, from which
 //! it may inherit a member type of that name. A use on such a type itself is
-//! not inside it, so it is reported.
+//! not inside it, so it is reported. A value that is no literal, such as a
+//! constant or `1 + 2`, is never said to have the wrong type.
 //!
 //! The `p` of `@p.A` may also be a type, which wins over the package. So a use
 //! by full name is left out if a part of the package's name is also a type of
@@ -53,18 +69,22 @@
 //! file; an element that moved between two annotations of one file; an element
 //! with a comment inside its `max( )` or before the `;`; an element written
 //! `int max()[]`; members of types with unseen supertypes; and a use that takes
-//! the place of another without the element in the same file. An element that
-//! was renamed or removed is not looked for here, but the new name of a renamed
-//! one counts as an added element.
+//! the place of another without the element in the same file. Of changed types:
+//! constants and expressions; a change to or from an array type; every other
+//! type (`byte`, `double`, `Class`, an enum); two elements of one name that
+//! swap their types in one file; and an element with a comment between its type
+//! and its name. An element that was renamed or removed is not looked for here,
+//! but the new name of a renamed one counts as an added element.
 //!
 //! # Cost
 //!
-//! A text scan for elements without a default in each Java file a side changed
-//! that has an `@interface`. Only when there are more of one name than in base,
+//! A text scan for elements in each Java file a side changed that has an
+//! `@interface`. Only when there are more of one name without a default than in
+//! base, or one name has a new type that refuses a literal the old one takes,
 //! and a file the other side changed has an `@A`, `@p.A` or `@O.A` for an
 //! annotation declared there: one walk of every merged Java file, and then,
-//! only if one has a use without a required element, of the other versions that
-//! differ from it.
+//! only if one has a use without a required element or with a literal of the
+//! wrong type, of the other versions that differ from it.
 
 use super::paths_rust::{children, text};
 use super::{
@@ -95,7 +115,7 @@ fn findings(
 ) -> Option<Vec<Finding>> {
     let merged = Version::new(files, MERGED, opaque, None)?;
     let mut names: Vec<&str> = names.iter().copied().collect();
-    names.retain(|name| merged.has_short_use(name));
+    names.retain(|name| merged.may_break(name));
     if names.is_empty() {
         return Some(Vec::new());
     }
@@ -142,7 +162,7 @@ fn findings(
 // ------------------------------------------------------------------- Gate
 
 /// The names of the annotations that one side may have given a new required
-/// element and the other may have added a use of.
+/// element or an element of another type, and the other may have added a use of.
 fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> BTreeSet<&'a str> {
     let mut out = BTreeSet::new();
     for (side, other) in [(OURS, THEIRS), (THEIRS, OURS)] {
@@ -160,7 +180,7 @@ fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> BTreeSet<&'a str> {
             }
             let before = required(old);
             let more = |(name, n): (&str, usize)| n > before.get(name).copied().unwrap_or(0);
-            if required(new).into_iter().any(more) {
+            if required(new).into_iter().any(more) || retyped(old, new) {
                 out.extend(annotations(new).filter(|name| used(name)));
             }
         }
@@ -180,24 +200,61 @@ fn qualified_use(src: &str, name: &str) -> bool {
     })
 }
 
-/// How often `src` has a `name();`, by name: an element without a default, or
-/// a method or call without arguments. Comments and strings are read too: this
-/// only says where to look.
+/// The word `s` ends with, or nothing.
+fn last_word(s: &str) -> &str {
+    s.rsplit(|c| !is_word(c)).next().unwrap_or("")
+}
+
+/// Each `type name();` and `type name() default` in `src`: the last word of the
+/// type (empty for `int[]`), the name, and whether it has no default. A method
+/// or call without arguments looks the same, and comments and strings are read
+/// too: this only says where to look.
+fn declarations(src: &str) -> impl Iterator<Item = (&str, &str, bool)> {
+    src.match_indices('(').filter_map(|(at, _)| {
+        let rest = src.get(at..)?.strip_prefix('(')?;
+        let rest = rest.trim_start().strip_prefix(')')?.trim_start();
+        let required = rest.starts_with(';');
+        if !required && !rest.starts_with("default") {
+            return None;
+        }
+        let before = src.get(..at)?.trim_end();
+        let name = last_word(before);
+        let ty = last_word(before.strip_suffix(name)?.trim_end());
+        (!name.is_empty()).then_some((ty, name, required))
+    })
+}
+
+/// How often `src` has a `name();`, by name: an element without a default.
 fn required(src: &str) -> HashMap<&str, usize> {
     let mut out = HashMap::new();
-    for (at, _) in src.match_indices('(') {
-        let rest = src.get(at..).and_then(|s| s.strip_prefix('('));
-        let rest = rest.and_then(|s| s.trim_start().strip_prefix(')'));
-        if !rest.is_some_and(|s| s.trim_start().starts_with(';')) {
-            continue;
-        }
-        let before = src.get(..at).unwrap_or("").trim_end();
-        let name = before.rsplit(|c| !is_word(c)).next().unwrap_or("");
-        if !name.is_empty() {
-            *out.entry(name).or_default() += 1;
-        }
+    for (_, name, _) in declarations(src).filter(|d| d.2) {
+        *out.entry(name).or_default() += 1;
     }
     out
+}
+
+/// Whether an element of `old` may have a type in `new` that refuses a literal
+/// it took: fewer have its name and old type, and more its name and new type.
+fn retyped(old: &str, new: &str) -> bool {
+    let count = |src| {
+        let mut out: HashMap<(&str, Ty), usize> = HashMap::new();
+        for (ty, name, _) in declarations(src) {
+            if let Some(ty) = Ty::parse(ty) {
+                *out.entry((name, ty)).or_default() += 1;
+            }
+        }
+        out
+    };
+    let (old, new) = (count(old), count(new));
+    let more = |a: &HashMap<(&str, Ty), usize>, b: &HashMap<(&str, Ty), usize>, key| {
+        a.get(key).copied().unwrap_or(0) > b.get(key).copied().unwrap_or(0)
+    };
+    old.keys()
+        .filter(|from| more(&old, &new, from))
+        .any(|from| {
+            let mut to = new.keys().filter(|to| to.0 == from.0);
+            to.any(|to| narrows(from.1, to.1) && more(&new, &old, to))
+        })
 }
 
 /// The name after each `@interface` in `src`.
@@ -224,9 +281,141 @@ fn looks_like_java(text: &str) -> bool {
     package
 }
 
+// --------------------------------------------------------------- Literals
+
+// `param_types_java.rs` has twins of these for the arguments of a call, private
+// there. The rules differ: an annotation narrows a constant, so `byte x()` takes
+// a `1`, which a `byte` parameter does not.
+
+/// The type of a literal, as far as [`Ty`] needs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lit {
+    Int,
+    Long,
+    Char,
+    Bool,
+    Str,
+    /// A `float`, a `double` or `null`, which no [`Ty`] takes in an annotation.
+    Other,
+}
+
+impl Lit {
+    const ALL: [Lit; 6] = [
+        Lit::Int,
+        Lit::Long,
+        Lit::Char,
+        Lit::Bool,
+        Lit::Str,
+        Lit::Other,
+    ];
+
+    /// The literal `node`, also in parentheses or with a sign; `None` for any
+    /// other value.
+    fn read(node: Node, src: &str) -> Option<Lit> {
+        let mut node = node;
+        let mut signed = false;
+        loop {
+            node = match node.kind() {
+                "parenthesized_expression" => children(node).into_iter().find(Node::is_named)?,
+                "unary_expression" => {
+                    let sign = node.child_by_field_name("operator")?.kind();
+                    matches!(sign, "+" | "-").then_some(())?;
+                    signed = true;
+                    node.child_by_field_name("operand")?
+                }
+                _ => break,
+            };
+        }
+        let lit = match node.kind() {
+            "decimal_integer_literal"
+            | "hex_integer_literal"
+            | "octal_integer_literal"
+            | "binary_integer_literal" => match text(node, src)?.ends_with(['l', 'L']) {
+                true => Lit::Long,
+                false => Lit::Int,
+            },
+            "decimal_floating_point_literal" | "hex_floating_point_literal" => Lit::Other,
+            // A sign makes these an `int`, or an error.
+            _ if signed => return None,
+            "character_literal" => Lit::Char,
+            "true" | "false" => Lit::Bool,
+            "string_literal" => {
+                let parts = children(node);
+                let plain = parts.iter().all(|c| c.kind() != "string_interpolation");
+                plain.then_some(Lit::Str)?
+            }
+            "null_literal" => Lit::Other,
+            _ => return None,
+        };
+        Some(lit)
+    }
+}
+
+/// The types of an element that are followed.
+///
+/// A `String` may also be a type of the project. That needs no lookup: as the
+/// type of an element it is then an enum or an annotation, which takes no
+/// literal, so a `1` is wrong for it too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Ty {
+    Int,
+    Long,
+    Bool,
+    Str,
+}
+
+impl Ty {
+    fn parse(text: &str) -> Option<Ty> {
+        Some(match text {
+            "int" => Ty::Int,
+            "long" => Ty::Long,
+            "boolean" => Ty::Bool,
+            "String" | "java.lang.String" => Ty::Str,
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Ty::Int => "int",
+            Ty::Long => "long",
+            Ty::Bool => "boolean",
+            Ty::Str => "String",
+        }
+    }
+
+    /// Whether an element of this type can be set to `lit`.
+    fn takes(self, lit: Lit) -> bool {
+        match self {
+            Ty::Int => matches!(lit, Lit::Int | Lit::Char),
+            Ty::Long => matches!(lit, Lit::Int | Lit::Char | Lit::Long),
+            Ty::Bool => lit == Lit::Bool,
+            Ty::Str => lit == Lit::Str,
+        }
+    }
+}
+
+/// Whether `old` takes a literal that `new` refuses.
+fn narrows(old: Ty, new: Ty) -> bool {
+    let mut all = Lit::ALL.into_iter();
+    all.any(|lit| old.takes(lit) && !new.takes(lit))
+}
+
 // ----------------------------------------------------------------- Target
 
-/// An annotation element that only one side, and the merge, require.
+/// How one side changed an element.
+#[derive(Clone, Copy)]
+enum Change {
+    /// It is new, without a default.
+    Added,
+    /// It had a default.
+    Dropped,
+    /// It had a type that takes other literals.
+    Retyped { old: Ty, new: Ty },
+}
+
+/// An annotation element that only one side, and the merge, require or have with
+/// its new type.
 struct Target<'v> {
     /// The annotation.
     name: &'v str,
@@ -235,14 +424,13 @@ struct Target<'v> {
     /// Whether it is declared in another type.
     nested: bool,
     element: &'v str,
-    /// Whether base has the element, with a default.
-    dropped: bool,
+    change: Change,
     side: MergeSide,
     /// The elements the annotation has on the other side.
     others: &'v [Element<'v>],
 }
 
-/// The new required elements of the annotation `name`, given base, ours, theirs
+/// The changed elements of the annotation `name`, given base, ours, theirs
 /// and the merge. None if they don't all declare it once, in the same place and
 /// readably.
 fn targets<'v>(name: &'v str, versions: [&'v Version; 4]) -> Vec<Target<'v>> {
@@ -262,20 +450,40 @@ fn targets<'v>(name: &'v str, versions: [&'v Version; 4]) -> Vec<Target<'v>> {
     else {
         return Vec::new();
     };
-    let requires = |all: &[Element], name: &str| all.iter().any(|e| e.required && e.name == name);
+    let find = |all: &'v [Element<'v>], name: &str| all.iter().find(|e| e.name == name);
+    let requires = |all, name: &str| find(all, name).is_some_and(|e| e.required);
+    let type_of = |all, name: &str| find(all, name).and_then(|e| e.ty);
     let mut out = Vec::new();
     for (side, own, others) in [(MergeSide::Ours, o, t), (MergeSide::Theirs, t, o)] {
-        for e in own.iter().filter(|e| e.required) {
-            if requires(m, e.name) && !requires(b, e.name) && !requires(others, e.name) {
+        for e in own {
+            let mut push = |change| {
                 out.push(Target {
                     name,
                     package,
                     nested,
                     element: e.name,
-                    dropped: b.iter().any(|old| old.name == e.name),
+                    change,
                     side,
                     others,
                 });
+            };
+            if e.required
+                && requires(m, e.name)
+                && !requires(b, e.name)
+                && !requires(others, e.name)
+            {
+                push(match find(b, e.name) {
+                    Some(_) => Change::Dropped,
+                    None => Change::Added,
+                });
+            }
+            if let (Some(old), Some(new)) = (type_of(b, e.name), e.ty) {
+                if narrows(old, new)
+                    && type_of(others, e.name) == Some(old)
+                    && type_of(m, e.name) == Some(new)
+                {
+                    push(Change::Retyped { old, new });
+                }
             }
         }
     }
@@ -294,27 +502,51 @@ impl Target<'_> {
         u.name == self.name && (self.nested || u.package.map_or(true, same))
     }
 
-    /// Whether `u` lacks the element, but was right on the other side.
+    /// Whether the change makes `u` wrong, if it is a use of the annotation.
+    fn wrong(&self, u: &Use) -> bool {
+        match self.change {
+            Change::Added | Change::Dropped => u.lacks(self.element),
+            Change::Retyped { new, .. } => u.refused(self.element, new),
+        }
+    }
+
+    /// Whether `u` is wrong, but was right on the other side.
     fn breaks(&self, u: &Use) -> bool {
         let Some(keys) = &u.keys else {
             return false;
         };
         let mut required = self.others.iter().filter(|e| e.required);
-        u.lacks(self.element)
-            && required.all(|e| keys.contains(&e.name))
+        // The other side has a changed type as it was, so this also says that
+        // the old type takes the literal.
+        let fits = |e: &Element| !e.ty.is_some_and(|ty| u.refused(e.name, ty));
+        self.wrong(u)
+            && required.all(|e| !u.lacks(e.name))
             && keys
                 .iter()
-                .all(|k| self.others.iter().any(|e| e.name == *k))
+                .all(|(k, _)| self.others.iter().any(|e| e.name == *k && fits(e)))
     }
 
     /// `lines`: where the uses are in the merged text.
     fn message(&self, lines: &BTreeSet<usize>) -> String {
         let (side, other) = (self.side.name(), self.side.other().name());
         let (name, element) = (self.name, self.element);
-        let changed = if self.dropped {
-            format!("dropped the default of the element `{element}` of `@{name}`")
-        } else {
-            format!("added the element `{element}` without a default to `@{name}`")
+        let changed = match self.change {
+            Change::Added => {
+                format!("added the element `{element}` without a default to `@{name}`")
+            }
+            Change::Dropped => {
+                format!("dropped the default of the element `{element}` of `@{name}`")
+            }
+            Change::Retyped { old, new } => format!(
+                "changed the type of the element `{element}` of `@{name}` from `{}` to `{}`",
+                old.name(),
+                new.name()
+            ),
+        };
+        let how = match (self.change, lines.len()) {
+            (Change::Added | Change::Dropped, _) => "without it",
+            (Change::Retyped { .. }, 1) => "with a value of the old type",
+            (Change::Retyped { .. }, _) => "with values of the old type",
         };
         let (uses, s) = match lines.len() {
             1 => ("a use", ""),
@@ -322,9 +554,7 @@ impl Target<'_> {
         };
         let at: Vec<String> = lines.iter().map(usize::to_string).collect();
         let at = at.join(", ");
-        format!(
-            "{side} {changed}, but {other} added {uses} of `@{name}` without it at line{s} {at}"
-        )
+        format!("{side} {changed}, but {other} added {uses} of `@{name}` {how} at line{s} {at}")
     }
 }
 
@@ -335,6 +565,8 @@ struct Element<'a> {
     name: &'a str,
     /// It has no default.
     required: bool,
+    /// `None` for a type that is not followed.
+    ty: Option<Ty>,
 }
 
 /// A type one version of a file declares.
@@ -365,8 +597,9 @@ struct Use<'a> {
     name: &'a str,
     /// What is before the last dot, as written: a package or a type.
     package: Option<&'a str>,
-    /// The elements it sets; `None` if they can't be read.
-    keys: Option<Vec<&'a str>>,
+    /// The elements it sets, each with its value if that is a literal; `None` if
+    /// they can't be read.
+    keys: Option<Vec<(&'a str, Option<Lit>)>>,
     at: usize,
     /// The type it is in, or in whose header.
     within: Option<usize>,
@@ -374,7 +607,14 @@ struct Use<'a> {
 
 impl Use<'_> {
     fn lacks(&self, element: &str) -> bool {
-        self.keys.as_ref().is_some_and(|k| !k.contains(&element))
+        let keys = self.keys.as_ref();
+        keys.is_some_and(|keys| keys.iter().all(|(k, _)| *k != element))
+    }
+
+    /// Whether it sets `element` to a literal that `ty` does not take.
+    fn refused(&self, element: &str, ty: Ty) -> bool {
+        let mut keys = self.keys.iter().flatten();
+        keys.any(|(k, lit)| *k == element && lit.is_some_and(|lit| !ty.takes(lit)))
     }
 }
 
@@ -476,8 +716,8 @@ impl<'a> JavaFile<'a> {
     }
 }
 
-/// The elements the annotation `node` sets.
-fn keys<'a>(node: Node, src: &'a str) -> Option<Vec<&'a str>> {
+/// The elements the annotation `node` sets, and the literals it sets them to.
+fn keys<'a>(node: Node, src: &'a str) -> Option<Vec<(&'a str, Option<Lit>)>> {
     let Some(list) = node.child_by_field_name("arguments") else {
         return Some(Vec::new());
     };
@@ -487,17 +727,18 @@ fn keys<'a>(node: Node, src: &'a str) -> Option<Vec<&'a str>> {
         match value.kind() {
             "element_value_pair" => {}
             "assignment_expression" => return None,
-            _ => return Some(vec!["value"]),
+            _ => return Some(vec![("value", Lit::read(*value, src))]),
         }
     }
     let mut out = Vec::with_capacity(values.len());
     for pair in values {
         // A value among others has no key.
         let key = text(pair.child_by_field_name("key")?, src)?;
-        if out.contains(&key) {
+        if out.iter().any(|(k, _)| *k == key) {
             return None;
         }
-        out.push(key);
+        let value = pair.child_by_field_name("value")?;
+        out.push((key, Lit::read(value, src)));
     }
     Some(out)
 }
@@ -519,6 +760,11 @@ fn elements<'a>(node: Node, src: &'a str) -> Option<Vec<Element<'a>>> {
         out.push(Element {
             name,
             required: child.child_by_field_name("value").is_none(),
+            // `int x()[]` is an array.
+            ty: match child.child_by_field_name("dimensions") {
+                Some(_) => None,
+                None => Ty::parse(text(child.child_by_field_name("type")?, src)?),
+            },
         });
     }
     Some(out)
@@ -817,14 +1063,15 @@ impl<'a, 'o> Version<'a, 'o> {
         Some((at, self.get(at)?))
     }
 
-    /// The uses in `file` that may mean the annotation and lack the element.
+    /// The uses in `file` that may mean the annotation and are wrong for it now:
+    /// they lack the element, or set it to a literal its new type refuses.
     fn lacking<'s>(&'s self, file: usize, t: &'s Target) -> impl Iterator<Item = &'s Use<'a>> {
         let uses = self.files.get(file).into_iter().flat_map(|f| &f.uses);
-        uses.filter(|u| t.may_mean(u) && u.lacks(t.element))
+        uses.filter(|u| t.may_mean(u) && t.wrong(u))
     }
 
     /// Those that surely mean the only annotation of the merge with that name,
-    /// and were right before the element was required.
+    /// and were right before the element was changed.
     fn broken<'s>(&'s self, file: usize, t: &'s Target) -> impl Iterator<Item = &'s Use<'a>> {
         self.lacking(file, t)
             .filter(move |u| t.breaks(u) && self.is_sure(file, u).is_some())
@@ -851,21 +1098,19 @@ impl<'a, 'o> Version<'a, 'o> {
         }
     }
 
-    /// Whether some use surely lacks an element the annotation `name` requires.
-    fn has_short_use(&self, name: &str) -> bool {
-        let elements = self.only(name).and_then(|(_, ty)| ty.elements.as_ref());
-        let required: Vec<&str> = elements
-            .into_iter()
-            .flatten()
-            .filter(|e| e.required)
-            .map(|e| e.name)
-            .collect();
+    /// Whether some use surely lacks an element the annotation `name` requires,
+    /// or sets one to a literal its type refuses.
+    fn may_break(&self, name: &str) -> bool {
+        let elements = self.only(name).and_then(|(_, ty)| ty.elements.as_deref());
+        let elements = elements.unwrap_or_default();
+        let wrong = |u: &Use| {
+            elements.iter().any(|e| {
+                (e.required && u.lacks(e.name)) || e.ty.is_some_and(|ty| u.refused(e.name, ty))
+            })
+        };
         self.files.iter().enumerate().any(|(file, f)| {
-            let mut short = f
-                .uses
-                .iter()
-                .filter(|u| u.name == name && required.iter().any(|e| u.lacks(e)));
-            short.any(|u| self.is_sure(file, u).is_some())
+            let mut wrong = f.uses.iter().filter(|u| u.name == name && wrong(u));
+            wrong.any(|u| self.is_sure(file, u).is_some())
         })
     }
 }
@@ -918,6 +1163,36 @@ mod tests {
         ] {
             let want: HashMap<&str, usize> = want.iter().copied().collect();
             assert_eq!(required(text), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_changed_type_is_seen_in_the_text() {
+        for (old, new, want) in [
+            ("int x();", "String x();", true),
+            ("int x();", "java.lang.String x();", true),
+            ("int x();", "String\n  x ( ) ;", true),
+            ("int x() default 1;", "String x() default \"é\";", true),
+            ("int x() default 1;", "String x();", true),
+            ("int größe();", "boolean größe();", true),
+            ("long x();", "int x();", true),
+            ("int x(); int y();", "int x(); String y();", true),
+            ("int x(); int x();", "int x(); String x();", true),
+            ("int x();", "long x();", false),
+            ("int x();", "int x();", false),
+            ("int x();", "int[] x();", false),
+            ("int[] x();", "String x();", false),
+            ("int x();", "String x()[];", false),
+            ("int x();", "double x();", false),
+            ("int x();", "String y();", false),
+            ("int x();", "int x(); String x();", false),
+            ("int x(); String x();", "String x(); int x();", false),
+            ("int x();", "", false),
+            ("é x();", "é", false),
+            ("x();", "(", false),
+            ("", "", false),
+        ] {
+            assert_eq!(retyped(old, new), want, "{old:?} to {new:?}");
         }
     }
 
@@ -1012,6 +1287,31 @@ mod tests {
             ("a use on the same side", [a, ["", USE, "", USE]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn trees_are_read_only_after_an_element_changed_its_type() {
+        let k = |element: &str| format!("package p;\n\n@interface K {{\n    {element};\n}}\n");
+        const USE: &str = "package p;\n\n@K(x = 1)\nclass U {\n}\n";
+        const OTHER: &str = "package p;\n\n@Kb(x = 1)\nclass U {\n    K k;\n}\n";
+        for (old, new, user, want) in [
+            ("int x()", "String x()", USE, (1, true)),
+            (
+                "int x() default 1",
+                "String x() default \"\"",
+                USE,
+                (1, true),
+            ),
+            ("int x()", "long x()", USE, (0, false)),
+            ("int x()", "int[] x()", USE, (0, false)),
+            ("int x()", "int  x()", USE, (0, false)),
+            ("int x() default 1", "int x() default 2", USE, (0, false)),
+            ("int x()", "String x()", OTHER, (0, false)),
+        ] {
+            let (old, new) = (k(old), k(new));
+            let files = [[&*old, &new, &old, &new], ["", "", user, user]];
+            assert_eq!(cost(&files), want, "{old} to {new}");
         }
     }
 }
