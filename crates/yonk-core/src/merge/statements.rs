@@ -129,6 +129,11 @@
 //!   It is not asked of the arguments the call already had. They are the same
 //!   in all versions, so the call reads what the side that dropped the term
 //!   already made it read; that is the only relaxation.
+//! - The function called must be the one the new argument was written for.
+//!   No statement the other side changed, either condition included, may name
+//!   any part of its path (`log`, `record`), and the unit may not define a
+//!   function or class of such a name, whose body or decorators could change
+//!   without naming it ([`callee_may_change`]).
 //!
 //! TS/JS with JSX lines and languages other than TS/JS, Python and Go are
 //! never merged here. The result still goes through the caller's result
@@ -1030,6 +1035,10 @@ fn add_argument(
     }
     let (old_code, new_code) = (old_call.concat(), new_call.concat());
     let added = added_arguments(&pieces(&old_code)?, &pieces(&new_code)?)?;
+    let callee: HashSet<&str> = idents(old_code.split('(').next()?).collect();
+    if callee_may_change(&callee, a, base, av, fam) {
+        return None;
+    }
 
     // Everything else the call's side did: new lines above the `if` that only
     // set new names.
@@ -1167,6 +1176,42 @@ fn add_argument(
         }
     }
     Some(out)
+}
+
+/// Whether the side `v` with the hunks `hunks` may have changed what the names
+/// `callee` (the path of a call) stand for: a statement it changed names one,
+/// before or after, on any of its lines (`from x import (` with the name
+/// further down), it changed a star import, or the unit defines one.
+fn callee_may_change(
+    callee: &HashSet<&str>,
+    hunks: &[Hunk],
+    base: &Version,
+    v: &Version,
+    fam: Family,
+) -> bool {
+    let named = |v: &Version, r: &Range<usize>| {
+        let lines = &v.lexed[v.whole(r, fam)];
+        let mut names = lines
+            .iter()
+            .flat_map(|l| idents(&l.code).chain(idents(&l.interp)));
+        names.any(|w| callee.contains(w))
+            || lines
+                .iter()
+                .any(|l| l.code.ends_with('*') && l.code.contains("import"))
+    };
+    let defined = |v: &Version| {
+        v.lexed.iter().any(|l| {
+            let words: Vec<&str> = tokens(&l.code).collect();
+            words
+                .windows(2)
+                .any(|w| matches!(w[0], "def" | "class") && callee.contains(w[1]))
+        })
+    };
+    defined(base)
+        || defined(v)
+        || hunks
+            .iter()
+            .any(|h| named(base, &h.base) || named(v, &h.new))
 }
 
 /// `Some` when the assignment `line` of `v`, there once, has run whenever the

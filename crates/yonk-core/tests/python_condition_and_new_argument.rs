@@ -266,6 +266,70 @@ fn keeps_any_other_change_of_the_call() {
     );
 }
 
+/// The new argument was written for the function the call had.
+#[test]
+fn keeps_a_callee_the_other_side_may_have_changed() {
+    let with = |setup: &str, call: &str| {
+        let setup = format!("    check(post)\n{setup}\n");
+        edit(PY, &[("    check(post)\n", &setup), ("log.record(", &format!("{call}("))])
+    };
+    let audit = ("audit", "plain");
+    let extra = (", **extra", "");
+    for (why, setup, call, change) in [
+        ("assigned", "    log = make.audit()\n", "log.record", audit),
+        ("a member assigned", "    log.record = audit\n", "log.record", audit),
+        ("with", "    with make.audit() as log:\n        ping()\n", "log.record", audit),
+        (
+            "with over lines",
+            "    with make(\n        audit,\n    ) as log:\n        ping()\n",
+            "log.record",
+            audit,
+        ),
+        ("import", "    from audit import record\n", "record", audit),
+        (
+            "import over lines",
+            "    from audit import (\n        record,\n    )\n",
+            "record",
+            audit,
+        ),
+        ("star import", "    from audit import *\n", "record", audit),
+        ("def", "    def emit(a, b, c, **extra):\n        ping()\n", "emit", extra),
+        (
+            "def over lines",
+            "    def emit(\n        a, b, c, **extra\n    ):\n        ping()\n",
+            "emit",
+            extra,
+        ),
+        (
+            "def's body",
+            "    def emit(a, b, c, **more):\n        send(a, **extra)\n",
+            "emit",
+            extra,
+        ),
+        (
+            "def's decorator",
+            "    @audit\n    def emit(a, b, c):\n        ping()\n",
+            "emit",
+            audit,
+        ),
+        ("passed on", "    audit(log)\n", "log.record", audit),
+    ] {
+        let base = &with(setup, call);
+        check(&[(why, base, &[DROP, change], &[LITERAL])], false);
+    }
+    let tested = &edit(PY, &[("user.active", "user.active and log.ready")]);
+    check(&[("tested", tested, &[DROP], &[LITERAL])], false);
+    // The same setup, left alone or changed elsewhere, is no reason to stop.
+    let base = &with("    log = make.audit()\n    ping(1)\n", "log.record");
+    check(
+        &[
+            ("same callee", base, &[DROP], &[LITERAL]),
+            ("another change", base, &[DROP, ("ping(1)", "ping(2)")], &[LITERAL]),
+        ],
+        true,
+    );
+}
+
 #[test]
 fn keeps_a_call_both_sides_changed() {
     check(
