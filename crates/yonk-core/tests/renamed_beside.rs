@@ -356,6 +356,32 @@ fn a_new_name_taken_in_other_letters_conflicts() {
     conflict_in_base_or_added("\n    def reset(self):\n        self.\u{ff4c}ink = None\n");
 }
 
+/// In `class Poller`, Python reads `self.__link` as `self._Poller__link`.
+#[test]
+fn a_new_name_that_is_a_mangled_one_conflicts() {
+    let method = "\n    def reset(self):\n        self.__link = None\n";
+    // With another new name the method is no trouble.
+    clean(with_method(method));
+    for new in ["self._Poller__link", "self._Device__link", "self.link__"] {
+        let rename = ("self._link", new);
+        let mut texts = sides(BASE, &[rename], &[SIGNATURE, AFTER]);
+        texts[2].push_str(method);
+        conflict(texts);
+        let base = [BASE, method].concat();
+        conflict(sides(&base, &[rename], &[SIGNATURE, AFTER]));
+    }
+}
+
+#[test]
+fn an_old_name_that_is_a_mangled_one_conflicts() {
+    let method = "\n    def slow(self):\n        return self.__x.slow()\n";
+    clean(with_method(method));
+    let mut texts = sides(BASE, &[RENAME], &[SIGNATURE, AFTER])
+        .map(|t| t.replace("self._link", "self._Poller__x"));
+    texts[2].push_str(method);
+    conflict(texts);
+}
+
 #[test]
 fn a_subclass_named_in_other_letters_conflicts() {
     conflict_in_base_or_added(

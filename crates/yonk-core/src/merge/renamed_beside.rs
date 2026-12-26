@@ -16,6 +16,8 @@
 //! - the old name is private (`_link`), as this rule can't see whether another
 //!   file uses it, and every use in base and in the other side is `self._link`
 //!   in one class that no class in the file extends;
+//! - neither name has `__` anywhere, as Python reads `self.__link` in
+//!   `class Poller` as `self._Poller__link`;
 //! - the file names that class only in its definition and in annotations, as
 //!   anything else (`P = Poller`, `make(Poller)`) may let a class extend it
 //!   under another name;
@@ -172,10 +174,12 @@ impl<'a> Rename<'a> {
         };
         let (old, new) = (word(base)?, word(side)?);
         let found = Self { old, new };
-        // Python reads some other letters as the ASCII ones.
+        // Python reads some other letters as the ASCII ones, and `self.__link`
+        // in `class Poller` as `self._Poller__link`: a name with `__` may be
+        // spelled in a second way.
         (old.starts_with('_')
-            && !old.starts_with("__")
-            && !new.starts_with("__")
+            && !old.contains("__")
+            && !new.contains("__")
             && !new.is_empty()
             && old.is_ascii()
             && new.is_ascii()
