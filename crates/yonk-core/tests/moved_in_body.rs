@@ -1,0 +1,455 @@
+//! One side moves a statement inside a Python function, the other changes it,
+//! adds a call beside it or adds a condition the move passed (bead
+//! yonk-cw5k9.45).
+
+use std::path::Path;
+use yonk_core::line::{merge_lines, Labels};
+use yonk_core::merge::{merge_files, MergeOptions, MergeOutcome};
+
+fn merge(path: &str, base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let opts = MergeOptions::default();
+    match merge_files(Path::new(path), base, ours, theirs, &opts).expect("merge") {
+        MergeOutcome::Clean(text) => Some(text),
+        _ => None,
+    }
+}
+
+/// Apply `(from, to)` edits, each to the first match.
+fn edit(text: &str, edits: &[(&str, &str)]) -> String {
+    edits.iter().fold(text.to_owned(), |t, (from, to)| {
+        assert!(t.contains(from), "{from:?} not in {t}");
+        t.replacen(from, to, 1)
+    })
+}
+
+/// Merge both ways, after checking that the line merge conflicts.
+fn both(why: &str, [base, x, y]: [&str; 3], want: Option<&str>) {
+    assert!(
+        !merge_lines(base, x, y, &Labels::default()).is_clean(),
+        "{why}: the line merge is clean, so this case tests nothing"
+    );
+    assert_eq!(merge("a.py", base, x, y).as_deref(), want, "{why}");
+    assert_eq!(merge("a.py", base, y, x).as_deref(), want, "{why} (swapped)");
+}
+
+/// Edits to the base text.
+type Edits<'a> = &'a [(&'a str, &'a str)];
+
+/// Each case: why, extra edits to base (and so to every version), the mover's
+/// and the other side's.
+fn stays(base: &str, cases: &[(&str, Edits, Edits, Edits)]) {
+    for (why, all, mover, other) in cases {
+        let base = edit(base, all);
+        let (x, y) = (edit(&base, mover), edit(&base, other));
+        both(why, [&base, &x, &y], None);
+    }
+}
+
+// A statement moved into `finally`, a call added before it.
+
+const PROBE: &str = "\
+import door
+from tools import quiet
+
+
+@door.guarded
+async def probe(host, errors):
+    gate = door.Gate()
+    try:
+        async with limit(5):
+            await gate.open(host)
+            if host.key:
+                await gate.unlock(host.key)
+            with quiet(door.Stuck):
+                gate.shut()
+    except OSError:
+        errors[\"base\"] = \"closed\"
+    except Exception:
+        log.exception(\"Odd\")
+        errors[\"base\"] = \"odd\"
+    else:
+        return host.name
+    return None
+";
+const SHUT: &str = "            with quiet(door.Stuck):\n                gate.shut()\n";
+const RETURN: &str = "        return host.name\n";
+const FINALLY: &str = "        return host.name
+    finally:
+        with quiet(door.Stuck):
+            gate.shut()
+";
+const TO_FINALLY: [(&str, &str); 2] = [(SHUT, ""), (RETURN, FINALLY)];
+const KNOCK: &str = "            # Only an answer proves that it is open.
+            await gate.knock()
+            with quiet(door.Stuck):
+                gate.shut()
+";
+
+#[test]
+fn keeps_a_call_added_before_a_statement_that_moved_into_finally() {
+    let added = [
+        (SHUT, KNOCK),
+        (
+            "    except Exception:\n",
+            "    except door.Locked:\n        errors[\"base\"] = \"locked\"\n    except Exception:\n",
+        ),
+    ];
+    let x = edit(PROBE, &TO_FINALLY);
+    let y = edit(PROBE, &added);
+    let want = edit(&y, &TO_FINALLY);
+    both("finally", [PROBE, &x, &y], Some(&want));
+}
+
+#[test]
+fn additions_that_stay_a_conflict() {
+    let knock: Edits = &[(SHUT, KNOCK)];
+    let before = |line: &str| [line, SHUT].concat();
+    let after = |line: &str| [SHUT, line].concat();
+    let late = after("            await gate.knock()\n");
+    let early = before("            if host.off:\n                return None\n");
+    let bound = before("            state = await gate.knock()\n");
+    let walrus = before("            note(state := gate.state)\n");
+    let twice = before(SHUT);
+    let two = [SHUT, "            gate.drop()\n"].concat();
+    let two_base = [(SHUT, two.as_str())];
+    let looped = "        return host.name
+    for _ in range(2):
+        with quiet(door.Stuck):
+            gate.shut()
+";
+    let nested = "        return host.name
+    def later():
+        with quiet(door.Stuck):
+            gate.shut()
+";
+    let changed = "        return host.name
+    finally:
+        with quiet(door.Stuck, door.Bent):
+            gate.shut()
+";
+    let copied = [FINALLY, "    with quiet(door.Stuck):\n        gate.shut()\n"].concat();
+    let noted = "            # Shut it, always.\n            with quiet(door.Stuck):\n                gate.shut()\n";
+    let noted_gone = [(noted, ""), (RETURN, FINALLY)];
+    let noted_knock = ["            await gate.knock()\n", noted].concat();
+    let handler = (
+        "    except Exception:\n",
+        "    except door.Locked:\n        gate.reset()\n    except Exception:\n",
+    );
+    stays(
+        PROBE,
+        &[
+            ("after it", &[], &TO_FINALLY, &[(SHUT, &late)]),
+            ("an early return", &[], &TO_FINALLY, &[(SHUT, &early)]),
+            ("binds a name", &[], &TO_FINALLY, &[(SHUT, &bound)]),
+            ("a walrus", &[], &TO_FINALLY, &[(SHUT, &walrus)]),
+            ("twice in the other side", &[], &TO_FINALLY, &[(SHUT, &twice)]),
+            (
+                "twice in the mover",
+                &[],
+                &[(SHUT, ""), (RETURN, &copied)],
+                knock,
+            ),
+            (
+                "twice in base",
+                &[(
+                    "    return None\n",
+                    "    with quiet(door.Stuck):\n        gate.shut()\n    return None\n",
+                )],
+                &TO_FINALLY,
+                knock,
+            ),
+            ("into a loop", &[], &[(SHUT, ""), (RETURN, looped)], knock),
+            ("into a def", &[], &[(SHUT, ""), (RETURN, nested)], knock),
+            (
+                "the mover changed it too",
+                &[],
+                &[(SHUT, ""), (RETURN, changed)],
+                knock,
+            ),
+            ("a comment above", &[(SHUT, noted)], &noted_gone, &[(noted, &noted_knock)]),
+            (
+                "a new handler on the way uses its name",
+                &[],
+                &TO_FINALLY,
+                &[(SHUT, KNOCK), handler],
+            ),
+            (
+                "a second statement left behind it",
+                &two_base,
+                &[(&two, "            gate.lock()\n"), (RETURN, FINALLY)],
+                knock,
+            ),
+        ],
+    );
+}
+
+// A statement moved down over others, edited by the other side.
+
+const REPORT: &str = "\
+def report(job, out):
+    first = job.first
+    out.send(first, 1)
+    job.mark()
+    job.sweep()
+    tidy(job)
+    return job
+";
+const SEND: &str = "    out.send(first, 1)\n";
+const TIDY: &str = "    tidy(job)\n";
+const DOWN: [(&str, &str); 2] = [(SEND, ""), (TIDY, "    tidy(job)\n    out.send(first, 1)\n")];
+
+#[test]
+fn edits_a_statement_where_it_moved_to() {
+    let x = edit(REPORT, &DOWN);
+    for new in ["out.send(first, 2)", "out.send(first, 1, level=3)"] {
+        let change = [("out.send(first, 1)", new)];
+        let (y, want) = (edit(REPORT, &change), edit(&x, &change));
+        both(new, [REPORT, &x, &y], Some(&want));
+    }
+    // Inside a class, at another depth, and in non-ASCII code.
+    let class = |text: &str| {
+        let body: String = text.lines().map(|l| format!("    {l}\n")).collect();
+        format!("class Büro:\n    größe = \"ü\"\n\n{body}")
+    };
+    let y = edit(REPORT, &[("first, 1", "first, \"ß\"")]);
+    let want = edit(&x, &[("first, 1", "first, \"ß\"")]);
+    let [base, x, y, want] = [REPORT, &x, &y, &want].map(class);
+    both("method", [&base, &x, &y], Some(&want));
+}
+
+#[test]
+fn keeps_a_call_added_after_a_statement_that_moved_up() {
+    let up = [(TIDY, ""), (SEND, "    tidy(job)\n    out.send(first, 1)\n")];
+    let x = edit(REPORT, &up);
+    let after = [(TIDY, "    tidy(job)\n    audit.close()\n")];
+    let y = edit(REPORT, &after);
+    let want = edit(&x, &[("    job.sweep()\n", "    job.sweep()\n    audit.close()\n")]);
+    both("up", [REPORT, &x, &y], Some(&want));
+    // Before it, the call would now run after it.
+    let before = [(TIDY, "    audit.close()\n    tidy(job)\n")];
+    // It uses the name that the moved statement binds.
+    let binds = "    size = tidy(job)\n";
+    let binds_up = [(binds, ""), (SEND, "    size = tidy(job)\n    out.send(first, 1)\n")];
+    let used = [(binds, "    size = tidy(job)\n    audit.close(size)\n")];
+    stays(
+        REPORT,
+        &[
+            ("before it", &[], &up, &before),
+            ("uses what it binds", &[(TIDY, binds)], &binds_up, &used),
+        ],
+    );
+}
+
+#[test]
+fn edits_that_stay_a_conflict() {
+    let edited: Edits = &[("first, 1", "first, 2")];
+    let up_and_down = [
+        (SEND, ""),
+        ("    tidy(job)\n", ""),
+        ("    job.mark()\n", "    job.mark()\n    tidy(job)\n"),
+        ("    job.sweep()\n", "    job.sweep()\n    out.send(first, 1)\n"),
+    ];
+    let binds = "    size = out.send(first, 1)\n";
+    let binds_down: Edits = &[
+        (binds, ""),
+        (TIDY, "    tidy(job)\n    size = out.send(first, 1)\n"),
+    ];
+    let binds_used = [binds, "    note(size)\n"].concat();
+    let long = "    out.send(first, \"\"\"a\n    b\"\"\")\n";
+    let long_down = ["    tidy(job)\n", long].concat();
+    let sweep: Edits = &[
+        ("first, 1", "first, 2"),
+        ("    job.sweep()\n", "    first = job.sweep()\n"),
+    ];
+    stays(
+        REPORT,
+        &[
+            (
+                "both changed it",
+                &[],
+                &[(SEND, ""), (TIDY, "    tidy(job)\n    out.send(first, 9)\n")],
+                edited,
+            ),
+            ("two statements moved", &[], &up_and_down, edited),
+            (
+                "swapped with one neighbour: which one moved?",
+                &[],
+                &[(SEND, ""), ("    job.mark()\n", "    job.mark()\n    out.send(first, 1)\n")],
+                edited,
+            ),
+            (
+                "both moved it",
+                &[],
+                &DOWN,
+                &[(SEND, ""), ("    tidy(job)\n", "    tidy(job, 1)\n"), ("    job.sweep()\n", "    job.sweep()\n    out.send(first, 1)\n")],
+            ),
+            (
+                "only wrapped",
+                &[],
+                &[(SEND, "    if first:\n        out.send(first, 1)\n")],
+                edited,
+            ),
+            ("another function", &[], &DOWN, &[("out.send(first", "out.post(first")]),
+            ("a new call in it", &[], &DOWN, &[("first, 1", "first, size()")]),
+            (
+                "a new name that is used on the way",
+                &[],
+                &DOWN,
+                &[("first, 1", "first, job")],
+            ),
+            (
+                "an added statement uses what it binds",
+                &[(SEND, binds)],
+                binds_down,
+                &[(binds, &binds_used)],
+            ),
+            (
+                "a string over two lines",
+                &[(SEND, long)],
+                &[(long, ""), (TIDY, &long_down)],
+                &[("out.send(first, \"\"\"a", "out.send(first, \"\"\"c")],
+            ),
+            ("the other side binds its name on the way", &[], &DOWN, sweep),
+        ],
+    );
+}
+
+#[test]
+fn odd_texts_stay_a_conflict_and_never_panic() {
+    let x = edit(REPORT, &DOWN);
+    let y = edit(REPORT, &[("first, 1", "first, 2")]);
+    let crlf = [REPORT, &x, &y].map(|s| s.replace('\n', "\r\n"));
+    both("crlf", crlf.each_ref().map(String::as_str), None);
+    // The statement ends the file, which has no final newline.
+    let cut = |s: &str| s.replace("    return job\n", "").trim_end().to_owned();
+    let cut = [REPORT, &x, &y].map(cut);
+    both("no final newline", cut.each_ref().map(String::as_str), None);
+    // A side that has no body left, or no code at all.
+    for gone in ["def report(job, out):\n    pass\n", "", "def report(job, out):\n"] {
+        assert_eq!(merge("a.py", REPORT, &x, gone), None, "{gone:?}");
+        assert_eq!(merge("a.py", REPORT, gone, &x), None, "{gone:?}");
+    }
+    // Code that already has the rule's own word in it.
+    let word = [REPORT, &x, &y].map(|s| format!("{s}\n\n__yonk_moved__ = 1\n"));
+    both("placeholder", word.each_ref().map(String::as_str), None);
+}
+
+// A statement moved below an `if` that both sides changed.
+
+const START: &str = "\
+@locked(
+    rooms,
+)
+def start(room, ask):
+    if known := rooms.get(room.id):
+        talk = known
+        fresh = False
+    else:
+        talk = Talk(room.id)
+        fresh = True
+        rooms[room.id] = talk
+        announce(
+            room.id,
+            Event.NEW,
+        )
+
+    talk.begin = len(talk.lines)
+    if ask is not None:
+        talk.add(Line(ask.text))
+
+    talk.open = True
+    return talk
+";
+const ANNOUNCE: &str = "        announce(\n            room.id,\n            Event.NEW,\n        )\n";
+const BODY: &str = "        talk.add(Line(ask.text))\n";
+const SPLIT: &str = "        line = Line(ask.text)
+        if fresh:
+            talk.lines.append(line)
+        else:
+            talk.add(line)
+
+    if fresh:
+        announce(
+            room.id,
+            Event.NEW,
+        )
+";
+const BELOW: [(&str, &str); 2] = [(ANNOUNCE, ""), (BODY, SPLIT)];
+const IF: &str = "    if ask is not None:\n";
+const GROWN: &str = "    # A spoken question is added later.
+    if ask is not None and ask.sound is None:
+";
+
+#[test]
+fn adds_a_condition_to_an_if_whose_body_the_mover_split() {
+    let x = edit(START, &BELOW);
+    let y = edit(START, &[(IF, GROWN)]);
+    let want = edit(&x, &[(IF, GROWN)]);
+    both("condition", [START, &x, &y], Some(&want));
+}
+
+#[test]
+fn conditions_that_stay_a_conflict() {
+    let grown: Edits = &[(IF, GROWN)];
+    let or = "    if ask is not None or room.loud:\n";
+    let or_grown = "    if ask is not None or room.loud and ask.sound is None:\n";
+    let called = "    if ask is not None and ask.has_sound():\n";
+    let other_or = "    if ask is not None or ask.sound is None:\n";
+    let own_name = "    if ask is not None and room.loud:\n";
+    let with_else = [BODY, "    else:\n        talk.wait()\n"].concat();
+    let split_else = SPLIT.replacen(
+        "            talk.add(line)\n",
+        "            talk.add(line)\n    else:\n        talk.wait()\n",
+        1,
+    );
+    let uses = SPLIT.replacen("Line(ask.text)", "Line(ask.text, ask.sound)", 1);
+    let leaks = [SPLIT, "    talk.last = line\n"].concat();
+    let inside = SPLIT.replacen(
+        "\n    if fresh:\n        announce(\n            room.id,\n            Event.NEW,\n        )\n",
+        "        announce(\n            room.id,\n            Event.NEW,\n        )\n",
+        1,
+    );
+    stays(
+        START,
+        &[
+            (
+                "an `or` in the old condition",
+                &[(IF, or)],
+                &BELOW,
+                &[(or, or_grown)],
+            ),
+            ("a call in the new part", &[], &BELOW, &[(IF, called)]),
+            ("an `or` added", &[], &BELOW, &[(IF, other_or)]),
+            (
+                "the new part shares a name with the moved statement",
+                &[],
+                &BELOW,
+                &[(IF, own_name)],
+            ),
+            (
+                "an else",
+                &[(BODY, &with_else)],
+                &[(ANNOUNCE, ""), (&with_else, &split_else)],
+                grown,
+            ),
+            (
+                "the new body uses what is asked",
+                &[],
+                &[(ANNOUNCE, ""), (BODY, &uses)],
+                grown,
+            ),
+            (
+                "the new body binds a name used after it",
+                &[],
+                &[(ANNOUNCE, ""), (BODY, &leaks)],
+                grown,
+            ),
+            (
+                "moved into the `if`",
+                &[],
+                &[(ANNOUNCE, ""), (BODY, &inside)],
+                grown,
+            ),
+        ],
+    );
+}
