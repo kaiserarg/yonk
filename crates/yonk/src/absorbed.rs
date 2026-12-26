@@ -319,11 +319,12 @@ pub struct Longer {
 /// Of the conflicted file `path` in the merge in progress, the side that
 /// holds every change of the other and more, when no commit of the shorter
 /// side since the merge base ever had one of the extra lines: it then can't
-/// have removed them on purpose. Each line the shorter side added must also be
-/// in the same place of the code in both versions ([`same_place`]), so only
-/// TypeScript, JavaScript, Python and Go files get an answer. The `Err` says
-/// why the file has to stay a conflict; in doubt, or when git can't read
-/// something, it does.
+/// have removed them on purpose. Where the shorter side deleted or replaced a
+/// line, the longer one must not have other lines ([`same_cuts`]). Each line
+/// the shorter side added must also be in the same place of the code in both
+/// versions ([`same_place`]), so only TypeScript, JavaScript, Python and Go
+/// files get an answer. The `Err` says why the file has to stay a conflict; in
+/// doubt, or when git can't read something, it does.
 ///
 /// `top` is the top of the work tree and `path` is relative to it. Nothing is
 /// read from the worktree.
@@ -377,7 +378,11 @@ pub fn longer_side(top: &Path, path: &str) -> Result<Longer, String> {
         Kept::Ours => (&merge.ours, &merge.theirs, [&t, &o]),
         Kept::Theirs => (&merge.theirs, &merge.ours, [&o, &t]),
     };
-    never_had(top, path, [long, short], &base.0, [&b, tips[0]], &held)
+    same_cuts([&b, tips[0], tips[1]], &held)
+        .and_then(|()| {
+            let versions = [&b, tips[0], tips[1]];
+            never_had(top, path, [long, short], &base.0, versions, &held)
+        })
         .and_then(|()| same_place(path, tips, &held))
         .map_err(|why| format!("{} holds more, but {why}", kept.label()))?;
     Ok(Longer {
@@ -404,6 +409,9 @@ struct More<'a> {
     runs: Vec<Run>,
     /// For each line of the shorter version, whether that side added it.
     added: Vec<bool>,
+    /// The runs in which the shorter and the longer version differ from the
+    /// merge base.
+    cuts: [Vec<Run>; 2],
 }
 
 /// Whether `long` holds every change `short` made to `base`, in the same
@@ -414,24 +422,27 @@ fn contained<'a>(
     short: &Version<'a>,
     long: &Version<'a>,
 ) -> Result<Result<More<'a>, &'static str>, String> {
-    let (to_short, _) = line_map(top, base, short)?;
-    let (to_long, _) = line_map(top, base, long)?;
+    let (to_short, short_cuts) = line_map(top, base, short)?;
+    let (to_long, long_cuts) = line_map(top, base, long)?;
     let (across, runs) = line_map(top, short, long)?;
     Ok(contained_by(
         [base, short, long],
         [&to_short, &to_long],
         across,
         runs,
+        [short_cuts, long_cuts],
     ))
 }
 
 /// [`contained`], given the line maps base to short, base to long and short to
-/// long, and the runs in which short and long differ.
+/// long, the runs in which short and long differ, and those in which each
+/// differs from base.
 fn contained_by<'a>(
     [base, short, long]: [&Version<'a>; 3],
     [to_short, to_long]: [&LineMap; 2],
     across: LineMap,
     runs: Vec<Run>,
+    cuts: [Vec<Run>; 2],
 ) -> Result<More<'a>, &'static str> {
     let mut short_added = vec![true; short.lines.len()];
     let mut removed = BTreeSet::new();
@@ -521,12 +532,97 @@ fn contained_by<'a>(
         across,
         runs,
         added: short_added,
+        cuts,
     })
 }
 
-/// Whether no commit of `short` since the merge base had one of the extra
-/// lines more often than its tip does, or lacked a line that only the longer
-/// side removed. `versions` are the merge base's and the shorter tip's.
+/// Whether the longer side has no other lines where the shorter one deleted or
+/// replaced a line of the merge base: the two may then have replaced it by
+/// different things. Wherever the shorter side cut a line, one of these holds:
+///
+/// - The longer side changed the same lines to the same ones, and has no more
+///   lines beside them, blank lines aside.
+/// - The shorter side only put more into its lines ([`extends`]) and so
+///   removed nothing. The longer side has them and maybe more around them.
+fn same_cuts([base, short, long]: [&Version; 3], held: &More) -> Result<(), String> {
+    let blank = |lines: &[&str]| lines.iter().all(|l| l.trim().is_empty());
+    let [in_short, in_long] = &held.cuts;
+    for (old, new) in in_short {
+        let lost = || "its lines are lost".to_owned();
+        let cut = base.lines.get(old.clone()).ok_or_else(lost)?;
+        if blank(cut) {
+            continue;
+        }
+        let ours = short.lines.get(new.clone()).ok_or_else(lost)?;
+        let other = || "it has other lines where the other side deleted one".to_owned();
+        let at = in_long.iter().position(|(o, _)| o == old);
+        let at = at.ok_or_else(other)?;
+        let theirs = &in_long[at].1;
+
+        let extended = cut.len() == ours.len()
+            && cut.iter().zip(ours).all(|(from, to)| extends(from, to))
+            && new.clone().all(|s| {
+                let l = held.across.get(s).copied().flatten();
+                l.is_some_and(|l| theirs.contains(&l))
+            });
+        if extended {
+            continue;
+        }
+        if long.lines.get(theirs.clone()) != Some(ours) {
+            return Err(other());
+        }
+        let is_blank = |line: &&&str| line.trim().is_empty();
+        let from = old.start
+            - base.lines[..old.start]
+                .iter()
+                .rev()
+                .take_while(is_blank)
+                .count();
+        let to = old.end + base.lines[old.end..].iter().take_while(is_blank).count();
+        for (i, (o, n)) in in_long.iter().enumerate() {
+            let beside = i != at && o.start <= to && o.end >= from;
+            if beside && !blank(long.lines.get(n.clone()).ok_or_else(lost)?) {
+                return Err(other());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the line `to` is `from` with only more put into it: the same indent
+/// and first token, and every token of `from` in the same order.
+fn extends(from: &str, to: &str) -> bool {
+    let (old, new) = (tokens(from), tokens(to));
+    let mut rest = new.iter();
+    indent(from) == indent(to)
+        && old.first() == new.first()
+        && old.iter().all(|token| rest.any(|t| t == token))
+}
+
+/// The words of a line, and each other character that is not a space.
+fn tokens(line: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut rest = line.trim_start();
+    while let Some(c) = rest.chars().next() {
+        let end = if in_word(c) {
+            rest.find(|c| !in_word(c)).unwrap_or(rest.len())
+        } else {
+            c.len_utf8()
+        };
+        let (token, after) = rest.split_at(end);
+        tokens.push(token);
+        rest = after.trim_start();
+    }
+    tokens
+}
+
+/// Whether no commit of `short` since the merge base ever had one of the extra
+/// lines, or lacked a line that only the longer side removed. `versions` are
+/// the merge base's, the shorter tip's and the longer tip's.
+///
+/// Counting a line in each version misses one that moved, so also no commit
+/// may take out an extra line or put in a removed one, wherever it is, and no
+/// version may have a line that git finds again among the extra ones.
 ///
 /// Every commit of the branch counts, also one on a side branch whose work a
 /// merge dropped ([`history`] leaves those out). So git's shortcuts for the
@@ -536,7 +632,7 @@ fn never_had(
     path: &str,
     [long, short]: [&str; 2],
     mode: &str,
-    versions: [&Version; 2],
+    [base, tip, longer]: [&Version; 3],
     held: &More,
 ) -> Result<(), String> {
     let range = format!("{long}..{short}");
@@ -565,7 +661,8 @@ fn never_had(
     )?;
     let log = String::from_utf8_lossy(&log);
     let mut commits = BTreeSet::new();
-    let mut blobs: BTreeSet<&str> = versions.iter().map(|v| v.id).collect();
+    let mut blobs = BTreeSet::from([base.id, tip.id]);
+    let mut steps = BTreeSet::new();
     // `\0<commit>`, then `:<old mode> <new mode> <old id> <new id> <status>\t<path>`.
     for part in log.split('\0').skip(1) {
         let mut lines = part.lines();
@@ -583,6 +680,7 @@ fn never_had(
             }
             commits.insert(commit);
             blobs.extend([old, new]);
+            steps.insert((old, new));
         }
     }
     if commits.is_empty() {
@@ -593,21 +691,62 @@ fn never_had(
             "the other side changed it in more than {MAX_ABSORB_WALK} commits"
         ));
     }
-    let tip = count(&versions[1].lines);
+    const HAD: &str = "the other side once had one of the extra lines";
+    const PUT_BACK: &str = "the other side put back a line that it deletes";
+    let at_tip = count(&tip.lines);
+    let mut bodies = BTreeMap::new();
     for id in blobs {
         let body = text(top, id)?;
         let lines: Vec<&str> = body.lines().collect();
         let then = count(&lines);
         let times = |of: &BTreeMap<&str, usize>, line: &str| of.get(line).copied().unwrap_or(0);
-        if held.extra.iter().any(|l| times(&then, l) > times(&tip, l)) {
-            return Err("the other side once had one of the extra lines".into());
+        if held
+            .extra
+            .iter()
+            .any(|l| times(&then, l) > times(&at_tip, l))
+        {
+            return Err(HAD.into());
         }
         if held
             .removed
             .iter()
-            .any(|l| times(&then, l) < times(&tip, l))
+            .any(|l| times(&then, l) < times(&at_tip, l))
         {
-            return Err("the other side put back a line that it deletes".into());
+            return Err(PUT_BACK.into());
+        }
+        bodies.insert(id, body);
+    }
+
+    let versions: BTreeMap<&str, Version> = bodies
+        .iter()
+        .map(|(&id, body)| {
+            let lines = body.lines().collect();
+            (id, Version { id, lines })
+        })
+        .collect();
+    for (old, new) in steps {
+        let (Some(old), Some(new)) = (versions.get(old), versions.get(new)) else {
+            return Err("git's history of the other side can't be read".into());
+        };
+        let (map, runs) = line_map(top, old, new)?;
+        let mut gone = old.lines.iter().zip(&map).filter(|(_, to)| to.is_none());
+        if gone.any(|(line, _)| held.extra.contains(line.trim())) {
+            return Err(HAD.into());
+        }
+        let mut put_in = runs
+            .iter()
+            .flat_map(|(_, run)| new.lines.get(run.clone()).unwrap_or_default());
+        if put_in.any(|line| held.removed.contains(line.trim())) {
+            return Err(PUT_BACK.into());
+        }
+    }
+    // git may see the lines around an extra line as the ones that moved.
+    for version in versions.values() {
+        let (map, _) = line_map(top, version, longer)?;
+        let is_extra = |l: usize| held.runs.iter().any(|(_, run)| run.contains(&l));
+        let mut lines = version.lines.iter().zip(&map);
+        if lines.any(|(line, to)| !line.trim().is_empty() && to.is_some_and(is_extra)) {
+            return Err(HAD.into());
         }
     }
     Ok(())
@@ -2068,7 +2207,9 @@ export function ShareMenu({
   return (
     <Menu open={open} onOpenChange={setOpen}>
       <MenuContent className=\"w-40\">
-        <MenuItem icon={<Copy />}>{open ? 'Copied' : 'Copy link'}</MenuItem>
+        <MenuItem icon={<Copy />}>
+          {open ? 'Copied' : 'Copy link'}
+        </MenuItem>
       </MenuContent>
     </Menu>
   )
@@ -2287,6 +2428,160 @@ export function ShareMenu({
         let without = edit(BASE, &[("      <MenuContent className=\"w-40\">\n", "")]);
         menu("longer-back", &[&without, &short()], &[&long()])
             .stays(FILE, "put back a line that it deletes");
+    }
+
+    /// A function with these lines, split at the commas; an empty one is blank.
+    fn body(lines: &str) -> String {
+        let lines = lines.split_terminator(',');
+        let lines: String = lines.map(|l| format!("  {l}\n")).collect();
+        format!("function f() {{\n{lines}}}\n").replace("  \n", "\n")
+    }
+
+    /// The longer side may have replaced the line that the shorter one deleted.
+    #[test]
+    fn other_lines_where_the_shorter_side_deleted_one_stay() {
+        let ts = |[base, short, long]: [&str; 3]| [body(base), body(short), body(long)];
+        let imports = |head: &str, tail: &str| format!("{head}\n{}", body(tail));
+        for (i, (name, versions)) in [
+            (
+                "a.ts",
+                ts(["a(),old(),c()", "a(),c(),b()", "a(),fresh(),c(),x(),b()"]),
+            ),
+            // A blank line between the deletion and the new line, on each side.
+            (
+                "a.ts",
+                ts(["a(),old(),,c()", "a(),,c(),b()", "a(),,fresh(),c(),x(),b()"]),
+            ),
+            (
+                "a.ts",
+                ts(["a(),,old(),c()", "a(),,c(),b()", "a(),fresh(),,c(),x(),b()"]),
+            ),
+            (
+                "a.ts",
+                ts([
+                    "a(),old(),c()",
+                    "a(),d(),c(),b()",
+                    "a(),fresh(),d(),c(),x(),b()",
+                ]),
+            ),
+            (
+                "a.ts",
+                [
+                    imports("import a from 'a'", "c()"),
+                    imports("import z from 'z'", "c(),b()"),
+                    imports("import a2 from 'a'\nimport z from 'z'", "c(),x(),b()"),
+                ],
+            ),
+            (
+                "a.py",
+                [
+                    "def f():\n    a()\n    old()\n    c()\n",
+                    "def f():\n    a()\n    c()\n    b()\n",
+                    "def f():\n    a()\n    fresh()\n    c()\n    x()\n    b()\n",
+                ]
+                .map(str::to_owned),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let versions = [&versions[0], &versions[1], &versions[2]].map(String::as_str);
+            file(&format!("cut-{i}"), name, versions)
+                .stays(name, "other lines where the other side deleted one");
+        }
+    }
+
+    #[test]
+    fn the_same_deletion_on_both_sides_is_kept() {
+        let versions = ["a(),old(),c()", "a(),c(),b()", "a(),c(),x(),b()"].map(body);
+        let versions = [&versions[0], &versions[1], &versions[2]].map(String::as_str);
+        file("cut-same", "a.ts", versions).keeps_long("a.ts");
+    }
+
+    #[test]
+    fn an_extra_import_beside_an_extended_one_is_kept() {
+        let versions = [
+            "import { A } from 'a'\n",
+            "import { A, B } from 'a'\n",
+            "import { X } from 'x'\nimport { A, B } from 'a'\n",
+        ]
+        .map(|head| format!("{head}\na()\n"));
+        let versions = [&versions[0], &versions[1], &versions[2]].map(String::as_str);
+        file("cut-extended", "a.ts", versions).keeps_long("a.ts");
+    }
+
+    #[test]
+    fn extended_lines() {
+        for (from, to, want) in [
+            ("import { A } from 'a'", "import { A, B } from 'a'", true),
+            ("  f(a)", "  f(a, é)", true),
+            ("  f(a)", "    f(a, b)", false),
+            ("f(a, b)", "f(b, a, c)", false),
+            ("old()", "x(old())", false),
+            ("f(a)", "f(ab)", false),
+            ("", "a", false),
+        ] {
+            assert_eq!(extends(from, to), want, "{from:?} to {to:?}");
+        }
+    }
+
+    /// The shorter side's tip has the line as often as before, but elsewhere.
+    #[test]
+    fn an_extra_line_the_shorter_side_once_had_elsewhere_stays() {
+        let had = "once had one of the extra lines";
+        for (i, [then, tip, long]) in [
+            [
+                "a(),flush(),b()",
+                "a(),b(),flush()",
+                "a(),flush(),b(),flush()",
+            ],
+            [
+                "a(),flush(),b(),d()",
+                "a(),b(),d(),flush()",
+                "a(),flush(),b(),d(),flush()",
+            ],
+        ]
+        .map(|lines| lines.map(body))
+        .iter()
+        .enumerate()
+        {
+            let repo = |tag: &str, shorts: &[&str]| {
+                let r = Repo::new(&format!("longer-{tag}-{i}"), "a.ts", &body("a()"));
+                r.commits("short", "a.ts", shorts);
+                r.commits("long", "a.ts", &[long]);
+                r
+            };
+            repo("elsewhere", &[then, tip]).stays("a.ts", had);
+            repo("only-there", &[tip]).keeps_long("a.ts");
+
+            let r = repo("elsewhere-side", &[tip]);
+            r.git(&["checkout", "-q", "-b", "side", "main"]);
+            r.commit("a.ts", then);
+            r.git(&["checkout", "-q", "short"]);
+            r.git(&["merge", "-q", "-s", "ours", "--no-edit", "side"]);
+            r.stays("a.ts", had);
+        }
+    }
+
+    /// Only the longer side replaces the first `flush()`. The shorter one moved
+    /// it away and back, and always had two.
+    #[test]
+    fn a_line_the_shorter_side_moved_away_and_back_stays() {
+        let [base, away, short, long] = [
+            "flush(),a(),c(),flush(),d()",
+            "a(),c(),flush(),d(),flush()",
+            "flush(),a(),c(),flush(),d(),b()",
+            "y(),a(),c(),flush(),d(),x(),b()",
+        ]
+        .map(body);
+        let repo = |tag: &str, shorts: &[&str]| {
+            let r = Repo::new(&format!("longer-{tag}"), "a.ts", &base);
+            r.commits("short", "a.ts", shorts);
+            r.commits("long", "a.ts", &[&long]);
+            r
+        };
+        repo("moved-back", &[&away, &short]).stays("a.ts", "put back a line that it deletes");
+        repo("not-moved", &[&short]).keeps_long("a.ts");
     }
 
     #[test]
