@@ -35,11 +35,14 @@
 //!   it doesn't return the result of anything named like a function that a
 //!   file of the merge already defines with `async def`.
 //! - The result is used in a way no coroutine supports ([`is_misused`]):
-//!   arithmetic, an attribute, an index or iteration. `await`,
+//!   arithmetic, an attribute, an index, iteration by `for`, or unpacking, as
+//!   in `x, y = load()` ([`is_unpacked`], bead yonk-1lp83.373). `await`,
 //!   `return load()`, `g(load())` and anything unknown are not on the list.
 //!   The use is right where the call is, or it is the first use of a local
 //!   variable the result is assigned to ([`misused_variable`]). A call that is
-//!   a bare statement never runs the function, which is reported too.
+//!   a bare statement never runs the function, which is reported too. What the
+//!   sync function returned is not compared with the use: `for x in load()`
+//!   counts whether or not that was a list, as `load()[0]` does.
 //! - The name has no other meaning in the calling file or the defining one,
 //!   and neither may replace it at run time ([`REPLACES`]).
 //! - The import is a statement of the module, or of the body of the function
@@ -74,6 +77,8 @@
 //! builtins; `*rows()`, unpacking and `in`; `.send()` and `.__next__()`;
 //! `yield from rows()`; and a function that was no generator before the merge.
 //! For a coroutine, every builtin is missed: `list(load())`, `sorted(load())`.
+//! So are `x, y = load() or d`, `x, y = (r := load())`, `[*load()]`,
+//! `g(*load())` and `for x, y in [load()]`.
 //!
 //! Limits: not reported are a result used through a variable of a module or
 //! class, or one bound more than once; methods of a class with other bases or
@@ -1412,22 +1417,28 @@ fn misused_variable<'t>(call: Node<'t>, src: &str, made: Made) -> Option<Node<'t
 }
 
 /// Whether the result of `call` is assigned to something that the same
-/// function, or the module, uses anywhere in a way that `made` doesn't support.
+/// function, or the module, uses anywhere in a way that `made` doesn't support,
+/// or may be what a statement unpacks: `x, y = load() or d`.
 fn may_misuse_variable(call: Node, src: &str, made: Made) -> bool {
     let mut node = call;
     let mut names = Vec::new();
+    // Whether `node` may have the result as its value, not as an item of it.
+    let mut whole = true;
     while let Some(parent) = node.parent() {
         let target = match parent.kind() {
             "assignment" if is_field(parent, "right", node) => parent.child_by_field_name("left"),
             "named_expression" => parent.child_by_field_name("name"),
-            "parenthesized_expression"
-            | "conditional_expression"
-            | "boolean_operator"
-            | "expression_list"
-            | "tuple" => None,
+            "parenthesized_expression" | "conditional_expression" | "boolean_operator" => None,
+            "expression_list" | "tuple" => {
+                whole = false;
+                None
+            }
             _ => break,
         };
         if let Some(target) = target {
+            if made == Made::Coroutine && whole && unpacks(target) {
+                return true;
+            }
             any_under(target, |n| {
                 if n.kind() == "identifier" {
                     names.extend(src.get(n.byte_range()));
@@ -1574,7 +1585,48 @@ fn is_misused(node: Node, src: &str, made: Made) -> bool {
                 && node_field(parent, "attribute", src).is_some_and(|a| !is_coroutine_member(a))
         }
         "subscript" => is_field(parent, "value", node),
+        "assignment" => is_unpacked(node),
         _ => false,
+    }
+}
+
+/// Whether a statement unpacks the value of the expression `node`, maybe
+/// among other targets: `x, y = node`, `r = x, y = node`.
+fn is_unpacked(node: Node) -> bool {
+    let mut node = outside_parentheses(node);
+    while let Some(parent) = node
+        .parent()
+        .filter(|p| p.kind() == "assignment" && is_field(*p, "right", node))
+    {
+        if parent.child_by_field_name("left").is_some_and(unpacks) {
+            return true;
+        }
+        node = parent;
+    }
+    false
+}
+
+/// Whether assigning to `target` iterates over the value. `(x) = v` doesn't,
+/// though its target is a `tuple_pattern` too.
+fn unpacks(target: Node) -> bool {
+    let mut target = target;
+    loop {
+        match target.kind() {
+            "pattern_list" | "list_pattern" => return true,
+            "tuple_pattern" => {}
+            _ => return false,
+        }
+        let mut c = target.walk();
+        if target.children(&mut c).any(|n| n.kind() == ",") {
+            return true;
+        }
+        let inner = target
+            .named_children(&mut c)
+            .find(|n| n.kind() != "comment");
+        match inner {
+            Some(inner) => target = inner,
+            None => return true, // `() = v`
+        }
     }
 }
 
@@ -1896,7 +1948,10 @@ mod tests {
         const USE: &str = "from a import load\n\n\ndef use():\n    return load() + 1\n";
         const BY_MODULE: &str = "import a\n\n\ndef use():\n    return a.load() + 1\n";
         const BY_ALIAS: &str = "from a import load as l\n\n\ndef use():\n    return l() + 1\n";
+        const UNPACKS: &str =
+            "from a import load\n\n\ndef use():\n    x, y = load()\n    return x\n";
         let caller = ("b.py", ["", "", USE, USE]);
+        let unpacks = ("b.py", ["", "", UNPACKS, UNPACKS]);
         let by_module = ("b.py", ["", "", BY_MODULE, BY_MODULE]);
         let by_alias = ("b.py", ["", "", BY_ALIAS, BY_ALIAS]);
         for a in [
@@ -1906,7 +1961,7 @@ mod tests {
             [ASYNC, SYNC, ASYNC, SYNC],
             [SYNC, ASYNC, ASYNC, ASYNC],
         ] {
-            for caller in [caller, by_module, by_alias] {
+            for caller in [caller, by_module, by_alias, unpacks] {
                 assert_eq!(run_without_trees([("a.py", a), caller]), (0, 0), "{a:?}");
             }
         }
@@ -1937,7 +1992,7 @@ mod tests {
             let peak = makes.len().max(K_ASYNC.len());
             assert_eq!(run_without_trees([made_async, by_instance]), (1, peak));
         }
-        for caller in [caller, by_module, by_alias] {
+        for caller in [caller, by_module, by_alias, unpacks] {
             let (found, peak) = run_without_trees([("a.py", [SYNC, ASYNC, SYNC, ASYNC]), caller]);
             assert_eq!(found, 1);
             // One tree at a time, and the count above does see a parse.
