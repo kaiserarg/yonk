@@ -1,7 +1,180 @@
 {
-  "generated_at": "2026-12-26T04:30:14+00:00",
+  "generated_at": "2026-12-26T04:44:38+00:00",
   "jobs": 2,
   "repos": [
+    {
+      "added": 0,
+      "caught_breaks": 0,
+      "clean_merges_refused": 0,
+      "code": {
+        "caught_breaks": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 0,
+        "git_conflicts": 0,
+        "yonk_conflicts": 0
+      },
+      "commit": "65535b2038f285dcb98703769bf08002b25ca5a7",
+      "differs_from_human_commits": [],
+      "git_conflicts": 0,
+      "head": "65535b2038",
+      "human": {
+        "differences": {
+          "content": 0,
+          "human_only_edit": 0,
+          "order_only": 0,
+          "whitespace_only": 0
+        },
+        "differs_from_human": 0,
+        "false_clean_candidates": [],
+        "files_compared": 0,
+        "matches_human": 0,
+        "matches_human_ws": 0
+      },
+      "language": "go",
+      "max_merges": 18,
+      "merges": 18,
+      "name": "microsoft/typescript-go",
+      "removed": 0,
+      "removed_by_bump": 0,
+      "repo": "microsoft/typescript-go",
+      "seconds": 42.9,
+      "status": "ok",
+      "summary": {
+        "by_file": {
+          "changelog": [],
+          "code": [],
+          "config": [],
+          "docs": [],
+          "generated": [],
+          "lockfile": [],
+          "other": []
+        },
+        "by_kind": {
+          "changelog": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "code": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "config": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "docs": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "lockfile": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "other": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          }
+        },
+        "caught_breaks": 0,
+        "clean_diffs": 0,
+        "clean_diffs_git_matches_human": 0,
+        "clean_diffs_yonk_matches_human": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 0,
+        "conflicts_removed_percent": null,
+        "crossfile_caught": 0,
+        "crossfile_findings": 0,
+        "crossfile_flagged": 0,
+        "differs_from_human": 0,
+        "git_conflict_lines": 0,
+        "git_conflicted_merges": 0,
+        "git_conflicts": 0,
+        "git_hunks": 0,
+        "matches_human": 0,
+        "merges": 18,
+        "removed_by_bump": 0,
+        "removed_differ_human": 0,
+        "removed_flagged": 0,
+        "removed_match_human": 0,
+        "skipped": 0,
+        "validation_rejected": 0,
+        "yonk_conflict_lines": 0,
+        "yonk_conflict_lines_git_markerless": 0,
+        "yonk_conflicted_merges": 0,
+        "yonk_conflicts": 0,
+        "yonk_hunks": 0,
+        "yonk_hunks_git_markerless": 0
+      },
+      "url": "https://github.com/microsoft/typescript-go",
+      "why": {
+        "code": {
+          "counts": {
+            "caught_break": 0,
+            "crossfile_kept": 0,
+            "delete_vs_change": 0,
+            "delete_vs_edit": 0,
+            "other": 0,
+            "overridden_attribute": 0,
+            "parse_error": 0,
+            "repo_attribute": 0,
+            "same_entity_both_sides": 0,
+            "structured_clash": 0,
+            "toplevel_region": 0,
+            "unsupported_file": 0
+          },
+          "examples": {
+            "caught_break": [],
+            "crossfile_kept": [],
+            "delete_vs_change": [],
+            "delete_vs_edit": [],
+            "other": [],
+            "overridden_attribute": [],
+            "parse_error": [],
+            "repo_attribute": [],
+            "same_entity_both_sides": [],
+            "structured_clash": [],
+            "toplevel_region": [],
+            "unsupported_file": []
+          },
+          "files": 0
+        },
+        "counts": {
+          "caught_break": 0,
+          "crossfile_kept": 0,
+          "delete_vs_change": 0,
+          "delete_vs_edit": 0,
+          "other": 0,
+          "overridden_attribute": 0,
+          "parse_error": 0,
+          "repo_attribute": 0,
+          "same_entity_both_sides": 0,
+          "structured_clash": 0,
+          "toplevel_region": 0,
+          "unsupported_file": 0
+        },
+        "files": 0
+      }
+    },
     {
       "added": 0,
       "caught_breaks": 0,
@@ -173,6 +346,299 @@
           "unsupported_file": 0
         },
         "files": 0
+      }
+    },
+    {
+      "added": 0,
+      "caught_breaks": 0,
+      "clean_merges_refused": 0,
+      "code": {
+        "caught_breaks": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 5,
+        "git_conflicts": 12,
+        "yonk_conflicts": 7
+      },
+      "commit": "9a4078fd943307acc54c7dbe5b444598af93a332",
+      "differs_from_human_commits": [],
+      "git_conflicts": 21,
+      "head": "9a4078fd94",
+      "human": null,
+      "language": "go",
+      "max_merges": 80,
+      "merges": 80,
+      "name": "microsoft/typescript-go+pairs",
+      "removed": 6,
+      "removed_by_bump": 0,
+      "repo": "microsoft/typescript-go+pairs",
+      "seconds": 214.3,
+      "status": "ok",
+      "summary": {
+        "by_file": {
+          "changelog": [],
+          "code": [
+            {
+              "added": 0,
+              "file": "tsconfigparsing_test.go",
+              "git_conflicts": 3,
+              "removed": 3
+            },
+            {
+              "added": 0,
+              "file": "commandlineparser_test.go",
+              "git_conflicts": 1,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "declarationEmitConstObjectLiteralGenericMethod1.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "declarationEmitTypeofThisInClass.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "definiteAssignmentAssertions.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "program.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "server.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "string_completions.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "tracker.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "utilities.go",
+              "git_conflicts": 1,
+              "removed": 1
+            }
+          ],
+          "config": [],
+          "docs": [
+            {
+              "added": 0,
+              "file": "submoduleAccepted.txt",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "submoduleTriaged.txt",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "failingTests.txt",
+              "git_conflicts": 1,
+              "removed": 1
+            }
+          ],
+          "generated": [],
+          "lockfile": [],
+          "other": [
+            {
+              "added": 0,
+              "file": "declarationEmitTypeofThisInClass.js.diff",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "definiteAssignmentAssertions.js.diff",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "importEqualsDeclaration.js.diff",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "initializerWithThisPropertyAccess.js.diff",
+              "git_conflicts": 1,
+              "removed": 0
+            }
+          ]
+        },
+        "by_kind": {
+          "changelog": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "code": {
+            "added": 0,
+            "git_conflicts": 12,
+            "removed": 5,
+            "removed_by_bump": 0
+          },
+          "config": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "docs": {
+            "added": 0,
+            "git_conflicts": 5,
+            "removed": 1,
+            "removed_by_bump": 0
+          },
+          "generated": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "lockfile": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "other": {
+            "added": 0,
+            "git_conflicts": 4,
+            "removed": 0,
+            "removed_by_bump": 0
+          }
+        },
+        "caught_breaks": 0,
+        "clean_diffs": 0,
+        "clean_diffs_git_matches_human": 0,
+        "clean_diffs_yonk_matches_human": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 6,
+        "conflicts_removed_percent": 28.5,
+        "crossfile_caught": 0,
+        "crossfile_findings": 1,
+        "crossfile_flagged": 0,
+        "differs_from_human": 0,
+        "git_conflict_lines": 578,
+        "git_conflicted_merges": 15,
+        "git_conflicts": 21,
+        "git_hunks": 26,
+        "matches_human": 0,
+        "merges": 80,
+        "removed_by_bump": 0,
+        "removed_differ_human": 0,
+        "removed_flagged": 0,
+        "removed_match_human": 0,
+        "skipped": 0,
+        "validation_rejected": 0,
+        "yonk_conflict_lines": 240,
+        "yonk_conflict_lines_git_markerless": 0,
+        "yonk_conflicted_merges": 10,
+        "yonk_conflicts": 15,
+        "yonk_hunks": 15,
+        "yonk_hunks_git_markerless": 0
+      },
+      "url": "https://github.com/microsoft/typescript-go",
+      "why": {
+        "code": {
+          "counts": {
+            "caught_break": 0,
+            "crossfile_kept": 0,
+            "delete_vs_change": 0,
+            "delete_vs_edit": 0,
+            "other": 0,
+            "overridden_attribute": 0,
+            "parse_error": 5,
+            "repo_attribute": 0,
+            "same_entity_both_sides": 2,
+            "structured_clash": 0,
+            "toplevel_region": 0,
+            "unsupported_file": 0
+          },
+          "examples": {
+            "caught_break": [],
+            "crossfile_kept": [],
+            "delete_vs_change": [],
+            "delete_vs_edit": [],
+            "other": [],
+            "overridden_attribute": [],
+            "parse_error": [
+              {
+                "commit": "544f4d48a76a83f625cb49190a3875f84ea73fb7",
+                "detail": null,
+                "path": "testdata/baselines/reference/compiler/declarationEmitConstObjectLiteralGenericMethod1.js"
+              },
+              {
+                "commit": "9b3ad85cb72f691b122c23b73b1f91a64333652b",
+                "detail": null,
+                "path": "internal/lsp/server.go"
+              },
+              {
+                "commit": "4d94e863f1d032ce3902a75c690a3b05079a9824",
+                "detail": null,
+                "path": "testdata/baselines/reference/submodule/compiler/declarationEmitTypeofThisInClass.js"
+              }
+            ],
+            "repo_attribute": [],
+            "same_entity_both_sides": [
+              {
+                "commit": "45029031a4ca0a05bb8b834fb2ea71385e6ffcc3",
+                "detail": null,
+                "path": "internal/compiler/program.go"
+              },
+              {
+                "commit": "12b83bb6ca5c77785b959621b9a2041eb2039280",
+                "detail": null,
+                "path": "internal/ls/change/tracker.go"
+              }
+            ],
+            "structured_clash": [],
+            "toplevel_region": [],
+            "unsupported_file": []
+          },
+          "files": 7
+        },
+        "counts": {
+          "caught_break": 0,
+          "crossfile_kept": 0,
+          "delete_vs_change": 0,
+          "delete_vs_edit": 0,
+          "other": 0,
+          "overridden_attribute": 0,
+          "parse_error": 5,
+          "repo_attribute": 0,
+          "same_entity_both_sides": 2,
+          "structured_clash": 0,
+          "toplevel_region": 0,
+          "unsupported_file": 8
+        },
+        "files": 15
       }
     },
     {
@@ -1404,6 +1870,54 @@
   "tools": {
     "repos": [
       {
+        "name": "microsoft/typescript-go",
+        "runs": {
+          "mergiraf": {
+            "counts": {
+              "conflicts_added": 0,
+              "conflicts_removed": 0,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 0,
+              "merges": 18
+            },
+            "error": null,
+            "seconds": 42.9,
+            "status": "ok"
+          },
+          "weave": {
+            "counts": {
+              "conflicts_added": 4,
+              "conflicts_removed": 0,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 0,
+              "merges": 18
+            },
+            "error": null,
+            "seconds": 47.7,
+            "status": "ok"
+          },
+          "yonk": {
+            "counts": {
+              "conflicts_added": 0,
+              "conflicts_removed": 0,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 0,
+              "merges": 18
+            },
+            "error": null,
+            "seconds": 42.9,
+            "status": "ok"
+          }
+        },
+        "url": "https://github.com/microsoft/typescript-go"
+      },
+      {
         "name": "temporalio/temporal",
         "runs": {
           "mergiraf": {
@@ -1450,6 +1964,54 @@
           }
         },
         "url": "https://github.com/temporalio/temporal"
+      },
+      {
+        "name": "microsoft/typescript-go+pairs",
+        "runs": {
+          "mergiraf": {
+            "counts": {
+              "conflicts_added": 0,
+              "conflicts_removed": 7,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 21,
+              "merges": 80
+            },
+            "error": null,
+            "seconds": 225.3,
+            "status": "ok"
+          },
+          "weave": {
+            "counts": {
+              "conflicts_added": 0,
+              "conflicts_removed": 5,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 21,
+              "merges": 80
+            },
+            "error": null,
+            "seconds": 219.5,
+            "status": "ok"
+          },
+          "yonk": {
+            "counts": {
+              "conflicts_added": 0,
+              "conflicts_removed": 6,
+              "differs_from_human": 0,
+              "driver_errors": 0,
+              "false_clean_merges": 0,
+              "git_conflicts": 21,
+              "merges": 80
+            },
+            "error": null,
+            "seconds": 214.3,
+            "status": "ok"
+          }
+        },
+        "url": "https://github.com/microsoft/typescript-go"
       },
       {
         "name": "temporalio/temporal+pairs",
@@ -1629,36 +2191,36 @@
     "totals": {
       "mergiraf": {
         "conflicts_added": 0,
-        "conflicts_removed": 60,
+        "conflicts_removed": 67,
         "differs_from_human": 0,
         "driver_errors": 0,
         "false_clean_merges": 3,
-        "git_conflicts": 167,
-        "merges": 219,
-        "repos_run": 4,
-        "seconds": 1156.2
+        "git_conflicts": 188,
+        "merges": 317,
+        "repos_run": 6,
+        "seconds": 1424.4
       },
       "weave": {
-        "conflicts_added": 12,
-        "conflicts_removed": 43,
+        "conflicts_added": 16,
+        "conflicts_removed": 48,
         "differs_from_human": 0,
         "driver_errors": 0,
         "false_clean_merges": 0,
-        "git_conflicts": 167,
-        "merges": 219,
-        "repos_run": 4,
-        "seconds": 1217.4
+        "git_conflicts": 188,
+        "merges": 317,
+        "repos_run": 6,
+        "seconds": 1484.6
       },
       "yonk": {
         "conflicts_added": 0,
-        "conflicts_removed": 61,
+        "conflicts_removed": 67,
         "differs_from_human": 0,
         "driver_errors": 0,
         "false_clean_merges": 0,
-        "git_conflicts": 167,
-        "merges": 219,
-        "repos_run": 4,
-        "seconds": 1204.3
+        "git_conflicts": 188,
+        "merges": 317,
+        "repos_run": 6,
+        "seconds": 1461.5
       }
     }
   },
@@ -1668,15 +2230,15 @@
     "code_caught_breaks": 0,
     "code_clean_merges_refused": 0,
     "code_conflicts_added": 0,
-    "code_conflicts_removed": 37,
+    "code_conflicts_removed": 42,
     "code_conflicts_removed_percent": 41.1,
-    "code_git_conflicts": 90,
-    "code_yonk_conflicts": 53,
-    "conflicts_removed": 61,
-    "conflicts_removed_percent": 36.5,
+    "code_git_conflicts": 102,
+    "code_yonk_conflicts": 60,
+    "conflicts_removed": 67,
+    "conflicts_removed_percent": 35.6,
     "differs_from_human": 0,
-    "git_conflicted_merges": 82,
-    "git_conflicts": 167,
+    "git_conflicted_merges": 97,
+    "git_conflicts": 188,
     "human": {
       "differences": {
         "content": 0,
@@ -1684,18 +2246,18 @@
         "order_only": 0,
         "whitespace_only": 0
       },
-      "differences_repos": 1,
+      "differences_repos": 2,
       "differs_from_human": 0,
       "files_compared": 0,
       "matches_human": 0,
       "matches_human_ws": 0,
-      "repos": 1
+      "repos": 2
     },
     "matches_human": 0,
-    "merges": 219,
-    "repos_run": 4,
-    "repos_selected": 4,
-    "seconds": 1204.3,
+    "merges": 317,
+    "repos_run": 6,
+    "repos_selected": 6,
+    "seconds": 1461.5,
     "skipped": 0,
     "why": {
       "code": {
@@ -1706,9 +2268,9 @@
           "delete_vs_edit": 1,
           "other": 0,
           "overridden_attribute": 0,
-          "parse_error": 1,
+          "parse_error": 6,
           "repo_attribute": 0,
-          "same_entity_both_sides": 45,
+          "same_entity_both_sides": 47,
           "structured_clash": 0,
           "toplevel_region": 4,
           "unsupported_file": 0
@@ -1743,14 +2305,32 @@
           "overridden_attribute": [],
           "parse_error": [
             {
+              "commit": "544f4d48a76a83f625cb49190a3875f84ea73fb7",
+              "detail": null,
+              "path": "testdata/baselines/reference/compiler/declarationEmitConstObjectLiteralGenericMethod1.js",
+              "repo": "microsoft/typescript-go+pairs"
+            },
+            {
               "commit": "fb53fa4c3068a6c5457d7712b306dc3169873278",
               "detail": null,
               "path": "apps/web/modules/insights/views/insights-call-history-view.tsx",
               "repo": "calcom/cal.com+pairs"
+            },
+            {
+              "commit": "9b3ad85cb72f691b122c23b73b1f91a64333652b",
+              "detail": null,
+              "path": "internal/lsp/server.go",
+              "repo": "microsoft/typescript-go+pairs"
             }
           ],
           "repo_attribute": [],
           "same_entity_both_sides": [
+            {
+              "commit": "45029031a4ca0a05bb8b834fb2ea71385e6ffcc3",
+              "detail": null,
+              "path": "internal/compiler/program.go",
+              "repo": "microsoft/typescript-go+pairs"
+            },
             {
               "commit": "7d9a9c94209c7581ad4c72558022a7225fd4ad7e",
               "detail": null,
@@ -1762,12 +2342,6 @@
               "detail": null,
               "path": "apps/web/lib/apps/installation/[[...step]]/getServerSideProps.ts",
               "repo": "calcom/cal.com+pairs"
-            },
-            {
-              "commit": "eb9daf2a7c2c78fed86aaf02cdbff8653fbc16d4",
-              "detail": null,
-              "path": "airbyte-integrations/connectors/source-granola/unit_tests/mock_server/test_notes.py",
-              "repo": "airbytehq/airbyte+pairs"
             }
           ],
           "structured_clash": [],
@@ -1793,8 +2367,8 @@
           ],
           "unsupported_file": []
         },
-        "files": 53,
-        "fixable": 50,
+        "files": 60,
+        "fixable": 57,
         "real": 2
       },
       "counts": {
@@ -1804,18 +2378,18 @@
         "delete_vs_edit": 1,
         "other": 0,
         "overridden_attribute": 0,
-        "parse_error": 1,
+        "parse_error": 6,
         "repo_attribute": 0,
-        "same_entity_both_sides": 45,
+        "same_entity_both_sides": 47,
         "structured_clash": 34,
         "toplevel_region": 4,
-        "unsupported_file": 19
+        "unsupported_file": 27
       },
-      "files": 106,
-      "repos": 4
+      "files": 121,
+      "repos": 6
     },
-    "yonk_conflicted_merges": 62,
-    "yonk_conflicts": 106
+    "yonk_conflicted_merges": 72,
+    "yonk_conflicts": 121
   },
   "version": 1,
   "yonk_version": "yonk 0.0.1"

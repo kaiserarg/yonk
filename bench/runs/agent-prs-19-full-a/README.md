@@ -7,15 +7,17 @@ tools finished every one of its entries.
 
 ## Repos
 
-Finished, for all three tools and with 0 entries skipped:
+All four repos finished, for all three tools, with 0 of the 317 entries skipped. None is left out:
 
 - calcom/cal.com: 80 pairs (the corpus has no landed merges of it).
 - airbytehq/airbyte: 41 pairs (the corpus has no landed merges of it).
 - temporalio/temporal: 18 landed merges and 80 pairs.
+- microsoft/typescript-go: 18 landed merges and 80 pairs.
 
-Not finished, so none of its entries are reported:
-
-- microsoft/typescript-go: time limit. It is last in the order.
+The run took two sessions. The first was stopped by its time limit during temporal's
+pairs, after Yonk had finished them; the second kept that Yonk result and ran weave and
+Mergiraf on the pairs from the start, with the same binaries. temporal's `extract` ran
+beside the start of the typescript-go bench. Every other step ran one at a time.
 
 ## Results
 
@@ -24,18 +26,18 @@ with each other, `code` is TS/JS, Python and Go.
 
 | Files | Tool | Git conflicts | Removed | Added over git | Caught breaks | Flagged by `yonk check` |
 |---|---|--:|--:|--:|--:|--:|
-| all | yonk | 167 | 61 | 0 | 0 | 0 |
-| all | weave | 167 | 43 | 12 | 0 | 0 |
-| all | mergiraf | 167 | 60 | 0 | 0 | 3 |
+| all | yonk | 188 | 67 | 0 | 0 | 0 |
+| all | weave | 188 | 48 | 16 | 0 | 0 |
+| all | mergiraf | 188 | 67 | 0 | 0 | 3 |
 | merges | yonk | 0 | 0 | 0 | 0 | 0 |
-| merges | weave | 0 | 0 | 0 | 0 | 0 |
+| merges | weave | 0 | 0 | 4 | 0 | 0 |
 | merges | mergiraf | 0 | 0 | 0 | 0 | 0 |
-| pairs | yonk | 167 | 61 | 0 | 0 | 0 |
-| pairs | weave | 167 | 43 | 12 | 0 | 0 |
-| pairs | mergiraf | 167 | 60 | 0 | 0 | 3 |
-| code | yonk | 90 | 37 | 0 | 0 | 0 |
-| code | weave | 90 | 32 | 10 | 0 | 0 |
-| code | mergiraf | 90 | 51 | 0 | 0 | 3 |
+| pairs | yonk | 188 | 67 | 0 | 0 | 0 |
+| pairs | weave | 188 | 48 | 12 | 0 | 0 |
+| pairs | mergiraf | 188 | 67 | 0 | 0 | 3 |
+| code | yonk | 102 | 42 | 0 | 0 | 0 |
+| code | weave | 102 | 37 | 14 | 0 | 0 |
+| code | mergiraf | 102 | 58 | 0 | 0 | 3 |
 
 The removed files were not all read by hand here, so "removed" does not mean "right". The
 19-repo run has the hand checks, in its `checks.json`.
@@ -43,7 +45,8 @@ The removed files were not all read by hand here, so "removed" does not mean "ri
 ## Added conflicts
 
 Files a tool leaves conflicted and git merges clean. Base, ours, theirs and the result
-were read for each. git's result was right in every one, and Yonk and Mergiraf give the
+were read for each. git's result was right in every one (read, not
+compiled), and Yonk and Mergiraf give the
 same bytes as git.
 
 - calcom/cal.com `c9718fab687b`, `packages/app-store/stripepayment/lib/PaymentService.ts`, weave: theirs renames the class `PaymentService` to `StripePaymentService` and adds a factory function, ours changes the body of one of its methods. weave conflicts the whole class (`rename_vs_edit_guard`), and says itself that no lines collide. git keeps the rename and the new body.
@@ -69,9 +72,19 @@ nothing left of the old one:
 - temporalio/temporal `af6d399a195f`, `service/matching/matching_engine_test.go`, weave: theirs renames `TestQueryWorkflowStickyWithoutExclusiveDirective` and rewrites it. ours doesn't touch it.
 - temporalio/temporal `f74dc6185b05`, `common/worker_versioning/worker_versioning.go`, weave: theirs renames `checkTaskQueueVersionMembership` and `validatePinnedVersionInTaskQueue` and has them return more. ours changes only `StampFromCapabilities`, and calls neither anywhere else.
 
+microsoft/typescript-go, all weave and all in landed merges, the same four files as in the 2026-12-24 run. In each, ours moves
+three `describe` suites (`getCompletionsAtPosition`, `getReferencedSymbolsForNode`,
+`getSignatureUsage`) from `Checker - ` to `LanguageService - ` names at the top of the file. theirs
+touches none of them, and weave conflicts all three. The merges that landed have git's bytes:
+
+- microsoft/typescript-go `87f191abf5e6`, `_packages/native-preview/test/sync/api.test.ts`, weave: theirs only adds a new suite, `Checker - getSymbolsInScope`.
+- microsoft/typescript-go `87f191abf5e6`, `_packages/native-preview/test/async/api.test.ts`, weave: the async copy of the same change.
+- microsoft/typescript-go `bbdf7a24bee7`, `_packages/native-preview/test/sync/api.test.ts`, weave: theirs only changes two `emitSkipped` values in `Program - emit`.
+- microsoft/typescript-go `bbdf7a24bee7`, `_packages/native-preview/test/async/api.test.ts`, weave: the async copy of the same change.
+
 ## Caught breaks
 
-0 caught breaks, for every tool: no tool left a conflict in a file where git's clean result is broken.
+0 caught breaks, for every tool: the bench found no file that a tool leaves conflicted and whose clean git result is broken.
 
 git does have one broken clean merge here, which Yonk repairs without a conflict, so it is
 not counted: in calcom/cal.com `34b030efe76e`,
@@ -125,3 +138,5 @@ python3 -I $R report $D          # the table above
 python3 $D/test_run.py           # checks all of this, offline
 ```
 
+For every half, `prepare` found no commit missing and no other merge base, and `extract`
+left the same files conflicted as the bench (0 mismatches).
