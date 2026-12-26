@@ -2,7 +2,7 @@
 
 [README.md](README.md) lists these files under yonk-cw5k9.30 and yonk-cw5k9.31. Both are built, and Yonk still leaves the files in conflict.
 
-**All 5 have one result that keeps both edits, and Yonk leaves all 5 in conflict today, in both side orders.** No side disagrees with the other. Five causes stop Yonk, and three of the files have more than one. There is a rule for each cause under [Follow-ups](#follow-ups).
+**All 5 have one result that keeps both edits, and Yonk leaves all 5 in conflict today, in both side orders.** No side disagrees with the other. Six causes stop Yonk, and three of the files have more than one. There is a rule for each cause under [Follow-ups](#follow-ups).
 
 Tested with public main 11bca26, which is newer than f1c1b1a1. No wrong clean merge was found.
 
@@ -12,7 +12,7 @@ Tested with public main 11bca26, which is newer than f1c1b1a1. No wrong clean me
 | fb53fa4c30 `apps/web/modules/shell/navigation/NavigationItem.tsx` | conflict, conflict (1 block) | yes | `added_statements`, called from `apply` in `finish` | [3](#rule-3) |
 | 0abdfbd4bc `apps/web/modules/bookings/components/BookingDetailsSheet.tsx` | conflict, conflict (3 blocks) | yes | `repunctuated`, then `apart`, in two functions. In `WhoSection` also the shared names | [1](#rule-1), [2](#rule-2) and [5](#rule-5) |
 | d6a5d430af `apps/web/modules/event-types/components/tabs/setup/EventSetupTab.tsx` | conflict, conflict (1 block) | yes | `repunctuated`, then the shared names and `apart` in `both_edited` | [5](#rule-5) |
-| 83c9ab4ef9 `packages/features/booking-audit/client/components/BookingHistory.tsx` | conflict, conflict (5 blocks) | yes | Three different ones, see [below](#booking-history) | [1](#rule-1), [3](#rule-3), [4](#rule-4) and [5](#rule-5) |
+| 83c9ab4ef9 `packages/features/booking-audit/client/components/BookingHistory.tsx` | conflict, conflict (5 blocks) | yes | Three different ones, see [below](#booking-history) | [3](#rule-3), [4](#rule-4), [5](#rule-5) and [6](#rule-6) |
 
 ## How this was checked
 
@@ -39,7 +39,7 @@ Tested with public main 11bca26, which is newer than f1c1b1a1. No wrong clean me
 - **Theirs** only ran the same formatter. The conflict is in `MobileNavigationMoreItem`.
 - **Why both fit:** theirs changes no code. The result is ours, plus one line break that only theirs removed.
 - **Cause:** `finish` takes theirs as the formatter and writes ours' edits into it. The new button and the changed link span lines and are not statements, so `added_statements` declines. The effort is not needed: ours already has the new layout.
-- **Test:** with the new button and link written without line breaks, the file merges clean. Both are needed. The new constant can stay as it is.
+- **Test:** the file merges clean when the new branch of the `? :` has no line break at all: none inside the new button and link, and none between them and the parentheses around them. Joining only the lines inside the two elements still leaves the conflict, and so does doing only one of the two. The new constant can stay as it is.
 
 ### `BookingDetailsSheet.tsx` (0abdfbd4bc)
 
@@ -53,7 +53,7 @@ Tested with public main 11bca26, which is newer than f1c1b1a1. No wrong clean me
 
 ### `EventSetupTab.tsx` (d6a5d430af)
 
-- **Ours** adds a checkbox and the duration 40, tidies the imports, and sorts class names in 5 strings.
+- **Ours** adds a checkbox and the duration 40, replaces `<>{t("minutes")}</>` with `t("minutes")`, tidies the imports, and sorts class names in 5 strings.
 - **Theirs** wraps the location block in a `<Tooltip>`, so the block is indented deeper, and adds a condition and a component to it.
 - **Why both fit:** in that block ours changed one thing, the order of the words in one class string. Theirs kept that string.
 - **Cause:** the string is inside the code that theirs wrapped, so no unchanged element lies between the two edits. Elsewhere in the function both sides also use `formMethods` and `t` in new code, so the names check would decline too.
@@ -70,15 +70,19 @@ Tested with public main 11bca26, which is newer than f1c1b1a1. No wrong clean me
 |---|---|---|
 | `BookingLogsFilters`, `ActionTitle`, `BookingHistory` | `merge`: both sides have the base's code | Both sides only moved line breaks, in two ways |
 | `JsonViewer` | `Code::read`: the base does not parse | The unit starts with the `}` that ends the interface above it |
-| `BookingLogsTimeline` | `repunctuated`, then the `layout` test in `both_edited`: both sides are `Reflowed` | Both sides moved line breaks and dropped the same parentheses, and ours' class strings are inside code that theirs put a condition around |
+| `BookingLogsTimeline` | `repunctuated`, then the `layout` test in `both_edited`: both sides are `Reflowed` | Three causes: both sides moved line breaks, both dropped the same two pairs of parentheses, and ours' class strings are inside code that theirs put a condition around |
 
-- **Test:** three changes together make the file merge clean: ours without its line breaks and dropped parentheses, ours without the 5 class strings, and the interface on one line in all versions. With the class strings back, or the interface back as it was, one conflict remains.
+- **The two pairs of parentheses** are a cause of their own. One pair is around the `<div>` after `!isLast &&`. The other is around the call `log.displayFields.map(...)`, a branch of `? :`, so it is not around JSX and [rule 1](#rule-1) does not cover it. Each dropped pair is an edit at the same place on both sides, so `apart` declines.
+- **Test of the parentheses:** with every other cause removed from ours, dropping either pair in ours brings back 1 conflict, in both orders. In a second test, ours kept its real layout and only its class strings were put back:
+  - with only the JSX pair removed from the base, as rule 1 would do, `repunctuated` and `both_edited` still decline;
+  - with both pairs removed from the base, as [rule 6](#rule-6) would do, ours has the base's code. `merge` then calls `finish`, and only `added_statements` declines, which is the cause of [rule 3](#rule-3).
+- **Test of the whole file:** three changes together make it merge clean: ours without its line breaks and dropped parentheses, ours without the 5 class strings, and the interface on one line in all versions. With the class strings back, or the interface back as it was, one conflict remains.
 - **Take care with the layout.** Writing theirs' edits into ours' 4-space text gives one function with 4 spaces in a file with 2. `untouched_lines_kept` in `validate.rs` then rejects the whole file, because it counts equal lines with their indentation. The result written by hand, in theirs' layout, passes that count.
 
 <a id="follow-ups"></a>
 ## Follow-ups
 
-For every rule: replay its files in both side orders, read a result that needs a check, and test each "must stay a conflict" case. Rules 1 to 4 need only `reflowed.rs`. Rule 5 needs `merge.rs`.
+For every rule: replay its files in both side orders, read a result that needs a check, and test each "must stay a conflict" case. Rules 1 to 4 and 6 need only `reflowed.rs`. Rule 5 needs `merge.rs`.
 
 | File | Clears when these are built |
 |---|---|
@@ -86,17 +90,17 @@ For every rule: replay its files in both side orders, read a result that needs a
 | `EventSetupTab.tsx` | 5 |
 | `WorkflowStepContainer.tsx` | 1 and 2 |
 | `BookingDetailsSheet.tsx` | 1, 2 and 5 |
-| `BookingHistory.tsx` | 1, 3, 4 and 5 |
+| `BookingHistory.tsx` | 3, 4, 5 and 6 |
 
 <a id="rule-1"></a>
 ### 1: [P2] TypeScript: more changes that a formatter may make without editing the code
 
-- **Files:** `WorkflowStepContainer.tsx` (fb53fa4c30), `BookingDetailsSheet.tsx` (0abdfbd4bc), `BookingHistory.tsx` (83c9ab4ef9).
+- **Files:** `WorkflowStepContainer.tsx` (fb53fa4c30), `BookingDetailsSheet.tsx` (0abdfbd4bc).
 - **Rule:** When looking for the side that only formatted, also ignore three things:
   - white space in JSX text that JSX drops: a line break with the blanks around it, at the start or end of the text, or between two words where it reads as one space;
   - white space between tokens inside `${...}` of a template;
   - parentheses around JSX alone, as the right side of `&&` or a branch of `? :`.
-- **Must stay a conflict:** JSX text that gains or loses a space on the page, as when `a {b}` becomes `a` and `{b}` on two lines. Any blank other than space, tab and line break, such as a no-break space. `{" "}` added or removed. White space in a template outside `${...}`. Parentheses with a comment in them, or around anything but JSX. An edit that touches the changed text, template or parentheses.
+- **Must stay a conflict:** JSX text that gains or loses a space on the page, as when `a {b}` becomes `a` and `{b}` on two lines. Any blank other than space, tab and line break, such as a no-break space. `{" "}` added or removed. White space in a template outside `${...}`. Parentheses with a comment in them, or around anything but JSX, unless both sides removed the same pair ([rule 6](#rule-6)). An edit that touches the changed text, template or parentheses.
 - **Touches:** `crates/yonk-core/src/merge/reflowed.rs`, tests.
 
 <a id="rule-2"></a>
@@ -125,7 +129,7 @@ For every rule: replay its files in both side orders, read a result that needs a
 - **Files:** `BookingHistory.tsx` (83c9ab4ef9), function `JsonViewer`.
 - **Rule:** When a unit starts with a lone `}` and does not parse, try it once more with `interface _ {` in front, and take that line away again at the end. `reflowed.rs` already wraps a method in a class this way.
 - **Must stay a conflict:** A unit that starts with the `}` in one version but not in all three. A unit with any other syntax error. An edit that touches the brace. A brace that ends a class or a function.
-- **Depends on:** nothing for `JsonViewer`. The whole file also needs rules 1, 3 and 5.
+- **Depends on:** nothing for `JsonViewer`. The whole file also needs rules 3, 5 and 6.
 - **Touches:** `crates/yonk-core/src/merge/reflowed.rs`, tests.
 
 <a id="rule-5"></a>
@@ -136,3 +140,12 @@ For every rule: replay its files in both side orders, read a result that needs a
 - **Must stay a conflict:** The same string changed on both sides. An attribute that the other side changed, or an element that it removed or copied. An element that cannot be told from another one in the merged text: the same tag, attributes and string twice, unless each has the same edit. A template or a condition instead of a plain string. A string in any other attribute or call, where it can be a key or a value that code compares.
 - **Notes:** The new string is written as its author wrote it. The rule never sorts class names, and does not assume that their order has no meaning.
 - **Touches:** a new module `crates/yonk-core/src/merge/class_strings.rs`, and **`crates/yonk-core/src/merge.rs`**, which has to declare it and run the merge again on the changed versions; tests.
+
+<a id="rule-6"></a>
+### 6: [P2] TypeScript: count parentheses once when both sides removed the same pair
+
+- **Files:** `BookingHistory.tsx` (83c9ab4ef9), function `BookingLogsTimeline`.
+- **Rule:** Before looking for the side that only formatted, find each pair of parentheses in the base that is a whole branch of `? :`, or the whole right side of `&&`, and that both sides removed. Take it out of the base too, then go on as today. The code inside the pair, and the rest of that `? :` or `&&`, must be the same in all three versions. Without the pair, the base must parse to the same tree but for the node of the parentheses.
+- **Must stay a conflict:** A pair that only one side removed is still an edit of that side, as today. Parentheses in any other place, such as `(a?.b).c`, `(a + b) * c` or an arrow function's `({})`. A pair that groups, as in `a && (b || c)`. A pair with a comment in it. A pair with code inside that either side changed. A pair that cannot be told from another one because the same code is there twice.
+- **Depends on:** nothing for the rule itself. In this file it needs rule 5 first, because ours changed a class string inside the `.map(...)` pair, and rule 3 after it, to merge the two layouts. Rule 1 is not needed here: this rule also covers the pair around JSX.
+- **Touches:** `crates/yonk-core/src/merge/reflowed.rs`, tests.
