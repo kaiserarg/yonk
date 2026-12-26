@@ -39,6 +39,12 @@
 //! the picked commit's parent — git's base for a pick, where a merge's
 //! base is the branches' merge base.
 //!
+//! A git merge also keeps git's conflict in a code file where a side's new
+//! code calls a method the other side deleted in another file (bead
+//! yonk-zerh0), read from the merge's commits like the manifests. Rebase
+//! and cherry-pick merges too (bead yonk-3ud2r), where the picked commit is
+//! known as above and has the versions git handed the driver.
+//!
 //! A conflicted git merge (repo path given, OURS overwritten) also gets a
 //! conflict packet at `.git/yonk/conflicts/<path>.json` (`yonk conflicts`),
 //! and each opening marker of a conflict in an entity names the entity and
@@ -53,14 +59,15 @@
 //! yonk-cw5k9.18). The merge itself is the same as without the header.
 
 use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::Args;
-use yonk_core::checks::crossfile_conflicts::{self, Link, RivalTests, RunLog};
+use yonk_core::checks::crossfile_conflicts::{self, DeletedCall, Link, RivalTests, RunLog};
 use yonk_core::checks::npm_deps;
-use yonk_core::checks::{self, FileVersions, FindingKind};
+use yonk_core::checks::{self, FileVersions, FindingKind, MergeSide};
 use yonk_core::line::{self, ConflictStyle};
 use yonk_core::merge::{merge_files_traced, FallbackReason, MergeReport, MergeStrategy};
 use yonk_core::packet::{self, PacketInput};
@@ -112,7 +119,8 @@ pub struct MergeArgs {
     /// Git's label for the other side, when supplied
     /// (`--theirs-label=%Y`): names the picked commit of a cherry-pick or
     /// a commit a rebase replays (`<abbrev> (<subject>)`), which git sets
-    /// no `GITHEAD_<commit>` for. Only the npm dependency check reads it.
+    /// no `GITHEAD_<commit>` for. Read by the npm dependency check and the
+    /// deleted-method rule.
     /// Hidden: git fills it in, nobody types it.
     #[arg(long, value_name = "LABEL", hide = true)]
     theirs_label: Option<String>,
@@ -213,14 +221,30 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
             facts.as_ref().map(|f| f.base.as_str()),
         );
     }
+    // A git merge: new code that calls a method the other side deleted in
+    // another file keeps git's conflict (bead yonk-zerh0; rebase and
+    // cherry-pick merges too, bead yonk-3ud2r). Before the links below,
+    // which would record the file as clean.
+    let mut kept_for_link = false;
+    if let (Some(path), None) = (&args.path, &args.output) {
+        let style = || explicit.unwrap_or_else(git_conflict_style);
+        kept_for_link = deleted_method_calls(
+            path,
+            [&b, &o, &t],
+            &mut report,
+            marker_size,
+            style,
+            args.theirs_label.as_deref(),
+            facts.as_ref().map(|f| f.base.as_str()),
+        );
+    }
     // A git merge: link this file to entities other files of the same merge
     // leave in conflict (bead yonk-slg.60); may restore git's conflict.
-    let mut kept_for_link = false;
     if let (Some(path), None, false) = (&args.path, &args.output, args.dry_run) {
         claim_run_log();
         let versions = [b.as_str(), o.as_str(), t.as_str()];
         let style = || explicit.unwrap_or_else(git_conflict_style);
-        kept_for_link = cross_file_links(path, versions, &mut report, marker_size, style);
+        kept_for_link |= cross_file_links(path, versions, &mut report, marker_size, style);
     }
     let text = report.outcome.text();
     if args.dry_run {
@@ -1083,6 +1107,245 @@ fn cross_file_links(
     kept
 }
 
+/// Keep git's conflict in a file whose new code calls a method the other
+/// side deleted in another file (bead yonk-zerh0; the rule is in
+/// `checks::crossfile_conflicts`). Only a merge of one commit or a pick
+/// ([`merge_context`], from git's `label` for the other side; bead
+/// yonk-3ud2r), and only where git's line merge conflicts and the entity
+/// merge is clean, so a conflict git does not have is never added, and git
+/// is not run for a file it merges cleanly. Any error leaves the merge as it
+/// is. `true` when it kept git's conflict.
+fn deleted_method_calls(
+    path: &Path,
+    versions: [&str; 3],
+    report: &mut MergeReport,
+    marker_size: usize,
+    style: impl FnOnce() -> ConflictStyle,
+    label: Option<&str>,
+    known_base: Option<&str>,
+) -> bool {
+    if report.outcome.conflicts() > 0 {
+        return false;
+    }
+    let rel = path.to_string_lossy().replace('\\', "/");
+    let [b, o, t] = versions;
+    // Cheap checks first: this runs for every clean merge.
+    if !crossfile_conflicts::is_code_path(&rel) {
+        return false;
+    }
+    let calls = [o, t].map(|side| crossfile_conflicts::added_calls(b, side));
+    if calls.iter().all(BTreeSet::is_empty) {
+        return false;
+    }
+    let Some(ctx) = merge_context(label) else {
+        return false;
+    };
+    let git_conflicted = git_conflicts(report, || {
+        let opts = line::MergeOptions {
+            diff_algorithm: GIT_MERGE_DIFF,
+            level: GIT_MERGE_LEVEL,
+            ..Default::default()
+        };
+        line::merge_lines_with_options(b, o, t, &Default::default(), &opts).conflicts
+    });
+    if !git_conflicted {
+        return false;
+    }
+    let caller = FileVersions {
+        path: &rel,
+        base: b,
+        ours: o,
+        theirs: t,
+        merged: report.outcome.text(),
+    };
+    let found = find_deleted_call(Path::new("."), &caller, &calls, &ctx, known_base);
+    let Ok(Some(call)) = found else {
+        return false;
+    };
+    let side = match call.side {
+        MergeSide::Ours => "ours",
+        MergeSide::Theirs => "theirs",
+    };
+    eprintln!(
+        "yonk merge: {rel}: kept git's conflict: its new code calls `{}`, \
+         which {side} deleted in {}",
+        call.name, call.file
+    );
+    *report = MergeReport {
+        strategy: MergeStrategy::Line(FallbackReason::CrossFileConflict),
+        ..git_line_report(versions, marker_size, style)
+    };
+    true
+}
+
+/// The first call `caller`'s sides added (`calls`: ours', theirs') to a
+/// method the other side of the merge `ctx` deleted in another file, and
+/// that nothing the caller can reach still defines. An error means unknown:
+/// also a picked commit that does not hold the caller's versions, since the
+/// sequencer state still names the last pick when a rebase applies its
+/// autostash.
+fn find_deleted_call(
+    repo: &Path,
+    caller: &FileVersions,
+    calls: &[BTreeSet<String>; 2],
+    ctx: &MergeContext,
+    known_base: Option<&str>,
+) -> Result<Option<DeletedCall>> {
+    use crate::gitread::{cat_blobs, diff_raw, git, parse_raw, Renames};
+    let Some(lang) = Language::from_path(Path::new(caller.path)) else {
+        return Ok(None);
+    };
+    let family = crossfile_conflicts::family(lang);
+    let (base, ours, theirs) = merge_revs(repo, ctx, known_base)?;
+    // Whether the picked commit is still to be matched with the caller, which
+    // it has under another name (ours renamed the file).
+    let mut unmatched = false;
+    if let MergeContext::Pick { .. } = ctx {
+        let specs = [&base, &theirs].map(|rev| format!("{rev}:{}", caller.path));
+        let blobs = cat_blobs(repo, &specs.each_ref().map(String::as_str))?;
+        let text = |spec: &String| blobs.get(spec.as_str()).and_then(Option::as_deref);
+        let [picked_base, picked] = specs.each_ref().map(text);
+        if picked_base.is_some_and(|text| text != caller.base)
+            || picked.is_some_and(|text| text != caller.theirs)
+        {
+            bail!("git is not merging the picked commit");
+        }
+        unmatched = picked.is_none();
+    }
+    // The blob ids of each other file a side changed: base, ours, theirs. A
+    // side that did not change the file has base's.
+    let mut changed: BTreeMap<String, [Option<String>; 3]> = BTreeMap::new();
+    let by_ours = if ours == ":0" {
+        // The index is no tree. A pick merges into it, not into HEAD (`-n`).
+        let options = ["--cached", "--raw", "-z", "--no-renames", "--no-abbrev"];
+        let args = [&["diff-index"], &options[..], &[&base, "--"]].concat();
+        parse_raw(&git(repo, &args)?)?
+    } else {
+        diff_raw(repo, &base, ours, Renames::Off)?
+    };
+    let by_theirs = diff_raw(repo, &base, &theirs, Renames::Off)?;
+    for (v, entries) in [(1, by_ours), (2, by_theirs)] {
+        for e in entries {
+            let ours_kind =
+                Language::from_path(Path::new(&e.path)).is_some_and(|l| family.contains(&l));
+            if !ours_kind || e.path == caller.path {
+                continue;
+            }
+            let ids = changed
+                .entry(e.path)
+                .or_insert_with(|| [e.old.clone(), e.old.clone(), e.old]);
+            ids[v] = e.new;
+        }
+    }
+    let wanted: BTreeSet<&str> = changed
+        .values()
+        .flatten()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let blobs = cat_blobs(repo, &wanted.into_iter().collect::<Vec<_>>())?;
+    let text = |id: &Option<String>| match id {
+        None => Ok(""),
+        Some(id) => blobs
+            .get(id.as_str())
+            .and_then(Option::as_deref)
+            .context("a changed file that can't be read"),
+    };
+    let mut files = Vec::with_capacity(changed.len());
+    for (path, [b, o, t]) in &changed {
+        files.push((path.as_str(), [text(b)?, text(o)?, text(t)?]));
+    }
+    if unmatched
+        && !files
+            .iter()
+            .any(|(_, [b, _, t])| *b == caller.base && *t == caller.theirs)
+    {
+        bail!("git is not merging the picked commit");
+    }
+    // Called by one side and mentioned less by the other: may be deleted.
+    let [by_ours, by_theirs] = calls;
+    let mut lost = BTreeSet::new();
+    for (_, [b, o, t]) in &files {
+        lost.extend(crossfile_conflicts::lost_names(b, o, by_theirs));
+        lost.extend(crossfile_conflicts::lost_names(b, t, by_ours));
+    }
+    if lost.is_empty() {
+        return Ok(None);
+    }
+    files.retain(|(_, texts)| {
+        texts
+            .iter()
+            .any(|text| lost.iter().any(|name| text.contains(name.as_str())))
+    });
+    let merged: Vec<Cow<str>> = files
+        .iter()
+        .map(|&(path, [b, o, t])| {
+            if o == t || t == b {
+                Cow::Borrowed(o)
+            } else if o == b || o.is_empty() {
+                Cow::Borrowed(t)
+            } else if t.is_empty() {
+                Cow::Borrowed(o)
+            } else {
+                let (report, _) = merge_one(Path::new(path), b, o, t, &MergeOptions::default());
+                Cow::Owned(report.outcome.text().to_owned())
+            }
+        })
+        .collect();
+    let others: Vec<FileVersions> = files
+        .iter()
+        .zip(&merged)
+        .map(|(&(path, [base, ours, theirs]), merged)| FileVersions {
+            path,
+            base,
+            ours,
+            theirs,
+            merged,
+        })
+        .collect();
+    let globs: Vec<String> = family
+        .iter()
+        .flat_map(|l| {
+            let by_extension = l.extensions().iter().map(|e| format!("*.{e}"));
+            by_extension.chain(l.filenames().iter().map(|f| format!(":(glob)**/{f}")))
+        })
+        .collect();
+    for call in crossfile_conflicts::calls_to_deleted_methods(caller, &others) {
+        let after = others.iter().find(|f| f.path == call.file);
+        let after = after.map_or("", |f| match call.side {
+            MergeSide::Ours => f.ours,
+            MergeSide::Theirs => f.theirs,
+        });
+        // In base, not HEAD: the deleted method is there, so grep always
+        // finds something (no match is an error exit).
+        let mut args = vec!["grep", "--no-color", "--no-recurse-submodules"];
+        args.extend(["-l", "-z", "-I", "-w", "-F", "-e", &call.name, &base, "--"]);
+        args.extend(globs.iter().map(String::as_str));
+        let hits = git(repo, &args)?;
+        let prefix = format!("{base}:");
+        let unchanged: Vec<&str> = hits
+            .split_terminator('\0')
+            .filter(|spec| {
+                spec.strip_prefix(&prefix)
+                    .map_or(true, |p| p != caller.path && !changed.contains_key(p))
+            })
+            .collect();
+        let texts = cat_blobs(repo, &unchanged)?;
+        let readers = [caller.merged, after];
+        let defined = unchanged.iter().any(|spec| {
+            let path = spec.strip_prefix(&prefix).unwrap_or(spec);
+            match texts.get(spec).and_then(Option::as_deref) {
+                Some(text) => crossfile_conflicts::defines_for(&call.name, path, text, &readers),
+                None => true, // Unknown.
+            }
+        });
+        if !defined {
+            return Ok(Some(call));
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn kept_link_report(merged: line::LineMerge) -> MergeReport {
     MergeReport {
         outcome: MergeOutcome::Conflict {
@@ -1112,7 +1375,7 @@ pub(crate) fn kept_link_report(merged: line::LineMerge) -> MergeReport {
 /// keeps the merge clean.
 ///
 /// `git merge`, `git cherry-pick` and `git rebase` are all checked
-/// (bead yonk-wvho): the merge's commits come from [`npm_context`] — an
+/// (bead yonk-wvho): the merge's commits come from [`merge_context`] — an
 /// ordinary merge sets one `GITHEAD_<commit>` variable, a pick (which sets
 /// none) is named by git's label for the other side, `label`, from the
 /// optional `--theirs-label=%Y`. Only a merge whose sides add a
@@ -1142,7 +1405,7 @@ fn npm_dependency_breaks(
     if !npm_deps::may_add_package_import(&rel, b, o, t) {
         return;
     }
-    let Some(ctx) = npm_context(label) else {
+    let Some(ctx) = merge_context(label) else {
         return;
     };
     let found = read_manifests(Path::new("."), &rel, &ctx, known_base)
@@ -1245,41 +1508,41 @@ fn git_line_report(
     }
 }
 
-/// What git is merging, for reading the merge's `package.json` files
-/// ([`read_manifests`]): an ordinary `git merge`, or a pick — a
+/// What git is merging, for reading other files of the merge
+/// ([`read_manifests`], [`find_deleted_call`]): an ordinary `git merge`, or a pick — a
 /// cherry-pick, or a commit a rebase replays — whose base is the picked
 /// commit's parent, not the branches' merge base.
-enum NpmContext {
-    /// `git merge <commit>`: theirs is the merged head; the manifests are
+enum MergeContext {
+    /// `git merge <commit>`: theirs is the merged head; the files are
     /// read from the merge base of HEAD and theirs.
     Merge { theirs: String },
-    /// A pick: theirs is the picked commit; the manifests are read from
+    /// A pick: theirs is the picked commit; the files are read from
     /// the picked commit's parent, git's own base for a pick.
     Pick { picked: String },
 }
 
 /// The merge this driver run is part of. An ordinary `git merge` sets one
 /// `GITHEAD_<commit>` variable, which names the merged head; more than
-/// one (an octopus merge) reads no manifests. A pick sets none: git's
+/// one (an octopus merge) reads nothing. A pick sets none: git's
 /// label for the other side (`label`, from the optional
 /// `--theirs-label=%Y`) then names the picked commit, and where that
 /// label is absent (the default driver omits the
 /// argument, or a git older than 2.44 that leaves the literal `%Y`),
 /// the sequencer state git keeps while a pick runs stands in for it.
 /// `None` when no operation is identifiable: nothing is read, as before.
-fn npm_context(label: Option<&str>) -> Option<NpmContext> {
+fn merge_context(label: Option<&str>) -> Option<MergeContext> {
     let mut heads = git_heads();
     if let Some(head) = heads.next() {
         return heads
             .next()
             .is_none()
-            .then_some(NpmContext::Merge { theirs: head });
+            .then_some(MergeContext::Merge { theirs: head });
     }
     let picked = match label.map(str::trim) {
         None | Some("%Y") => sequencer_pick()?,
         Some(value) => pick_label_rev(Some(value))?.to_owned(),
     };
-    Some(NpmContext::Pick { picked })
+    Some(MergeContext::Pick { picked })
 }
 
 /// The commits `git merge` merges, from the `GITHEAD_<commit>` variables
@@ -1420,32 +1683,43 @@ fn pick_commit(repo: &Path, prefix: &str) -> Result<String> {
     commit.context("no matching commit")
 }
 
-/// Read each governing manifest as [base, ours, theirs]. Ordinary merges
-/// use the merge base and HEAD. Picks use the picked commit's only parent
-/// and the pre-merge stage-0 index, which can differ from HEAD with -n.
-/// Missing entries (including staged deletions) count as empty.
-/// `known_base` is an ordinary merge's base when [`run_facts`] has it; a
-/// pick, whose base is another commit, never uses it.
-fn read_manifests(
+/// The revisions `ctx` merges: base, ours, theirs. Ordinary merges use the
+/// merge base and HEAD. Picks use the picked commit's only parent and the
+/// pre-merge stage-0 index (`:0`, which names files but is not a tree),
+/// which can differ from HEAD with -n. `known_base` is an ordinary merge's
+/// base when [`run_facts`] has it; a pick, whose base is another commit,
+/// never uses it.
+fn merge_revs(
     repo: &Path,
-    rel: &str,
-    ctx: &NpmContext,
+    ctx: &MergeContext,
     known_base: Option<&str>,
-) -> Result<Vec<(String, [String; 3])>> {
-    let paths = npm_deps::manifest_paths(rel);
-    let (base, ours, theirs) = match ctx {
-        NpmContext::Merge { theirs } => {
+) -> Result<(String, &'static str, String)> {
+    Ok(match ctx {
+        MergeContext::Merge { theirs } => {
             let base = match known_base {
                 Some(base) => base.to_owned(),
                 None => merge_base(repo, theirs)?,
             };
             (base, "HEAD", theirs.clone())
         }
-        NpmContext::Pick { picked } => {
+        MergeContext::Pick { picked } => {
             let picked = pick_commit(repo, picked)?;
             (pick_parent(repo, &picked)?, ":0", picked)
         }
-    };
+    })
+}
+
+/// Read each governing manifest as [base, ours, theirs], from the revisions
+/// of [`merge_revs`]. Missing entries (including staged deletions) count as
+/// empty.
+fn read_manifests(
+    repo: &Path,
+    rel: &str,
+    ctx: &MergeContext,
+    known_base: Option<&str>,
+) -> Result<Vec<(String, [String; 3])>> {
+    let paths = npm_deps::manifest_paths(rel);
+    let (base, ours, theirs) = merge_revs(repo, ctx, known_base)?;
     let revs = [base.as_str(), ours, theirs.as_str()];
     let mut out = manifest_batch(repo, paths, revs)?;
     let roots: Vec<_> = out
@@ -2236,12 +2510,12 @@ mod tests {
         git(&["checkout", "-q", "main"]);
         commit("ours");
 
-        let read = |ctx: &NpmContext, known| {
+        let read = |ctx: &MergeContext, known| {
             let found = read_manifests(repo, "src/a.ts", ctx, known).unwrap();
             assert_eq!(found.len(), 1);
             found.into_iter().next().unwrap().1
         };
-        let merge = NpmContext::Merge {
+        let merge = MergeContext::Merge {
             theirs: theirs.clone(),
         };
         let asked = read(&merge, None);
@@ -2251,7 +2525,7 @@ mod tests {
         assert_eq!(read(&merge, Some(&base)), asked);
         // It is what is read, not looked up again.
         assert!(read(&merge, Some(&older))[0].contains("older"));
-        let pick = NpmContext::Pick { picked: theirs };
+        let pick = MergeContext::Pick { picked: theirs };
         assert_eq!(read(&pick, Some(&older)), read(&pick, None));
         assert!(read(&pick, Some(&older))[0].contains("base"));
     }

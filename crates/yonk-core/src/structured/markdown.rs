@@ -55,6 +55,12 @@
 //! So the outcome is never worse than git's: a clean merge, or git's own
 //! conflicts.
 //!
+//! One edit may be in both sides: when all that one side did is change the level
+//! of some headings, and the other side makes exactly those changes at the same
+//! places and more, the result is that other side verbatim
+//! (`holds_heading_levels`). It is asked only when the merge by section isn't
+//! clean, and any other change of the smaller side rules it out.
+//!
 //! **MDX** (`*.mdx`, [`merge_mdx_with`]) follows the same rules, and more
 //! conflicts stay, because a section can hold code:
 //!
@@ -134,10 +140,115 @@ fn merge_flavor(
     if line::merge_lines_with_options(base, ours, theirs, &labels, opts).is_clean() {
         return Structured::Unsupported;
     }
-    match merge_sections(base, ours, theirs, opts, mdx) {
+    let merged = match merge_sections(base, ours, theirs, opts, mdx) {
+        Ok(Structured::Clean(text)) => return Structured::Clean(text),
         Ok(s) => s,
         Err(Unsupported) => Structured::Unsupported,
+    };
+    for (small, large) in [(ours, theirs), (theirs, ours)] {
+        if holds_heading_levels(base, small, large, mdx) {
+            return Structured::Clean(large.to_owned());
+        }
     }
+    merged
+}
+
+/// Is `large` the merge as it stands: did `small` only change the level of
+/// some headings, and does `large` make every one of those changes too? Any
+/// doubt is a no.
+fn holds_heading_levels(base: &str, small: &str, large: &str, mdx: bool) -> bool {
+    // Always Myers, whatever the caller's diff: next to a rewritten section
+    // the histogram diff can pair blank lines so that the changed heading is
+    // no longer a replacement of the old one.
+    let hunks = |side| line::diff_ranges(base, side, line::DiffAlgorithm::Myers);
+    let small_hunks = hunks(small);
+    if small_hunks.is_empty()
+        || small_hunks
+            .iter()
+            .any(|(b, s)| (b.len(), s.len()) != (1, 1))
+    {
+        return false;
+    }
+    let large_hunks = hunks(large);
+    let (Ok(bs), Ok(ss), Ok(ls)) = (parse(base), parse(small), parse(large)) else {
+        return false;
+    };
+    let headings = [&bs, &ss, &ls].map(|s| heading_lines(s));
+    let lines = [base, small, large].map(|t| t.split_inclusive('\n').collect::<Vec<_>>());
+    let counts = lines.each_ref().map(|lines| {
+        let mut counts: HashMap<&str, usize> = HashMap::with_capacity(lines.len());
+        for l in lines {
+            *counts.entry(l.trim()).or_default() += 1;
+        }
+        counts
+    });
+    let count = |line: &str| {
+        counts
+            .each_ref()
+            .map(|c| c.get(line.trim()).copied().unwrap_or(0))
+    };
+    let held = |b_at: usize, s_at: usize| -> Option<bool> {
+        let (old, new) = (*lines[0].get(b_at)?, *lines[1].get(s_at)?);
+        let (old_level, old_title) = heading(old.trim_end_matches(['\n', '\r']))?;
+        let (new_level, new_title) = heading(new.trim_end_matches(['\n', '\r']))?;
+        let (_, range) = large_hunks.iter().find(|(b, _)| *b == (b_at..b_at + 1))?;
+        let added = lines[2].get(range.clone())?;
+        let at = added.iter().position(|l| *l == new)?;
+        let (pre, post) = (added.get(..at)?, added.get(at + 1..)?);
+        // Right below an HTML block without a blank line, it is no heading.
+        let starts_block = pre.last().map_or(true, |l| l.trim().is_empty());
+        // A new heading here would take over the old body.
+        let takes_body = post.iter().any(|l| {
+            let t = l.trim();
+            heading(l.trim_end_matches(['\n', '\r'])).is_some()
+                || (!t.is_empty() && (t.bytes().all(|b| b == b'=') || t.bytes().all(|b| b == b'-')))
+        });
+        Some(
+            headings[0].contains(&b_at)
+                && headings[1].contains(&s_at)
+                && headings[2].contains(&(range.start + at))
+                && old_title == new_title
+                && old_level != new_level
+                && starts_block
+                && !takes_body
+                // Nothing left open around the heading, in Markdown too.
+                && mdx_facts(&pre.concat()).is_some()
+                && mdx_facts(&post.concat()).is_some()
+                // Not repeated, moved or restored anywhere.
+                && count(old) == [1, 0, 0]
+                && count(new) == [0, 1, 1],
+        )
+    };
+    if !small_hunks
+        .iter()
+        .all(|(b, s)| held(b.start, s.start) == Some(true))
+    {
+        return false;
+    }
+    if large.matches("<!--").count() > base.matches("<!--").count() {
+        return false;
+    }
+    if !mdx {
+        return true;
+    }
+    match (all_mdx_facts(&bs), all_mdx_facts(&ss), all_mdx_facts(&ls)) {
+        (Ok(b), Ok(s), Ok(l)) => !esm_clash(&[b, s, l]),
+        _ => false,
+    }
+}
+
+/// The index of each line that is a heading: where a section starts. A `#`
+/// line in a fence, a comment or the front matter is none.
+fn heading_lines(sections: &[Section<'_>]) -> HashSet<usize> {
+    let mut at = 0;
+    let mut found = HashSet::with_capacity(sections.len());
+    for s in sections {
+        if s.key != PREAMBLE && s.key != FRONT_MATTER {
+            found.insert(at);
+        }
+        at += s.text.split_inclusive('\n').count();
+    }
+    found
 }
 
 /// Marker for "leave this to the line merge".

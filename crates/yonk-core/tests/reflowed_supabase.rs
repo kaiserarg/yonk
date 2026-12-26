@@ -1,0 +1,230 @@
+//! Two shapes of real files where both sides edited one statement or one JSX
+//! tag and one side also moved line breaks (bead yonk-cw5k9.50). They stay a
+//! conflict. The clean merges show how close they are to the rule of
+//! `reflowed_both_edit.rs`.
+
+use std::path::Path;
+use yonk_core::line::DiffAlgorithm;
+use yonk_core::merge::merge_files;
+use yonk_core::{MergeOptions, MergeOutcome};
+
+/// Merge in both side orders, with the default diff and with the merge
+/// driver's (histogram).
+fn each_way(
+    path: &str,
+    [base, ours, theirs]: [&str; 3],
+    mut check: impl FnMut(&str, MergeOutcome),
+) {
+    for diff in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
+        for (order, [ours, theirs]) in [("as is", [ours, theirs]), ("swapped", [theirs, ours])] {
+            let mut opts = MergeOptions::default();
+            opts.line.diff_algorithm = diff;
+            let got = merge_files(Path::new(path), base, ours, theirs, &opts);
+            let how = format!("{path}, {order}, {diff:?}");
+            check(&how, got.expect("merge never errors"));
+        }
+    }
+}
+
+/// The base, the formatter's text and the editor's merge to `want`.
+fn clean(name: &str, path: &str, texts: [&str; 3], want: &str) {
+    each_way(path, texts, |how, got| match got {
+        MergeOutcome::Clean(text) => assert_eq!(text, want, "{name} ({how})"),
+        MergeOutcome::Conflict { merged, .. } => panic!("{name} ({how}) conflicts:\n{merged}"),
+    });
+}
+
+/// The base, the formatter's text and the editor's stay a conflict.
+fn conflicts(name: &str, path: &str, [base, formatted, edit]: [&str; 3]) {
+    assert_ne!(base, formatted, "{name}");
+    assert_ne!(base, edit, "{name}");
+    each_way(path, [base, formatted, edit], |how, got| {
+        if let MergeOutcome::Clean(text) = got {
+            panic!("{name} ({how}) merges clean:\n{text}");
+        }
+    });
+}
+
+/// `text` with `from`, which it holds once, replaced.
+fn swap(text: &str, from: &str, to: &str) -> String {
+    assert_eq!(text.matches(from).count(), 1, "{from:?} in:\n{text}");
+    text.replace(from, to)
+}
+
+const SETUP: &str = "function setup(rowStubs, mailStubs) {
+  const { openRow, readRow, closeRow } = makeRows(rowStubs);
+  const clock = fakeClock(10);
+  const { sendMail, listMail } = makeMail(mailStubs);
+  return clock;
+}
+";
+
+/// [`SETUP`] with both patterns split, and nothing edited yet.
+const SETUP_SPLIT: &str = "function setup(rowStubs, mailStubs) {
+  const {
+    openRow,
+    readRow,
+    closeRow,
+  } = makeRows(rowStubs);
+  const clock = fakeClock(10);
+  const {
+    sendMail,
+    listMail,
+  } = makeMail(mailStubs);
+  return clock;
+}
+";
+
+/// The formatter removes a name of the first statement.
+fn without_read() -> String {
+    swap(SETUP_SPLIT, "    readRow,\n", "")
+}
+
+/// The editor adds a name to the third statement.
+fn with_queue() -> String {
+    swap(SETUP, "listMail }", "listMail, queueMail }")
+}
+
+const FORM: &str = "const Panel = ({ text, pick, save }) => (
+  <section>
+    <p>Ask here</p>
+    <Icon name=\"user\" />
+    <Form className=\"p-2\" value={text} onPick={pick} onSave={save} />
+  </section>
+);
+";
+
+const FORM_SPLIT: &str = "const Panel = ({ text, pick, save }) => (
+  <section>
+    <p>Ask here</p>
+    <Icon name=\"user\" />
+    <Form
+      className=\"p-2\"
+      value={text}
+      onPick={pick}
+      onSave={save}
+    />
+  </section>
+);
+";
+
+/// The editor removes a prop of the form.
+fn without_pick() -> String {
+    swap(FORM, " onPick={pick}", "")
+}
+
+// ------------------------------------------------------------------- clean
+
+#[test]
+fn edits_of_two_setup_statements_merge() {
+    let want = swap(&without_read(), "    listMail,\n", "    listMail, queueMail,\n");
+    clean("setup", "a.ts", [SETUP, &without_read(), &with_queue()], &want);
+}
+
+#[test]
+fn a_removed_prop_and_an_edit_of_another_element_merge() {
+    let formatted = swap(FORM_SPLIT, "Ask here", "Ask us");
+    let want = swap(&formatted, "      onPick={pick}\n", "");
+    clean("prop", "a.tsx", [FORM, &formatted, &without_pick()], &want);
+}
+
+// ---------------------------------------------------------------- conflict
+
+/// The first file's shape: one side adds an entry to a pattern and to the
+/// object it takes apart, the other removes another one and wraps the lines.
+#[test]
+fn entries_added_and_removed_in_one_hoisted_statement_conflict() {
+    // The value of each entry: one shared helper, or one of its own.
+    for own in [false, true] {
+        let value = |name: &str| if own { format!("{name}Stub") } else { "stub()".to_owned() };
+        let text = |names: &[&str], wrapped: bool| {
+            let entries: Vec<_> = names.iter().map(|n| format!("    {n}: {},\n", value(n))).collect();
+            let pattern = if wrapped {
+                format!("{{\n  {},\n}}", names.join(",\n  "))
+            } else {
+                format!("{{ {} }}", names.join(", "))
+            };
+            format!("const {pattern} = hoisted(() => ({{\n{}}}));\n", entries.concat())
+        };
+        let base = text(&["load", "keep", "pick", "send"], false);
+        let formatted = text(&["load", "keep", "send"], true);
+        let edit = text(&["load", "draft", "keep", "pick", "send"], false);
+        conflicts(&format!("own values: {own}"), "a.ts", [&base, &formatted, &edit]);
+    }
+}
+
+/// Two unchanged names lie between the edits, but a name is no statement.
+#[test]
+fn edits_of_one_pattern_conflict() {
+    let base = swap(SETUP, "{ openRow, readRow,", "{ readRow, openRow, seekRow,");
+    let formatted = swap(&without_read(), "    openRow,\n", "    openRow,\n    seekRow,\n");
+    let edit = swap(&base, "closeRow }", "closeRow, dropRow }");
+    conflicts("pattern", "a.ts", [&base, &formatted, &edit]);
+}
+
+#[test]
+fn a_changed_and_a_removed_prop_of_one_tag_conflict() {
+    let formatted = swap(FORM_SPLIT, "\"p-2\"", "\"p-4\"");
+    conflicts("tag", "a.tsx", [FORM, &formatted, &without_pick()]);
+}
+
+/// The second file's shape: the side that changed the tag also put the code
+/// into a new element.
+#[test]
+fn edits_of_one_tag_in_a_new_element_conflict() {
+    let formatted = swap(FORM_SPLIT, "\"p-2\"", "\"p-4\"");
+    let (head, rest) = formatted.split_once("    <p>").unwrap();
+    let (body, tail) = rest.split_once("  </section>").unwrap();
+    let body: String = format!("    <p>{body}").lines().map(|l| format!("  {l}\n")).collect();
+    let wrapped = format!("{head}    <div>\n{body}    </div>\n  </section>{tail}");
+    conflicts("wrapped", "a.tsx", [FORM, &wrapped, &without_pick()]);
+}
+
+/// [`SETUP`], the formatter's removal and its rename of a name, each with the
+/// last statement split by the formatter.
+fn with_use() -> [String; 3] {
+    let split = |text: &str| swap(text, "return clock;", "return use(\n    clock,\n  );");
+    let renamed = swap(SETUP_SPLIT, "    readRow,\n", "    scanRow,\n");
+    let base = swap(SETUP, "return clock;", "return use(clock);");
+    [base, split(&without_read()), split(&renamed)]
+}
+
+#[test]
+fn a_removed_or_renamed_name_the_other_side_newly_uses_conflicts() {
+    let [base, removed, renamed] = with_use();
+    let edit = swap(&base, "use(clock)", "use(clock, readRow)");
+    conflicts("removed", "a.ts", [&base, &removed, &edit]);
+    conflicts("renamed", "a.ts", [&base, &renamed, &edit]);
+
+    // Another name merges.
+    let edit = swap(&base, "use(clock)", "use(clock, other)");
+    for formatted in [removed, renamed] {
+        let want = swap(&formatted, "    clock,\n", "    clock, other,\n");
+        clean("another name", "a.ts", [&base, &formatted, &edit], &want);
+    }
+}
+
+/// A false clean merge, not made by `reflowed`: `same_statement` is asked
+/// first, merges the third statement alone, and does not see that the first
+/// one lost the name. `yonk check` reports the result as a broken reference.
+#[test]
+#[ignore = "known false clean merge of same_statement, found by yonk-cw5k9.50"]
+fn a_removed_name_newly_used_in_a_statement_only_reformatted_conflicts() {
+    let edit = swap(SETUP, "makeMail(mailStubs)", "makeMail(mailStubs, readRow)");
+    conflicts("removed", "a.ts", [SETUP, &without_read(), &edit]);
+    let renamed = swap(SETUP_SPLIT, "    readRow,\n", "    scanRow,\n");
+    conflicts("renamed", "a.ts", [SETUP, &renamed, &edit]);
+}
+
+#[test]
+fn both_sides_reformatting_conflicts() {
+    let edit = swap(&with_queue(), "makeRows(rowStubs)", "makeRows(\n    rowStubs,\n  )");
+    conflicts("two layouts", "a.ts", [SETUP, &without_read(), &edit]);
+}
+
+#[test]
+fn one_class_name_both_sides_changed_conflicts() {
+    let formatted = swap(FORM_SPLIT, "\"p-2\"", "\"p-4\"");
+    let edit = swap(FORM, "\"p-2\"", "\"p-2 flex\"");
+    conflicts("className", "a.tsx", [FORM, &formatted, &edit]);
+}
