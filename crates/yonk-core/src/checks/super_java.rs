@@ -1,8 +1,8 @@
 //! Part of check 4, [`FindingKind::ArityMismatch`]: one side changes how many
-//! arguments the constructors of a Java class take, the other adds a subclass,
-//! with a name or anonymous, that calls the old one. Git merges this cleanly,
-//! but the result does not compile (`constructor A in class A cannot be applied
-//! to given types`).
+//! arguments the constructors of a Java class take, or a method of it, the other
+//! adds a subclass, with a name or anonymous, that calls the old one by
+//! `super(..)` or `super.run(..)`. Git merges this cleanly, but the result does
+//! not compile (`constructor A in class A cannot be applied to given types`).
 //!
 //! # What counts
 //!
@@ -23,10 +23,16 @@
 //! constructors don't take, the class is left alone: it was broken before the
 //! merge, or is misread here.
 //!
+//! A method `run` is followed by the same rules when every version of the class
+//! declares it once, neither `static` nor `abstract` and without varargs. Its
+//! calls are the `super.run(..)` in the bodies of those subclasses, lambdas
+//! included.
+//!
 //! `arity.rs` never looks at the implicit calls, so all of them are reported
 //! here. It does report the explicit ones and `new A(..) {}` in the file of the
 //! base class and in a file with a `package`, so here only those in another file
-//! without a `package` are.
+//! without a `package` are. It never reports `super.run(..)`, so all of those
+//! are reported here.
 //!
 //! # What is left out
 //!
@@ -41,21 +47,30 @@
 //! file that can't be parsed and has its name: such a Java file has no
 //! `package` to know it by.
 //!
+//! A method may have an overload that takes the call, so it is also left out
+//! when a supertype of the base class declares one of that name, even the one it
+//! overrides, or is not shown by the merge; when Lombok may write methods for
+//! the base class or such a supertype; and when `Object` has one of that name.
+//!
 //! Known misses: `extends p.A`, `extends Outer.A` and `extends @N A`; a base
 //! class imported with `.*`; `new p.A(..) {}`, `o.new A(..) {}` and
 //! `new @N A(..) {}`; an anonymous subclass in a file whose methods are outside
 //! any class; a constructor whose parameter types change while their number
 //! stays, or that only becomes less visible; and the calls that are `arity.rs`'s
-//! to report but that it leaves out.
+//! to report but that it leaves out. Of methods: a call through a class in
+//! between (`U extends M`, `M extends K`), `U.super.run(..)`, `super::run`, a
+//! file whose only such calls are written `super.<T>run(..)`, a `static`,
+//! overloaded or varargs method, and a change of parameter types only.
 //!
 //! # Cost
 //!
 //! A search for the words `extends` and `new` in the Java files one side changed,
 //! and for the names after them, followed by `(`, in those the other side
-//! changed. Only when the parameters there differ from base: one walk of that
-//! file's versions. Only when the number of them changed: one walk of every merged Java
-//! file, and then, only if one has a call that no longer fits, of the other
-//! versions. No version is walked twice, nor one that equals another.
+//! changed; for methods, a search for `super.run(` and for the declarations of
+//! `run` in the same files. Only when the parameters there differ from base: one
+//! walk of that file's versions. Only when the number of them changed: one walk of
+//! every merged Java file, and then, only if one has a call that no longer fits,
+//! of the other versions. No version is walked twice, nor one that equals another.
 
 use super::paths_rust::{children, text};
 use super::{
@@ -83,6 +98,33 @@ const LOMBOK_CONSTRUCTORS: &[&str] = &[
     "StandardException",
 ];
 
+/// Lombok annotations, on a type or a member, that generate methods.
+const LOMBOK_METHODS: &[&str] = &[
+    "Data",
+    "Value",
+    "Getter",
+    "Setter",
+    "With",
+    "Wither",
+    "Builder",
+    "SuperBuilder",
+    "Delegate",
+    "Tolerate",
+];
+
+/// Methods every class has.
+const OBJECT_METHODS: &[&str] = &[
+    "equals",
+    "hashCode",
+    "toString",
+    "getClass",
+    "notify",
+    "notifyAll",
+    "wait",
+    "clone",
+    "finalize",
+];
+
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(
     files: &[FileAnalysis],
@@ -107,13 +149,13 @@ pub(super) fn run(
 
 fn findings(
     files: &[&FileAnalysis],
-    candidates: &[(usize, &str, MergeSide)],
+    candidates: &[Candidate],
     opaque: &[&str],
 ) -> Option<Vec<Finding>> {
     let mut reader = Reader::new(files);
     let mut targets = Vec::new();
-    for &(file, name, side) in candidates {
-        targets.extend(recounted(&mut reader, file, name, side)?);
+    for candidate in candidates {
+        targets.extend(recounted(&mut reader, candidate)?);
     }
     // Java without a `package`, which `looks_like_java` can't tell.
     targets.retain(|t| !t.default_package || !opaque.iter().any(|text| mentions(text, &t.name)));
@@ -126,7 +168,7 @@ fn findings(
     for (t, sites) in &mut broken {
         sites.retain(|s| !accepts(&t.new, s.call.arguments()));
     }
-    broken.retain(|(_, sites)| !sites.is_empty());
+    broken.retain(|(t, sites)| !sites.is_empty() && merged.is_sole(t).is_some());
     if broken.is_empty() {
         return Some(Vec::new());
     }
@@ -151,9 +193,10 @@ fn findings(
         for s in sites {
             let count = |sites: &[Site]| sites.iter().filter(|o| o.is_like(&s)).count();
             let form = s.call.form();
-            // `arity.rs` reports those, unless they are implicit.
-            let is_owned = s.file == t.file || merged.files.get(s.file)?.package.is_some();
-            if count(&after) > count(&before) && !(is_owned && form != Form::Implicit) {
+            // `arity.rs` reports those.
+            let is_owned = matches!(form, Form::Explicit | Form::Anonymous)
+                && (s.file == t.file || merged.files.get(s.file)?.package.is_some());
+            if count(&after) > count(&before) && !is_owned {
                 by_file.entry((s.file, form)).or_default().push(s);
             }
         }
@@ -162,7 +205,7 @@ fn findings(
             out.push(Finding {
                 path: f.path.map(str::to_string),
                 kind: FindingKind::ArityMismatch,
-                symbol: t.name.clone(),
+                symbol: t.method.as_ref().unwrap_or(&t.name).clone(),
                 side: Some(t.side),
                 message: t.message(form, &sites, f.src[MERGED])?,
             });
@@ -188,25 +231,59 @@ fn looks_like_java(text: &str) -> bool {
 }
 // ------------------------------------------------------------------- Gate
 
-/// The classes whose constructors one side may have changed, and that a file
-/// the other side changed extends or creates: the file, the simple name, that
-/// side. Only from the text, so it may name too many.
-fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> Vec<(usize, &'a str, MergeSide)> {
+/// A class whose constructors, or a method of it, one side may have changed.
+struct Candidate<'a> {
+    file: usize,
+    /// Its simple name.
+    class: &'a str,
+    /// `None` for its constructors.
+    method: Option<&'a str>,
+    side: MergeSide,
+}
+
+/// The classes changed in `file` by `side` that a file the other side changed
+/// extends or creates; for a method, one that also has a `super.run(`. Only
+/// from the text, so it may name too many.
+fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> Vec<Candidate<'a>> {
     let mut out = Vec::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (x, y) = (side.version(), side.other().version());
-        let names: BTreeSet<&'a str> = files
-            .iter()
-            .filter(|f| f.src[y] != f.src[BASE])
-            .flat_map(|f| extended(f.src[y]).chain(created(f.src[y])))
-            .collect();
+        let mut names: BTreeSet<&'a str> = BTreeSet::new();
+        let mut methods: BTreeSet<(&'a str, &'a str)> = BTreeSet::new();
+        for f in files.iter().filter(|f| f.src[y] != f.src[BASE]) {
+            let classes: BTreeSet<&'a str> = extended(f.src[y]).chain(created(f.src[y])).collect();
+            if !classes.is_empty() {
+                for method in super_methods(f.src[y]) {
+                    methods.extend(classes.iter().map(|&class| (class, method)));
+                }
+            }
+            names.extend(classes);
+        }
         for (file, f) in files.iter().enumerate() {
-            if f.src[x] == f.src[BASE] {
+            let (base, changed) = (f.src[BASE], f.src[x]);
+            if changed == base {
                 continue;
             }
+            let mut add = |class, method| {
+                out.push(Candidate {
+                    file,
+                    class,
+                    method,
+                    side,
+                });
+            };
             for &name in names.iter().filter(|&&name| f.simple[BASE].contains(name)) {
-                if heads(f.src[BASE], name) != heads(f.src[x], name) {
-                    out.push((file, name, side));
+                if heads(base, name) != heads(changed, name) {
+                    add(name, None);
+                }
+            }
+            for &(class, method) in &methods {
+                if !f.simple[BASE].contains(class) {
+                    continue;
+                }
+                let old = declared_heads(base, method);
+                if !old.is_empty() && old != declared_heads(changed, method) {
+                    add(class, Some(method));
                 }
             }
         }
@@ -245,12 +322,50 @@ fn words_after<'a>(src: &'a str, word: &str) -> impl Iterator<Item = &'a str> {
         .filter(|name| !name.is_empty())
 }
 
+/// The `run` of each `super.run(`, but for the methods of `Object`.
+fn super_methods(src: &str) -> BTreeSet<&str> {
+    around(src, "super")
+        .into_iter()
+        .filter_map(|(_, after)| {
+            let after = after.trim_start().strip_prefix('.')?.trim_start();
+            let (name, rest) = after.split_at(after.find(|c| !is_word(c))?);
+            (!name.is_empty() && rest.trim_start().starts_with('(')).then_some(name)
+        })
+        .filter(|name| !OBJECT_METHODS.contains(name))
+        .collect()
+}
+
 /// The `(..)` after each `name` that no `new` is before, sorted: those of its
 /// constructors, and maybe others.
 fn heads<'a>(src: &'a str, name: &str) -> Vec<&'a str> {
+    heads_after(src, name, |before| last_word(before) != "new")
+}
+
+/// The `(..)` after each `name` that a type is before, sorted: those of the
+/// methods declared by that name, and rarely others (`a > run(1)`).
+fn declared_heads<'a>(src: &'a str, name: &str) -> Vec<&'a str> {
+    heads_after(src, name, |before| match before.chars().next_back() {
+        Some(']') => true,
+        Some('>') => !before.ends_with("->"),
+        Some(c) if is_word(c) => !matches!(
+            last_word(before),
+            "new" | "return" | "else" | "do" | "yield" | "assert" | "throw"
+        ),
+        _ => false,
+    })
+}
+
+/// The word `text` ends in, or nothing.
+fn last_word(text: &str) -> &str {
+    text.rsplit(|c| !is_word(c)).next().unwrap_or_default()
+}
+
+/// The `(..)` after each `name` for which `keep` takes the text before it,
+/// sorted.
+fn heads_after<'a>(src: &'a str, name: &str, keep: impl Fn(&str) -> bool) -> Vec<&'a str> {
     let mut out: Vec<&str> = around(src, name)
         .into_iter()
-        .filter(|(before, _)| before.trim_end().rsplit(|c| !is_word(c)).next() != Some("new"))
+        .filter(|(before, _)| keep(before.trim_end()))
         .map(|(_, after)| after.trim_start())
         .filter(|after| after.starts_with('('))
         .map(|after| {
@@ -272,8 +387,8 @@ fn heads<'a>(src: &'a str, name: &str) -> Vec<&'a str> {
 
 // ---------------------------------------------------------------- Targets
 
-/// The parameters of each constructor of a class: how many before a varargs
-/// one, and whether it has one.
+/// The parameters of each constructor of a class, or of its one method: how many
+/// before a varargs one, and whether it has one.
 type Counts = BTreeSet<(usize, bool)>;
 
 fn accepts(counts: &Counts, n: usize) -> bool {
@@ -305,13 +420,15 @@ fn describe(counts: &Counts) -> String {
     format!("{} or {last} arguments", parts.join(", "))
 }
 
-/// A class whose constructors one side changed.
+/// A class whose constructors, or a method of it, one side changed.
 struct Target {
     file: usize,
     /// `Outer.A`
     path: String,
     /// `A`
     name: String,
+    /// `None` for its constructors.
+    method: Option<String>,
     side: MergeSide,
     old: Counts,
     new: Counts,
@@ -363,6 +480,17 @@ impl Target {
                 format!("`new {name}(..) {{}}` with {}", passed()),
                 "in".to_string(),
             ),
+            Form::Method => {
+                let method = self.method.as_ref()?;
+                (
+                    format!(
+                        "changed `{method}` of `{name}` to take {}",
+                        describe(&self.new)
+                    ),
+                    format!("`super.{method}(..)` with {}", passed()),
+                    "in".to_string(),
+                )
+            }
         };
         Some(format!(
             "{side} {made}, but {other} added {added} {within} {}",
@@ -371,10 +499,16 @@ impl Target {
     }
 }
 
-/// The classes `name` in `file` whose constructors `side` alone gave other
-/// numbers of parameters, which the merge kept. `None` if a version can't be
-/// read.
-fn recounted(reader: &mut Reader, file: usize, name: &str, side: MergeSide) -> Option<Vec<Target>> {
+/// The classes `candidate` names whose constructors, or method, its side alone
+/// gave other numbers of parameters, which the merge kept. `None` if a version
+/// can't be read.
+fn recounted(reader: &mut Reader, candidate: &Candidate) -> Option<Vec<Target>> {
+    let &Candidate {
+        file,
+        class: name,
+        method,
+        side,
+    } = candidate;
     let base = reader.read(file, BASE)?;
     let changed = reader.read(file, side.version())?;
     let other = reader.read(file, side.other().version())?;
@@ -384,7 +518,10 @@ fn recounted(reader: &mut Reader, file: usize, name: &str, side: MergeSide) -> O
     for ty in base.types.iter().filter(|ty| ty.name == name) {
         let counts = versions
             .iter()
-            .map(|v| v.counts(&ty.path))
+            .map(|v| match method {
+                Some(method) => v.method_counts(&ty.path, method),
+                None => v.counts(&ty.path),
+            })
             .collect::<Option<Vec<_>>>();
         let Some([old, new, kept, result]) = counts.and_then(|c| <[Counts; 4]>::try_from(c).ok())
         else {
@@ -395,6 +532,7 @@ fn recounted(reader: &mut Reader, file: usize, name: &str, side: MergeSide) -> O
                 file,
                 path: ty.path.clone(),
                 name: name.to_string(),
+                method: method.map(str::to_string),
                 side,
                 old,
                 new,
@@ -407,7 +545,7 @@ fn recounted(reader: &mut Reader, file: usize, name: &str, side: MergeSide) -> O
 
 // --------------------------------------------------------------- One file
 
-/// Who can see a class or constructor.
+/// Who can see a class, constructor or method.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Access {
     Private,
@@ -422,7 +560,17 @@ struct Constructor {
     access: Access,
 }
 
-/// How a subclass calls a constructor of its superclass.
+struct Method<'a> {
+    name: &'a str,
+    /// As in [`Counts`]; `None` for a form not known.
+    parameters: Option<(usize, bool)>,
+    access: Access,
+    /// Whether `super.name(..)` may call it as an instance method: it is neither
+    /// `static` nor `abstract`.
+    callable: bool,
+}
+
+/// How a subclass calls a constructor or a method of its superclass.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Call {
     /// `super(..)` with that many arguments.
@@ -431,12 +579,14 @@ enum Call {
     Implicit,
     /// `new A(..) {}` with that many arguments.
     Anonymous(usize),
+    /// `super.run(..)` with that many arguments.
+    Method(usize),
 }
 
 impl Call {
     fn arguments(self) -> usize {
         match self {
-            Call::Explicit(n) | Call::Anonymous(n) => n,
+            Call::Explicit(n) | Call::Anonymous(n) | Call::Method(n) => n,
             Call::Implicit => 0,
         }
     }
@@ -446,6 +596,7 @@ impl Call {
             Call::Implicit => Form::Implicit,
             Call::Explicit(_) => Form::Explicit,
             Call::Anonymous(_) => Form::Anonymous,
+            Call::Method(_) => Form::Method,
         }
     }
 }
@@ -456,6 +607,7 @@ enum Form {
     Implicit,
     Explicit,
     Anonymous,
+    Method,
 }
 
 /// A type one version of a file declares.
@@ -484,6 +636,12 @@ struct Type<'a> {
     /// The calls of a superclass constructor and where they are: for an
     /// implicit one, the constructor or class; for an anonymous class, its `new`.
     calls: Vec<(Call, usize)>,
+    methods: Vec<Method<'a>>,
+    /// Each `super.run(..)` in its own body: the name, the number of arguments,
+    /// where it is.
+    super_calls: Vec<(&'a str, usize, usize)>,
+    /// Whether Lombok may generate methods.
+    adds_methods: bool,
 }
 
 /// What one version of a file declares.
@@ -580,6 +738,12 @@ impl<'a> JavaFile<'a> {
                     Some(_) => {} // `this(..)`
                 }
             }
+            "method_declaration" | "method_invocation" | "marker_annotation" | "annotation" => {
+                // Unlike above, what is not understood here is only left out.
+                if let Some(ty) = within.and_then(|t| self.types.get_mut(t)) {
+                    ty.add_member(node, src);
+                }
+            }
             _ => {}
         }
         Some(())
@@ -594,6 +758,19 @@ impl<'a> JavaFile<'a> {
         known.then(|| ty.constructors.iter().map(|c| c.parameters).collect())
     }
 
+    /// The parameters of the method `name` of the class at `path`, if that is the
+    /// only type there, declares only one of that name, which is an instance
+    /// method without varargs, and Lombok generates none.
+    fn method_counts(&self, path: &str, name: &str) -> Option<Counts> {
+        let mut found = self.types.iter().filter(|ty| ty.path == path);
+        let ty = found.next().filter(|_| found.next().is_none())?;
+        let mut methods = ty.methods.iter().filter(|m| m.name == name);
+        let method = methods.next().filter(|_| methods.next().is_none())?;
+        let parameters = method.parameters.filter(|(_, varargs)| !varargs)?;
+        let known = ty.is_class && !ty.adds_methods && method.callable;
+        known.then(|| Counts::from([parameters]))
+    }
+
     /// The top-level type that type `t` is in, or is.
     fn top(&self, mut t: usize) -> Option<usize> {
         while let Some(outer) = self.types.get(t)?.outer {
@@ -601,6 +778,46 @@ impl<'a> JavaFile<'a> {
         }
         Some(t)
     }
+}
+
+impl<'a> Type<'a> {
+    /// Add the method, `super.run(..)` or Lombok annotation that `node`, in the
+    /// type's own body or before it, is.
+    fn add_member(&mut self, node: Node, src: &'a str) {
+        let Some(name) = node
+            .child_by_field_name("name")
+            .and_then(|name| text(name, src))
+        else {
+            return;
+        };
+        match node.kind() {
+            "method_declaration" => self.methods.push(Method {
+                name,
+                parameters: node.child_by_field_name("parameters").and_then(parameters),
+                access: access(node, false),
+                callable: !modifiers(node)
+                    .iter()
+                    .any(|m| matches!(m.kind(), "static" | "abstract")),
+            }),
+            "method_invocation" => {
+                // The object of `U.super.run(..)` is `U`.
+                let object = node.child_by_field_name("object");
+                let list = node.child_by_field_name("arguments");
+                if let (Some("super"), Some(list)) = (object.map(|o| o.kind()), list) {
+                    let call = (name, arguments(list), node.start_byte());
+                    self.super_calls.push(call);
+                }
+            }
+            _ => self.adds_methods |= is_one_of(name, LOMBOK_METHODS),
+        }
+    }
+}
+
+/// Whether the name of an annotation, maybe qualified, is one of `known`.
+fn is_one_of(name: &str, known: &[&str]) -> bool {
+    name.rsplit('.')
+        .next()
+        .is_some_and(|name| known.contains(&name.trim()))
 }
 
 fn is_type(node: Node) -> bool {
@@ -656,8 +873,7 @@ fn declared<'a>(
     let generates = modifiers(node).into_iter().any(|m| {
         m.child_by_field_name("name")
             .and_then(|n| text(n, src))
-            .and_then(|n| n.rsplit('.').next())
-            .is_some_and(|n| LOMBOK_CONSTRUCTORS.contains(&n.trim()))
+            .is_some_and(|n| is_one_of(n, LOMBOK_CONSTRUCTORS))
     });
     let in_interface = matches!(parent.kind(), "interface_body" | "annotation_type_body");
     Some(Type {
@@ -682,6 +898,9 @@ fn declared<'a>(
         generates,
         constructors: Vec::new(),
         calls,
+        methods: Vec::new(),
+        super_calls: Vec::new(),
+        adds_methods: false,
     })
 }
 
@@ -705,7 +924,7 @@ fn access(node: Node, in_interface: bool) -> Access {
     })
 }
 
-/// The parameters of a constructor, as in [`Counts`]; `None` for a form not
+/// The parameters of a constructor or method, as in [`Counts`]; `None` for a form not
 /// known.
 fn parameters(list: Node) -> Option<(usize, bool)> {
     let (mut fixed, mut varargs) = (0, false);
@@ -842,7 +1061,7 @@ impl<'f, 'a> Reader<'f, 'a> {
     }
 }
 
-/// A call of a superclass constructor.
+/// A call of a superclass constructor or method.
 struct Site {
     file: usize,
     /// The subclass: its index in the file, its path, which for an anonymous one
@@ -886,7 +1105,8 @@ impl<'a> Version<'a> {
         Some(out)
     }
 
-    /// The calls of the constructors of `target` by its certain subclasses.
+    /// The calls of the constructors, or the method, of `target` by its certain
+    /// subclasses.
     fn calls(&self, target: &Target) -> Vec<Site> {
         let mut out = Vec::new();
         for (file, here) in self.files.iter().enumerate() {
@@ -896,13 +1116,20 @@ impl<'a> Version<'a> {
                 {
                     continue;
                 }
-                out.extend(ty.calls.iter().map(|&(call, at)| Site {
+                let site = |(call, at)| Site {
                     file,
                     ty: t,
                     path: ty.path.clone(),
                     call,
                     at,
-                }));
+                };
+                match &target.method {
+                    None => out.extend(ty.calls.iter().copied().map(site)),
+                    Some(method) => {
+                        let calls = ty.super_calls.iter().filter(|c| c.0 == method);
+                        out.extend(calls.map(|&(_, n, at)| site((Call::Method(n), at))));
+                    }
+                }
             }
         }
         out
@@ -924,8 +1151,8 @@ impl<'a> Version<'a> {
         Some(to == target.file && *path == target.path)
     }
 
-    /// `None` unless `target` has a constructor here that `site` may use and
-    /// that takes its arguments.
+    /// `None` unless `target` has a constructor, or its method, here that `site`
+    /// may use and that takes its arguments.
     fn reaches(&self, target: &Target, site: &Site) -> Option<()> {
         let (here, there) = (self.files.get(site.file)?, self.files.get(target.file)?);
         let t = there.types.iter().position(|ty| ty.path == target.path)?;
@@ -935,10 +1162,46 @@ impl<'a> Version<'a> {
             Access::Package => here.package == there.package,
             Access::Subclass => true,
         };
-        let mut constructors = there.types.get(t)?.constructors.iter();
-        constructors
-            .any(|c| takes(c.parameters, site.call.arguments()) && visible(c.access))
-            .then_some(())
+        let ty = there.types.get(t)?;
+        let fits = |parameters, access| takes(parameters, site.call.arguments()) && visible(access);
+        let found = match &target.method {
+            None => ty.constructors.iter().any(|c| fits(c.parameters, c.access)),
+            Some(name) => ty
+                .methods
+                .iter()
+                .filter(|m| m.name == name)
+                .any(|m| m.parameters.is_some_and(|p| fits(p, m.access))),
+        };
+        found.then_some(())
+    }
+
+    /// `None` if the class of `target` may inherit a method with the name of the
+    /// one followed: a supertype has one, may get one from Lombok, or is not
+    /// shown by the merge. Constructors are not inherited.
+    fn is_sole(&self, target: &Target) -> Option<()> {
+        let Some(name) = &target.method else {
+            return Some(());
+        };
+        let types = &self.files.get(target.file)?.types;
+        let t = types.iter().position(|ty| ty.path == target.path)?;
+        self.shows_supers(target.file, t)?;
+        let mut todo = vec![(target.file, t)];
+        let mut seen = HashSet::from([(target.file, t)]);
+        while let Some((file, t)) = todo.pop() {
+            let ty = self.files.get(file)?.types.get(t)?;
+            for sup in &ty.supers {
+                let (file, t) = self.lookup(file, (*sup)?, ty.range.start)?;
+                if !seen.insert((file, t)) {
+                    continue;
+                }
+                let sup = self.files.get(file)?.types.get(t)?;
+                if sup.adds_methods || sup.methods.iter().any(|m| m.name == name) {
+                    return None;
+                }
+                todo.push((file, t));
+            }
+        }
+        Some(())
     }
 
     /// `None` unless the merge shows every supertype of type `t` of `file`.
@@ -1079,5 +1342,65 @@ mod tests {
         let a = [NONE, ONE, NONE, ONE];
         assert_eq!(cost(&[a, ["", "", NEW, NEW]]), (1, true));
         assert_eq!(cost(&[a, [NEW, NEW, NEW, NEW]]), (0, false));
+    }
+
+    #[test]
+    fn super_methods_are_seen_in_the_text() {
+        for (text, want) in [
+            ("super.run(1); super . go\n (2)", &["go", "run"][..]),
+            ("super.run(1); U.super.run()", &["run"]),
+            ("super(1); super.n; super::run; super.<T>run(1)", &[]),
+            ("supper.run(1); superb.run(1); my_super.run(1)", &[]),
+            ("super.wait(1); super.toString()", &[]),
+            ("super.\u{e9}(1); super.run", &["\u{e9}"]),
+            ("super.(", &[]),
+            ("super", &[]),
+        ] {
+            let got: Vec<&str> = super_methods(text).into_iter().collect();
+            assert_eq!(got, want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn method_heads_are_seen_in_the_text() {
+        for (text, want) in [
+            ("void run(int n) {}", &["(int n"][..]),
+            (
+                "int[] run() {} List<T> run (@N(1) T t)",
+                &["(", "(@N(1) T t"],
+            ),
+            ("run(1); this.run(2); (run(3)); a = run(4)", &[]),
+            ("() -> run(1); return run(2); else run(3); do run(4)", &[]),
+            ("yield run(1); assert run(2); throw run(3); new run(4)", &[]),
+            ("void rerun(int n) {} void run2() {}", &[]),
+            ("run(1)", &[]),
+            ("", &[]),
+        ] {
+            assert_eq!(declared_heads(text, "run"), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn trees_are_read_only_after_a_method_and_its_super_call_changed() {
+        const ONE: &str = "class A {\n    void run(int n) {}\n}\n";
+        const TWO: &str = "class A {\n    void run(int n, int m) {}\n}\n";
+        const BODY: &str = "class A {\n    void run(int n) { n++; }\n}\n";
+        const CALL: &str = "class A {\n    void run(int n) {}\n    void go() { run(1); }\n}\n";
+        const CALL2: &str = "class A {\n    void run(int n) {}\n    void go() { run(2); }\n}\n";
+        const SUB: &str = "class S extends A {\n    void go() { super.run(1); }\n}\n";
+        const NO_CALL: &str = "class S extends A {\n    void go() { run(1); }\n}\n";
+        const OTHER: &str = "class S extends B {\n    void go() { super.run(1); }\n}\n";
+        let sub = ["", "", SUB, SUB];
+        let a = [ONE, TWO, ONE, TWO];
+        assert_eq!(cost(&[a, sub]), (1, true));
+        for (name, files) in [
+            ("a body", [[ONE, BODY, ONE, BODY], sub]),
+            ("a call of the method", [[CALL, CALL2, CALL, CALL2], sub]),
+            ("no super.run", [a, ["", "", NO_CALL, NO_CALL]]),
+            ("a subclass of another class", [a, ["", "", OTHER, OTHER]]),
+            ("an old subclass", [a, [SUB, SUB, SUB, SUB]]),
+        ] {
+            assert_eq!(cost(&files), (0, false), "{name}");
+        }
     }
 }
