@@ -1,9 +1,9 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side moves a Python
 //! definition or a whole module elsewhere, or stops re-exporting a name, and
-//! the other side adds an import from the old place, or a read `a.name` of it
-//! through the imported module. Git merges this cleanly, and the name still
-//! exists in the merge, so it does not count as deleted, but the import or the
-//! read fails.
+//! the other side adds an import from the old place, a read `a.name` of it
+//! through the imported module, or a use of a name that only `from a import *`
+//! brings. Git merges this cleanly, and the name still exists in the merge, so
+//! it does not count as deleted, but the import, the read or the use fails.
 //!
 //! # What counts
 //!
@@ -23,6 +23,10 @@
 //!   and another file of the merge binds it now, also if the home only imported
 //!   it. The importing side has more such reads than the base, and the side that
 //!   moved the name has none.
+//! - **A star import** (`from a import *`, then `name`): the side took `name` out
+//!   of the `__all__` of the home, which still binds it at its top level. The
+//!   other side has more uses of `name` than the base, in a file whose only star
+//!   import is that one, and the side that changed `__all__` has none there.
 //!
 //! Anything unclear is left out:
 //!
@@ -49,7 +53,14 @@
 //!   attribute named like a part of the path (`p.a = Fake()`); a file that can't
 //!   be analyzed and may be Python, as it may be such an `__init__.py`; and a
 //!   side that moved the name but still reads or imports it from the home in
-//!   another way (`m.name` after `import p.a as m`), as that was broken before.
+//!   another way (`m.name` after `import p.a as m`), as that was broken before;
+//! - for a star import: an `__all__` that is not, in every version, one plain
+//!   list or tuple of plain strings that nothing else touches, or that another
+//!   file imports or reads as an attribute; a file that binds the name in any
+//!   scope, imports it, may bind names unseen, or mentions `NameError`; a builtin
+//!   name, which is any that ends in `Error` or `Warning` too; a use that is
+//!   guarded as above; and an absolute import of a plain `a.py` that is not beside
+//!   the importing file, or is named like a standard module.
 //!
 //! An import under a plain `if TYPE_CHECKING:` is checked like any other. A
 //! home that has the name only under `if TYPE_CHECKING:` still has it for such
@@ -77,13 +88,19 @@
 //!   whose new home is not a file of the merge;
 //! - one that the base had too, while `a` was another module.
 //!
+//! Of the star imports, these are missed: one that passes on the star import of
+//! another module; a use in a `try` with any `except`, also one that doesn't
+//! catch `NameError`; a use where a name is rarely read (`*name`, `with name:`);
+//! and a home that lost the definition as well.
+//!
 //! # Cost
 //!
 //! No tree is walked unless a side changed a Python file that the merge did not
 //! take from the other side. Then the importing side's version of each Python
 //! file it changed is walked once, and the other versions only if it imports
 //! from such a file. Reads are looked for only if the side also took a top-level
-//! definition or an import out of the file, which the entities tell.
+//! definition or an import out of the file, which the entities tell. Star imports
+//! are looked for only if a changed home had an `__all__` that lost a name.
 
 use super::arity::py_module_paths;
 use super::{
@@ -119,6 +136,41 @@ const MODULE_ATTRIBUTES: &[&str] = &[
     "__path__",
     "__spec__",
 ];
+
+/// The builtin names but those that end in `Error` or `Warning`.
+const BUILTINS: &str = "\
+    BaseException BaseExceptionGroup Ellipsis Exception ExceptionGroup GeneratorExit \
+    KeyboardInterrupt NotImplemented StopAsyncIteration StopIteration SystemExit abs aiter all \
+    anext any ascii basestring bin bool breakpoint buffer bytearray bytes callable chr \
+    classmethod cmp coerce compile complex copyright credits delattr dict dir divmod enumerate \
+    eval exec execfile exit file filter float format frozenset get_ipython getattr globals \
+    hasattr hash help hex id input int intern isinstance issubclass iter len license list locals \
+    long map max memoryview min next object oct open ord pow print property quit range raw_input \
+    reduce reload repr reveal_locals reveal_type reversed round set setattr slice sorted \
+    staticmethod str sum super tuple type unichr unicode vars xrange zip";
+
+/// The modules of the standard library. One of them may be loaded before a file
+/// with its name is looked for.
+const STANDARD: &str = "\
+    abc aifc antigravity argparse array ast asynchat asyncio asyncore atexit audioop base64 bdb \
+    binascii binhex bisect builtins bz2 cProfile calendar cgi cgitb chunk cmath cmd code codecs \
+    codeop collections colorsys compileall compression concurrent configparser contextlib \
+    contextvars copy copyreg crypt csv ctypes curses dataclasses datetime dbm decimal difflib dis \
+    distutils doctest email encodings ensurepip enum errno faulthandler fcntl filecmp fileinput \
+    fnmatch formatter fractions ftplib functools gc genericpath getopt getpass gettext glob \
+    graphlib grp gzip hashlib heapq hmac html http idlelib imaplib imghdr imp importlib inspect io \
+    ipaddress itertools json keyword lib2to3 linecache locale logging lzma mailbox mailcap marshal \
+    math mimetypes mmap modulefinder msilib msvcrt multiprocessing netrc nis nntplib nt ntpath \
+    nturl2path numbers opcode operator optparse os ossaudiodev parser pathlib pdb pickle \
+    pickletools pipes pkgutil platform plistlib poplib posix posixpath pprint profile pstats pty \
+    pwd py_compile pyclbr pydoc pydoc_data pyexpat queue quopri random re readline reprlib resource \
+    rlcompleter runpy sched secrets select selectors shelve shlex shutil signal site smtpd smtplib \
+    sndhdr socket socketserver spwd sqlite3 sre_compile sre_constants sre_parse ssl stat statistics \
+    string stringprep struct subprocess sunau symbol symtable sys sysconfig syslog tabnanny tarfile \
+    telnetlib tempfile termios test textwrap this threading time timeit tkinter token tokenize \
+    tomllib trace traceback tracemalloc tty turtle turtledemo types typing unicodedata unittest \
+    urllib uu uuid venv warnings wave weakref webbrowser winreg winsound wsgiref xdrlib xml xmlrpc \
+    zipapp zipfile zipimport zlib zoneinfo";
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
@@ -229,6 +281,27 @@ impl Uses<'_> {
     }
 }
 
+/// What one version of a file does with a name that a star import may bring.
+#[derive(Default)]
+struct StarUses {
+    /// Reads that surely run into a missing name.
+    plain: usize,
+    /// Reads that may fail on purpose or not run.
+    guarded: usize,
+    /// Anything else, such as another binding.
+    other: usize,
+}
+
+/// The only star import of a file.
+struct Star {
+    /// Index of the file it imports from.
+    home: usize,
+    /// That file as written, `a.b`.
+    module: String,
+    /// Where the statement starts.
+    start: usize,
+}
+
 /// The files of the merge a module may be.
 enum Found {
     Nothing,
@@ -254,6 +327,7 @@ impl<'a> Merge<'_, 'a> {
         if homes.is_empty() {
             return;
         }
+        self.check_stars(side, &homes, out);
         // Whether a file other than the home binds the name now.
         let mut bound: HashMap<(usize, &'a str), bool> = HashMap::new();
         // Whether a home was moved as a whole.
@@ -469,6 +543,156 @@ impl<'a> Merge<'_, 'a> {
         }
     }
 
+    /// Report the uses of a name that `from a import *` no longer brings, as
+    /// `side` took it out of the `__all__` of `a`.
+    fn check_stars(&self, side: MergeSide, homes: &HashSet<usize>, out: &mut Vec<Finding>) {
+        let (x, y) = (side.version(), side.other().version());
+        let lost: HashMap<usize, Vec<&'a str>> = homes
+            .iter()
+            .filter_map(|&home| Some((home, self.unexported(home, (x, y))?)))
+            .filter(|(_, names)| !names.is_empty())
+            .collect();
+        if lost.is_empty() || self.all_is_shared() {
+            return;
+        }
+        for (file, f) in self.files.iter().enumerate() {
+            let text = f.src[MERGED];
+            if f.src[y] == f.src[BASE]
+                || f.src[y] == f.src[x]
+                || !text.contains('*')
+                || !lost.values().flatten().any(|name| text.contains(name))
+                || !readable(f)
+                || ["NameError", "sys.modules", "importorskip"]
+                    .iter()
+                    .any(|word| text.contains(word))
+                // Not `is_dynamic`, which the star import itself makes true.
+                || DYNAMIC
+                    .iter()
+                    .chain(&["dir"])
+                    .any(|name| f.refs(MERGED, name) != Some(0))
+            {
+                continue;
+            }
+            let Some(star) = self.star(file, MERGED).filter(|s| s.home != file) else {
+                continue;
+            };
+            let Some(names) = lost.get(&star.home) else {
+                continue;
+            };
+            let Some(new) = self.star(file, y).filter(|s| s.home == star.home) else {
+                continue;
+            };
+            if !self.surely_gone(star.home) {
+                continue; // A package may take the place of the module.
+            }
+            for &name in names {
+                if !star_use_added(f, name, (x, y), (star.start, new.start)).unwrap_or(false)
+                    || self.may_be_set(name)
+                    || (f.path.is_some_and(is_init) && self.may_be_submodule(file, name, y))
+                {
+                    continue;
+                }
+                let reported = out.iter().any(|o| {
+                    o.kind == FindingKind::BrokenReference
+                        && o.path.as_deref() == f.path
+                        && o.symbol == name
+                });
+                if reported {
+                    continue;
+                }
+                let module = &star.module;
+                out.push(Finding {
+                    path: f.path.map(str::to_string),
+                    kind: FindingKind::BrokenReference,
+                    symbol: name.to_string(),
+                    side: Some(side),
+                    message: format!(
+                        "{} removed `{name}` from `__all__` of `{module}`, but {} added a use of \
+                         it, which `from {module} import *` no longer brings",
+                        side.name(),
+                        side.other().name(),
+                    ),
+                });
+            }
+        }
+    }
+
+    /// The names that `x` took out of the `__all__` of `home`, which still binds
+    /// them, in order; `None` if that can't be told.
+    fn unexported(&self, home: usize, (x, y): (usize, usize)) -> Option<Vec<&'a str>> {
+        let f = self.files.get(home)?;
+        if !f.src[BASE].contains("__all__") {
+            return None;
+        }
+        let all = |v: usize| exports(f, v);
+        let (base, new, old, merged) = (all(BASE)?, all(y)?, all(x)?, all(MERGED)?);
+        let mut names: Vec<&str> = base
+            .into_iter()
+            .filter(|n| new.contains(n) && !old.contains(n) && !merged.contains(n))
+            .filter(|n| !is_ambient(n))
+            .collect();
+        let versions = [BASE, OURS, THEIRS, MERGED];
+        if names.is_empty() || versions.iter().any(|&v| is_dynamic(f, v)) {
+            return None;
+        }
+        names.retain(|n| versions.iter().all(|&v| binding(f, v, n).is_some()));
+        names.sort_unstable();
+        Some(names)
+    }
+
+    /// Whether a file of the merge may change the `__all__` of another module:
+    /// it imports one or reads one as an attribute.
+    fn all_is_shared(&self) -> bool {
+        const ALL: &str = "__all__";
+        let shares = |f: &FileAnalysis| -> Option<bool> {
+            let src = f.src[MERGED];
+            if f.lang != Language::Python || !src.contains(ALL) {
+                return Some(false);
+            }
+            if !f.tree_ok(MERGED) || f.refs(MERGED, ALL)? > f.bare_refs(MERGED, ALL)? {
+                return Some(true);
+            }
+            let tree = f.tree(MERGED)?;
+            let mut imported = false;
+            walk(&tree, |n| {
+                imported |= n.kind() == "identifier"
+                    && text(n, src) == Some(ALL)
+                    && bound_by_import(n).is_some();
+            });
+            Some(imported)
+        };
+        let opaque = |text: &&str| text.contains(".__all__") || text.contains("import __all__");
+        self.opaque.iter().any(opaque) || self.files.iter().any(|f| shares(f).unwrap_or(true))
+    }
+
+    /// The star import of version `v` of `file`, if it has only one, which is a
+    /// statement of the module itself and leads to a file of the merge.
+    fn star(&self, file: usize, v: usize) -> Option<Star> {
+        let f = self.files.get(file)?;
+        let (path, src) = (f.path?, f.src[v]);
+        let tree = f.tree(v)?;
+        let (mut count, mut only) = (0, None);
+        walk(&tree, |n| {
+            if n.kind() == "wildcard_import" {
+                count += 1;
+                only = n.parent();
+            }
+        });
+        let statement = only.filter(|_| count == 1)?;
+        if statement.parent()?.kind() != "module" {
+            return None;
+        }
+        let place = Place::of(statement.child_by_field_name("module_name")?, path, src)?;
+        match self.find_as(&place, path, true) {
+            Found::One(home) => Some(Star {
+                home,
+                module: place.written,
+                start: statement.start_byte(),
+            }),
+            _ => None,
+        }
+    }
+
     /// Whether a file of the merge may set an attribute `name` of some module
     /// from outside: a Python file that does, or one that can't be analyzed (a
     /// syntax error) and has `.name`.
@@ -584,6 +808,13 @@ impl<'a> Merge<'_, 'a> {
     }
 
     fn find(&self, place: &Place, importer: &str) -> Found {
+        self.find_as(place, importer, false)
+    }
+
+    /// [`find`](Self::find). With `beside`, a plain module in the directory of
+    /// the importer counts too: Python looks there before it looks for an
+    /// installed library.
+    fn find_as(&self, place: &Place, importer: &str, beside: bool) -> Found {
         let modules = self.modules.get_or_init(|| {
             let mut modules: HashMap<&str, Vec<(usize, &str)>> = HashMap::new();
             for (i, f) in self.files.iter().enumerate() {
@@ -610,7 +841,9 @@ impl<'a> Merge<'_, 'a> {
         match (found.next(), found.next()) {
             (None, _) => Found::Nothing,
             (Some((i, root)), None)
-                if is_root(root, place, importer) && !self.may_be_library(i, root, place) =>
+                if is_root(root, place, importer)
+                    && (!self.may_be_library(i, root, place)
+                        || (beside && self.is_beside(i, root, place, importer))) =>
             {
                 Found::One(i)
             }
@@ -642,6 +875,21 @@ impl<'a> Merge<'_, 'a> {
                         .and_then(|p| p.strip_prefix(top))
                         .is_some_and(|rest| rest.starts_with('/'))
             })
+    }
+
+    /// Whether the module `place` is the plain `file` in the directory `root` of
+    /// the importer, still there and not named like a standard module.
+    fn is_beside(&self, file: usize, root: &str, place: &Place, importer: &str) -> bool {
+        let exists = self
+            .files
+            .get(file)
+            .is_some_and(|f| !f.src[MERGED].is_empty());
+        exists
+            && !place.path.contains('/')
+            && !in_list(STANDARD, &place.path)
+            && importer
+                .strip_prefix(root)
+                .is_some_and(|name| !name.contains('/'))
     }
 
     /// Whether `x` moved the whole module `home` to a new file.
@@ -1106,6 +1354,136 @@ fn is_target(node: Node) -> bool {
         }
     }
     false
+}
+
+/// Whether every module may have `name` without binding it.
+fn is_ambient(name: &str) -> bool {
+    name == "_"
+        || (name.starts_with("__") && name.ends_with("__"))
+        || name.ends_with("Error")
+        || name.ends_with("Warning")
+        || in_list(BUILTINS, name)
+}
+
+fn in_list(list: &str, name: &str) -> bool {
+    list.split_ascii_whitespace().any(|n| n == name)
+}
+
+/// The names in the `__all__` of version `v` of `f`; `None` unless it is one
+/// list or tuple of plain strings that nothing else in the file touches.
+fn exports<'a>(f: &FileAnalysis<'a>, v: usize) -> Option<HashSet<&'a str>> {
+    if f.refs(v, "__all__")? != 1 {
+        return None;
+    }
+    let src = f.src[v];
+    let tree = f.tree(v)?;
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    let list = root.named_children(&mut cursor).find_map(|statement| {
+        let assignment = statement
+            .named_child(0)
+            .filter(|a| statement.kind() == "expression_statement" && a.kind() == "assignment")?;
+        let left = assignment.child_by_field_name("left")?;
+        (text(left, src) == Some("__all__")).then(|| assignment.child_by_field_name("right"))?
+    })?;
+    if !matches!(list.kind(), "list" | "tuple") {
+        return None;
+    }
+    let mut items = list.walk();
+    list.named_children(&mut items)
+        .filter(|item| item.kind() != "comment")
+        .map(|item| plain_text(item, src))
+        .collect()
+}
+
+/// The text of a string without a prefix, an escape or a triple quote.
+fn plain_text<'a>(string: Node, src: &'a str) -> Option<&'a str> {
+    let quoted = text(string, src).filter(|_| string.kind() == "string")?;
+    let inner = ['"', '\'']
+        .iter()
+        .find_map(|&quote| quoted.strip_prefix(quote)?.strip_suffix(quote))?;
+    (!inner.contains(['"', '\'', '\\'])).then_some(inner)
+}
+
+/// Whether the merge has uses of `name` in `f` that `y` added and that only a
+/// star import can bring. It starts at `merged` in the merge and at `new` in
+/// `y`. `None` if a version can't be read.
+fn star_use_added(
+    f: &FileAnalysis,
+    name: &str,
+    (x, y): (usize, usize),
+    (merged, new): (usize, usize),
+) -> Option<bool> {
+    let only_read = |uses: &StarUses| uses.plain > 0 && uses.guarded + uses.other == 0;
+    let in_merge = star_uses(f, MERGED, name, merged)?;
+    if !only_read(&in_merge) {
+        return Some(false);
+    }
+    let in_y = star_uses(f, y, name, new)?;
+    let (in_base, in_x) = (star_uses(f, BASE, name, 0)?, star_uses(f, x, name, 0)?);
+    let all = |uses: &StarUses| uses.plain + uses.guarded + uses.other;
+    // With a use in `x`, that side broke it alone.
+    Some(only_read(&in_y) && in_y.plain > all(&in_base) && all(&in_x) == 0)
+}
+
+/// What version `v` of `f` does with `name`, which a star import at the byte
+/// `from` may bring. A use before that is no plain one.
+fn star_uses(f: &FileAnalysis, v: usize, name: &str, from: usize) -> Option<StarUses> {
+    let src = f.src[v];
+    let mut uses = StarUses::default();
+    if !src.contains(name) {
+        return Some(uses);
+    }
+    let tree = f.tree(v)?;
+    walk(&tree, |node| {
+        if node.kind() != "identifier" || text(node, src) != Some(name) || !bare_use(node) {
+            return;
+        }
+        match bound_by_import(node) {
+            // The name of a module, or one with an alias.
+            Some(false) => {}
+            Some(true) => uses.other += 1,
+            None if node.start_byte() < from || !is_read(node) => uses.other += 1,
+            None if may_not_run(node, src) => uses.guarded += 1,
+            None => uses.plain += 1,
+        }
+    });
+    Some(uses)
+}
+
+/// Whether the identifier `node` surely only reads its name. Not for a place
+/// that isn't known to: it may bind the name.
+fn is_read(node: Node) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    let reads = match parent.kind() {
+        "call"
+        | "argument_list"
+        | "attribute"
+        | "subscript"
+        | "return_statement"
+        | "expression_statement"
+        | "binary_operator"
+        | "comparison_operator"
+        | "boolean_operator"
+        | "not_operator"
+        | "unary_operator"
+        | "list"
+        | "tuple"
+        | "set"
+        | "pair"
+        | "expression_list"
+        | "parenthesized_expression"
+        | "decorator"
+        | "await"
+        | "interpolation" => true,
+        "assignment" => is("right"),
+        "keyword_argument" | "default_parameter" | "named_expression" => is("value"),
+        _ => false,
+    };
+    reads && !is_target(node)
 }
 
 /// Whether version `v` of `f` may bind names that can't be seen.
