@@ -1,0 +1,440 @@
+//! Different objects both sides insert at one place in a list of named
+//! objects (bead yonk-cw5k9.39): menus, link lists, author lists.
+//!
+//! ```text
+//! items: [
+//!   { name: 'Unity', url: '/unity' },
+//!   // ours adds { name: 'MAUI', .. } here, theirs { name: 'Blazor', .. }
+//!   { name: 'Flask', url: '/flask' },
+//! ]
+//! ```
+//!
+//! [`merge`] keeps both, ours first. The list can be the value of a top-level
+//! constant or be nested in its objects and lists. Git's conflict there starts
+//! and ends inside an entry, so whole entries are merged, not lines.
+//!
+//! It only answers when each side's one change to the unit is to insert
+//! objects, every object of the list has a `name`, `url` or `author_id` of
+//! its own, and no two new objects look like the same one, or like rivals for
+//! one place. Anything else, such as a spread, a call, a comment in the list,
+//! or a new object that uses a name the other side's list doesn't, is `None`:
+//! the unit stays a conflict. The result is parsed again and must hold exactly
+//! the items meant.
+
+use crate::parse::{named_children, parse_with_tree};
+use crate::{EntityKind, Language};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use tree_sitter::Node;
+
+/// The keys that can tell the objects of a list apart.
+const IDENTITY: [&str; 3] = ["name", "url", "author_id"];
+
+/// Keys that a new object of ours and one of theirs may not share a value of:
+/// they would be one object written twice, or two that want one place.
+const RIVAL: [&str; 18] = [
+    "name",
+    "url",
+    "author_id",
+    "id",
+    "key",
+    "slug",
+    "href",
+    "path",
+    "value",
+    "title",
+    "label",
+    "order",
+    "position",
+    "index",
+    "priority",
+    "default",
+    "isDefault",
+    "primary",
+];
+
+/// Merge the units `[base, ours, theirs]` when both sides only inserted
+/// objects at the same place of the same list. `None` on any doubt.
+pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Option<String> {
+    if kind != EntityKind::Constant
+        || !matches!(
+            lang,
+            Language::TypeScript | Language::Tsx | Language::JavaScript
+        )
+    {
+        return None;
+    }
+    // The end of the definition above can belong to this unit.
+    let [(before, b), (before_o, o), (before_t, t)] = texts.map(split_closers);
+    if before != before_o || before != before_t {
+        return None;
+    }
+    let [pb, po, pt] = [b, o, t].map(|src| parse_with_tree(lang, src).ok());
+    let (pb, po, pt) = (pb?, po?, pt?);
+    let srcs = [b, o, t];
+    let values = [
+        assigned(pb.tree.root_node())?,
+        assigned(po.tree.root_node())?,
+        assigned(pt.tree.root_node())?,
+    ];
+    let (path, [lb, lo, lt]) = changed_list(srcs, values)?;
+    let (lb, lo, lt) = (List::new(lb, b)?, List::new(lo, o)?, List::new(lt, t)?);
+
+    let k = lb.kept_before(&lo);
+    if lb.items.is_empty() || k != lb.kept_before(&lt) {
+        return None;
+    }
+    let new_o = lb.inserted(&lo, k)?;
+    let new_t = lb.inserted(&lt, k)?;
+    let (add_o, add_t) = (lo.items.get(new_o)?, lt.items.get(new_t)?);
+    if !all_distinct([&lb.items, add_o, add_t])
+        || add_o.iter().any(|x| add_t.iter().any(|y| x.rivals(y)))
+        || !add_o.iter().chain(add_t).all(Item::is_plainly_named)
+        || !names_known(add_o, &lt.items)
+        || !names_known(add_t, &lo.items)
+    {
+        return None;
+    }
+
+    let ours_end = add_o.last()?.at.end;
+    let theirs = t.get(add_t.first()?.lead..add_t.last()?.at.end)?;
+    let merged = [o.get(..ours_end)?, ",", theirs, o.get(ours_end..)?].concat();
+
+    // Parse it again: the list must hold exactly the items meant.
+    let again = parse_with_tree(lang, &merged).ok()?;
+    let list = follow(assigned(again.tree.root_node())?, &path)?;
+    let got = List::new(list, &merged)?;
+    let want = [lb.items.get(..k)?, add_o, add_t, lb.items.get(k..)?];
+    got.items
+        .iter()
+        .map(|it| it.text)
+        .eq(want.into_iter().flatten().map(|it| it.text))
+        .then(|| [before, &merged].concat())
+}
+
+/// `unit`, cut where its own code starts: after whitespace and the closers of
+/// the definition above it.
+fn split_closers(unit: &str) -> (&str, &str) {
+    let code = unit.trim_start_matches(|c: char| c.is_whitespace() || "})];,".contains(c));
+    unit.split_at(unit.len() - code.len())
+}
+
+/// The value of the TS/JS `const x = <value>` (optionally exported) that
+/// `root` starts with, if it declares one name.
+fn assigned(root: Node) -> Option<Node> {
+    let stmt = named_children(root)
+        .into_iter()
+        .find(|n| n.kind() != "comment")?;
+    let decl = if stmt.kind() == "export_statement" {
+        stmt.child_by_field_name("declaration")?
+    } else {
+        stmt
+    };
+    if !matches!(decl.kind(), "lexical_declaration" | "variable_declaration") {
+        return None;
+    }
+    let declarators = named_children(decl);
+    let [d] = declarators.as_slice() else {
+        return None;
+    };
+    if d.kind() != "variable_declarator" || d.child_by_field_name("name")?.kind() != "identifier" {
+        return None;
+    }
+    bare(d.child_by_field_name("value")?)
+}
+
+/// `value` without the `as T` and `satisfies T` after it.
+fn bare(mut value: Node) -> Option<Node> {
+    while matches!(value.kind(), "as_expression" | "satisfies_expression") {
+        value = value.named_child(0)?;
+    }
+    Some(value)
+}
+
+/// The value an entry of an object or a list holds.
+fn entry_value(entry: Node) -> Option<Node> {
+    bare(if entry.kind() == "pair" {
+        entry.child_by_field_name("value")?
+    } else {
+        entry
+    })
+}
+
+/// The one list that both sides made longer in `values` (of base, ours and
+/// theirs), and the entry to step into at each level on the way to it. `None`
+/// when more than one entry differs at a level.
+fn changed_list<'t>(
+    srcs: [&str; 3],
+    mut values: [Node<'t>; 3],
+) -> Option<(Vec<usize>, [Node<'t>; 3])> {
+    let text = |side: usize, node: Node| srcs.get(side)?.get(node.byte_range());
+    let mut path = Vec::new();
+    loop {
+        let kind = values[0].kind();
+        if !matches!(kind, "object" | "array") || values.iter().any(|v| v.kind() != kind) {
+            return None;
+        }
+        let [b, o, t] = values.map(named_children);
+        if b.len() != o.len() || b.len() != t.len() {
+            let longer = o.len() > b.len() && t.len() > b.len();
+            return (kind == "array" && longer).then_some((path, values));
+        }
+        let mut differs = (0..b.len()).filter(|&i| {
+            let base = text(0, b[i]);
+            base.is_none() || base != text(1, o[i]) || base != text(2, t[i])
+        });
+        let i = differs.next()?;
+        if differs.next().is_some() {
+            return None;
+        }
+        let entries = [b[i], o[i], t[i]];
+        if kind == "object" {
+            let key = |side: usize| {
+                let pair = Some(entries[side]).filter(|n| n.kind() == "pair")?;
+                text(side, pair.child_by_field_name("key")?)
+            };
+            let base = key(0)?;
+            if key(1)? != base || key(2)? != base {
+                return None;
+            }
+        }
+        path.push(i);
+        let [b, o, t] = entries.map(entry_value);
+        values = [b?, o?, t?];
+    }
+}
+
+/// The node that `path` of [`changed_list`] leads to from `value`.
+fn follow<'t>(mut value: Node<'t>, path: &[usize]) -> Option<Node<'t>> {
+    for &i in path {
+        value = entry_value(*named_children(value).get(i)?)?;
+    }
+    Some(value)
+}
+
+/// One object of a list.
+struct Item<'a> {
+    /// Where the whitespace before it starts, after the comma or bracket.
+    lead: usize,
+    at: Range<usize>,
+    text: &'a str,
+    /// Its own keys and their values.
+    fields: HashMap<&'a str, Value<'a>>,
+    /// The variables, `a.b` accesses and types it uses.
+    names: HashSet<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+struct Value<'a> {
+    /// The inside of a string, or the source text of anything else.
+    text: &'a str,
+    /// A non-empty string without escapes, or a decimal integer.
+    plain: bool,
+}
+
+impl Item<'_> {
+    fn rivals(&self, other: &Item) -> bool {
+        RIVAL.iter().any(|key| {
+            let pair = self.fields.get(key).zip(other.fields.get(key));
+            pair.is_some_and(|(a, b)| a.text == b.text)
+        })
+    }
+
+    /// Whether what it has of the [`IDENTITY`] keys can be compared.
+    fn is_plainly_named(&self) -> bool {
+        IDENTITY
+            .iter()
+            .all(|key| self.fields.get(key).map_or(true, |v| v.plain))
+    }
+}
+
+/// Whether one of the [`IDENTITY`] keys is in every object, each time with
+/// another value.
+fn all_distinct(items: [&[Item]; 3]) -> bool {
+    IDENTITY.iter().any(|key| {
+        let mut seen = HashSet::new();
+        items.into_iter().flatten().all(|it| {
+            let value = it.fields.get(key).filter(|v| v.plain);
+            value.is_some_and(|v| seen.insert(v.text))
+        })
+    })
+}
+
+/// Whether the other side's list uses every name that `new` does. If not, the
+/// other side may have removed or renamed what it stands for.
+fn names_known(new: &[Item], other: &[Item]) -> bool {
+    new.iter()
+        .flat_map(|it| &it.names)
+        .all(|name| other.iter().any(|it| it.names.contains(name)))
+}
+
+/// A list of plain objects, each starting on a line of its own.
+struct List<'a> {
+    src: &'a str,
+    /// Just after the `[`, and where the `]` is.
+    open: usize,
+    close: usize,
+    items: Vec<Item<'a>>,
+}
+
+impl<'a> List<'a> {
+    fn new(array: Node, src: &'a str) -> Option<Self> {
+        let range = array.byte_range();
+        let (open, close) = (range.start + 1, range.end.checked_sub(1)?);
+        let mut items = Vec::new();
+        let mut at = open;
+        for child in named_children(array) {
+            let range = child.byte_range();
+            let gap = src.get(at..range.start)?;
+            let lead = if items.is_empty() {
+                gap
+            } else {
+                gap.strip_prefix(',')?
+            };
+            if !blank(lead) || !lead.contains('\n') {
+                return None;
+            }
+            at = range.end;
+            items.push(item(child, range.start - lead.len(), src)?);
+        }
+        let tail = src.get(at..close)?;
+        blank(tail.strip_prefix(',').unwrap_or(tail)).then_some(List {
+            src,
+            open,
+            close,
+            items,
+        })
+    }
+
+    /// How many items `side` starts with that are base's (`self`).
+    fn kept_before(&self, side: &List) -> usize {
+        let pairs = self.items.iter().zip(&side.items);
+        pairs.take_while(|(b, s)| b.text == s.text).count()
+    }
+
+    /// The items `side` inserted after item `k` of base (`self`), if that is
+    /// all it changed in the unit.
+    fn inserted(&self, side: &List, k: usize) -> Option<Range<usize>> {
+        let more = side.items.len().checked_sub(self.items.len())?;
+        let end_before = |list: &List| match k.checked_sub(1) {
+            Some(last) => list.items.get(last).map(|it| it.at.end),
+            None => Some(list.open),
+        };
+        let start_after = |list: &List, i: usize| match list.items.get(i) {
+            Some(it) => it.at.start,
+            None => list.close,
+        };
+        let same = self.src.get(..end_before(self)?)? == side.src.get(..end_before(side)?)?
+            && self.src.get(start_after(self, k)..)?
+                == side.src.get(start_after(side, k + more)..)?;
+        (same && more > 0).then_some(k..k + more)
+    }
+}
+
+/// The list item `node`, if it is an object of plain values only: nothing in
+/// it runs code or takes entries from elsewhere.
+fn item<'a>(node: Node, lead: usize, src: &'a str) -> Option<Item<'a>> {
+    if node.kind() != "object" {
+        return None;
+    }
+    let mut fields = HashMap::new();
+    for pair in named_children(node) {
+        let key = key_of(pair, src)?;
+        let value = value_of(entry_value(pair)?, src)?;
+        if fields.insert(key, value).is_some() {
+            return None;
+        }
+    }
+    let mut names = HashSet::new();
+    let mut todo = vec![node];
+    while let Some(n) = todo.pop() {
+        match n.kind() {
+            "object"
+            | "array"
+            | "template_string"
+            | "template_substitution"
+            | "binary_expression" => todo.extend(named_children(n)),
+            "unary_expression" => {
+                if n.child_by_field_name("operator")?.kind() == "delete" {
+                    return None;
+                }
+                todo.extend(named_children(n));
+            }
+            "pair" => {
+                key_of(n, src)?;
+                todo.push(n.child_by_field_name("value")?);
+            }
+            "member_expression" => {
+                names.insert(src.get(n.byte_range())?);
+                todo.push(n.child_by_field_name("object")?);
+            }
+            "identifier" => {
+                names.insert(src.get(n.byte_range())?);
+            }
+            "as_expression" | "satisfies_expression" => {
+                let mut parts = named_children(n).into_iter();
+                todo.push(parts.next()?);
+                type_names(parts.collect(), src, &mut names)?;
+            }
+            "string" | "string_fragment" | "escape_sequence" | "number" | "true" | "false"
+            | "null" | "undefined" => {}
+            _ => return None,
+        }
+    }
+    let at = node.byte_range();
+    Some(Item {
+        lead,
+        text: src.get(at.clone())?,
+        at,
+        fields,
+        names,
+    })
+}
+
+/// Adds the names that the types in `todo` use to `names`.
+fn type_names<'a>(mut todo: Vec<Node>, src: &'a str, names: &mut HashSet<&'a str>) -> Option<()> {
+    while let Some(n) = todo.pop() {
+        if matches!(n.kind(), "identifier" | "type_identifier") {
+            names.insert(src.get(n.byte_range())?);
+        }
+        todo.extend(named_children(n));
+    }
+    Some(())
+}
+
+/// The name of a `key: value` or `'key': value`.
+fn key_of<'a>(pair: Node, src: &'a str) -> Option<&'a str> {
+    if pair.kind() != "pair" {
+        return None;
+    }
+    let key = pair.child_by_field_name("key")?;
+    match key.kind() {
+        "property_identifier" => src
+            .get(key.byte_range())
+            .filter(|name| !name.contains('\\')),
+        "string" => value_of(key, src).filter(|v| v.plain).map(|v| v.text),
+        _ => None,
+    }
+}
+
+fn value_of<'a>(value: Node, src: &'a str) -> Option<Value<'a>> {
+    let text = src.get(value.byte_range())?;
+    Some(match value.kind() {
+        "string" => {
+            let text = text.get(1..text.len().checked_sub(1)?)?;
+            Value {
+                text,
+                plain: !text.is_empty() && !text.contains('\\'),
+            }
+        }
+        "number" => Value {
+            text,
+            plain: text.bytes().all(|c| c.is_ascii_digit()),
+        },
+        _ => Value { text, plain: false },
+    })
+}
+
+fn blank(s: &str) -> bool {
+    s.bytes().all(|b| b.is_ascii_whitespace())
+}

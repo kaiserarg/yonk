@@ -3,7 +3,8 @@
 //!
 //! There is one test for each `false_clean` entry in
 //! `bench/runs/20261224T133608Z-agent-prs-all/checks.json`, named after the
-//! tool and the merge. The code is not from those repositories: each example
+//! tool and the merge. One comes from a later run,
+//! `20261225T164533Z-agent-prs-19-repos`, and says so. The code is not from those repositories: each example
 //! is a small one of the same shape. Git conflicts on all of them, as it did
 //! on the real files.
 //!
@@ -1043,6 +1044,38 @@ export const size = (host: Host) => host.read(NAMESPACE, PAGE_SIZE);
 "],
         conflict_on: "NAMESPACE",
         once: "from './keys'",
+    }
+    .check();
+}
+
+// A field that a class and its new base class give different types.
+
+/// From the run `20261225T164533Z-agent-prs-19-repos` (bead yonk-kwoef):
+/// type checkers reject `Part`, whose base has the field with another type.
+#[test]
+fn weave_ad95a9a7_field_also_in_new_base() {
+    let text = |meta: &str, parent: &str, fields: &str| {
+        format!(
+            "from typing import Literal, Mapping, TypedDict\n\n\n\
+             {meta}class Part(TypedDict, total=False):\n    inline_data: str\n    \
+             file_data: str\n{fields}\n\ndef parts() -> list[Part]:\n    return []\n"
+        )
+        .replace("Part(TypedDict", &format!("Part({parent}"))
+    };
+    let meta =
+        "class Meta(TypedDict, total=False):\n    media_resolution: Mapping[str, str]\n\n\n";
+    let field = "    media_resolution: Literal[\"low\", \"high\"]\n";
+    let video = "    video_metadata: str\n";
+    Case {
+        merge: "ad95a9a7cd0ae2e4fca620c4bd13effd38208811",
+        path: "vertex_ai.py",
+        base: &text("", "TypedDict", ""),
+        ours: &text("", "TypedDict", field),
+        theirs: &text(meta, "Meta", video),
+        wrong: &text(meta, "Meta", &[field, video].concat()),
+        right: &[],
+        conflict_on: "media_resolution: Literal",
+        once: "",
     }
     .check();
 }

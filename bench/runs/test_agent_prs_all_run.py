@@ -1,7 +1,7 @@
 """The committed rerun over the whole agent-PR corpus is what
 docs/BENCHMARK.md and docs/bench/AGENT_PRS.md publish (bead yonk-ccmsd.13).
-docs/COMPARISON.md and docs/launch/README.md publish its sum with the run of
-the repos it left out (bead yonk-j5sga). Offline: python3 -m unittest discover -s bench/runs"""
+docs/launch/README.md publishes the conflicts added over git, summed with the
+run of the repos it left out (bead yonk-j5sga). Offline: python3 -m unittest discover -s bench/runs"""
 
 import glob
 import json
@@ -214,8 +214,10 @@ class RunTest(unittest.TestCase):
         self.assertTrue(anchors)
         self.assertEqual(anchors - headings, set())
 
-    # The agent-PR numbers of the comparison page and the launch kit are the
-    # sums of this run and the run of the repos it left out.
+    # The conflicts added over git in the launch kit are the sums of this run and
+    # the run of the repos it left out. Its other agent-PR numbers, like those of
+    # the comparison page, are from a newer run (test_agent_prs_19_run.py), and
+    # crates/yonk/tests/launch_blog_numbers.rs checks them.
 
     def both_runs(self):
         """Per tool the summed numbers, the entries of each run, and the repos missing from both."""
@@ -228,69 +230,16 @@ class RunTest(unittest.TestCase):
         self.assertEqual(int(repos) + len(missing), 19)
         return sums, repos, entries, missing
 
-    def added_anchor(self):
-        return "BENCHMARK.md#" + slug(section(self.bench, "yonk-rk03r").split("\n")[0])
-
-    def test_agent_table_is_both_runs(self):
-        sums, repos, entries, _ = self.both_runs()
-        body = section(self.comparison, "Benchmark")
-        (row,) = [l for l in body.split("\n") if l.startswith("| Agent PRs")]
-        cells = row.strip().strip("|").split(" | ")
-        self.assertEqual(len(cells), 5)
-        for cell in cells:
-            self.assertIn(self.added_anchor(), cell)
-        self.assertIn(f"{entries[0]} and {entries[1]} entries", cells[0])
-        self.assertIn(f" of {repos} repos ", cells[0])
-        self.assertIn(f"{sums['yonk']['git']} conflicted files", cells[1])
-        order = ("weave", "mergiraf", "yonk")
-        for cell, tool in zip(cells[2:], order):
-            t = sums[tool]
-            self.assertIn(f"{t['removed']} removed ({t['share']})", cell)
-            self.assertRegex(cell, rf"\b{t['added']} added")
-        (row,) = [l for l in body.split("\n") if l.startswith("| False clean merges among")]
-        for cell, tool in zip(row.strip().strip("|").split(" | ")[2:], order):
-            self.assertRegex(cell, rf"^\s*\d+ and {sums[tool]['bad']}\b.*\b{sums[tool]['read']} agent-PR results read")
-            self.assertIn(self.added_anchor(), cell)
-        # The two old false clean merges stay on the page, as fixed.
-        self.assertIn("fixed on main", row)
-        self.assertNotIn("#agent-prs-17-repos-305-merges", self.comparison)
-
-    def test_agent_prose_is_both_runs(self):
-        """The bullets and the "Many agents" paragraph, which the table test does not read."""
-        sums, repos, _, missing = self.both_runs()
-        y, w, m = (sums[t] for t in ("yonk", "weave", "mergiraf"))
-
-        def bullet(title, start):
-            (b,) = [b for b in re.split(r"\n(?=- )|\n\s*\n", section(self.comparison, title)) if b.startswith(start)]
-            return re.sub(r"\s+", " ", b)
-
-        lose = bullet("Benchmark", "- **Agent PRs**")
-        self.assertEqual(min(sums, key=lambda t: int(sums[t]["removed"])), "yonk")
-        self.assertIn("Yonk removes the fewest conflicts", lose)
-        self.assertIn(f"Of the {y['git']} conflicted files, Mergiraf removes {m['removed']}, "
-                      f"weave {w['removed']} and Yonk {y['removed']} ", lose)
-        self.assertIn(f"Mergiraf has {m['bad']} false clean merges among the {m['read']} results read, "
-                      f"weave {w['bad']} among {w['read']} and Yonk {y['bad']} among {y['read']}", lose)
-        gaps = bullet("Benchmark", "- **Agent-PR repos not run**")
-        self.assertIn(f"cover {repos} of the corpus's 19 repos", gaps)
-        for repo in missing:
-            self.assertIn(repo, gaps)
-        many = bullet("Which one should I use?", "- **Many agents working")
-        self.assertIn(f"On the agent PRs of {repos} repos, Yonk had {y['bad']} among {y['removed']} removed conflicts", many)
-        self.assertIn(f"weave {w['bad']} among the {w['read']} read and Mergiraf {m['bad']} among the {m['read']} read", many)
-        self.assertIn(f"{y['removed']} to weave's {w['removed']} and Mergiraf's {m['removed']}", many)
-
     def test_yonks_wrong_merges_are_named(self):
+        """In the launch kit; test_agent_prs_19_run.py checks the comparison page."""
         bad = [c for d in (RUN, ADDED) for c in json.loads(read(d, "checks.json"))
                if c["tool"] == "yonk" and c["verdict"] == "false_clean"]
         self.assertTrue(bad)
-        pages = [section(self.comparison, t) for t in ("Benchmark", "Which one should I use?")]
         kit = os.path.join(ROOT, "docs", "launch", "README.md")
-        if os.path.exists(kit):  # The public repo has no launch kit.
-            pages.append(read(kit))
+        if not os.path.exists(kit):
+            self.skipTest("the public repo has no launch kit")
         for c in bad:
-            for page in pages:
-                self.assertIn(c["merge"][:12], page)
+            self.assertIn(c["merge"][:12], read(kit))
 
     def test_launch_number_sheet_is_both_runs(self):
         kit = os.path.join(ROOT, "docs", "launch", "README.md")
@@ -298,18 +247,11 @@ class RunTest(unittest.TestCase):
             self.skipTest("the public repo has no launch kit")
         sums, repos, entries, missing = self.both_runs()
         y, w, m = (sums[t] for t in ("yonk", "weave", "mergiraf"))
-        sheet = read(kit)
-        (row,) = [l for l in sheet.split("\n")
-                  if l.startswith(f"| {y['removed']}, {w['removed']}, {m['removed']} of {y['git']} |")]
-        code = [pairs.tool_rows(pairs.load_run(d))["code"]["yonk"][1] for d in (RUN, ADDED)]
-        for want in (f"{entries[0]} and {entries[1]} merges and pairs", f"{repos} of 19 repos",
-                     f"Yonk ({y['share']}, the fewest), weave ({w['share']}) and Mergiraf ({m['share']})",
-                     f"{sum(code)} code files ({code[0]} and {code[1]})",
-                     f"added over git: {y['added']}, {w['added']} and {m['added']}", *missing):
+        (row,) = [l for l in read(kit).split("\n")
+                  if l.startswith(f"| {y['added']}, {w['added']}, {m['added']} | Agent PRs")]
+        for want in (f"({sum(entries):,} merges and pairs of open PRs, {entries[0]} and {entries[1]} in two runs, {repos} of 19 repos",
+                     "conflicts added over git", *missing):
             self.assertIn(want, row)
-        (row,) = [l for l in sheet.split("\n") if l.startswith(
-            f"| {y['bad']} of {y['read']}, {w['bad']} of {w['read']}, {m['bad']} of {m['read']} |")]
-        self.assertIn(f"{y['unsure']} unsure", row)
 
     # What to merge next.
 

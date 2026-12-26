@@ -153,8 +153,9 @@ The registry name is `io.github.kaiserarg/yonk` (see `server.json`).
 - Claude Code plugin (`integrations/claude-plugin`): the skill, the MCP server and a radar hook that shows live claims at session start and before each prompt.
 - Claude Code skill only: `integrations/claude-code/skills/yonk/SKILL.md`.
 - Codex: `integrations/codex/AGENTS.snippet.md`, appended to `AGENTS.md`.
-- Cursor: `integrations/cursor/rules/yonk.mdc` and `integrations/cursor/mcp.json`. `yonk init --orient-hook` also installs a session-start brief for Claude Code, Codex and Cursor.
+- Cursor: `integrations/cursor/rules/yonk.mdc` and `integrations/cursor/mcp.json`. `yonk init --orient-hook` also installs a session-start brief for Claude Code, Codex, Cursor and Gemini CLI.
 - OpenCode: `integrations/opencode/`.
+- Gemini CLI: `integrations/gemini-cli/`, installed by `yonk init --harness gemini-cli` (`GEMINI.md` and `.gemini/settings.json`).
 - Any agent that reads `AGENTS.md`: `integrations/agents-md/AGENTS.snippet.md`.
 
 ## Measuring the benefit

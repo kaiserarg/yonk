@@ -166,13 +166,16 @@ The honest part:
   whitespace) and 111 differ. Most differences we checked are import order,
   blank lines or edits the human made during the merge, but this is where
   false clean merges hide.
-- **Two known false clean merges are open.** In this replay, flask
+- **Three known false clean merges are open.** In this replay, flask
   `daca74d93a0e` `tests/test_basic.py`: Yonk merges cleanly but keeps 9 uses
   of the deprecated `request_ctx` that the human merge changed to `app_ctx`.
   In a separate run on agent PRs, vscode `613fe2ad5a63` `agentService.ts`:
   Yonk keeps a call to a method the other side deleted in another file, so the
   result does not compile; `yonk check` flags it, but the merge driver does
-  not keep the conflict. The 4 found by earlier runs of this replay conflict
+  not keep the conflict. On agent PRs too, litellm `ad95a9a7cd0a`
+  `vertex_ai.py`: both sides give one class a field of the same name with
+  different types, and Yonk keeps both, which mypy and pyright reject.
+  The 4 found by earlier runs of this replay conflict
   like git. The last of those was a cross-file break in Prometheus (a test
   added on one side reads a field the other side removed in another file);
   the merge driver now keeps git's conflict on a file whose new code uses
@@ -452,8 +455,8 @@ yonk stats --card --period month -o yonk-card.svg
 ## Works with your agents
 
 Yonk ships ready-made integrations for the agents you already run.
-`yonk init --agent` detects Claude Code, Codex, Cursor, OpenCode and Grok Build
-from their config files and installs everything for each in one command:
+`yonk init --agent` detects Claude Code, Codex, Cursor, OpenCode, Grok Build and
+Gemini CLI from their config files and installs everything for each in one command:
 
 | Harness | What Yonk installs |
 | --- | --- |
@@ -462,7 +465,7 @@ from their config files and installs everything for each in one command:
 | Cursor | Project rule, MCP config, pre-edit hook |
 | OpenCode | Instructions file and `opencode.json` |
 | Grok Build | Pre-edit hook |
-| Gemini CLI | `GEMINI.md` snippet, MCP server, pre-edit hook |
+| Gemini CLI | `GEMINI.md` snippet, MCP server, session-start brief (opt-in: `--orient-hook`) |
 | Any agent that reads `AGENTS.md` | Generic snippet |
 | Conductor, Vibe Kanban, OpenHands, Claude Squad | Worktree setup hook |
 
@@ -500,8 +503,8 @@ Adding a language is one [language pack](docs/LANGUAGE_PACKS.md).
 
 **Does it get anything wrong?**
 Yes, and we publish it. Every known false clean merge from the benchmark is in
-[`docs/BENCHMARK.md`](docs/BENCHMARK.md) with its fix status (two are
-open: flask `daca74d93a0e` and, on agent PRs, vscode `613fe2ad5a63`), and the fixed ones are regression fixtures. If you find a merge Yonk gets wrong, please open
+[`docs/BENCHMARK.md`](docs/BENCHMARK.md) with its fix status (three are
+open: flask `daca74d93a0e` and, on agent PRs, vscode `613fe2ad5a63` and litellm `ad95a9a7cd0a`), and the fixed ones are regression fixtures. If you find a merge Yonk gets wrong, please open
 an issue with the three versions (`yonk report` bundles them, redacted).
 
 **Does it send anything anywhere?**
