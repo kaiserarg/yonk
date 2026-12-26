@@ -161,3 +161,57 @@ fn two_edits_of_a_dotted_member() {
     edited_conflict([base, "", "  'a.b': number;\n"]);
     edited_conflict([base, "  [KEY]: string;\n", "  'a.b': number;\n"]);
 }
+
+/// Two different renames of one member conflict, as they do for plain names:
+/// between other members, as the last one, and with a doc comment.
+#[test]
+fn two_renames_of_a_member() {
+    let cases = [
+        ["'x.de'", "'x.df'", "'x.dg'"],
+        ["['x.de']", "['x.df']", "['x.dg']"],
+        ["'x.de'", "'x.df'", "['x.dg']"],
+        ["'x.de'", "'y.a'", "'z.b'"],
+        // To or from a plain name.
+        ["'x.de'", "'x.df'", "plain"],
+        ["'x.de'", "one1", "two2"],
+        ["plain", "'x.df'", "'x.dg'"],
+        ["plain", "'x.df'", "other"],
+    ];
+    for names in cases {
+        for doc in ["", "  /** Doc. */\n"] {
+            for after in ["", "  three: string;\n  four: string;\n"] {
+                for sig in [": string;", "?: string;", "(): string;"] {
+                    edited_members_conflict(names, doc, sig, after);
+                }
+            }
+        }
+    }
+}
+
+/// The member is renamed from `names[0]` to `names[1]` and `names[2]`.
+fn edited_members_conflict(names: [&str; 3], doc: &str, sig: &str, after: &str) {
+    for (shell_name, shell) in SHELLS {
+        let [base, ours, theirs] =
+            names.map(|n| fill(shell, &format!("{doc}  {n}{sig}\n{after}")));
+        let [_, o, t] = names.map(|n| format!("  {n}{sig}\n"));
+        assert_conflict(
+            &format!("{shell_name}: {names:?} {sig} doc {doc:?} after {after:?}"),
+            [&base, &ours, &theirs],
+            &[&o, &t],
+        );
+    }
+}
+
+/// One side's rename, and the same rename on both sides, still merge clean.
+#[test]
+fn one_rename_of_a_dotted_member() {
+    let rest = "  three: string;\n  four: string;\n";
+    for (shell_name, shell) in SHELLS {
+        let base = fill(shell, &format!("  'x.de': string;\n{rest}"));
+        let renamed = fill(shell, &format!("  'x.df': string;\n{rest}"));
+        let added = fill(shell, &format!("  'x.de': string;\n{rest}  five: string;\n"));
+        let both = fill(shell, &format!("  'x.df': string;\n{rest}  five: string;\n"));
+        assert_clean(shell_name, [&base, &renamed, &added], [&both, &both]);
+        assert_clean(shell_name, [&base, &renamed, &renamed], [&renamed, &renamed]);
+    }
+}

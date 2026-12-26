@@ -7,7 +7,7 @@ use super::{
     CALLEE_GROUP, MAX_BLOCK_DEPTH, MAX_CLASS_NESTING,
 };
 use crate::{Entity, EntityKind, Language};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 pub(super) const PACKS: &[&dyn LanguagePack] = &[&TypeScript, &Tsx, &JavaScript];
@@ -33,7 +33,7 @@ impl LanguagePack for TypeScript {
         collect(root, src, items);
     }
     fn container_changed(&self, versions: &[&[Entity]]) -> bool {
-        kind_changed(versions)
+        kind_changed(versions) || dotted_type_lost_member(versions)
     }
     fn form_changed(&self, versions: &[&[Entity]]) -> bool {
         suite_form_changed(versions)
@@ -70,7 +70,7 @@ impl LanguagePack for Tsx {
         collect(root, src, items);
     }
     fn container_changed(&self, versions: &[&[Entity]]) -> bool {
-        kind_changed(versions)
+        kind_changed(versions) || dotted_type_lost_member(versions)
     }
     fn form_changed(&self, versions: &[&[Entity]]) -> bool {
         suite_form_changed(versions)
@@ -536,8 +536,7 @@ fn push_type_members(
             .strip_prefix("get ")
             .or_else(|| m_name.strip_prefix("set "))
             .unwrap_or(&m_name);
-        // Only a [`dotted_name`] key holds a `%` outside quotes and brackets.
-        dotted |= bare.contains('%') && !bare.starts_with(['\'', '"', '[']);
+        dotted |= is_dotted_key(bare);
         unclear |= bare.starts_with('[') || bare.contains('\\');
         split += 1;
     }
@@ -614,6 +613,12 @@ fn dotted_name(name: Node, src: &str) -> Option<String> {
     (content.contains('.') && content.chars().all(plain)).then(|| content.replace('.', "%2E"))
 }
 
+/// Whether a type member's key is a [`dotted_name`]: only those hold a `%2E`
+/// outside quotes and brackets.
+fn is_dotted_key(key: &str) -> bool {
+    key.contains("%2E") && !key.contains(['\'', '"', '['])
+}
+
 /// Whether `start..end` starts its line and only whitespace, after an
 /// optional `;` or `,`, follows it on its last line.
 fn owns_member_lines(src: &str, start: usize, end: usize) -> bool {
@@ -670,6 +675,35 @@ fn kind_changed(versions: &[&[Entity]]) -> bool {
         }
     }
     false
+}
+
+/// Whether both sides lost the same base member of a type that has a member
+/// with a [`dotted_name`] in base, ours or theirs (the first three `versions`).
+/// Rename matching looks for the key in the source, where `a%2Eb` is written
+/// `a.b`, so it can read a rename to or from such a name as a delete and an
+/// add. Two different renames of one member would then merge clean and keep
+/// both, so the merge falls back to lines, as it does for a whole type.
+fn dotted_type_lost_member(versions: &[&[Entity]]) -> bool {
+    let [base, ours, theirs, ..] = versions else {
+        return false;
+    };
+    fn members(v: &[Entity]) -> impl Iterator<Item = (&str, &str)> {
+        v.iter()
+            .filter(|e| e.kind == EntityKind::Method)
+            .filter_map(|e| e.name.rsplit_once('.'))
+    }
+    let dotted: HashSet<&str> = [base, ours, theirs]
+        .into_iter()
+        .flat_map(|v| members(v))
+        .filter(|(_, member)| is_dotted_key(member))
+        .map(|(container, _)| container)
+        .collect();
+    if dotted.is_empty() {
+        return false;
+    }
+    let [ours, theirs] = [ours, theirs].map(|v| members(v).collect::<HashSet<_>>());
+    members(base)
+        .any(|m| dotted.contains(m.0) && !ours.contains(&m) && !theirs.contains(&m))
 }
 
 /// Whether a name is a split test suite ([`EntityKind::Class`]) in one of
