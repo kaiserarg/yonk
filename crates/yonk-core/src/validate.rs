@@ -83,6 +83,9 @@ pub(crate) struct Inputs<'a> {
     /// Base, ours and theirs as the merge parsed them (entities and trees),
     /// so the checks parse only the result (bead yonk-3kdk).
     pub parsed: [&'a Parsed; 3],
+    /// Base, ours, theirs and emitted text of each unit the merge put into
+    /// the indentation one side gave it (see [`untouched_outside`]).
+    pub reindented: &'a [[&'a str; 4]],
 }
 
 /// Check a clean merge result. `nested` lists, per emitted unit nested in a
@@ -116,7 +119,8 @@ pub(crate) fn validate(
         loose_lines(&plain, merged)
     };
     if !loose_lines_conserved(base, ours, theirs, &loose)
-        || !untouched_lines_kept(inputs.src, merged)
+        || !(untouched_lines_kept(inputs.src, merged)
+            || untouched_outside(inputs.src, merged, inputs.reindented))
         || !blocks_kept(nested, result)
         || !top_level_kept(top_level, result)
         || members.is_some_and(|m| !members_kept(m, result))
@@ -286,6 +290,43 @@ pub(crate) fn untouched_lines_kept(src: Sources, merged: &str) -> bool {
         }
     }
     counts.values().all(|[b, _, _, n]| n >= b)
+}
+
+/// [`untouched_lines_kept`] for everything outside the units that one side
+/// only re-indented (bead yonk-6o806). Such a unit's lines change
+/// indentation, so its old line can read like a line another unit gets: each
+/// version then holds that line once, though no unit left it alone, and the
+/// whole-file count takes it for an untouched one.
+///
+/// `reindented` holds base, ours, theirs and emitted text of the candidates.
+/// Only those that prove themselves are left out: one side has base's lines
+/// but for their indentation, and the emitted text has the other side's. The
+/// counts are signed, so a unit's line that is missing from `merged` counts
+/// against the result. Without such a unit there is nothing to excuse.
+fn untouched_outside(src: Sources, merged: &str, reindented: &[[&str; 4]]) -> bool {
+    fn lines(text: &str) -> impl Iterator<Item = &str> {
+        text.lines().filter(|l| !l.trim().is_empty())
+    }
+    let same = |a: &str, b: &str| lines(a).map(str::trim).eq(lines(b).map(str::trim));
+    let mut units = reindented
+        .iter()
+        .filter(|[b, o, t, n]| (same(o, b) && same(n, t)) || (same(t, b) && same(n, o)))
+        .peekable();
+    if units.peek().is_none() {
+        return false;
+    }
+    let mut counts: HashMap<&str, [i64; 4]> = HashMap::new();
+    let whole = [src.base, src.ours, src.theirs, merged];
+    for (texts, by) in std::iter::once((&whole, 1)).chain(units.map(|u| (u, -1))) {
+        for (i, text) in texts.iter().enumerate() {
+            for line in lines(text) {
+                counts.entry(line).or_default()[i] += by;
+            }
+        }
+    }
+    counts
+        .values()
+        .all(|[b, o, t, n]| b != o || o != t || n >= b)
 }
 
 /// Whether a clean result keeps the code between entities (top-level
@@ -471,6 +512,7 @@ mod tests {
             theirs: &t,
             changes: &changes,
             parsed: parsed.each_ref(),
+            reindented: &[],
         };
         // The names the merge would emit at top level: a side's definition,
         // unless the other side deleted it.
@@ -907,6 +949,64 @@ mod tests {
                 want,
                 "{merged:?}"
             );
+        }
+    }
+
+    /// Bead yonk-6o806: `x();` at eight spaces is `f`'s line in base and
+    /// theirs, and `g`'s in ours, which doubled the indentation.
+    #[test]
+    fn untouched_outside_leaves_out_only_reindented_units() {
+        let f = ["f {\n        x();\n}\n", "f {\n                x();\n}\n"];
+        let g = [
+            "g {\n    x();\n}\n",
+            "g {\n        x();\n}\n",
+            "g {\n    y();\n}\n",
+            "g {\n        y();\n}\n",
+        ];
+        let rest = "// kept\n";
+        let base = [f[0], g[0], rest].concat();
+        let ours = [f[1], g[1], rest].concat();
+        let theirs = [f[0], g[2], rest].concat();
+        let merged = [f[1], g[3], rest].concat();
+        let wrapped = ["if (a) {\n", g[3], "}\n"].concat();
+        let with_wrapped = [f[1], &wrapped, rest].concat();
+        // (case, merged, the re-indented units, want)
+        let cases = [
+            ("the merge", merged.clone(), vec![g], true),
+            (
+                "another unit's untouched line lost",
+                merged.replace(rest, ""),
+                vec![g],
+                false,
+            ),
+            (
+                "the unit's own line lost",
+                merged.replace("        y();\n", ""),
+                vec![g],
+                false,
+            ),
+            ("no unit", merged.clone(), vec![], false),
+            (
+                "a unit that gained a wrapper",
+                with_wrapped,
+                vec![[g[0], g[1], g[2], &wrapped]],
+                false,
+            ),
+        ];
+        for (name, merged, units, want) in cases {
+            for (ours, theirs, swap) in [(&ours, &theirs, false), (&theirs, &ours, true)] {
+                let src = Sources {
+                    base: &base,
+                    ours,
+                    theirs,
+                };
+                let units: Vec<[&str; 4]> = units
+                    .iter()
+                    .map(|&[b, o, t, n]| if swap { [b, t, o, n] } else { [b, o, t, n] })
+                    .collect();
+                assert!(!untouched_lines_kept(src, &merged), "{name}");
+                assert_eq!(untouched_outside(src, &merged, &units), want, "{name}");
+            }
         }
     }
 
@@ -1410,6 +1510,7 @@ mod properties {
             theirs: t,
             changes: &changes,
             parsed: parsed.each_ref(),
+            reindented: &[],
         };
         let members = members.map(|m| &m[..]);
         Some(validate(&inputs, merged, nested, top_level, members))

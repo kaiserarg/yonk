@@ -945,6 +945,19 @@ fn entity_merge(
     let validated = |m: &Merged| {
         let trusted = m.conflicts == 0 && !m.misplaced && !m.passed && !m.relocated;
         trusted.then(|| {
+            let reindented: Vec<[&str; 4]> = m
+                .reindented
+                .iter()
+                .filter_map(|(i, emitted)| {
+                    let c = changes.get(*i)?;
+                    Some([
+                        slice(src.base, &b, c.base)??,
+                        slice(src.ours, &o, c.ours.index)??,
+                        slice(src.theirs, &t, c.theirs.index)??,
+                        emitted.as_str(),
+                    ])
+                })
+                .collect();
             let inputs = Inputs {
                 lang,
                 src,
@@ -953,6 +966,7 @@ fn entity_merge(
                 theirs: &t,
                 changes: &changes,
                 parsed: parses,
+                reindented: &reindented,
             };
             let members = m.deep.then_some(m.members.as_slice());
             validate::validate(&inputs, &m.text, &m.nested, &m.top_level, members)
@@ -3850,6 +3864,10 @@ struct Merged {
     top_level: Vec<[Option<String>; 2]>,
     /// Whether `members` was kept (some version has members of members).
     deep: bool,
+    /// Per unit merged cleanly into the indentation one side gave it, its
+    /// index into the changes and the text emitted for it (see
+    /// [`validate::Inputs::reindented`]).
+    reindented: Vec<(usize, String)>,
 }
 
 impl Merged {
@@ -3871,6 +3889,7 @@ impl Merged {
             members: Vec::new(),
             top_level: Vec::new(),
             deep: false,
+            reindented: Vec::new(),
         }
     }
 }
@@ -4145,6 +4164,7 @@ fn merge_units(
         members: Vec::new(),
         top_level: Vec::new(),
         deep: false,
+        reindented: Vec::new(),
     };
     // Classes deleted by one side: the other side's new members conflict.
     // Nested class headers are `Method` units, so deleted members count too
@@ -4556,6 +4576,10 @@ fn merge_units(
                     out.text.replace_range(len_before..end, want);
                 }
             }
+        }
+        if reindented.is_some() && out.conflicts == before {
+            let emitted = out.text.get(len_before..)?.to_owned();
+            out.reindented.push((i, emitted));
         }
         if out.text.len() > len_before {
             prev_out = Some((c.name.as_str(), c.kind));
