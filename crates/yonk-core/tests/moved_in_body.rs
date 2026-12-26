@@ -755,3 +755,177 @@ fn conditions_that_stay_a_conflict() {
         ],
     );
 }
+
+// Code the mover puts into a block whose header the other side changed.
+
+/// `REPORT` with a block of three calls below, whose first line is `header`.
+/// The new code goes in the middle, so no edit touches another.
+fn with_block(header: &str) -> String {
+    let block = format!(
+        "{TIDY}    job.rest()\n{header}        job.grow()\n        job.pack()\n        job.lift()\n        job.load()\n    job.tail()\n"
+    );
+    edit(REPORT, &[(TIDY, &block)])
+}
+const PACK: &str = "        job.pack()\n";
+const SEND_IN: &str = "        job.pack()\n        out.send(first, 1)\n";
+const INTO: [(&str, &str); 2] = [(SEND, ""), (PACK, SEND_IN)];
+
+#[test]
+fn edits_a_statement_that_moved_into_a_block_the_other_side_left_alone() {
+    let base = with_block("    if job.big:\n");
+    let change = [("first, 1", "first, 2")];
+    let x = edit(&base, &INTO);
+    let (y, want) = (edit(&base, &change), edit(&x, &change));
+    both("into an `if`", [&base, &x, &y], Some(&want));
+    // The other side changes the header of a block that nothing went into.
+    let change = [
+        ("first, 1", "first, 2"),
+        ("if job.big:", "if not job.big:"),
+    ];
+    let x = edit(&base, &DOWN);
+    let (y, want) = (edit(&base, &change), edit(&x, &change));
+    both("not into it", [&base, &x, &y], Some(&want));
+}
+
+#[test]
+fn a_statement_moved_into_a_block_with_a_changed_header_stays_a_conflict() {
+    let tried = "    try:\n        job.start()\n    except ValueError:\n";
+    let chain = "    if job.small:\n        job.start()\n    elif job.odd:\n        job.stop()\n    else:\n";
+    let late = "    try:\n        job.start()\n    except KeyError:\n        job.stop()\n    except Exception:\n";
+    let flag = "    big = job.big\n    job.wait()\n    if big:\n";
+    let matched = "    match job.kind:\n      case 1:\n        job.stop()\n      case _:\n";
+    for (why, header, from, to) in [
+        ("negated", "    if job.big:\n", "if job.big:", "if not job.big:"),
+        (
+            "a condition added",
+            "    if job.big:\n",
+            "if job.big:",
+            "if job.big and job.near:",
+        ),
+        (
+            "a condition replaced",
+            "    if job.big:\n",
+            "if job.big:",
+            "if job.near:",
+        ),
+        (
+            "a `with`",
+            "    with job.lock():\n",
+            "with job.lock():",
+            "with job.quiet():",
+        ),
+        ("a `for`", "    for _ in job:\n", "in job:", "in job.all:"),
+        ("an `except`", tried, "except ValueError:", "except KeyError:"),
+        ("the `if` of an `else`", chain, "if job.small:", "if job.near:"),
+        ("an `elif` before", chain, "elif job.odd:", "elif job.near:"),
+        ("an `except` before", late, "except KeyError:", "except OSError:"),
+        ("a `case` before", matched, "case 1:", "case 2:"),
+        (
+            "what the condition reads",
+            flag,
+            "big = job.big\n",
+            "big = not job.big\n",
+        ),
+        (
+            "an `else` put above it",
+            "    if job.big:\n",
+            "        job.grow()\n",
+            "        job.grow()\n    else:\n",
+        ),
+    ] {
+        let base = with_block(header);
+        stays(&base, &[(why, &[], &INTO, &[("first, 1", "first, 2"), (from, to)])]);
+    }
+    // Into the body of a `try` whose handler changed.
+    let base = edit(
+        &with_block("    try:\n"),
+        &[(
+            "        job.load()\n",
+            "        job.load()\n    except ValueError:\n        job.stop()\n",
+        )],
+    );
+    let other = [
+        ("first, 1", "first, 2"),
+        ("except ValueError:", "except KeyError:"),
+    ];
+    stays(&base, &[("a `try`", &[], &INTO, &other)]);
+}
+
+#[test]
+fn other_code_put_into_a_block_with_a_changed_header_stays_a_conflict() {
+    let base = with_block("    if job.big:\n");
+    let sent = "    tidy(job)\n    out.send(first, 1)\n";
+    let tail = "    job.tail()\n";
+    let copied = "        job.pack()\n        job.tail()\n";
+    let reworded = "        job.pack()\n        job.tail(1)\n";
+    let other: Edits = &[
+        ("first, 1", "first, 2"),
+        ("if job.big:", "if job.big and job.near:"),
+    ];
+    let regrown: Edits = &[
+        ("first, 1", "first, 2"),
+        ("if job.big:", "if job.near:"),
+    ];
+    let nested =
+        "        def run():\n            job.pack()\n            job.wait()\n        job.add(run)\n";
+    let nested_more = "            job.pack()\n            job.tail()\n";
+    for other in [other, regrown] {
+        stays(
+            &base,
+            &[(
+                "copied into a function in it",
+                &[(PACK, nested)],
+                &[
+                    (SEND, ""),
+                    (TIDY, sent),
+                    ("            job.pack()\n", nested_more),
+                ],
+                other,
+            )],
+        );
+        stays(
+            &base,
+            &[
+                (
+                    "copied in",
+                    &[],
+                    &[(SEND, ""), (TIDY, sent), (PACK, copied)],
+                    other,
+                ),
+                (
+                    "reworded as it was pulled in",
+                    &[],
+                    &[(SEND, ""), (TIDY, sent), (PACK, reworded), (tail, "")],
+                    other,
+                ),
+                (
+                    "pulled in",
+                    &[],
+                    &[(SEND, ""), (TIDY, sent), (tail, ""), (PACK, copied)],
+                    other,
+                ),
+            ],
+        );
+    }
+}
+
+#[test]
+fn another_changed_header_stays_a_conflict_beside_a_new_condition() {
+    // The `if` gets a condition as in `START`; the moved call goes into a
+    // `with` that the other side changed as well.
+    let block = "    with room.lock():\n        talk.warm()\n        talk.greet()\n        talk.rest()\n    talk.open = True\n";
+    let base = edit(START, &[("    talk.open = True\n", block)]);
+    let split = "        line = Line(ask.text)\n        talk.lines.append(line)\n";
+    let into = "        talk.greet()\n        announce(\n            room.id,\n            Event.NEW,\n        )\n";
+    let mover = [
+        (ANNOUNCE, ""),
+        (BODY, split),
+        ("        talk.greet()\n", into),
+    ];
+    let x = edit(&base, &mover);
+    let y = edit(&base, &[(IF, GROWN)]);
+    let want = edit(&x, &[(IF, GROWN)]);
+    both("only the condition", [&base, &x, &y], Some(&want));
+    let y = edit(&y, &[("with room.lock():", "with room.quiet():")]);
+    both("the `with` too", [&base, &x, &y], None);
+}

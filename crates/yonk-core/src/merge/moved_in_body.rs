@@ -26,6 +26,10 @@
 //! - the other side's edits share no names with the moved statement where it
 //!   passed them, and never one that is bound on the way ([`independent`]). The
 //!   one exception is an imported name in an `except` line ([`is_caught`]);
+//! - every line the mover added, the moved statement too, is in the same blocks
+//!   in the result as in the mover's text ([`same_blocks`]): code never goes
+//!   into a block whose header the other side changed. The one exception is the
+//!   next one;
 //! - an `if` only gets the other side's new condition when the mover's new code
 //!   in its body is new: nothing was taken from outside that `if`, and no line
 //!   of base outside it is copied in ([`only_new_code`]);
@@ -124,7 +128,7 @@ pub(super) fn merge(
 
     let plain = line_merge(b, &undone_unit, other.unit_text()?, opts);
     let merged = if plain.is_clean() {
-        plain.text
+        same_blocks(&base, &undone, other, &edits, &plain.text)?.then_some(plain.text)?
     } else {
         with_condition(&base, &undone, other, &edits, opts)?
     };
@@ -416,6 +420,64 @@ impl<'a> Version<'a> {
 
     fn header_texts(&self, node: Node) -> Vec<&'a str> {
         self.headers(node).into_iter().map(|(_, h)| h).collect()
+    }
+
+    /// The node at the start of each line of the unit that reads `line`.
+    fn nodes_at(&self, line: &str) -> Vec<Node<'_>> {
+        let root = self.tree.root_node();
+        let mut found = Vec::new();
+        let mut start = self.unit.start;
+        for l in &self.lines {
+            if l.trim() == line {
+                let at = start + (l.len() - l.trim_start().len());
+                found.extend(root.descendant_for_byte_range(at, at + 1));
+            }
+            start += l.len();
+        }
+        found
+    }
+
+    /// What decides when `node` runs: the headers of the blocks around it,
+    /// and those of the clauses beside them that have a say (an `elif`
+    /// or a `case` before it, the `except` lines of its `try`).
+    fn runs_when(&self, node: Node) -> Vec<&'a str> {
+        let header = |n: Node| {
+            let body = named_children(n).into_iter().find(|c| c.kind() == "block");
+            let end = body.map_or(n.end_byte(), |b| b.start_byte());
+            let text = self.file.get(n.start_byte()..end);
+            text.unwrap_or_default().trim_end()
+        };
+        let mut found = Vec::new();
+        let mut at = node;
+        while let Some(parent) = at.parent() {
+            let is_except = |n: Node| n.kind().starts_with("except");
+            let clauses = named_children(parent).into_iter();
+            match (parent.kind(), at.kind()) {
+                ("try_statement", kind) if kind == "block" || is_except(at) => {
+                    found.extend(clauses.filter(|&n| is_except(n)).map(header));
+                }
+                ("if_statement", "elif_clause" | "else_clause") | ("block", "case_clause") => {
+                    let before = clauses.filter(|n| {
+                        n.end_byte() <= at.start_byte()
+                            && matches!(n.kind(), "elif_clause" | "case_clause")
+                    });
+                    found.extend(before.map(header));
+                }
+                _ => {}
+            }
+            let has_body = named_children(parent).iter().any(|c| c.kind() == "block");
+            // `beside` and `independent` compare functions and classes.
+            if has_body
+                && !matches!(
+                    parent.kind(),
+                    "block" | "function_definition" | "class_definition"
+                )
+            {
+                found.push(header(parent));
+            }
+            at = parent;
+        }
+        found
     }
 
     /// The functions, classes and loops around `node`. `None` if one of them
@@ -984,6 +1046,57 @@ fn body_names<'a>(version: &Version<'a>, but: Option<&Rows>) -> Names<'a> {
         .collect()
 }
 
+/// Whether every line the mover added, the placeholder too, is in the same
+/// blocks in `merged` (the line merge of `undone` and `other`) as in the mover's
+/// text. If the other side changed the header of one, the line would run when
+/// the mover didn't mean it to.
+fn same_blocks(
+    base: &Version,
+    undone: &Version,
+    other: &Version,
+    edits: &Edits,
+    merged: &str,
+) -> Option<bool> {
+    let file = undone.with_unit(merged)?;
+    let start = undone.unit.start;
+    let merged = Version::parse(&file, start..start + merged.len())?;
+    let (gone, new): (Vec<Rows>, Vec<Rows>) = edits.other.iter().cloned().unzip();
+    let mut bound = base.binds(&gone);
+    bound.extend(other.binds(&new));
+
+    let mut seen = HashSet::new();
+    for (_, rows) in &edits.mover {
+        for line in undone.text(rows.clone())?.iter().map(|l| l.trim()) {
+            if says_nothing(line) || !seen.insert(line) {
+                continue;
+            }
+            // By text, for each line like it: which one is the mover's can't
+            // be told for sure.
+            let at = undone.nodes_at(line);
+            let blocks: Vec<_> = at.iter().map(|&n| undone.runs_when(n)).collect();
+            let now = merged.nodes_at(line).into_iter();
+            if at.is_empty() || !now.map(|n| merged.runs_when(n)).eq(blocks.iter().cloned()) {
+                return Some(false);
+            }
+            // A new value for a name in a condition changes it as well.
+            let mut words = blocks
+                .iter()
+                .flatten()
+                .flat_map(|header| header.split(|c: char| !c.is_alphanumeric() && c != '_'));
+            if words.any(|word| bound.contains(word)) {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
+/// Whether `line` is only a clause without a condition, or punctuation.
+fn says_nothing(line: &str) -> bool {
+    matches!(line, "else:" | "try:" | "finally:")
+        || !line.contains(|c: char| c.is_alphanumeric() || c == '_')
+}
+
 /// The merge when the other side added `and X` to a one-line `if H:` whose body
 /// the mover changed: the mover's body under the new condition.
 fn with_condition(
@@ -1012,7 +1125,7 @@ fn with_condition(
         }
     }
     let merged = line_merge(base.unit_text()?, undone.unit_text()?, &without, opts);
-    if !merged.is_clean() {
+    if !merged.is_clean() || !same_blocks(base, undone, other, edits, &merged.text)? {
         return None;
     }
     let lines: Vec<&str> = merged.text.split_inclusive('\n').collect();
@@ -1161,10 +1274,8 @@ fn only_new_code(
         undone.text(new_if)?,
     );
     Some(new.iter().map(|l| l.trim()).all(|line| {
-        let says_nothing = matches!(line, "else:" | "try:" | "finally:")
-            || !line.contains(|c: char| c.is_alphanumeric() || c == '_');
         let was_in = count(old, line);
-        says_nothing || count(new, line) <= was_in || count(all, line) == was_in
+        says_nothing(line) || count(new, line) <= was_in || count(all, line) == was_in
     }))
 }
 
