@@ -4863,6 +4863,12 @@ fn unit_rules(
             trailing_comment::merge(texts, kind, lang, files),
         )
     })
+    .or_else(|| {
+        offered(
+            "object_keys",
+            object_keys::named_additions(texts, kind, opts, lang, files),
+        )
+    })
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
@@ -12530,6 +12536,7 @@ function defineGetter(obj, name, getter) {
             ("insert_before_reworded", false),
             ("keyed_list_items", false),
             ("trailing_comment", false),
+            ("object_keys", false),
             ("line_endings", true),
             ("same_edit", true),
         ] {
