@@ -96,6 +96,8 @@ class FullRunA(unittest.TestCase):
                     self.assert_explained("Added conflicts", merge, path, tool)
             for tool in x["caught"]:
                 self.assert_explained("Caught breaks", merge, path, tool)
+            for tool in x["flagged"] - x["left"] if x["git"] else ():
+                self.assert_explained("Clean merges", merge, path, tool)
         errors = 0
         for (_, tool), doc in self.docs.items():
             if tool == "yonk":
