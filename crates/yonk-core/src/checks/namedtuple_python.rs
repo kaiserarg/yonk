@@ -4,9 +4,10 @@
 //! reported, each once per file:
 //!
 //! - **A call.** `P(1, 2)`, by position or by keyword, after the other side
-//!   added a field to `P = namedtuple("P", ["x", "y"])`. It raises a
-//!   `TypeError` and is a [`FindingKind::MissingField`]. The same call of a
-//!   `class P(NamedTuple)` belongs to [`super::dataclass_python`].
+//!   added a field to `P = namedtuple("P", ["x", "y"])`, or `a.P(1, 2)` after
+//!   a top-level `import a`. It raises a `TypeError` and is a
+//!   [`FindingKind::MissingField`]. The same call of a `class P(NamedTuple)`
+//!   belongs to [`super::dataclass_python`].
 //! - **An unpacking.** `(x,) = load()`, `x, = load()` or `[x] = load()` into
 //!   the old number of names, where the function `load` returns `P(..)` and
 //!   `P` is a named tuple of either form. It raises a `ValueError` and is a
@@ -19,9 +20,9 @@
 //! removed none, the other side left them alone, and the merge has them as the
 //! first side wrote them. The other side added the call or unpacking, counted
 //! by its text, in the file that defines the name or in one with a top-level
-//! `from M import P` (or `load`). Every call and unpacking in base, ours and
-//! theirs must fit the fields of its own version, or the code was already
-//! broken before the merge.
+//! `from M import P` (or `load`), or `import M` for a call `M.P(..)`. Every
+//! call and unpacking in base, ours and theirs must fit the fields of its own
+//! version, or the code was already broken before the merge.
 //!
 //! A finding can make the merge driver refuse a clean merge, so every doubt
 //! means no finding:
@@ -40,8 +41,10 @@
 //!   statement of its body and returns a call of `P` that fits.
 //! - **The names.** Each file that mentions `P` (or `load`) binds it at most
 //!   once, at the top level, and has no star import ([`scan`]). An import of it
-//!   with `as` anywhere, or a call `x.P(..)` or `x.load()` of any `x`, is a
-//!   doubt for the whole merge, as it may be an old use that nobody checked.
+//!   with `as` anywhere is a doubt for the whole merge, as it may be an old use
+//!   that nobody checked. So is a call `x.load()` of any `x`, and a call
+//!   `x.P(..)` unless the file binds `x` once, by a top-level `import x` that
+//!   is surely the defining file ([`Merge::through_module`]).
 //! - **The module** of an import can only be the defining file: no other file
 //!   of the merge, nor an unchanged one of the repository if it can be read,
 //!   may be meant ([`Merge::reaches`]).
@@ -53,18 +56,21 @@
 //!
 //! # Missed
 //!
-//! `a.P(..)` and `a.load()` through a module, aliases, imports inside a
-//! function or an `if`, `r = load()` that is unpacked later, methods, `async`
-//! functions, functions with several or nested `return`s or that a side added,
-//! `typing.NamedTuple("P", [..])`, subclasses of `namedtuple(..)`, fields that
-//! were removed or renamed, and files that the merge did not change.
+//! `a.load()` through a module, and `a.P(..)` after `import a as m`,
+//! `from p import a` or `import p.a`, or beside an `x.P(..)` of another `x`.
+//! Aliases, imports inside a function or an `if`, `r = load()` that is unpacked
+//! later, methods, `async` functions, functions with several or nested
+//! `return`s or that a side added, `typing.NamedTuple("P", [..])`, subclasses of
+//! `namedtuple(..)`, fields that were removed or renamed, and files that the
+//! merge did not change.
 //!
 //! # Cost
 //!
 //! No tree is read unless the entities show that one side changed the
 //! arguments of a `namedtuple(..)` or added an annotated member to a class in
 //! a file that mentions `NamedTuple` ([`candidates`]), and the other side
-//! changed a file that mentions the tuple, or a function that names it.
+//! changed a file that mentions the tuple, or a function that names it. A file
+//! with calls `x.P(..)` is walked once more for each such `x`.
 
 use super::arity::py_module_paths;
 use super::{
@@ -240,7 +246,7 @@ impl<'f, 'a> Merge<'f, 'a> {
         let change = format!("{} added the {}", side.name(), list(&added));
         let adder = side.other().name();
         if called && !old.is_class {
-            let stale = self.stale(home, name, (x, y), read_call, |tuple_is_new, call| {
+            let stale = self.stale(home, name, (x, y), true, read_call, |tuple_is_new, call| {
                 fit(if tuple_is_new { &new } else { &old }, call)
             });
             for (path, texts) in stale.unwrap_or_default() {
@@ -273,6 +279,7 @@ impl<'f, 'a> Merge<'f, 'a> {
                 file,
                 function,
                 (x, y),
+                false,
                 unpacking,
                 |tuple_is_new, &size| match (size == before, size == after) {
                     (true, _) if tuple_is_new => Fit::Short,
@@ -332,20 +339,21 @@ impl<'f, 'a> Merge<'f, 'a> {
 
     /// The uses of `name`, which `home` defines, that version `y` added and that
     /// only the fields of version `x` break: their texts for each file with
-    /// some. `read` reads a use from a call of `name`, and `fit` tells how it
-    /// goes with the new (`true`) or old fields. `None` when a use is unsure or
-    /// was broken before the merge.
+    /// some. `by_module` is as in [`Merge::uses`]. `read` reads a use from a
+    /// call of `name`, and `fit` tells how it goes with the new (`true`) or old
+    /// fields. `None` when a use is unsure or was broken before the merge.
     fn stale<T>(
         &self,
         home: &FileAnalysis<'a>,
         name: &str,
         (x, y): (usize, usize),
+        by_module: bool,
         read: impl Fn(Node, &'a str) -> Option<(&'a str, T)>,
         fit: impl Fn(bool, &T) -> Fit,
     ) -> Option<Vec<(Option<String>, Vec<&'a str>)>> {
         let mut found = Vec::new();
         for f in self.files.iter().filter(|f| f.lang == Language::Python) {
-            let uses = |v: usize| self.uses(f, v, home, name, &read);
+            let uses = |v: usize| self.uses(f, v, home, name, by_module, &read);
             let (before, changed, adding) = (uses(BASE)?, uses(x)?, uses(y)?);
             let fits = |uses: &[(&str, T)], is_new: bool| {
                 uses.iter().all(|(_, what)| fit(is_new, what) == Fit::Fits)
@@ -372,14 +380,16 @@ impl<'f, 'a> Merge<'f, 'a> {
     }
 
     /// What `read` makes of the calls in version `v` of `f` to `name`, which
-    /// `home` defines, without those that may be there to fail. `None` when the
-    /// name may mean something else there.
+    /// `home` defines, in the order of the source and without those that may be
+    /// there to fail. `None` when the name may mean something else there. Calls
+    /// `x.name(..)` count only if `by_module`, and are a doubt otherwise.
     fn uses<T>(
         &self,
         f: &FileAnalysis<'a>,
         v: usize,
         home: &FileAnalysis<'a>,
         name: &str,
+        by_module: bool,
         read: impl Fn(Node, &'a str) -> Option<T>,
     ) -> Option<Vec<T>> {
         let src = f.src[v];
@@ -392,11 +402,55 @@ impl<'f, 'a> Merge<'f, 'a> {
         }
         let tree = f.tree(v)?;
         let names = scan(&tree, src, name)?;
-        if names.is_member || !self.is_home(f, v, names.binding, home)? {
-            return (!names.is_member).then(Vec::new);
+        if !names.members.is_empty() && !by_module {
+            return None;
         }
-        let calls = names.calls.into_iter().filter(|&call| !may_fail(call, src));
+        let mut calls = match self.is_home(f, v, names.binding, home)? {
+            true => names.calls,
+            false => Vec::new(),
+        };
+        if !names.members.is_empty() {
+            self.through_module(f, v, &tree, &names.members, home)?;
+            calls.extend(names.members);
+            calls.sort_by_key(|call| call.start_byte());
+        }
+        let calls = calls.into_iter().filter(|&call| !may_fail(call, src));
         Some(calls.filter_map(|call| read(call, src)).collect())
+    }
+
+    /// `Some` if the `x` of every call `x.name(..)` in `members`, from the
+    /// `tree` of version `v` of `f`, is certainly the module `home`: bound once,
+    /// by a top-level `import x`. Any other `x` may be the module too, so its
+    /// call may be an old use that nobody checked.
+    fn through_module(
+        &self,
+        f: &FileAnalysis<'a>,
+        v: usize,
+        tree: &Tree,
+        members: &[Node],
+        home: &FileAnalysis<'a>,
+    ) -> Option<()> {
+        if std::ptr::eq(f, home) {
+            return None;
+        }
+        let src = f.src[v];
+        let mut objects = BTreeSet::new();
+        for member in members {
+            let object = member
+                .child_by_field_name("function")?
+                .child_by_field_name("object")
+                .filter(|o| o.kind() == "identifier")?;
+            objects.insert(text(object, src)?);
+        }
+        for object in objects {
+            let Some(Binding::Module(module)) = scan(tree, src, object)?.binding else {
+                return None;
+            };
+            if !self.reaches(f, v, module, home)? {
+                return None;
+            }
+        }
+        Some(())
     }
 
     /// Whether `binding`, in version `v` of `f`, is the definition in `home`.
@@ -413,7 +467,7 @@ impl<'f, 'a> Merge<'f, 'a> {
                 Some(std::ptr::eq(f, home))
             }
             Some(Binding::From(module)) => self.reaches(f, v, module, home),
-            Some(Binding::Module) | None => Some(false),
+            Some(Binding::Module(_)) | None => Some(false),
         }
     }
 
@@ -627,8 +681,8 @@ enum Binding<'t> {
     Value(Node<'t>),
     /// `from M import name`, with the node of `M`.
     From(Node<'t>),
-    /// `import name`.
-    Module,
+    /// `import name`, with the node of `name` as a `dotted_name`.
+    Module(Node<'t>),
 }
 
 enum Role<'t> {
@@ -636,8 +690,8 @@ enum Role<'t> {
     Read,
     /// It is the function of this call.
     Call(Node<'t>),
-    /// It is the attribute in a call `x.name(..)`.
-    Member,
+    /// It is the attribute in this call `x.name(..)`.
+    Member(Node<'t>),
     Binds(Binding<'t>),
     /// It binds the name some other way, or may.
     Unsure,
@@ -646,8 +700,8 @@ enum Role<'t> {
 struct Names<'t> {
     binding: Option<Binding<'t>>,
     calls: Vec<Node<'t>>,
-    /// There is a call `x.name(..)`.
-    is_member: bool,
+    /// The calls `x.name(..)`.
+    members: Vec<Node<'t>>,
 }
 
 /// What binds `name` in a file, and the calls of it. `None` when that is
@@ -658,7 +712,7 @@ fn scan<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<Names<'t>> {
     let mut out = Names {
         binding: None,
         calls: Vec::new(),
-        is_member: false,
+        members: Vec::new(),
     };
     walk(tree, |node| {
         if node.kind() == "wildcard_import" {
@@ -670,7 +724,7 @@ fn scan<'t>(tree: &'t Tree, src: &str, name: &str) -> Option<Names<'t>> {
         match role(node) {
             Role::Read => {}
             Role::Call(call) => out.calls.push(call),
-            Role::Member => out.is_member = true,
+            Role::Member(call) => out.members.push(call),
             Role::Binds(binding) => unsure = out.binding.replace(binding).is_some(),
             Role::Unsure => unsure = true,
         }
@@ -705,8 +759,8 @@ fn role(node: Node) -> Role {
             let user = parent.parent();
             let has =
                 |field: &str| user.is_some_and(|u| u.child_by_field_name(field) == Some(parent));
-            if user.is_some_and(|u| u.kind() == "call") && has("function") {
-                return Role::Member;
+            if let Some(call) = user.filter(|u| u.kind() == "call" && has("function")) {
+                return Role::Member(call);
             }
             // Neither `m.P = ..` nor the alias `Q = m.P`.
             !is_target(parent) && !has("right")
@@ -755,7 +809,7 @@ fn dotted_role(dotted: Node) -> Role {
             Some(module) if single && at_top(parent) => Role::Binds(Binding::From(module)),
             _ => Role::Unsure,
         },
-        "import_statement" if single && at_top(parent) => Role::Binds(Binding::Module),
+        "import_statement" if single && at_top(parent) => Role::Binds(Binding::Module(dotted)),
         // `case P.x:`, but `case P:` binds it.
         "case_pattern" if !single => Role::Read,
         // Also every import with `as`.
@@ -839,7 +893,7 @@ impl<'a> File<'_, 'a> {
             "attribute" => {
                 node_field(node, "object", self.src) == Some(module)
                     && node_field(node, "attribute", self.src) == Some(name)
-                    && matches!(binding(module), Some(Binding::Module))
+                    && matches!(binding(module), Some(Binding::Module(_)))
             }
             _ => false,
         }
@@ -1048,7 +1102,11 @@ mod tests {
             assert_eq!(run_without_trees(base, &ours, caller), (0, 0), "{name}");
         }
         // One tree at a time, and the count above does see a parse.
-        for (base, ours, caller) in [(FACTORY, &field, CALL), (CLASS, &member, UNPACK)] {
+        for (base, ours, caller) in [
+            (FACTORY, &field, CALL),
+            (FACTORY, &field, "import a\n\nO = a.P(1)\n"),
+            (CLASS, &member, UNPACK),
+        ] {
             let peak = ours.len().max(caller.len());
             assert_eq!(run_without_trees(base, ours, caller), (1, peak), "{ours}");
         }

@@ -2,11 +2,15 @@
 //! `a` of a TypeScript interface or object type `K`, the other adds a
 //! `Pick<K, "a">`. Git merges both clean, but the result no longer compiles, as
 //! the keys of a `Pick` must exist (bead yonk-1lp83.212). `Omit` takes any key.
+//! The same goes for a variable whose written type is exactly `keyof K` and
+//! whose value is a plain string: `const key: keyof K = "a"` (bead
+//! yonk-1lp83.345).
 //!
 //! `K` must be a top-level interface or alias of an object type, in the file of
-//! the `Pick` or in another file of the merge that exports it where it declares
+//! the use or in another file of the merge that exports it where it declares
 //! it, imported through a relative path by name (`K`) or in a namespace import
-//! (`ns.K`). The keys must be a plain string or a union of plain strings.
+//! (`ns.K`). The keys of a `Pick` must be a plain string or a union of plain
+//! strings.
 //!
 //! A finding here can make the merge driver refuse a clean merge, so every
 //! doubt means no finding:
@@ -17,25 +21,30 @@
 //! - `K` is the only thing of its name in its file, which is a module (the
 //!   declarations of a script merge with global ones), and no file of the
 //!   merge that names it has a `declare module`, `global` or `namespace`.
-//! - The local name of `K` is bound once in the file of the `Pick`, and `Pick`
-//!   is not bound there. The import fits one file only: no unchanged file wins
-//!   over an index file ([`before_index`]).
-//! - The file had no `Pick` of `K` with a missing key in any input version, and
+//! - The local name of `K` is bound once in the file of the use, and `Pick` is
+//!   not bound there if the use is one. The import fits one file only: no
+//!   unchanged file wins over an index file ([`before_index`]).
+//! - The file had no use of `K` with a missing key in any input version, and
 //!   the side that added this one names the key more often than base does.
-//! - The `Pick` is in no conditional type, `declare` or namespace, no
+//! - The use is in no conditional type, `declare` or namespace, no
 //!   `@ts-ignore` or the like may cover it, and its file is no `.d.ts`, which
 //!   `skipLibCheck` leaves unchecked.
 //!
 //! Still missed: a `K` with any `extends` or an intersection, a generic `K<T>`,
 //! a class, a type imported through a barrel, `export { K }`, a default import
-//! or a path alias, one in a script, a `Pick` in a `declare` or a namespace,
+//! or a path alias, one in a script, a use in a `declare` or a namespace,
 //! keys behind an alias (`Pick<K, Keys>`), a `K` in a file the merge did not
 //! change, and a property of a type written on one line whose name the same
 //! change adds elsewhere in that type, also as part of a name like `"a-2"`.
+//! Of `keyof K`: one in a wider, narrower or parenthesized type or behind an
+//! alias, one on a parameter, class field, property or return type, a later
+//! assignment to the variable, and a value that is no plain string, such as a
+//! template, a cast or a `satisfies`.
 //!
 //! No syntax tree is read before the entities and texts show that one side may
 //! have taken a property from a type and the other side changed a file that
-//! names it and `Pick`; those of the using files only when a property is gone.
+//! names it and `Pick` or `keyof`; those of the using files only when a
+//! property is gone.
 
 use super::keys_ecma::resolves_to;
 use super::moved_import_ecma::{before_index, not_shadowed};
@@ -58,7 +67,7 @@ pub(super) fn run(
         .iter()
         .filter(|f| matches!(f.lang, Language::TypeScript | Language::Tsx))
         .collect();
-    if !files.iter().any(|f| mentions(f.src[MERGED], "Pick")) {
+    if !files.iter().any(|f| may_use(f.src[MERGED])) {
         return;
     }
     let mut world = World {
@@ -87,13 +96,18 @@ pub(super) fn run(
     }
 }
 
+/// Whether `text` may hold a [`Use`].
+fn may_use(text: &str) -> bool {
+    mentions(text, "Pick") || mentions(text, "keyof")
+}
+
 /// A type that `side` may have taken a property from.
 struct Candidate<'s> {
     /// The index of its file.
     home: usize,
     name: &'s str,
     side: MergeSide,
-    /// The files the other side changed that may hold a `Pick` of it.
+    /// The files the other side changed that may hold a [`Use`] of it.
     users: Vec<usize>,
 }
 
@@ -179,7 +193,7 @@ fn declares(text: &str, keyword: &str, name: &str) -> bool {
     })
 }
 
-/// The files that version `y` changed and whose merged text may hold a `Pick`
+/// The files that version `y` changed and whose merged text may hold a [`Use`]
 /// of the type `name`.
 fn users(files: &[&FileAnalysis], name: &str, y: usize) -> Vec<usize> {
     let declarations = |path: &str| {
@@ -194,7 +208,7 @@ fn users(files: &[&FileAnalysis], name: &str, y: usize) -> Vec<usize> {
             let merged = f.src[MERGED];
             f.src[y] != f.src[BASE]
                 && !f.path.is_some_and(declarations)
-                && mentions(merged, "Pick")
+                && may_use(merged)
                 && mentions(merged, name)
                 && !merged.contains("@ts-nocheck")
         })
@@ -216,7 +230,7 @@ fn augmented(files: &[&FileAnalysis], opaque: &[&str], name: &str) -> bool {
     })
 }
 
-/// The first type argument of a `Pick`.
+/// The first type argument of a `Pick`, or the operand of a `keyof`.
 enum TypeName<'s> {
     /// `K`.
     Local(&'s str),
@@ -224,7 +238,8 @@ enum TypeName<'s> {
     Space(&'s str, &'s str),
 }
 
-/// A `Pick<K, "a" | "b">`, all of its keys readable.
+/// A `Pick<K, "a" | "b">`, all of its keys readable, or a variable
+/// `key: keyof K = "a"`.
 struct Use<'s> {
     of: TypeName<'s>,
     keys: BTreeSet<&'s str>,
@@ -232,6 +247,8 @@ struct Use<'s> {
     text: &'s str,
     /// It may give no type error here.
     silenced: bool,
+    /// It is a `Pick`, which the file may bind itself.
+    pick: bool,
 }
 
 /// A top-level interface or type alias.
@@ -273,6 +290,7 @@ impl<'s> Module<'s> {
                 "import_specifier" => out.add_import(node, src),
                 "namespace_import" => out.add_space(node, src),
                 "generic_type" => out.uses.extend(pick(node, src)),
+                "variable_declarator" => out.uses.extend(key_variable(node, src)),
                 _ => {}
             }
         });
@@ -474,10 +492,34 @@ fn pick<'s>(node: Node, src: &'s str) -> Option<Use<'s>> {
         keys,
         text: src.get(node.byte_range())?,
         silenced: silenced(node, src),
+        pick: true,
     })
 }
 
-/// Whether the type at `site` may give no error: it is in a conditional type, a
+/// The variable at `node`, a declarator, if its written type is exactly
+/// `keyof K` and its value a plain string.
+fn key_variable<'s>(node: Node, src: &'s str) -> Option<Use<'s>> {
+    let annotation = node.child_by_field_name("type")?;
+    let query = only_child(annotation).filter(|n| n.kind() == "index_type_query")?;
+    let key = plain_string(node.child_by_field_name("value")?, src)?;
+    Some(Use {
+        of: type_name(only_child(query)?, src)?,
+        keys: BTreeSet::from([key]),
+        text: src.get(node.byte_range())?,
+        silenced: silenced(node, src),
+        pick: false,
+    })
+}
+
+/// The one named child of `node` that is no comment.
+fn only_child(node: Node) -> Option<Node> {
+    match children(node).as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    }
+}
+
+/// Whether the use at `site` may give no error: it is in a conditional type, a
 /// namespace or a `declare`, or a comment in its statement or right above a
 /// node around it turns errors off.
 fn silenced(site: Node, src: &str) -> bool {
@@ -597,12 +639,11 @@ impl<'s> World<'_, 's> {
     /// the import the type comes through. `None`: the file is unknown.
     fn uses(&self, file: usize, v: usize, c: &Candidate) -> Option<Vec<Resolved<'_, 's>>> {
         let module = self.module(file, v)?;
-        if module.times_bound("Pick") > 0 {
-            return Some(Vec::new());
-        }
+        let own_pick = module.times_bound("Pick") > 0;
         let found = module
             .uses
             .iter()
+            .filter(|u| !(u.pick && own_pick))
             .filter_map(|u| Some((u, self.names(file, v, &u.of, c)?)));
         Some(found.collect())
     }
@@ -744,8 +785,18 @@ mod tests {
 
     #[test]
     fn reads_no_tree_without_both_changes() {
+        for line in [
+            "export type P = Pick<K, 'a'>",
+            "export const key: keyof K = 'a'",
+        ] {
+            reads_no_tree_without_both(line);
+        }
+    }
+
+    /// `line`: the use that the other side adds.
+    fn reads_no_tree_without_both(line: &str) {
         let u0 = "import { K } from './a'\nexport type Z = K\n";
-        let u = "import { K } from './a'\nexport type Z = K\nexport type P = Pick<K, 'a'>\n";
+        let u = &format!("{u0}{line}\n");
         let edited = format!("{u}export type Q = K\n");
         let lines = |members: &str| format!("export interface K {{\n{members}}}\n");
         for [k, renamed, added] in [
@@ -763,7 +814,7 @@ mod tests {
             let (k, renamed, added) = (k.as_str(), renamed.as_str(), added.as_str());
             let used = ("b.ts", [u0, u0, u, u]);
             let (found, bytes) = run_dropped(&[("a.ts", [k, renamed, k, renamed]), used]);
-            assert_eq!(found, 1, "{k}");
+            assert_eq!(found, 1, "{line}\n{k}");
             assert!(bytes > 0, "the counter must see a tree that is read");
             for (name, files) in [
                 ("no type change", [("a.ts", [k; 4]), used]),
@@ -776,7 +827,7 @@ mod tests {
                     [("a.ts", [k, renamed, k, renamed]), ("b.ts", [u; 4])],
                 ),
                 (
-                    "no Pick",
+                    "no use",
                     [
                         ("a.ts", [k, renamed, k, renamed]),
                         ("b.ts", ["", "", u0, u0]),
@@ -790,7 +841,7 @@ mod tests {
                     ],
                 ),
             ] {
-                assert_eq!(run_dropped(&files), (0, 0), "{name}\n{k}");
+                assert_eq!(run_dropped(&files), (0, 0), "{name}\n{line}\n{k}");
             }
         }
     }

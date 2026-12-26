@@ -9,12 +9,14 @@
 //! the same file and type and with the same parameter types, one side narrowed
 //! who can see it, the other side left that alone, and the merge kept the
 //! narrower form. A use is `k.run(..)`, `k.f`, the same on `this.k`, `K.run(..)`,
-//! `new K(..)`, or a method reference `k::run`, `this.k::run` or `K::run`,
-//! where `k` is a variable with a written type. It is *out of reach* when the
-//! old visibility allowed it, the new one does not, and no overload it can see
-//! takes as many arguments. How many a method reference passes depends on where
+//! `new K(..)`, `new K(..).run(..)`, or a method reference `k::run`,
+//! `this.k::run` or `K::run`, where `k` is a variable with a written type. It
+//! is *out of reach* when the old visibility allowed it, the new one does not,
+//! and no overload it can see takes as many arguments. How many a method reference passes depends on where
 //! it is used, so any overload it can see will do. A file is reported when the
 //! other side added such a use to one of its types and the merged text has one.
+//!
+//! Files without a `package` share one when they are in the same source tree.
 //!
 //! A single static import, `import static p.K.run`, is a use too, called or not.
 //! It brings every static member of that name, so it is out of reach only when
@@ -28,7 +30,9 @@
 //! # What is left out
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
-//! out: a merge with a Java file that can't be parsed (see [`looks_like_java`]);
+//! out: a merge with a Java file that can't be parsed (see [`looks_like_java`]),
+//! or, as Java without a `package` can't be told from other text, a member of
+//! such a file when any file that can't be parsed mentions its type;
 //! a type name that is declared twice, is a type parameter, or is
 //! imported from elsewhere; a type of another source tree (see
 //! [`sees`]); a type name used inside a type with a supertype the merge doesn't
@@ -42,7 +46,9 @@
 //! static import through a subtype (`p.Sub.run`), of a member that only Lombok
 //! makes static, from a type for which Lombok may generate a factory, or where
 //! only an instance member of that name is still visible, inherited calls,
-//! implicit constructors, chained receivers (`a.b().run()`), methods and
+//! implicit constructors, chained receivers (`a.b().run()`), other uses on a
+//! new object (`new K().f`, `new K()::run`, `(new K()).run()`,
+//! `new p.K().run()`, `outer.new K().run()`, `new K() { .. }.run()`), methods and
 //! fields of types with supertypes (which may inherit a visible one), types
 //! imported with `.*`, uses in a type that extends or implements anything the
 //! merge doesn't show, the JDK included, static calls (`K.run()`) in a file
@@ -59,7 +65,9 @@
 //! differ from it.
 
 use super::paths_rust::{children, text};
-use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use super::{
+    mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -373,6 +381,7 @@ fn narrowed<'a>(file: usize, f: &FileAnalysis<'a>, opaque: &[&str]) -> Option<Ve
     let versions = [read(BASE)?, read(OURS)?, read(THEIRS)?, read(MERGED)?];
     let [base, ours, theirs, merged] = versions.each_ref().map(JavaFile::members);
     let [_, in_ours, in_theirs, in_merged] = &versions;
+    let no_package = versions.iter().any(|v| v.package.is_none());
     let mut out = Vec::new();
     for (key, b) in &base {
         let (Some(b), Some(Some(o)), Some(Some(t)), Some(Some(m))) =
@@ -406,7 +415,7 @@ fn narrowed<'a>(file: usize, f: &FileAnalysis<'a>, opaque: &[&str]) -> Option<Ve
         let elsewhere = ["class", "interface", "enum", "record"].iter().any(|word| {
             let text = format!("{word} {}", b.0.name);
             opaque.iter().any(|o| o.contains(&text))
-        });
+        }) || (no_package && opaque.iter().any(|o| mentions(o, b.0.name)));
         if unclear || inherited || elsewhere {
             continue;
         }
@@ -539,7 +548,7 @@ enum Receiver<'a> {
     Name(&'a str),
     /// `this.x.`
     This(&'a str),
-    /// `new X(..)`
+    /// `new X(..)`, itself or in front of `.`
     New(&'a str),
 }
 
@@ -1085,6 +1094,14 @@ fn used<'a>(node: Node, src: &'a str) -> Option<(&'a str, Kind, Receiver<'a>)> {
             }
             Receiver::This(text(field, src)?)
         }
+        // Not `outer.new K().run()`, nor a subclass, `new K() { .. }.run()`.
+        "object_creation_expression" if node.kind() == "method_invocation" => {
+            let parts = children(object);
+            if parts.first()?.kind() != "new" || parts.iter().any(|c| c.kind() == "class_body") {
+                return None;
+            }
+            Receiver::New(simple_type(object.child_by_field_name("type")?, src)?)
+        }
         _ => return None,
     };
     Some((text(member, src)?, kind, receiver))
@@ -1249,16 +1266,19 @@ impl<'a> Version<'a> {
         if to == file {
             return ty.scope.contains(&at).then_some((to, t));
         }
-        let (from, package) = (here.package?, there.package?);
         if !ty.top_level || !sees(here.root?, there.root?) {
             return None;
         }
         let mut imports = here.imports.iter().filter(|i| i.0 == name).peekable();
-        let found = if imports.peek().is_some() {
-            let full = format!("{package}.{name}");
-            imports.all(|i| i.1 == full)
-        } else {
-            from == package
+        let found = match (here.package, there.package) {
+            (Some(_), Some(package)) if imports.peek().is_some() => {
+                let full = format!("{package}.{name}");
+                imports.all(|i| i.1 == full)
+            }
+            (Some(from), Some(package)) => from == package,
+            // No import names a type without a package.
+            (None, None) => imports.peek().is_none(),
+            _ => false,
         };
         found.then_some((to, t))
     }
@@ -1350,7 +1370,8 @@ impl<'a> Version<'a> {
         }
         let same_file = file == to;
         let same_top = same_file && here.types.get(u.within)?.top == ty.top;
-        let same_package = same_file || (here.package.is_some() && here.package == there.package);
+        // Without a package, `lookup` found the type in a tree this file sees.
+        let same_package = same_file || here.package == there.package;
         let reach = |vis| match vis {
             Vis::Private => same_top,
             // A subclass elsewhere may see a protected one: left out.
@@ -1364,7 +1385,41 @@ impl<'a> Version<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{looks_like_java, may_narrow};
+    use super::super::{analyze_file, reparsed, FileVersions};
+    use super::{looks_like_java, may_narrow, run, FileAnalysis};
+
+    /// The findings, and whether a dropped tree was parsed again.
+    fn cost(files: &[[&str; 4]]) -> (usize, bool) {
+        let files: Vec<FileAnalysis> = files
+            .iter()
+            .zip(["K.java", "B.java"])
+            .map(|(&[base, ours, theirs, merged], path)| {
+                let f = FileVersions {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    merged,
+                };
+                analyze_file(&f, false).unwrap()
+            })
+            .collect();
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| run(&files, &[], &mut out));
+        (out.len(), peak > 0)
+    }
+
+    #[test]
+    fn trees_are_read_only_after_a_member_was_narrowed() {
+        const K: &str = "class K {\n    int run() {\n        return 1;\n    }\n}\n";
+        const B: &str = "class B {\n}\n";
+        const NEW: &str = "class B {\n    int g() {\n        return new K().run();\n    }\n}\n";
+        let private = K.replace("int run", "private int run");
+        let body = K.replace("return 1", "return 2");
+        let b = [B, B, NEW, NEW];
+        assert_eq!(cost(&[[K, &private, K, &private], b]), (1, true));
+        assert_eq!(cost(&[[K, &body, K, &body], b]), (0, false));
+    }
 
     #[test]
     fn an_unread_java_file_is_told_from_other_text() {

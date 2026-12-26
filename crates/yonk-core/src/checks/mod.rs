@@ -1643,6 +1643,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     dups_java::run(files, opaque, context.repo, &mut out);
     dups_test_go::run(files, opaque, &mut out);
     enum_lookup_python::run(files, opaque, context.repo, &mut out);
+    exhaustive_ecma::run(files, opaque, context.repo, &mut out);
     exhaustive_java::run(files, opaque, context.repo, &mut out);
     field_type_go::run(files, opaque, context.repo, &mut out);
     fields_use_rust::run(files, opaque, context.repo, &mut out);
@@ -1700,7 +1701,6 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
 fn run_ecma(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
     dups_ecma::run(files, opaque, out);
     dups_jsx::run(files, opaque, out);
-    exhaustive_ecma::run(files, opaque, out);
     generics_ecma::run(files, opaque, out);
     new_ecma::run(files, out);
     props_jsx::run(files, out);

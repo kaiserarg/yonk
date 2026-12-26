@@ -1,13 +1,15 @@
 //! A Python attribute one side removes while the other adds a use of it.
 //! Git merges the two clean, and the use raises `AttributeError` when it
 //! runs. The use is one of these (the second and third are bead
-//! yonk-1lp83.154, the last is yonk-1lp83.205):
+//! yonk-1lp83.154, the fourth is yonk-1lp83.339, the last is yonk-1lp83.205):
 //!
 //! - `self.x` in the same class or its family in the file (bead yonk-dkrel);
 //! - `k.x` in any file of the merge, where `k` is a parameter annotated with
 //!   exactly the class: `k: K` ([`Read`]);
 //! - `self.x` in a class of another file whose only base is the class
 //!   ([`Lost::subclass_read`]);
+//! - `k.x` in a function of any file of the merge, where `k = K()` is the only
+//!   binding of `k` ([`Lost::instance_read`]);
 //! - `patch.object(K, "x")` or `monkeypatch.setattr(K, "x", ..)` in any file of
 //!   the merge, where `x` was a class attribute, such as a method
 //!   ([`Lost::mock_use`]).
@@ -34,6 +36,18 @@
 //!   none of its reads of that name: one may only have moved
 //!   ([`Lost::is_new`]).
 //!
+//! The fourth kind needs all that, but for the parameter, and:
+//!
+//! - `k = K(..)` is a statement that surely ran before the read, and until then
+//!   `k` is only used as `k.name` ([`created`]).
+//! - The class has no base and no decorator, and its `__init__` surely set the
+//!   attribute: any other may be missing without the merge.
+//! - The side that removed the attribute has no read of that name, but through
+//!   `self`, in a file that names the class.
+//!
+//! In return, a top-level `Z = K` is no doubt if no merged file has the word
+//! `Z` again ([`Lost::is_other`]).
+//!
 //! A mock needs the same of the class name, and of the merged files, but for
 //! the calls of [`mock_call`], which only replace what is there. It also needs:
 //!
@@ -53,10 +67,13 @@
 //!
 //! Still missed for reads: a class under an alias, `k: m.K`, `k: "K"`, a
 //! parameter with a default, a re-exported class, an import under
-//! `TYPE_CHECKING`, `k = K()`, an attribute that `K` itself inherits, and a
-//! class with several bases or with `K` as an indirect base. Files the merge
-//! did not change are not seen, so neither is a subclass there that sets the
-//! attribute.
+//! `TYPE_CHECKING`, an attribute that `K` itself inherits, and a class with
+//! several bases or with `K` as an indirect base. Of new instances: `K().x`,
+//! `k = m.K()`, a `k` at module level or read in a closure, one that is bound
+//! twice or passed on first, an alias of the class that is used anywhere, class
+//! attributes and methods, and attributes that `__init__` may not set. Files
+//! the merge did not change are not seen, so neither is a subclass there that
+//! sets the attribute.
 
 use super::arity::py_module_paths;
 use super::{mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide};
@@ -378,6 +395,7 @@ impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
         let reads = attr_reads(self.files.get(i)?, MERGED, self.attr)?;
         self.parameter_read(i, &reads)
             .or_else(|| self.subclass_read(i, &reads))
+            .or_else(|| self.instance_read(i, &reads))
     }
 
     /// One through a parameter annotated with the class.
@@ -387,7 +405,7 @@ impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
             .filter(|r| r.sure && r.annotation == Some(self.class))
             .peekable();
         sure.peek()?;
-        if !self.is_known_in(i) || self.is_doubtful(None, false) {
+        if !self.is_known_in(i, false) || self.is_doubtful(None, false, false) {
             return None;
         }
         sure.find(|r| self.is_new(Some((i, r)), None)).cloned()
@@ -423,10 +441,10 @@ impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
             if !candidate {
                 continue;
             }
-            if !self.is_known_in(i) {
+            if !self.is_known_in(i, false) {
                 return None;
             }
-            if self.is_doubtful(Some((i, sub.name)), false)
+            if self.is_doubtful(Some((i, sub.name)), false, false)
                 || !self.is_new(None, Some((i, sub.name)))
             {
                 continue;
@@ -440,9 +458,33 @@ impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
                 annotation: None,
                 on_self: true,
                 sure: true,
+                instance: None,
             }));
         }
         None
+    }
+
+    /// One through a variable that surely holds a new instance of the class,
+    /// whose `__init__` surely set the attribute before the merge.
+    fn instance_read(&self, i: usize, reads: &[Read<'a>]) -> Option<Read<'a>> {
+        let mut sure = reads
+            .iter()
+            .filter(|r| r.instance == Some(self.class))
+            .peekable();
+        sure.peek()?;
+        let reading = if self.x == OURS { THEIRS } else { OURS };
+        let explained = [BASE, reading, MERGED].into_iter().all(|v| {
+            (self.facts)(self.home, v).is_some_and(|facts| {
+                facts
+                    .class(self.class)
+                    .and_then(|c| facts.classes.get(c))
+                    .is_some_and(|c| c.bare && (v == MERGED || c.surely_sets(self.attr)))
+            })
+        });
+        if !explained || !self.is_known_in(i, true) || self.is_doubtful(None, false, true) {
+            return None;
+        }
+        sure.find(|r| self.is_new(Some((i, r)), None)).cloned()
     }
 
     /// A mock of the attribute in file `i` that the merge broke.
@@ -454,7 +496,7 @@ impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
             .filter(|u| u.runs && u.name == self.attr && u.target == self.class)
             .peekable();
         sure.peek()?;
-        if !self.is_known_in(i) || self.is_doubtful(None, true) {
+        if !self.is_known_in(i, false) || self.is_doubtful(None, true, false) {
             return None;
         }
         sure.find(|u| self.is_new_mock(i, u))
@@ -480,12 +522,12 @@ impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
     }
 
     /// Whether the name of the class certainly means the class in all of the
-    /// merged file `i`.
-    fn is_known_in(&self, i: usize) -> bool {
+    /// merged file `i`. For `created`, see [`Lost::is_other`].
+    fn is_known_in(&self, i: usize, created: bool) -> bool {
         let Some(names) = self.files.get(i).and_then(|f| Names::new(f, self.class)) else {
             return false;
         };
-        if names.other || names.wildcard {
+        if self.is_other(&names, created) || names.wildcard {
             return false;
         }
         match (names.definitions, names.imports.as_slice()) {
@@ -493,6 +535,21 @@ impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
             (0, [Some(import)]) => i != self.home && self.is_home(import),
             _ => false,
         }
+    }
+
+    /// Whether `names` leave doubt about what the name means or who else has the
+    /// class. An alias that nothing uses is none for a read through an instance
+    /// `created` from the class itself.
+    fn is_other(&self, names: &Names, created: bool) -> bool {
+        let is_used = |alias: &String| {
+            let mut times = 0;
+            for f in self.files.iter().filter(|f| f.lang == Language::Python) {
+                words(f.src[MERGED], |word, _| times += usize::from(word == alias));
+            }
+            times != 1
+        };
+        names.other
+            || (!names.aliases.is_empty() && (!created || names.aliases.iter().any(is_used)))
     }
 
     /// Whether `import` can only mean the file of the class: not if that
@@ -522,8 +579,9 @@ impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
     /// Whether some merged file may define the attribute or give the class, or
     /// the subclass `sub` in the file of that index, another meaning. The calls
     /// of [`mock_call`] do so for a read, as they may run around it, but not
-    /// for a use that is `mocked` itself, unless they replace the class.
-    fn is_doubtful(&self, sub: Option<(usize, &str)>, mocked: bool) -> bool {
+    /// for a use that is `mocked` itself, unless they replace the class. For
+    /// `created`, see [`Lost::is_other`].
+    fn is_doubtful(&self, sub: Option<(usize, &str)>, mocked: bool, created: bool) -> bool {
         self.files.iter().enumerate().any(|(j, f)| {
             let src = f.src[MERGED];
             if f.lang != Language::Python {
@@ -564,12 +622,13 @@ impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
                 && src != f.src[BASE]
                 && (self.facts)(j, BASE).map_or(true, |b| stores > count(&b.stores, self.attr));
             // The families in the file of a class are known, others are not.
-            let unclear = |name: &str, own: usize, bases_matter: bool| {
-                Names::new(f, name)
-                    .map_or(true, |n| n.other || (bases_matter && n.is_base && j != own))
+            let unclear = |name: &str, own: usize, bases_matter: bool, created: bool| {
+                Names::new(f, name).map_or(true, |n| {
+                    self.is_other(&n, created) || (bases_matter && n.is_base && j != own)
+                })
             };
-            grew || (names_class && unclear(self.class, self.home, sub.is_none()))
-                || names_sub.is_some_and(|(own, name)| unclear(name, own, true))
+            grew || (names_class && unclear(self.class, self.home, sub.is_none(), created))
+                || names_sub.is_some_and(|(own, name)| unclear(name, own, true, false))
         })
     }
 
@@ -615,7 +674,11 @@ impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
                 .iter()
                 .any(|r| r.annotation.is_some_and(|a| mentions(a, self.class)));
             let same = read.is_some_and(|(i, r)| i == j && old.iter().any(|o| o.is_like(r)));
-            if in_subclass || on_parameter || same {
+            // Any receiver may be an instance that is broken there already.
+            let on_instance = read.is_some_and(|(_, r)| r.instance.is_some())
+                && mentions(f.src[self.x], self.class)
+                && old.iter().any(|r| !r.on_self);
+            if in_subclass || on_parameter || on_instance || same {
                 return false;
             }
             if f.src[self.x] == f.src[MERGED] || old.is_empty() {
@@ -973,6 +1036,9 @@ struct Read<'a> {
     /// annotation and no default, that keeps its value there, and the read
     /// raises if that value has no such attribute.
     sure: bool,
+    /// The class that the receiver surely is a new instance of ([`created`]),
+    /// if the read raises when that has no such attribute.
+    instance: Option<&'a str>,
 }
 
 impl<'a> Read<'a> {
@@ -983,6 +1049,7 @@ impl<'a> Read<'a> {
             annotation: None,
             on_self: false,
             sure: false,
+            instance: None,
         };
         // Whether the innermost function, or a lambda or class, is passed.
         let mut settled = false;
@@ -1025,6 +1092,12 @@ impl<'a> Read<'a> {
                                     p.kind() == "typed_parameter" && is_kept(parent, p, src)
                                 })
                                 && runs_as_written(parent, src);
+                            if !guarded
+                                && !has_parameter(parent, read.object, src)
+                                && runs_as_written(parent, src)
+                            {
+                                read.instance = created(parent, node, object, src);
+                            }
                         }
                         settled = true;
                     }
@@ -1087,6 +1160,78 @@ fn parameter<'t>(function: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> 
     children(function.child_by_field_name("parameters")?)
         .into_iter()
         .find(|p| parameter_name(*p, src) == Some(name))
+}
+
+/// The `K` of a statement `k = K(..)` that surely ran before `read`, a read of
+/// an attribute of `object` directly in `function`, if `object` is that `k`.
+/// `None` if anything else binds `k`, or may have got it before the read.
+fn created<'a>(function: Node, read: Node, object: Node, src: &'a str) -> Option<&'a str> {
+    if object.kind() != "identifier" {
+        return None;
+    }
+    let name = text(object, src);
+    // Where the statement of the read ends, and whether it may run again.
+    let mut end = None;
+    let mut looped = false;
+    let mut at = read;
+    let (binds, class) = loop {
+        let parent = at.parent().filter(|_| at != function)?;
+        match parent.kind() {
+            "block" => {
+                end.get_or_insert(at.end_byte());
+                let made = children(parent)
+                    .into_iter()
+                    .take_while(|s| s.end_byte() <= at.start_byte())
+                    .find_map(|s| creation(s, name, src));
+                if let Some(made) = made {
+                    break made;
+                }
+            }
+            "for_statement"
+            | "while_statement"
+            | "list_comprehension"
+            | "set_comprehension"
+            | "dictionary_comprehension"
+            | "generator_expression" => looped = true,
+            _ => {}
+        }
+        at = parent;
+    };
+    let end = end?;
+    let mut kept = true;
+    visit(function, |n| {
+        let other = n.id() != binds.id() && n.id() != object.id();
+        if n.kind() == "identifier" && other && text(n, src) == name {
+            let after = !looped && n.start_byte() >= end;
+            kept &= n.parent().is_some_and(|p| match p.kind() {
+                "attribute" => true,
+                "keyword_argument" => after || p.child_by_field_name("name") == Some(n),
+                "return_statement" | "argument_list" => after,
+                _ => false,
+            });
+        }
+        kept
+    });
+    kept.then_some(class)
+}
+
+/// The `name` and the `K` of `statement` if it is `name = K(..)`.
+fn creation<'t, 'a>(statement: Node<'t>, name: &str, src: &'a str) -> Option<(Node<'t>, &'a str)> {
+    if statement.kind() != "expression_statement" {
+        return None;
+    }
+    let assignment = statement
+        .named_child(0)
+        .filter(|a| a.kind() == "assignment")?;
+    let left = assignment
+        .child_by_field_name("left")
+        .filter(|l| l.kind() == "identifier" && text(*l, src) == name)?;
+    let class = assignment
+        .child_by_field_name("right")
+        .filter(|r| r.kind() == "call")?
+        .child_by_field_name("function")
+        .filter(|f| f.kind() == "identifier")?;
+    Some((left, text(class, src)))
 }
 
 /// Whether nothing in `function` binds `parameter`, a `typed_parameter`,
@@ -1152,8 +1297,10 @@ struct Names {
     imports: Vec<Option<Import>>,
     /// Some class has it as a base.
     is_base: bool,
-    /// It may be bound, replaced or given another name.
+    /// It may be bound, replaced or given another name, but for `aliases`.
     other: bool,
+    /// Each `Z` of a top-level `Z = K`.
+    aliases: Vec<String>,
     /// The file has a `from M import *`.
     wildcard: bool,
 }
@@ -1233,9 +1380,26 @@ impl Names {
                 Some(call) if mock_call(call, src).is_some_and(|m| m.target == node) => {}
                 _ => self.other = true,
             },
-            _ => self.other |= !is_annotation(at),
+            _ => match alias(at, src).filter(|_| at == node) {
+                Some(alias) => self.aliases.push(alias.to_string()),
+                None => self.other |= !is_annotation(at),
+            },
         }
     }
+}
+
+/// The `Z` of a top-level `Z = K`, where `value` is the `K`.
+fn alias<'a>(value: Node, src: &'a str) -> Option<&'a str> {
+    let assignment = value.parent().filter(|p| {
+        p.kind() == "assignment"
+            && p.child_by_field_name("right") == Some(value)
+            && p.child_by_field_name("type").is_none()
+    })?;
+    assignment
+        .parent()
+        .filter(|s| s.kind() == "expression_statement" && is_top_level(*s))?;
+    let left = assignment.child_by_field_name("left")?;
+    (left.kind() == "identifier").then(|| text(left, src))
 }
 
 /// Whether `definition`, maybe decorated, or another statement is one of the
@@ -1359,9 +1523,20 @@ struct Class<'a> {
     /// decorator and no `__new__`, and its own `__init__`, if any, starts with
     /// `super().__init__(..)`.
     runs_base_init: bool,
+    /// It has no decorator and no base, not even `object`.
+    bare: bool,
+    /// The `self.x` that every run of its only `__init__` gives a value.
+    init_sets: HashSet<&'a str>,
+    /// `self.x` targets that get no value: `del self.x` and `self.x: int`.
+    unset: HashSet<&'a str>,
 }
 
 impl Class<'_> {
+    /// Whether a new instance surely has `attr`, by its `__init__`.
+    fn surely_sets(&self, attr: &str) -> bool {
+        self.init_sets.contains(attr) && !self.unset.contains(attr)
+    }
+
     fn defines(&self, attr: &str) -> bool {
         self.attrs.contains(attr) || self.assigned.contains(attr)
     }
@@ -1572,6 +1747,7 @@ impl<'a> Class<'a> {
             ..Class::default()
         };
         let mut outer = node.parent();
+        c.bare = outer.is_some_and(|p| p.kind() != "decorated_definition");
         let mut dataclass = false;
         if let Some(decorated) = outer.filter(|p| p.kind() == "decorated_definition") {
             outer = decorated.parent();
@@ -1592,11 +1768,14 @@ impl<'a> Class<'a> {
                 true
             });
         }
+        c.bare &= c.bases.is_empty();
         let Some(body) = node.child_by_field_name("body") else {
             c.plain = false;
             return c;
         };
         let mut methods = Vec::new();
+        // `__init__ = f`
+        let mut other_init = false;
         visit(body, |n| match n.kind() {
             "function_definition" | "class_definition" => {
                 let name = field_text(n, "name", src);
@@ -1626,6 +1805,7 @@ impl<'a> Class<'a> {
                 true
             }
             "identifier" => {
+                other_init |= text(n, src) == "__init__";
                 c.names.insert(text(n, src));
                 true
             }
@@ -1648,8 +1828,13 @@ impl<'a> Class<'a> {
             && !c.names.contains("__new__")
             && inits.peek().is_some() == c.names.contains("__init__")
             && inits.all(|m| starts_with_super(*m, src));
+        let is_init = |m: &&Node| field_text(**m, "name", src) == "__init__";
+        other_init |= methods.iter().filter(is_init).count() != 1;
         for m in methods {
             c.add_method(m, src, bound);
+        }
+        if other_init {
+            c.init_sets.clear();
         }
         c
     }
@@ -1680,12 +1865,21 @@ impl<'a> Class<'a> {
         }
         let mut rebound = false;
         let mut stores = Vec::new();
+        // What each run of an `__init__` directly in the class sets.
+        let init = field_text(method, "name", src) == "__init__"
+            && method
+                .parent()
+                .and_then(|p| p.parent())
+                .is_some_and(|p| p.kind() == "class_definition");
+        let mut returned = false;
+        let mut always = Vec::new();
         let mut reads: Vec<(&'a str, usize)> = Vec::new();
         let mut guards: Vec<Range<usize>> = Vec::new();
         visit(body, |n| {
             match n.kind() {
                 "class_definition" => return false,
                 "function_definition" | "lambda" => return !has_parameter(n, this, src),
+                "return_statement" => returned = true,
                 "try_statement" => {
                     if children(n).iter().any(|c| c.kind().starts_with("except")) {
                         guards.push(n.byte_range());
@@ -1706,6 +1900,9 @@ impl<'a> Class<'a> {
                         let attr = field_text(n, "attribute", src);
                         if bound.targets.contains(&n.id()) {
                             stores.push((attr, !bound.valueless.contains(&n.id())));
+                            if init && !returned && is_set_directly(n, body) {
+                                always.push(attr);
+                            }
                         } else {
                             self.self_attrs.insert(attr);
                             reads.push((attr, n.start_byte()));
@@ -1738,8 +1935,11 @@ impl<'a> Class<'a> {
             *self.own_stores.entry(attr).or_insert(0) += 1;
             if assigned {
                 self.assigned.insert(attr);
+            } else {
+                self.unset.insert(attr);
             }
         }
+        self.init_sets.extend(always);
         if trusted {
             self.reads.extend(
                 reads
@@ -1749,6 +1949,26 @@ impl<'a> Class<'a> {
             );
         }
     }
+}
+
+/// Whether `target` is given a value by a statement of `body` itself: the
+/// `self.x` of `self.x = 1` or `self.x = y = 1`.
+fn is_set_directly(target: Node, body: Node) -> bool {
+    let mut at = target;
+    while let Some(parent) = at.parent() {
+        let side = if at == target { "left" } else { "right" };
+        match parent.kind() {
+            "assignment" if parent.child_by_field_name(side) == Some(at) => {
+                if parent.child_by_field_name("right").is_none() {
+                    return false;
+                }
+            }
+            "expression_statement" => return at != target && parent.parent() == Some(body),
+            _ => return false,
+        }
+        at = parent;
+    }
+    false
 }
 
 /// Whether the first statement of `init` after its docstring is a call of
@@ -1971,23 +2191,33 @@ mod tests {
         const OLD: &str = "from k import K\n";
         const READ: &str = "from k import K\n\n\ndef g(k: K):\n    return k.b\n";
         const OTHER: &str = "from k import K\n\n\ndef g(k: K):\n    return k.a\n";
+        const NEW: &str = "from k import K\n\n\ndef g():\n    k = K()\n    return k.b\n";
+        const NEW_OTHER: &str = "from k import K\n\n\ndef g():\n    k = K()\n    return k.a\n";
         let removed = ("k.py", [K, WITHOUT, K, WITHOUT]);
         let reads = ("main.py", [OLD, OLD, READ, READ]);
+        let creates = ("main.py", [OLD, OLD, NEW, NEW]);
         for files in [
             // No attribute was removed.
             [("k.py", [K, EDITED, K, EDITED]), reads],
             [("k.py", [K; 4]), reads],
+            [("k.py", [K, EDITED, K, EDITED]), creates],
+            [("k.py", [K; 4]), creates],
             // None is newly read.
             [removed, ("main.py", [READ; 4])],
             [removed, ("main.py", [OLD, OLD, OTHER, OTHER])],
+            [removed, ("main.py", [NEW; 4])],
+            [removed, ("main.py", [OLD, OLD, NEW_OTHER, NEW_OTHER])],
             // One side did both.
             [removed, ("main.py", [OLD, READ, OLD, READ])],
+            [removed, ("main.py", [OLD, NEW, OLD, NEW])],
         ] {
             assert_eq!(run_without_trees(files), (0, 0), "{files:?}");
         }
         // One tree at a time, and the count above does see a parse.
         let peak = READ.len().max(K.len());
         assert_eq!(run_without_trees([removed, reads]), (1, peak));
+        let peak = NEW.len().max(K.len());
+        assert_eq!(run_without_trees([removed, creates]), (1, peak));
     }
 
     #[test]

@@ -557,7 +557,6 @@ fn silent_receivers() {
         ("a union", "export const g = (s: S | T) => s.run({ a: 1 });"),
         ("an array", "export const g = (s: S[]) => s.run({ a: 1 });"),
         ("a subclass", "class T extends S {}\nexport const g = (s: T) => s.run({ a: 1 });"),
-        ("new", "new S().run({ a: 1 });"),
         ("a value of the class", "const s = new S();\ns.run({ a: 1 });"),
         ("var", "declare const t: any;\nvar s: S = t;\ns.run({ a: 1 });"),
         ("the class", "S.run({ a: 1 });"),
