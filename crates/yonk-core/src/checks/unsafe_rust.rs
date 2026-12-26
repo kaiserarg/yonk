@@ -15,6 +15,12 @@
 //! (`use crate::a; a::load()`), and a bare call may use the name an import gives
 //! the function (`use crate::a::load as l; l()`).
 //!
+//! A bare call may also reach the function through a glob import
+//! (`use crate::a::*; load()`), and the finding then gives the call's line. The
+//! glob must be the file's only one, name the function's own module, and be
+//! written in the call's module. The function must be `pub` or `pub(crate)` in
+//! every version, and nothing else in the file may have its name.
+//!
 //! A method is followed the same way when it is in a plain `impl K` next to a
 //! `K` without type parameters. Its calls are:
 //!
@@ -61,9 +67,14 @@
 //!
 //! - a call in the arguments of any other macro (`matches!`, `log::info!`), and
 //!   `k.load()`, `load::<T>()` and `<K>::load(k)` in those of a standard one;
-//! - any import inside a function, a glob import other than `super::*`, a
-//!   re-export, and an import's own name for a function used in a path
-//!   (`self::l()`);
+//! - any import inside a function, a re-export, and an import's own name for a
+//!   function used in a path (`self::l()`);
+//! - a call through a glob import other than `super::*` when the file has a
+//!   second glob, when the glob is inside a function or under an attribute such
+//!   as `#[cfg(test)]` (also on its `mod`), when its path starts with an
+//!   imported name (`use crate::a; use a::b::*;`), when it reaches a re-export
+//!   or a function that is not `pub` or `pub(crate)`, or when its module also
+//!   calls a macro in place of an item, which may define the name;
 //! - `self.load()`, `Self::load(self)`, `K::load` as a value, and an associated
 //!   function without `self`;
 //! - a call on a closure parameter, or on a `let` with any other value (`K(1)`,
@@ -72,10 +83,12 @@
 //!   `&self`), and a variable that a macro in the function also uses;
 //! - a method of a generic type, or of an `impl` in another file or module
 //!   than its type;
-//! - a type reached by `super::*`.
+//! - a type or a module reached by a glob import, also by `super::*`.
 //!
 //! Not seen, so that a finding may be wrong: a glob import or a `#[macro_use]`
-//! that replaces a standard macro with one from outside the merge's files.
+//! that replaces a standard macro with one from outside the merge's files, and,
+//! beside a glob import, an attribute, a derive or a macro called in a function
+//! that defines a function of the target's name without writing it there.
 //!
 //! # Cost
 //!
@@ -171,12 +184,13 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
     // version.
     let mut in_traits = HashSet::new();
     let merged = outside(files, &targets, MERGED, &redefined, &mut in_traits)?;
-    let mut called = merged.iter().map(|c| c.iter().any(|&n| n > 0));
+    let any = |counts: &[Count]| counts.iter().any(|c| c.calls + c.globbed > 0);
+    let mut called = merged.iter().map(|c| any(c));
     targets.retain(|_| called.next().unwrap_or(false));
     if targets.is_empty() {
         return Some(Vec::new());
     }
-    let merged = merged.iter().filter(|c| c.iter().any(|&n| n > 0));
+    let merged = merged.iter().filter(|c| any(c));
     let base = outside(files, &targets, BASE, &redefined, &mut in_traits)?;
     let ours = outside(files, &targets, OURS, &redefined, &mut in_traits)?;
     let theirs = outside(files, &targets, THEIRS, &redefined, &mut in_traits)?;
@@ -188,7 +202,7 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
             MergeSide::Ours => (ours, theirs),
             MergeSide::Theirs => (theirs, ours),
         };
-        if side.iter().any(|&n| n > 0) {
+        if any(side) {
             continue; // Broken before the merge.
         }
         if t.method.is_some() && in_traits.contains(t.name) {
@@ -198,21 +212,29 @@ fn findings(files: &[RustFile], names: &[HashSet<&str>], opaque: &[&str]) -> Opt
             Some(m) => format!("{}::{}", m.owner, t.name),
             None => t.name.to_string(),
         };
-        let counts = merged.iter().zip(other.iter().zip(base));
-        for (f, (&merged, (other, base))) in files.iter().zip(counts) {
-            if merged > 0 && other > base {
-                out.push(Finding {
-                    path: f.path.map(str::to_string),
-                    kind: FindingKind::BrokenReference,
-                    symbol: t.name.to_string(),
-                    side: Some(t.side),
-                    message: format!(
-                        "{} made `{label}` unsafe, but {} added a call outside an `unsafe` block",
-                        t.side.name(),
-                        t.side.other().name(),
-                    ),
-                });
-            }
+        let counts = merged.iter().zip(side).zip(other.iter().zip(base));
+        for (f, ((merged, side), (other, base))) in files.iter().zip(counts) {
+            let line = if merged.calls > 0 && other.calls > base.calls {
+                String::new()
+            } else if merged.globbed > 0 && other.globbed > base.globbed && !side.bare {
+                merged
+                    .line
+                    .map(|n| format!(" (line {n})"))
+                    .unwrap_or_default()
+            } else {
+                continue;
+            };
+            out.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::BrokenReference,
+                symbol: t.name.to_string(),
+                side: Some(t.side),
+                message: format!(
+                    "{} made `{label}` unsafe, but {} added a call outside an `unsafe` block{line}",
+                    t.side.name(),
+                    t.side.other().name(),
+                ),
+            });
         }
     }
     Some(out)
@@ -356,6 +378,8 @@ struct Target<'a> {
     file: usize,
     scope: Vec<&'a str>,
     side: MergeSide,
+    /// Whether it is [`Definition::open`] in every version.
+    open: bool,
 }
 
 /// A target's place, the same in every version, for [`Resolver`].
@@ -384,6 +408,9 @@ struct Definition {
     is_unsafe: bool,
     /// `None` for a free function.
     via: Option<Via>,
+    /// Whether it is `pub` or `pub(crate)`: a glob import in any module of the
+    /// crate brings it in.
+    open: bool,
 }
 
 /// One declaration of a type in a file.
@@ -465,6 +492,7 @@ fn made_unsafe<'a>(
                     file,
                     scope,
                     side,
+                    open: [base, ours, theirs, merged].iter().all(|d| d.open),
                 });
             }
         }
@@ -482,10 +510,12 @@ fn definition<'a>(
 ) -> Option<(Vec<&'a str>, Option<&'a str>, Option<Definition>)> {
     let there = always_there(item, src, &[]);
     let is_unsafe = is_unsafe(item);
+    let open = is_open(item, src);
     if let (scope, false) = scope(item, src)? {
         let free = Definition {
             is_unsafe,
             via: None,
+            open,
         };
         return Some((scope, None, there.then_some(free)));
     }
@@ -507,6 +537,7 @@ fn definition<'a>(
     let method = self_via(item).filter(|_| there).map(|via| Definition {
         is_unsafe,
         via: Some(via),
+        open,
     });
     Some((scope, Some(name(block, "type", src)?), method))
 }
@@ -560,6 +591,16 @@ fn is_unsafe(item: Node) -> bool {
         .into_iter()
         .filter(|n| n.kind() == "function_modifiers")
         .any(|n| children(n).iter().any(|m| m.kind() == "unsafe"))
+}
+
+/// Whether `item` is `pub` or `pub(crate)`.
+fn is_open(item: Node, src: &str) -> bool {
+    children(item)
+        .into_iter()
+        .find(|n| n.kind() == "visibility_modifier")
+        .and_then(|n| text(n, src))
+        .map(|t| t.split_whitespace().collect::<String>())
+        .is_some_and(|t| matches!(t.as_str(), "pub" | "pub(crate)"))
 }
 
 /// Whether `item` and what is around it have only [`HARMLESS`] attributes, or
@@ -627,6 +668,18 @@ struct Call<'a> {
     item: usize,
     /// The [`MACROS`] whose arguments it is in.
     macros: Vec<&'a str>,
+    /// Its line, from 1.
+    line: usize,
+}
+
+/// One glob import (`use a::b::*`).
+struct Glob<'a> {
+    /// The path before the `*`.
+    path: Vec<&'a str>,
+    /// The inline modules around it; `None` inside a function.
+    scope: Option<Vec<&'a str>>,
+    /// Whether it is always there.
+    clear: bool,
 }
 
 /// One name a `use` binds.
@@ -652,8 +705,14 @@ struct Facts<'a> {
     /// What patterns bind, with the [`outermost`] item around them.
     bound: HashSet<(usize, &'a str)>,
     imports: Vec<Import<'a>>,
+    /// Every glob import.
+    globs: Vec<Glob<'a>>,
     /// A glob import inside a function.
     local_glob: bool,
+    /// The inline modules around each macro call that stands for items.
+    item_macros: Vec<Vec<&'a str>>,
+    /// The macro definitions, and the calls of macros other than [`MACROS`].
+    macro_texts: Vec<&'a str>,
     /// Modules and types: the name, and the inline modules around it (`None`
     /// inside a function, and for a type parameter).
     types: Vec<(&'a str, Option<Vec<&'a str>>)>,
@@ -672,7 +731,10 @@ impl<'a> Facts<'a> {
             value_items: HashSet::new(),
             bound: HashSet::new(),
             imports: Vec::new(),
+            globs: Vec::new(),
             local_glob: false,
+            item_macros: Vec::new(),
+            macro_texts: Vec::new(),
             types: Vec::new(),
             in_traits: HashSet::new(),
         }
@@ -682,7 +744,14 @@ impl<'a> Facts<'a> {
         self.names.add(node, src);
         match node.kind() {
             "call_expression" => self.add_call(node, src, targets),
-            "macro_invocation" => self.add_macro(node, src, targets),
+            "macro_invocation" => {
+                // `m!();` is a statement, also between items.
+                let statement = node.parent().filter(|p| p.kind() == "expression_statement");
+                self.item_macros
+                    .extend(module_scope(statement.unwrap_or(node), src));
+                self.add_macro(node, src, targets);
+            }
+            "macro_definition" => self.macro_texts.extend(text(node, src)),
             "function_item" | "function_signature_item" | "const_item" | "static_item" => {
                 let Some(name) = name(node, "name", src) else {
                     return;
@@ -763,7 +832,14 @@ impl<'a> Facts<'a> {
                     };
                     todo.extend(node.child_by_field_name("list").map(|l| (l, path)));
                 }
-                "use_wildcard" => self.local_glob |= scope.is_none(),
+                "use_wildcard" => {
+                    self.local_glob |= scope.is_none();
+                    self.globs.push(Glob {
+                        path: joined(node.named_child(0)),
+                        scope: scope.clone(),
+                        clear,
+                    });
+                }
                 "identifier" | "scoped_identifier" | "self" | "use_as_clause" => {
                     let mut path = joined(match node.kind() {
                         "use_as_clause" => node.child_by_field_name("path"),
@@ -824,6 +900,7 @@ impl<'a> Facts<'a> {
                 nested,
                 item: outermost(node),
                 macros: Vec::new(),
+                line: node.start_position().row + 1,
             });
         }
     }
@@ -834,6 +911,7 @@ impl<'a> Facts<'a> {
         let path = node.child_by_field_name("macro");
         let path = path.and_then(|p| text(p, src)).map(segments);
         let Some(outer) = path.and_then(|p| std_macro(&p)) else {
+            self.macro_texts.extend(text(node, src));
             return;
         };
         let args = children(node)
@@ -921,6 +999,7 @@ impl<'a> Facts<'a> {
                             nested,
                             item,
                             macros: macros.clone(),
+                            line: token.start_position().row + 1,
                         });
                     }
                     _ => {}
@@ -990,6 +1069,29 @@ impl<'a> Facts<'a> {
                 .any(|(name, scope)| *name == call.name && !is_target(scope))
     }
 
+    /// The path of what the bare `call` names if the file's only glob import
+    /// brings it in. `None` when that is unclear, or anything else in the file
+    /// may have the name.
+    fn glob_path(&self, call: &Call<'a>) -> Option<Vec<&'a str>> {
+        let ([_], None, [glob]) = (call.path.as_slice(), call.held, self.globs.as_slice()) else {
+            return None;
+        };
+        let name = call.name;
+        let brings = glob.clear && glob.scope.as_ref() == Some(&call.scope);
+        // Without a path (`use *`) the name alone would be looked up here.
+        if !brings || glob.path.is_empty() {
+            return None;
+        }
+        let taken = self.values.iter().any(|(n, _)| *n == name)
+            || self.value_items.contains(name)
+            || self.types.iter().any(|(n, _)| *n == name)
+            || self.bound.iter().any(|(_, n)| *n == name)
+            || self.imports.iter().any(|i| i.alias == name)
+            || self.item_macros.contains(&call.scope)
+            || self.macro_texts.iter().any(|t| mentions(t, name));
+        (!taken).then(|| [glob.path.as_slice(), &[name]].concat())
+    }
+
     /// Whether the path that tells the receiver's type may be of a constant or
     /// a function instead of a unit struct.
     fn may_be_value(&self, call: &Call<'a>) -> bool {
@@ -1001,8 +1103,20 @@ impl<'a> Facts<'a> {
     }
 }
 
-/// How many calls outside `unsafe` version `v` has, by target and file. `None`
-/// when a file can't be parsed again. Adds the names that a trait has a method
+/// The calls of one target outside `unsafe` in one version of a file.
+#[derive(Clone, Default)]
+struct Count {
+    /// Those that lead to it without a glob import other than `super::*`.
+    calls: usize,
+    /// Those that only a glob import leads to it, and the first one's line.
+    globbed: usize,
+    line: Option<usize>,
+    /// Whether some bare call has its name, whatever that leads to.
+    bare: bool,
+}
+
+/// The calls outside `unsafe` in version `v`, by target and file. `None` when
+/// a file can't be parsed again. Adds the names that a trait has a method
 /// of, or an enum a variant, to `in_traits`.
 fn outside<'a>(
     files: &[RustFile<'_, 'a>],
@@ -1010,7 +1124,7 @@ fn outside<'a>(
     v: usize,
     redefined: &HashSet<&str>,
     in_traits: &mut HashSet<&'a str>,
-) -> Option<Vec<Vec<usize>>> {
+) -> Option<Vec<Vec<Count>>> {
     let names: HashSet<&str> = targets.iter().map(|t| t.name).collect();
     let items: Vec<BTreeMap<&str, Place>> = targets
         .iter()
@@ -1023,7 +1137,7 @@ fn outside<'a>(
         })
         .collect();
     let resolvers: Vec<_> = items.iter().map(|i| Resolver::new(files, i)).collect();
-    let mut out = vec![vec![0; files.len()]; targets.len()];
+    let mut out = vec![vec![Count::default(); files.len()]; targets.len()];
     for (file, f) in files.iter().enumerate() {
         let src = f.src[v];
         if !names.iter().any(|n| mentions(src, n)) {
@@ -1035,6 +1149,14 @@ fn outside<'a>(
         walk(&*f.trees[v].get()?, |node| facts.add(node, src, &called));
         in_traits.extend(&facts.in_traits);
         for call in &facts.calls {
+            let bare = call.held.is_none() && call.path.len() == 1;
+            if bare {
+                for (t, counts) in targets.iter().zip(&mut out) {
+                    if let Some(count) = counts.get_mut(file).filter(|_| call.name == t.name) {
+                        count.bare = true;
+                    }
+                }
+            }
             if facts.in_other_macro(call, redefined) {
                 continue;
             }
@@ -1045,7 +1167,6 @@ fn outside<'a>(
                 scope: call.scope.clone(),
                 nested: call.nested,
             };
-            let bare = call.held.is_none() && call.path.len() == 1;
             let path = match bare {
                 true => Some(call.path.clone()),
                 false => facts.expand(&call.path, call),
@@ -1055,6 +1176,7 @@ fn outside<'a>(
                 Some((_, owner)) if call.held.is_none() => facts.expand(owner, call),
                 _ => None,
             };
+            let by_glob = facts.glob_path(call);
             for ((t, resolver), counts) in targets.iter().zip(&resolvers).zip(&mut out) {
                 let leads = |path: &Option<Vec<&'a str>>| {
                     path.as_ref()
@@ -1071,8 +1193,14 @@ fn outside<'a>(
                         named && held.takes(m) && !facts.may_be_value(call) && leads(&path)
                     }
                 };
-                if let Some(n) = counts.get_mut(file).filter(|_| is_target) {
-                    *n += 1;
+                let Some(count) = counts.get_mut(file) else {
+                    continue;
+                };
+                if is_target {
+                    count.calls += 1;
+                } else if t.method.is_none() && t.open && named && leads(&by_glob) {
+                    count.globbed += 1;
+                    count.line = Some(count.line.map_or(call.line, |line| line.min(call.line)));
                 }
             }
         }
