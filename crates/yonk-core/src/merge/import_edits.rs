@@ -23,6 +23,10 @@
 //! The third, [`prefixed`], is a side that only wrote `@/` before its import
 //! paths (bead yonk-cw5k9.44). It has checks of its own.
 //!
+//! The fourth, [`respaced`], is two sides that made the same edit and differ in
+//! blank lines only (bead yonk-k6kjg). Each side's code was written against
+//! exactly the statements of the result, so no code has to be looked at.
+//!
 //! This is also the only place that is handed the whole files for every kind
 //! of unit, so it passes the units that are no imports on to the rules that
 //! need them.
@@ -60,7 +64,64 @@ pub(super) fn merge(
     if crlf != [crlf[0]; 3] {
         return None;
     }
-    moved(texts, opts, lang, files).or_else(|| prefixed(lang, texts, files))
+    moved(texts, opts, lang, files)
+        .or_else(|| prefixed(lang, texts, files))
+        .or_else(|| respaced(lang, texts))
+}
+
+/// Both sides have the same statements in the same order; the blank lines
+/// around each are merged three ways. `None` with any comment: a blank line
+/// can take a directive away from its statement.
+fn respaced(lang: Language, [b, o, t]: [&str; 3]) -> Option<String> {
+    let ours = Lines::read(lang, o)?;
+    let theirs = Lines::read(lang, t)?;
+    if ours.items.len() != theirs.items.len() {
+        return None;
+    }
+    let base = Lines::read(lang, b)?;
+    if base.items.iter().any(|(_, stmt)| stmt.is_none()) {
+        return None;
+    }
+    let split = |line: &str| line.len() - line.trim_start().len();
+    let mut out = String::with_capacity(o.len().max(t.len()));
+    for (i, ((one, stmt), (two, _))) in ours.items.iter().zip(&theirs.items).enumerate() {
+        let path = stmt.as_ref()?.path;
+        let (above, text) = one.split_at(split(one));
+        let (other, same) = two.split_at(split(two));
+        if text != same {
+            return None;
+        }
+        let above = if above == other {
+            above
+        } else if i == 0 {
+            // These belong to what is above the block.
+            return None;
+        } else {
+            // By path alone: `import` may have become `import type`.
+            let mut was = base
+                .items
+                .iter()
+                .filter(|(_, s)| s.as_ref().is_some_and(|s| s.path == path));
+            let (line, _) = was.next()?;
+            if was.next().is_some() {
+                return None;
+            }
+            either(line.get(..split(line))?, above, other)?
+        };
+        out.push_str(above);
+        out.push_str(text);
+    }
+    out.push_str(either(base.rest, ours.rest, theirs.rest)?);
+    Some(out)
+}
+
+/// The three-way merge of a text that is taken whole.
+fn either<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
+    if ours == theirs || theirs == base {
+        Some(ours)
+    } else {
+        (ours == base).then_some(theirs)
+    }
 }
 
 /// New paths put into a rewritten block, or [`beside`].
