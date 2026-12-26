@@ -1,7 +1,8 @@
 //! A Python attribute one side removes while the other adds a use of it.
 //! Git merges the two clean, and the use raises `AttributeError` when it
 //! runs. The use is one of these (the second and third are bead
-//! yonk-1lp83.154, the fourth is yonk-1lp83.339, the last is yonk-1lp83.205):
+//! yonk-1lp83.154, the fourth is yonk-1lp83.339, the fifth is yonk-1lp83.205,
+//! the last is yonk-1lp83.400):
 //!
 //! - `self.x` in the same class or its family in the file (bead yonk-dkrel);
 //! - `k.x` in any file of the merge, where `k` is a parameter annotated with
@@ -12,11 +13,15 @@
 //!   binding of `k` ([`Lost::instance_read`]);
 //! - `patch.object(K, "x")` or `monkeypatch.setattr(K, "x", ..)` in any file of
 //!   the merge, where `x` was a class attribute, such as a method
-//!   ([`Lost::mock_use`]).
+//!   ([`Lost::mock_use`]);
+//! - `self.x = ..` in the class, or `k.x = ..` in a function of any file of the
+//!   merge after `k = K()` or `k = m.K()`, where `x` was in the `__slots__` of
+//!   the class ([`Lost::slot_write`]).
 //!
 //! Only classes their file fully explains are checked: top level, no base
 //! class outside the file, no decorator but `dataclass`, no metaclass,
-//! `__slots__`, `__getattr__` or `__getattribute__`. The whole family (in-file
+//! `__getattr__` or `__getattribute__`, and no `__slots__` but for the last
+//! kind. The whole family (in-file
 //! bases and subclasses) must be like that, in all four versions. An
 //! attribute anything may still define is never reported: another method, a
 //! relative, a store through another receiver (`obj.x = 1`), a name the file
@@ -64,6 +69,26 @@
 //! `mocker`, `patch("a.K.x")` and any file that has one, a patcher started
 //! later, imports inside a function, `monkeypatch` in the class's own file, a
 //! dataclass field, and an attribute that became `self.x = ..`.
+//!
+//! A write to a lost slot needs its own conditions:
+//!
+//! - In all four versions `__slots__` is one literal tuple or list of plain
+//!   strings without `"__dict__"`, and the class is at the top level, with no
+//!   base but `object`, no decorator, no metaclass and no `__new__`. Base and
+//!   the side that writes have the name in it, the other side and the merge
+//!   have not, and nothing else in their class body has that name.
+//! - `k` is certain as in the fourth kind, and so is `K`, or the `m` of a
+//!   top-level `import m` ([`Lost::is_module_home`]).
+//! - No merged file has a subclass, or may give the class the attribute or
+//!   another meaning ([`Lost::is_slot_doubtful`]).
+//! - The side that removed the slot has no such write, nor a read that may be
+//!   of it ([`Lost::is_new_slot_write`]).
+//!
+//! Still missed for slots: a read, a `del` or a `+=` of the lost slot, a `k` at
+//! module level, in a closure or that is an annotated parameter, `import p.a`,
+//! `__slots__` that are computed, a single string or inherited, a class with
+//! subclasses, and any name that a merged file also writes on an unknown
+//! object. A subclass in a file the merge did not change is not seen.
 //!
 //! Still missed for reads: a class under an alias, `k: m.K`, `k: "K"`, a
 //! parameter with a default, a re-exported class, an import under
@@ -176,6 +201,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         }
     }
     other_receivers(files, opaque, &facts, out);
+    slot_writes(files, opaque, &facts, out);
 }
 
 /// Report new reads of a removed attribute through a parameter or in a
@@ -296,6 +322,111 @@ fn other_receivers<'c, 'a: 'c>(
             }
         }
     }
+}
+
+/// Report new writes of a name that the other side removed from `__slots__`.
+/// Reads no tree unless the texts show that one side dropped a `"name"` in a
+/// file with `__slots__` and the other added a `.name`.
+fn slot_writes<'c, 'a: 'c>(
+    files: &[FileAnalysis<'a>],
+    opaque: &[&str],
+    facts: &impl Fn(usize, usize) -> Option<&'c Facts<'a>>,
+    out: &mut Vec<Finding>,
+) {
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (x, y) = (side.version(), side.other().version());
+        for (home, f) in files.iter().enumerate() {
+            let may_drop = f.lang == Language::Python
+                && f.src[x] != f.src[BASE]
+                && f.src[MERGED] != f.src[y]
+                && f.src.iter().all(|src| src.contains("__slots__"))
+                && (0..4).all(|v| f.tree_ok(v));
+            if !may_drop {
+                continue;
+            }
+            let mut dropped = surplus_quoted(f.src[BASE], f.src[x]);
+            dropped.retain(|name| !opaque.iter().any(|t| mentions(t, name)));
+            if dropped.is_empty() {
+                continue;
+            }
+            // Each of them that the merge has more often as `.name` than side
+            // `x`, and where.
+            let mut gained: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+            for (i, g) in files.iter().enumerate() {
+                let same = g.src[y] == g.src[BASE] || g.src[MERGED] == g.src[x];
+                if g.lang != Language::Python || same {
+                    continue;
+                }
+                let more = surplus(g.src[MERGED], g.src[x], |word, dotted| {
+                    dotted && dropped.contains(&word)
+                });
+                for word in more {
+                    gained.entry(word).or_default().push(i);
+                }
+            }
+            if gained.is_empty() {
+                continue;
+            }
+            let known = |v: usize| facts(home, v).filter(|facts| !facts.is_dynamic());
+            let (Some(base), Some(removing), Some(writing), Some(merged)) =
+                (known(BASE), known(x), known(y), known(MERGED))
+            else {
+                continue;
+            };
+            for (attr, places) in gained {
+                for class in &base.classes {
+                    if !lost_slot(class, attr, removing, writing, merged) {
+                        continue;
+                    }
+                    let lost = Lost {
+                        files,
+                        facts,
+                        home,
+                        class: class.name,
+                        attr,
+                        x,
+                    };
+                    for &i in &places {
+                        let reported = out
+                            .iter()
+                            .any(|o| o.path.as_deref() == files[i].path && o.symbol == attr);
+                        if reported {
+                            continue;
+                        }
+                        if let Some(write) = lost.slot_write(i) {
+                            out.push(lost.slot_finding(side, i, &write));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether the side `removing` took `attr` out of the `__slots__` of `class`,
+/// a class of base, and so out of the merge, and nothing in the class body
+/// there may stand for it. Not if that side still uses it on `self`.
+fn lost_slot(class: &Class, attr: &str, removing: &Facts, writing: &Facts, merged: &Facts) -> bool {
+    let (Some(s), Some(t), Some(m)) = (
+        removing.class(class.name),
+        writing.class(class.name),
+        merged.class(class.name),
+    ) else {
+        return false;
+    };
+    let (s, t, m) = (
+        &removing.classes[s],
+        &writing.classes[t],
+        &merged.classes[m],
+    );
+    class.has_slot(attr) == Some(true)
+        && t.has_slot(attr) == Some(true)
+        && [s, m]
+            .iter()
+            .all(|c| c.has_slot(attr) == Some(false) && !c.names.contains(attr))
+        && !s.own_stores.contains_key(attr)
+        && !s.self_attrs.contains(attr)
+        && s.passes_no_more_than(class)
 }
 
 /// The words `more` has more often than `less`, sorted, of those `wanted`
@@ -692,6 +823,162 @@ impl<'c, 'a: 'c, F: Fn(usize, usize) -> Option<&'c Facts<'a>>> Lost<'_, 'a, F> {
         })
     }
 
+    /// A write of the lost slot in file `i` that the merge broke.
+    fn slot_write(&self, i: usize) -> Option<Read<'a>> {
+        let on_self = (self.facts)(i, MERGED)
+            .filter(|_| i == self.home)
+            .and_then(|facts| facts.classes.get(facts.class(self.class)?))
+            .and_then(|c| c.writes.get(self.attr))
+            .map(|&(method, this)| Read {
+                place: vec![self.class, method],
+                object: this,
+                annotation: None,
+                on_self: true,
+                sure: false,
+                instance: Some(self.class),
+            });
+        let writes = attr_writes(self.files.get(i)?, MERGED, self.attr)?;
+        let mut sure = on_self
+            .into_iter()
+            .chain(writes.into_iter().filter(|w| self.is_on_new_instance(i, w)))
+            .peekable();
+        sure.peek()?;
+        if self.is_slot_doubtful() {
+            return None;
+        }
+        sure.find(|w| self.is_new_slot_write(i, w))
+    }
+
+    /// Whether the receiver of `write`, in the merged file `i`, surely is a new
+    /// instance of the class: `K()` or `m.K()`.
+    fn is_on_new_instance(&self, i: usize, write: &Read) -> bool {
+        write
+            .instance
+            .is_some_and(|made| match made.split_once('.') {
+                None => made == self.class && self.is_known_in(i, true),
+                Some((module, class)) => class == self.class && self.is_module_home(i, module),
+            })
+    }
+
+    /// Whether `module` certainly means the file of the class in all of the
+    /// merged file `i`: a top-level `import M` or `import M as module` binds
+    /// it, and nothing else may.
+    fn is_module_home(&self, i: usize, module: &str) -> bool {
+        let Some(f) = self.files.get(i).filter(|f| f.tree_ok(MERGED)) else {
+            return false;
+        };
+        let (Some(tree), Some(path)) = (f.tree(MERGED), f.path) else {
+            return false;
+        };
+        let src = f.src[MERGED];
+        let mut imports = Vec::new();
+        let mut other = i == self.home;
+        walk(&tree, |node| {
+            other |= node.kind() == "wildcard_import";
+            if node.kind() != "identifier" || text(node, src) != module {
+                return;
+            }
+            let Some(parent) = node.parent() else {
+                other = true;
+                return;
+            };
+            match parent.kind() {
+                "attribute" => {}
+                "keyword_argument" if parent.child_by_field_name("name") == Some(node) => {}
+                _ => match imported_module(node) {
+                    Some(from) => imports.push(py_module_paths(from, path, src)),
+                    None => other = true,
+                },
+            }
+        });
+        match imports.as_mut_slice() {
+            [paths] if !other => paths.take().is_some_and(|paths| {
+                self.is_home(&Import {
+                    paths,
+                    absolute: true,
+                })
+            }),
+            _ => false,
+        }
+    }
+
+    /// Whether some merged file may give the class the attribute, a subclass
+    /// or another meaning. A write that surely is on a new instance does not,
+    /// and neither does one on the `self` of any class.
+    fn is_slot_doubtful(&self) -> bool {
+        self.files.iter().enumerate().any(|(j, f)| {
+            let src = f.src[MERGED];
+            if f.lang != Language::Python
+                || (!mentions(src, self.attr) && !mentions(src, self.class))
+            {
+                return false;
+            }
+            if !f.tree_ok(MERGED)
+                || mentions(src, "patch")
+                || REPLACES.iter().any(|word| mentions(src, word))
+            {
+                return true;
+            }
+            let (Some(merged), Some(names), Some(writes)) = (
+                (self.facts)(j, MERGED),
+                Names::new(f, self.class),
+                attr_writes(f, MERGED, self.attr),
+            ) else {
+                return true;
+            };
+            if merged.is_dynamic()
+                || merged.guarded.contains(self.attr)
+                || merged.guarded.contains(self.class)
+                || names.is_base
+                || self.is_other(&names, true)
+            {
+                return true;
+            }
+            let unknown = count(&merged.stores, self.attr)
+                .saturating_sub(count(&merged.own_stores, self.attr));
+            unknown > 0
+                && unknown
+                    > writes
+                        .iter()
+                        .filter(|w| self.is_on_new_instance(j, w))
+                        .count()
+        })
+    }
+
+    /// Whether the merge made `write`, in file `i`: version `x` has no write of
+    /// that name but on the `self` of another class, and no read that may be of
+    /// the lost slot.
+    fn is_new_slot_write(&self, i: usize, write: &Read) -> bool {
+        let written = self.files.iter().enumerate().any(|(j, f)| {
+            f.lang == Language::Python
+                && mentions(f.src[self.x], self.attr)
+                && (self.facts)(j, self.x).map_or(true, |old| {
+                    count(&old.stores, self.attr) > count(&old.own_stores, self.attr)
+                })
+        });
+        !written && self.is_new(Some((i, write)), None)
+    }
+
+    fn slot_finding(&self, side: MergeSide, i: usize, write: &Read) -> Finding {
+        let path = |i: usize| self.files.get(i).and_then(|f| f.path);
+        let (attr, class) = (self.attr, self.class);
+        let home = path(self.home).map_or(String::new(), |p| format!(" ({p})"));
+        Finding {
+            path: path(i).map(str::to_string),
+            kind: FindingKind::BrokenReference,
+            symbol: attr.to_string(),
+            side: Some(side),
+            message: format!(
+                "{} removed `{attr}` from `__slots__` of class `{class}`{home}, but {} added a \
+                 write `{}.{attr}` in `{}` that the merge kept",
+                side.name(),
+                side.other().name(),
+                write.object,
+                write.place.join("."),
+            ),
+        }
+    }
+
     fn finding(&self, side: MergeSide, i: usize, read: &Read) -> Finding {
         let path = |i: usize| self.files.get(i).and_then(|f| f.path);
         let (attr, class) = (self.attr, self.class);
@@ -1021,7 +1308,8 @@ fn is_module_name(name: Node) -> bool {
     })
 }
 
-/// A `.attr` that is no store, whatever the receiver.
+/// A `.attr` that is no store, whatever the receiver; for [`attr_writes`], one
+/// that is given a value.
 #[derive(Clone)]
 struct Read<'a> {
     /// The names of the classes and functions around it, outermost first.
@@ -1155,6 +1443,41 @@ fn attr_reads<'a>(f: &FileAnalysis<'a>, v: usize, attr: &str) -> Option<Vec<Read
     Some(found)
 }
 
+/// Each `.attr` in version `v` of `f` that is given a value; `None` if the file
+/// can't be read, or may have one that the grammar takes for something else.
+fn attr_writes<'a>(f: &FileAnalysis<'a>, v: usize, attr: &str) -> Option<Vec<Read<'a>>> {
+    let src = f.src[v];
+    let mut found = Vec::new();
+    if !mentions(src, attr) {
+        return Some(found);
+    }
+    if !f.tree_ok(v) {
+        return None;
+    }
+    let tree = f.tree(v)?;
+    let mut seen = HashSet::new();
+    let mut clear = true;
+    walk(&tree, |node| {
+        match node.kind() {
+            // `type(self).b = 1` is read as one.
+            "type_alias_statement" => clear &= !mentions(text(node, src), attr),
+            "delete_statement" => return,
+            "assignment" if node.child_by_field_name("right").is_none() => return,
+            _ => {}
+        }
+        bindings(node, |leaf| {
+            let named = leaf.kind() == "attribute" && field_text(leaf, "attribute", src) == attr;
+            if !named || !seen.insert(leaf.id()) {
+                return;
+            }
+            if let Some(object) = leaf.child_by_field_name("object") {
+                found.push(Read::new(leaf, object, src));
+            }
+        });
+    });
+    clear.then_some(found)
+}
+
 /// The parameter of `function` called `name`.
 fn parameter<'t>(function: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
     children(function.child_by_field_name("parameters")?)
@@ -1162,8 +1485,9 @@ fn parameter<'t>(function: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> 
         .find(|p| parameter_name(*p, src) == Some(name))
 }
 
-/// The `K` of a statement `k = K(..)` that surely ran before `read`, a read of
-/// an attribute of `object` directly in `function`, if `object` is that `k`.
+/// The `K` or `m.K` of a statement `k = K(..)` or `k = m.K(..)` that surely ran
+/// before `read`, a read or write of an attribute of `object` directly in
+/// `function`, if `object` is that `k`.
 /// `None` if anything else binds `k`, or may have got it before the read.
 fn created<'a>(function: Node, read: Node, object: Node, src: &'a str) -> Option<&'a str> {
     if object.kind() != "identifier" {
@@ -1215,7 +1539,8 @@ fn created<'a>(function: Node, read: Node, object: Node, src: &'a str) -> Option
     kept.then_some(class)
 }
 
-/// The `name` and the `K` of `statement` if it is `name = K(..)`.
+/// The `name` and the `K` of `statement` if it is `name = K(..)`, or the `m.K`
+/// of `name = m.K(..)`.
 fn creation<'t, 'a>(statement: Node<'t>, name: &str, src: &'a str) -> Option<(Node<'t>, &'a str)> {
     if statement.kind() != "expression_statement" {
         return None;
@@ -1230,7 +1555,12 @@ fn creation<'t, 'a>(statement: Node<'t>, name: &str, src: &'a str) -> Option<(No
         .child_by_field_name("right")
         .filter(|r| r.kind() == "call")?
         .child_by_field_name("function")
-        .filter(|f| f.kind() == "identifier")?;
+        .filter(|f| match f.kind() {
+            "attribute" => f
+                .child_by_field_name("object")
+                .is_some_and(|o| o.kind() == "identifier"),
+            kind => kind == "identifier",
+        })?;
     Some((left, text(class, src)))
 }
 
@@ -1402,6 +1732,27 @@ fn alias<'a>(value: Node, src: &'a str) -> Option<&'a str> {
     (left.kind() == "identifier").then(|| text(left, src))
 }
 
+/// The `M` of a top-level `import M` or `import M as name` that binds `name`,
+/// where `M` has no dots.
+fn imported_module(name: Node) -> Option<Node> {
+    let dotted = name
+        .parent()
+        .filter(|p| p.kind() == "dotted_name" && p.named_child_count() == 1);
+    let (module, statement) = match dotted {
+        Some(module) => (module, module.parent()?),
+        None => {
+            let import = name.parent().filter(|p| {
+                p.kind() == "aliased_import" && p.child_by_field_name("alias") == Some(name)
+            })?;
+            let module = import
+                .child_by_field_name("name")
+                .filter(|m| m.named_child_count() == 1)?;
+            (module, import.parent()?)
+        }
+    };
+    (statement.kind() == "import_statement" && is_top_level(statement)).then_some(module)
+}
+
 /// Whether `definition`, maybe decorated, or another statement is one of the
 /// module itself.
 fn is_top_level(statement: Node) -> bool {
@@ -1449,11 +1800,7 @@ fn removed(class: &str, attr: &str, base: &Facts, removing: &Facts, reading: &Fa
         && t.defines(attr)
         && removing.undefined(s, attr)
         && !s_class.self_attrs.contains(attr)
-        // A new `helper(self)` may be where the assignment went.
-        && s_class
-            .bare_self
-            .iter()
-            .all(|(to, n)| *n <= count(&b.bare_self, to))
+        && s_class.passes_no_more_than(b)
 }
 
 fn count(map: &HashMap<&str, usize>, name: &str) -> usize {
@@ -1529,6 +1876,12 @@ struct Class<'a> {
     init_sets: HashSet<&'a str>,
     /// `self.x` targets that get no value: `del self.x` and `self.x: int`.
     unset: HashSet<&'a str>,
+    /// The names in its `__slots__`, if only they can be set on an instance
+    /// ([`literal_slots`]).
+    slots: Option<Vec<&'a str>>,
+    /// The `self.x` that a method gives a value, where nothing expects an
+    /// error, with the names of the first such method and of its `self`.
+    writes: HashMap<&'a str, (&'a str, &'a str)>,
 }
 
 impl Class<'_> {
@@ -1539,6 +1892,19 @@ impl Class<'_> {
 
     fn defines(&self, attr: &str) -> bool {
         self.attrs.contains(attr) || self.assigned.contains(attr)
+    }
+
+    /// Whether `attr` is in the `__slots__`; `None` if they are unknown.
+    fn has_slot(&self, attr: &str) -> Option<bool> {
+        self.slots.as_ref().map(|slots| slots.contains(&attr))
+    }
+
+    /// Whether it passes `self` on no more often than `base` does: a new
+    /// `helper(self)` may be where an assignment went.
+    fn passes_no_more_than(&self, base: &Class) -> bool {
+        self.bare_self
+            .iter()
+            .all(|(to, n)| *n <= count(&base.bare_self, to))
     }
 }
 
@@ -1602,7 +1968,9 @@ impl<'a> Facts<'a> {
         for class in classes {
             let mut c = Class::new(class, src, &bound);
             // `class A(A)` extends an `A` from somewhere else.
-            c.plain &= count(&named, c.name) == 1 && !bound.names.contains(c.name);
+            let unique = count(&named, c.name) == 1 && !bound.names.contains(c.name);
+            c.plain &= unique;
+            c.slots = c.slots.filter(|_| unique);
             c.local = c.plain;
             c.plain &= c
                 .bases
@@ -1818,6 +2186,13 @@ impl<'a> Class<'a> {
             c.plain &= n.kind() != "identifier" || text(n, src) != "AttributeError";
             c.plain
         });
+        if c.names.contains("__slots__") {
+            c.slots = literal_slots(node, body, src).filter(|_| {
+                !["__new__", "__getattr__", "__getattribute__"]
+                    .iter()
+                    .any(|n| c.names.contains(n))
+            });
+        }
         let mut inits = methods
             .iter()
             .filter(|m| field_text(**m, "name", src) == "__init__")
@@ -1875,6 +2250,8 @@ impl<'a> Class<'a> {
         let mut always = Vec::new();
         let mut reads: Vec<(&'a str, usize)> = Vec::new();
         let mut guards: Vec<Range<usize>> = Vec::new();
+        // `with raises(..):`, which only the writes mind.
+        let mut expected: Vec<Range<usize>> = Vec::new();
         visit(body, |n| {
             match n.kind() {
                 "class_definition" => return false,
@@ -1893,13 +2270,23 @@ impl<'a> Class<'a> {
                     if caught {
                         guards.push(n.byte_range());
                     }
+                    let raises = children(n).iter().any(|c| {
+                        c.kind() == "with_clause" && {
+                            let clause = text(*c, src).to_lowercase();
+                            clause.contains("raises") || clause.contains("suppress")
+                        }
+                    });
+                    if raises {
+                        expected.push(n.byte_range());
+                    }
                 }
                 "attribute" => {
                     let object = n.child_by_field_name("object");
                     if object.is_some_and(|o| o.kind() == "identifier" && text(o, src) == this) {
                         let attr = field_text(n, "attribute", src);
                         if bound.targets.contains(&n.id()) {
-                            stores.push((attr, !bound.valueless.contains(&n.id())));
+                            let assigned = !bound.valueless.contains(&n.id());
+                            stores.push((attr, assigned, n.start_byte()));
                             if init && !returned && is_set_directly(n, body) {
                                 always.push(attr);
                             }
@@ -1931,7 +2318,7 @@ impl<'a> Class<'a> {
         if rebound || !instance {
             return;
         }
-        for (attr, assigned) in stores {
+        for &(attr, assigned, _) in &stores {
             *self.own_stores.entry(attr).or_insert(0) += 1;
             if assigned {
                 self.assigned.insert(attr);
@@ -1947,8 +2334,52 @@ impl<'a> Class<'a> {
                     .filter(|(_, at)| !guards.iter().any(|g| g.contains(at)))
                     .map(|(attr, _)| attr),
             );
+            let name = field_text(method, "name", src);
+            for (attr, assigned, at) in stores {
+                if assigned && !guards.iter().chain(&expected).any(|g| g.contains(&at)) {
+                    self.writes.entry(attr).or_insert((name, this));
+                }
+            }
         }
     }
+}
+
+/// The names in the `__slots__` of `class` if they are all that an instance can
+/// have: it is at the top level, with no decorator, no base but `object` and no
+/// metaclass, and names no `AttributeError`. Its `body` has `__slots__` once,
+/// in a statement that gives it a literal tuple or list of plain strings.
+fn literal_slots<'a>(class: Node, body: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    class.parent().filter(|p| p.kind() == "module")?;
+    let explained = class.child_by_field_name("superclasses").map_or(true, |b| {
+        children(b).into_iter().all(|b| {
+            b.kind() == "comment" || (b.kind() == "identifier" && text(b, src) == "object")
+        })
+    });
+    let mut times = 0;
+    let mut expects = false;
+    visit(body, |n| {
+        if n.kind() == "identifier" {
+            times += usize::from(text(n, src) == "__slots__");
+            expects |= text(n, src) == "AttributeError";
+        }
+        true
+    });
+    if !explained || times != 1 || expects {
+        return None;
+    }
+    let value = children(body)
+        .into_iter()
+        .filter(|s| s.kind() == "expression_statement")
+        .filter_map(|s| s.named_child(0))
+        .find(|a| a.kind() == "assignment" && field_text(*a, "left", src) == "__slots__")?
+        .child_by_field_name("right")
+        .filter(|r| matches!(r.kind(), "tuple" | "list"))?;
+    let slots: Vec<&str> = children(value)
+        .into_iter()
+        .filter(|s| s.kind() != "comment")
+        .map(|s| plain_string(s, src))
+        .collect::<Option<_>>()?;
+    (!slots.contains(&"__dict__")).then_some(slots)
 }
 
 /// Whether `target` is given a value by a statement of `body` itself: the
@@ -2246,6 +2677,32 @@ mod tests {
         }
         let peak = MOCK.len().max(K.len());
         assert_eq!(run_without_trees([removed, mocks]), (1, peak));
+    }
+
+    #[test]
+    fn no_tree_is_read_unless_a_removed_slot_is_newly_written() {
+        const K: &str = "class K:\n    __slots__ = ('a', 'b')\n";
+        const WITHOUT: &str = "class K:\n    __slots__ = ('a',)\n";
+        const EDITED: &str = "class K:\n    __slots__ = ('a', 'b', 'c')\n";
+        const OLD: &str = "import k as m\n";
+        const WRITE: &str = "import k as m\n\n\ndef g():\n    k = m.K()\n    k.b = 2\n";
+        const OTHER: &str = "import k as m\n\n\ndef g():\n    k = m.K()\n    k.a = 2\n";
+        let removed = ("k.py", [K, WITHOUT, K, WITHOUT]);
+        let writes = ("main.py", [OLD, OLD, WRITE, WRITE]);
+        for files in [
+            // No slot was removed.
+            [("k.py", [K, EDITED, K, EDITED]), writes],
+            [("k.py", [K; 4]), writes],
+            // None is newly written.
+            [removed, ("main.py", [WRITE; 4])],
+            [removed, ("main.py", [OLD, OLD, OTHER, OTHER])],
+            // One side did both.
+            [removed, ("main.py", [OLD, WRITE, OLD, WRITE])],
+        ] {
+            assert_eq!(run_without_trees(files), (0, 0), "{files:?}");
+        }
+        let peak = WRITE.len().max(K.len());
+        assert_eq!(run_without_trees([removed, writes]), (1, peak));
     }
 
     #[test]
