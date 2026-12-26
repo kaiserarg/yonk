@@ -16,8 +16,19 @@
 //! literal of the old class, or the assignment of such a literal to it
 //! (`t.N = 1`), each with or without parentheses. `t` must be a parameter,
 //! receiver, named result or local variable whose type `T` or `*T` is written
-//! where it is declared. The side that changed the field must have no such use
-//! left, or it was broken before the merge.
+//! where it is declared.
+//!
+//! Two more uses count in the package itself:
+//!
+//! - The field of a call's result in such a binary expression, `Get().N + 1`.
+//!   `Get` must be a function without type parameters that the package declares
+//!   once in the merge's files, on the side that adds the use and in the merge,
+//!   with the struct itself as its only result.
+//! - `var n int = t.N` (or `= Get().N`) of one name, when the written type is
+//!   basic and exactly the one the field is written with on that side.
+//!
+//! The side that changed the field must have no such use left, or it was broken
+//! before the merge.
 //!
 //! # Other packages
 //!
@@ -33,9 +44,15 @@
 //!
 //! # Missed on purpose
 //!
-//! - A change between two number types: an untyped constant may still fit.
-//! - Fields of a value of unknown type: a package-level variable, a call result
-//!   (`f().N`), `a.b.N`.
+//! - A change between two number types: an untyped constant may still fit. A
+//!   `var n int = t.N` that no longer does is missed too.
+//! - Fields of a value of unknown type: a package-level variable, `a.b.N`, and
+//!   the result of a method, of another package's function (`b.Get().N`), of a
+//!   function that returns `*T`, or of one that a `_test.go` file or a file
+//!   with build constraints declares.
+//! - A `var` with a named type or an alias (`var n ID = t.N`, `byte` for a
+//!   `uint8`), without a type or of several names, `n := t.N`, and both uses of
+//!   a call's result and of a `var` in other packages.
 //! - Any other operand or assigned value (a variable, a constant, a call,
 //!   `-1`), `t.N += 1`, assignments of several values (`t.N, x = 1, 2`),
 //!   arguments and the cases of a `switch`.
@@ -54,11 +71,13 @@
 //! A look at the text of the types in changed Go files. Trees are read only
 //! when one side seems to have changed a field's class and the other side
 //! changed a file that has the names of the field and its struct, in the
-//! directory or with the package's import path; then only those of the
-//! directory's files that have the name of the struct or of a type of the
-//! field, and those of the files with the import path and both names, each
-//! distinct version once. The `go.mod` files are read from the repository at
-//! most once, after such a change to an exported field of an exported struct.
+//! directory or with the package's import path, or of the field and a function
+//! of the directory that seems to return the struct; then only those of the
+//! directory's files that have the name of the struct, of a type of the field
+//! or of such a function, and those of the files with the import path and both
+//! names, each distinct version once. The `go.mod` files are read from the
+//! repository at most once, after such a change to an exported field of an
+//! exported struct.
 
 use super::{
     count, fields::go_struct_members, go_dir, mentions, node_field, strip_dup_suffix, walk,
@@ -187,6 +206,8 @@ struct Wanted<'a> {
     /// The structs, and the named types of their fields.
     types: BTreeSet<&'a str>,
     fields: BTreeSet<&'a str>,
+    /// The functions that seem to return one of the structs.
+    functions: BTreeSet<&'a str>,
 }
 
 /// The fields of one directory that a side changed, when the other side
@@ -224,20 +245,48 @@ fn candidates<'f>(
                     !same && known(old) && known(new)
                 })
             });
+            if !changed {
+                continue;
+            }
+            let getters = getters_in_text(files, ty);
             let used = || {
-                files.iter().any(|f| {
-                    f.src[y] != f.src[BASE]
-                        && [y, MERGED]
-                            .iter()
-                            .all(|&v| mentions(f.src[v], name) && mentions(f.src[v], ty))
-                })
+                let may_use = |text: &str| {
+                    mentions(text, name)
+                        && (mentions(text, ty) || getters.iter().any(|get| mentions(text, get)))
+                };
+                files
+                    .iter()
+                    .any(|f| f.src[y] != f.src[BASE] && may_use(f.src[y]) && may_use(f.src[MERGED]))
             };
-            if changed && (used() || elsewhere(ty, name, y)) {
+            if used() || elsewhere(ty, name, y) {
                 found.insert(Candidate { ty, name, side });
                 wanted.fields.insert(name);
                 wanted.types.insert(ty);
                 let types = old.iter().chain(new);
                 wanted.types.extend(types.filter(|t| basic(t).is_none()));
+                wanted.functions.extend(getters);
+            }
+        }
+    }
+    found
+}
+
+/// The functions whose text in the merge has the name of the struct `ty` where
+/// a result is written. It may name too many: the trees decide.
+fn getters_in_text<'f>(files: &[&'f FileAnalysis], ty: &str) -> BTreeSet<&'f str> {
+    let mut found = BTreeSet::new();
+    for f in files {
+        let functions = f.entities[MERGED]
+            .iter()
+            .filter(|e| e.kind == EntityKind::Function);
+        for e in functions {
+            let text = f.src[MERGED].get(e.span.clone()).unwrap_or_default();
+            let returns = text
+                .split(['{', '\n'])
+                .filter_map(|piece| piece.split_once(')'))
+                .any(|(_, result)| mentions(result, ty));
+            if returns {
+                found.insert(strip_dup_suffix(&e.name));
             }
         }
     }
@@ -325,13 +374,15 @@ impl<'a> Package<'_, 'a> {
         let (x, y) = (c.side.version(), c.side.other().version());
         let field = |v: usize| self.field(c, v, package);
         let ((old, before), (new, after)) = (field(BASE)?, field(x)?);
-        if old == new || field(y)?.0 != old || field(MERGED)?.0 != new {
+        let (class, written) = field(y)?;
+        if old == new || class != old || field(MERGED)?.0 != new {
             return None;
         }
         if opaque.iter().any(|t| in_package(t, package)) {
             return None;
         }
-        let uses = |f: &Facts<'a>| f.field_uses(c, old);
+        let getters = self.getters(c, y, package);
+        let uses = |f: &Facts<'a>| f.field_uses(c, old, written, &getters);
         for i in 0..self.files.len() {
             // Broken before the merge.
             if let Some(f) = self.at(i, x, package) {
@@ -455,6 +506,29 @@ impl<'a> Package<'_, 'a> {
             (Some((f, decl)), None) if !constrained(f) => Some(decl),
             _ => None,
         }
+    }
+
+    /// The functions that return the struct itself, in version `y` and in the
+    /// merge, and that the package declares once, for every build.
+    fn getters(&self, c: &Candidate, y: usize, package: &str) -> BTreeSet<&'a str> {
+        let returning = |v: usize| {
+            let mut declared: BTreeMap<&'a str, (usize, bool)> = BTreeMap::new();
+            for (i, f) in self.files.iter().enumerate() {
+                let Some(facts) = self.at(i, v, package) else {
+                    continue;
+                };
+                for (&name, results) in &facts.functions {
+                    let (times, fits) = declared.entry(name).or_default();
+                    *times += results.len();
+                    *fits = results.contains(&Some(c.ty))
+                        && !constrained(f)
+                        && !f.path.is_some_and(|p| p.ends_with("_test.go"));
+                }
+            }
+            let once = declared.into_iter().filter(|(_, d)| *d == (1, true));
+            once.map(|(name, _)| name).collect::<BTreeSet<_>>()
+        };
+        &returning(y) & &returning(MERGED)
     }
 
     /// Whether a file of the directory gives the name of a basic type to
@@ -673,7 +747,7 @@ fn module_line(text: &str) -> Option<&str> {
 // ----------------------------------------------------------------- Files
 
 /// The facts of a file's four versions; `None` for one whose text has none of
-/// the wanted types.
+/// the wanted types and functions.
 type Versions<'a> = [Option<Rc<Facts<'a>>>; 4];
 
 /// `None` if a version can't be read. Equal versions are read once.
@@ -683,7 +757,11 @@ fn read<'a>(f: &FileAnalysis<'a>, wanted: &Wanted) -> Option<Versions<'a>> {
         let src = f.src[v];
         out[v] = if let Some(same) = (0..v).find(|&w| f.src[w] == src) {
             out[same].clone()
-        } else if wanted.types.iter().any(|n| mentions(src, n)) {
+        } else if wanted
+            .types
+            .union(&wanted.functions)
+            .any(|n| mentions(src, n))
+        {
             Some(Rc::new(Facts::read(f, v, wanted)?))
         } else {
             None
@@ -692,15 +770,25 @@ fn read<'a>(f: &FileAnalysis<'a>, wanted: &Wanted) -> Option<Versions<'a>> {
     Some(out)
 }
 
-/// `on.name` and a literal, as the operands of a binary expression or the two
-/// sides of an assignment.
-struct Use<'a> {
+/// A read or an assignment of a field, `on.name` or `on().name`.
+struct Field<'a> {
+    /// The variable, or the function that is called.
     on: &'a str,
+    call: bool,
     name: &'a str,
-    /// The class of the literal.
-    class: Class,
     at: usize,
-    /// The whole expression or assignment: `t.N + 1`.
+}
+
+/// A field and a literal, as the operands of a binary expression or the two
+/// sides of an assignment, or a field as the value of a `var` with a type.
+struct Use<'a> {
+    field: Field<'a>,
+    /// The class of the literal, or of the type of the `var`.
+    class: Class,
+    /// The type of the `var`, as written.
+    var: Option<&'a str>,
+    /// The whole expression or assignment, `t.N + 1`, or the `var` without its
+    /// keyword: `n int = t.N`.
     text: &'a str,
 }
 
@@ -732,6 +820,9 @@ struct Facts<'a> {
     values: Vec<Use<'a>>,
     /// The package-level types.
     types: HashMap<&'a str, Vec<Decl<'a>>>,
+    /// The wanted functions (no methods), each declaration with its result if
+    /// that is one plain type.
+    functions: HashMap<&'a str, Vec<Option<&'a str>>>,
     type_parameters: HashSet<&'a str>,
     /// The type arguments of the methods' receivers, which bind names too:
     /// `[K, V]` of `func (m *Map[K, V])`.
@@ -753,20 +844,34 @@ impl<'a> Facts<'a> {
             typed: HashMap::new(),
             values: Vec::new(),
             types: HashMap::new(),
+            functions: HashMap::new(),
             type_parameters: HashSet::new(),
             receiver_arguments: Vec::new(),
         };
-        let types = root.into_iter().filter(|n| n.kind() == "type_declaration");
-        for spec in types.flat_map(children) {
-            if let Some(name) = node_field(spec, "name", src) {
-                let all = facts.types.entry(name).or_default();
-                all.push(declaration(spec, src));
+        for node in root {
+            match node.kind() {
+                "type_declaration" => {
+                    for spec in children(node) {
+                        if let Some(name) = node_field(spec, "name", src) {
+                            let all = facts.types.entry(name).or_default();
+                            all.push(declaration(spec, src));
+                        }
+                    }
+                }
+                "function_declaration" => {
+                    let name = node_field(node, "name", src);
+                    if let Some(name) = name.filter(|n| wanted.functions.contains(n)) {
+                        let all = facts.functions.entry(name).or_default();
+                        all.push(plain_result(node, src));
+                    }
+                }
+                _ => {}
             }
         }
         walk(&tree, |node| match node.kind() {
             "binary_expression" | "assignment_statement" => {
                 let found = field_and_literal(node, src);
-                let found = found.filter(|u| wanted.fields.contains(u.name));
+                let found = found.filter(|u| wanted.fields.contains(u.field.name));
                 facts.values.extend(found);
             }
             "function_declaration" | "method_declaration" | "func_literal" => {
@@ -786,7 +891,12 @@ impl<'a> Facts<'a> {
                     }
                 }
             }
-            "var_spec" => facts.type_names(node, node.end_byte(), src),
+            "var_spec" => {
+                facts.type_names(node, node.end_byte(), src);
+                let found = field_and_type(node, src);
+                let found = found.filter(|u| wanted.fields.contains(u.field.name));
+                facts.values.extend(found);
+            }
             "short_var_declaration" => {
                 if let Some((name, ty)) = typed_value(node, src) {
                     facts.typed.insert((name, node.end_byte()), ty);
@@ -826,9 +936,16 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// The uses of the field with a literal of `class`. `None` if the file
-    /// gives the struct's name to something else.
-    fn field_uses(&self, c: &Candidate, class: Class) -> Option<Vec<String>> {
+    /// The uses of the field with a literal of `class` or as the value of a
+    /// `var` of the type `written`, on a variable or a call of one of
+    /// `getters`. `None` if the file gives the struct's name to something else.
+    fn field_uses(
+        &self,
+        c: &Candidate,
+        class: Class,
+        written: &str,
+        getters: &BTreeSet<&str>,
+    ) -> Option<Vec<String>> {
         let bound = self.uses.bindings.get(c.ty);
         if bound.is_some_and(|all| all.iter().any(|b| b.range.start != 0))
             || self.uses.imports.contains_key(c.ty)
@@ -836,7 +953,17 @@ impl<'a> Facts<'a> {
         {
             return None;
         }
-        Some(self.texts(c, class, |ty| ty == (None, c.ty)))
+        let hides_type = self.uses.bindings.contains_key(written)
+            || self.uses.imports.contains_key(written)
+            || self.binds_type(written);
+        Some(self.texts(c, class, |u| {
+            let on_struct = if u.field.call {
+                getters.contains(u.field.on) && !self.hides(u.field.on, u.field.at)
+            } else {
+                self.type_of(&u.field) == Some((None, c.ty))
+            };
+            on_struct && u.var.map_or(true, |ty| ty == written && !hides_type)
+        }))
     }
 
     /// The uses of the field with a literal of `class` through an import of
@@ -847,24 +974,25 @@ impl<'a> Facts<'a> {
             .map(|(alias, _)| alias.unwrap_or(package))
             .filter(|local| !matches!(*local, "." | "_"))
             .collect();
-        self.texts(c, class, |(from, ty)| {
-            ty == c.ty && from.is_some_and(|from| locals.contains(&from))
+        self.texts(c, class, |u| {
+            u.var.is_none()
+                && self.type_of(&u.field).is_some_and(|(from, ty)| {
+                    ty == c.ty && from.is_some_and(|from| locals.contains(&from))
+                })
         })
     }
 
-    /// The uses of a field `c.name` with a literal of `class` on a variable
-    /// whose type `is_struct` accepts, each on one line.
-    fn texts(
-        &self,
-        c: &Candidate,
-        class: Class,
-        is_struct: impl Fn(TypeName<'a>) -> bool,
-    ) -> Vec<String> {
+    /// The uses of a field `c.name` as a value of `class` that `counts`
+    /// accepts, each on one line.
+    fn texts(&self, c: &Candidate, class: Class, counts: impl Fn(&Use<'a>) -> bool) -> Vec<String> {
         self.values
             .iter()
-            .filter(|u| u.name == c.name && u.class == class)
-            .filter(|u| self.type_of(u).is_some_and(&is_struct))
-            .map(|u| u.text.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|u| u.field.name == c.name && u.class == class && counts(u))
+            .map(|u| {
+                let keyword = u.var.map(|_| "var");
+                let words = keyword.into_iter().chain(u.text.split_whitespace());
+                words.collect::<Vec<_>>().join(" ")
+            })
             .collect()
     }
 
@@ -874,8 +1002,19 @@ impl<'a> Facts<'a> {
         self.type_parameters.contains(name) || arguments.any(|args| mentions(args, name))
     }
 
-    /// The type of the variable that `u` reads a field of, if it is written.
-    fn type_of(&self, u: &Use<'a>) -> Option<TypeName<'a>> {
+    /// Whether a parameter, a local name or the like has the name of a
+    /// package-level function at the offset `at`.
+    fn hides(&self, function: &str, at: usize) -> bool {
+        let bound = self.uses.bindings.get(function);
+        bound.is_some_and(|all| all.iter().any(|b| b.range.contains(&at)))
+    }
+
+    /// The type of the variable that `u` is a field of, if it is written.
+    /// `None` for the result of a call.
+    fn type_of(&self, u: &Field<'a>) -> Option<TypeName<'a>> {
+        if u.call {
+            return None;
+        }
         let start = self
             .uses
             .bindings
@@ -888,9 +1027,9 @@ impl<'a> Facts<'a> {
     }
 }
 
-/// The use that a binary expression is, if one operand is `t.N` and the other
-/// a literal, in any order and without parentheses, or that an assignment
-/// `t.N = 1` of one value is.
+/// The use that a binary expression is, if one operand is `t.N` or `f().N` and
+/// the other a literal, in any order and without parentheses, or that an
+/// assignment `t.N = 1` of one value is.
 fn field_and_literal<'a>(node: Node, src: &'a str) -> Option<Use<'a>> {
     let mut left = node.child_by_field_name("left")?;
     let mut right = node.child_by_field_name("right")?;
@@ -908,20 +1047,73 @@ fn field_and_literal<'a>(node: Node, src: &'a str) -> Option<Use<'a>> {
         (Some(class), None) if !assigns => (right, class),
         _ => return None,
     };
-    if field.kind() != "selector_expression" {
-        return None;
-    }
-    let on = field.child_by_field_name("operand")?;
-    if on.kind() != "identifier" {
+    let field = field_read(field, src)?;
+    // Go never lets `f().N = 1` through.
+    if assigns && field.call {
         return None;
     }
     Some(Use {
-        on: src.get(on.byte_range())?,
-        name: node_field(field, "field", src)?,
+        field,
         class,
-        at: field.start_byte(),
+        var: None,
         text: src.get(node.byte_range())?,
     })
+}
+
+/// The use that a `var` spec is, if it is `n int = t.N`: one name, a basic type
+/// and a field.
+fn field_and_type<'a>(spec: Node, src: &'a str) -> Option<Use<'a>> {
+    let mut c = spec.walk();
+    if spec.children_by_field_name("name", &mut c).count() != 1 {
+        return None;
+    }
+    let ty = plain_type(spec.child_by_field_name("type")?, src)?;
+    let value = only(spec.child_by_field_name("value")?)?;
+    Some(Use {
+        field: field_read(unwrapped(value)?, src)?,
+        class: basic(ty)?,
+        var: Some(ty),
+        text: src.get(spec.byte_range())?,
+    })
+}
+
+/// The field that `t.N` or `f(..).N` is.
+fn field_read<'a>(node: Node, src: &'a str) -> Option<Field<'a>> {
+    if node.kind() != "selector_expression" {
+        return None;
+    }
+    let mut on = node.child_by_field_name("operand")?;
+    let call = on.kind() == "call_expression";
+    if call {
+        on = on.child_by_field_name("function")?;
+    }
+    if on.kind() != "identifier" {
+        return None;
+    }
+    Some(Field {
+        on: src.get(on.byte_range())?,
+        call,
+        name: node_field(node, "field", src)?,
+        at: node.start_byte(),
+    })
+}
+
+/// The type `T` that a function returns: `T`, `(T)` or `(t T)`. `None` if it is
+/// generic or has any other result.
+fn plain_result<'a>(function: Node, src: &'a str) -> Option<&'a str> {
+    if function.child_by_field_name("type_parameters").is_some() {
+        return None;
+    }
+    let result = function.child_by_field_name("result")?;
+    if result.kind() != "parameter_list" {
+        return plain_type(result, src);
+    }
+    let one = only(result).filter(|p| p.kind() == "parameter_declaration")?;
+    let mut c = one.walk();
+    if one.children_by_field_name("name", &mut c).count() > 1 {
+        return None;
+    }
+    plain_type(one.child_by_field_name("type")?, src)
 }
 
 /// The class of a literal.
@@ -1080,6 +1272,22 @@ mod tests {
                 ("a/b.go", ["", "", user, user]),
             ];
             assert_eq!(cost(&files), want, "{name}");
+        }
+        const GET: &str = "\nfunc get() T { return T{} }\n\ntype U struct{ N int }\n";
+        const CALL: &str = "package a\n\nfunc use() int { return get().N + 1 }\n";
+        let another = GET.replace("T {", "U {").replace("T{}", "U{}");
+        for (name, ours, get, want) in [
+            ("changed", text.as_str(), GET, (1, true)),
+            ("no change", INT, GET, (0, false)),
+            ("a wider number", &wider, GET, (0, false)),
+            ("another struct", &text, &another, (0, false)),
+        ] {
+            let [base, ours] = [INT, ours].map(|shape| format!("{shape}{get}"));
+            let files = [
+                ("a/a.go", [base.as_str(), &ours, &base, &ours]),
+                ("a/b.go", ["", "", CALL, CALL]),
+            ];
+            assert_eq!(cost(&files), want, "called: {name}");
         }
         const FROM_B: &str =
             "package b\n\nimport \"m/a\"\n\nfunc use(t a.T) int { return t.N + 1 }\n";
