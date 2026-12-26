@@ -29,7 +29,11 @@ fn both(why: &str, [base, x, y]: [&str; 3], want: Option<&str>) {
         "{why}: the line merge is clean, so this case tests nothing"
     );
     assert_eq!(merge("a.py", base, x, y).as_deref(), want, "{why}");
-    assert_eq!(merge("a.py", base, y, x).as_deref(), want, "{why} (swapped)");
+    assert_eq!(
+        merge("a.py", base, y, x).as_deref(),
+        want,
+        "{why} (swapped)"
+    );
 }
 
 /// Edits to the base text.
@@ -127,7 +131,11 @@ fn additions_that_stay_a_conflict() {
         with quiet(door.Stuck, door.Bent):
             gate.shut()
 ";
-    let copied = [FINALLY, "    with quiet(door.Stuck):\n        gate.shut()\n"].concat();
+    let copied = [
+        FINALLY,
+        "    with quiet(door.Stuck):\n        gate.shut()\n",
+    ]
+    .concat();
     let noted = "            # Shut it, always.\n            with quiet(door.Stuck):\n                gate.shut()\n";
     let noted_gone = [(noted, ""), (RETURN, FINALLY)];
     let noted_knock = ["            await gate.knock()\n", noted].concat();
@@ -142,7 +150,12 @@ fn additions_that_stay_a_conflict() {
             ("an early return", &[], &TO_FINALLY, &[(SHUT, &early)]),
             ("binds a name", &[], &TO_FINALLY, &[(SHUT, &bound)]),
             ("a walrus", &[], &TO_FINALLY, &[(SHUT, &walrus)]),
-            ("twice in the other side", &[], &TO_FINALLY, &[(SHUT, &twice)]),
+            (
+                "twice in the other side",
+                &[],
+                &TO_FINALLY,
+                &[(SHUT, &twice)],
+            ),
             (
                 "twice in the mover",
                 &[],
@@ -166,7 +179,12 @@ fn additions_that_stay_a_conflict() {
                 &[(SHUT, ""), (RETURN, changed)],
                 knock,
             ),
-            ("a comment above", &[(SHUT, noted)], &noted_gone, &[(noted, &noted_knock)]),
+            (
+                "a comment above",
+                &[(SHUT, noted)],
+                &noted_gone,
+                &[(noted, &noted_knock)],
+            ),
             (
                 "a new handler on the way uses its name",
                 &[],
@@ -196,7 +214,10 @@ def report(job, out):
 ";
 const SEND: &str = "    out.send(first, 1)\n";
 const TIDY: &str = "    tidy(job)\n";
-const DOWN: [(&str, &str); 2] = [(SEND, ""), (TIDY, "    tidy(job)\n    out.send(first, 1)\n")];
+const DOWN: [(&str, &str); 2] = [
+    (SEND, ""),
+    (TIDY, "    tidy(job)\n    out.send(first, 1)\n"),
+];
 
 #[test]
 fn edits_a_statement_where_it_moved_to() {
@@ -219,17 +240,26 @@ fn edits_a_statement_where_it_moved_to() {
 
 #[test]
 fn keeps_a_call_added_after_a_statement_that_moved_up() {
-    let up = [(TIDY, ""), (SEND, "    tidy(job)\n    out.send(first, 1)\n")];
+    let up = [
+        (TIDY, ""),
+        (SEND, "    tidy(job)\n    out.send(first, 1)\n"),
+    ];
     let x = edit(REPORT, &up);
     let after = [(TIDY, "    tidy(job)\n    audit.close()\n")];
     let y = edit(REPORT, &after);
-    let want = edit(&x, &[("    job.sweep()\n", "    job.sweep()\n    audit.close()\n")]);
+    let want = edit(
+        &x,
+        &[("    job.sweep()\n", "    job.sweep()\n    audit.close()\n")],
+    );
     both("up", [REPORT, &x, &y], Some(&want));
     // Before it, the call would now run after it.
     let before = [(TIDY, "    audit.close()\n    tidy(job)\n")];
     // It uses the name that the moved statement binds.
     let binds = "    size = tidy(job)\n";
-    let binds_up = [(binds, ""), (SEND, "    size = tidy(job)\n    out.send(first, 1)\n")];
+    let binds_up = [
+        (binds, ""),
+        (SEND, "    size = tidy(job)\n    out.send(first, 1)\n"),
+    ];
     let used = [(binds, "    size = tidy(job)\n    audit.close(size)\n")];
     stays(
         REPORT,
@@ -247,7 +277,10 @@ fn edits_that_stay_a_conflict() {
         (SEND, ""),
         ("    tidy(job)\n", ""),
         ("    job.mark()\n", "    job.mark()\n    tidy(job)\n"),
-        ("    job.sweep()\n", "    job.sweep()\n    out.send(first, 1)\n"),
+        (
+            "    job.sweep()\n",
+            "    job.sweep()\n    out.send(first, 1)\n",
+        ),
     ];
     let binds = "    size = out.send(first, 1)\n";
     let binds_down: Edits = &[
@@ -267,21 +300,37 @@ fn edits_that_stay_a_conflict() {
             (
                 "both changed it",
                 &[],
-                &[(SEND, ""), (TIDY, "    tidy(job)\n    out.send(first, 9)\n")],
+                &[
+                    (SEND, ""),
+                    (TIDY, "    tidy(job)\n    out.send(first, 9)\n"),
+                ],
                 edited,
             ),
             ("two statements moved", &[], &up_and_down, edited),
             (
                 "swapped with one neighbour: which one moved?",
                 &[],
-                &[(SEND, ""), ("    job.mark()\n", "    job.mark()\n    out.send(first, 1)\n")],
+                &[
+                    (SEND, ""),
+                    (
+                        "    job.mark()\n",
+                        "    job.mark()\n    out.send(first, 1)\n",
+                    ),
+                ],
                 edited,
             ),
             (
                 "both moved it",
                 &[],
                 &DOWN,
-                &[(SEND, ""), ("    tidy(job)\n", "    tidy(job, 1)\n"), ("    job.sweep()\n", "    job.sweep()\n    out.send(first, 1)\n")],
+                &[
+                    (SEND, ""),
+                    ("    tidy(job)\n", "    tidy(job, 1)\n"),
+                    (
+                        "    job.sweep()\n",
+                        "    job.sweep()\n    out.send(first, 1)\n",
+                    ),
+                ],
             ),
             (
                 "only wrapped",
@@ -289,8 +338,18 @@ fn edits_that_stay_a_conflict() {
                 &[(SEND, "    if first:\n        out.send(first, 1)\n")],
                 edited,
             ),
-            ("another function", &[], &DOWN, &[("out.send(first", "out.post(first")]),
-            ("a new call in it", &[], &DOWN, &[("first, 1", "first, size()")]),
+            (
+                "another function",
+                &[],
+                &DOWN,
+                &[("out.send(first", "out.post(first")],
+            ),
+            (
+                "a new call in it",
+                &[],
+                &DOWN,
+                &[("first, 1", "first, size()")],
+            ),
             (
                 "a new name that is used on the way",
                 &[],
@@ -309,9 +368,175 @@ fn edits_that_stay_a_conflict() {
                 &[(long, ""), (TIDY, &long_down)],
                 &[("out.send(first, \"\"\"a", "out.send(first, \"\"\"c")],
             ),
-            ("the other side binds its name on the way", &[], &DOWN, sweep),
+            (
+                "the other side binds its name on the way",
+                &[],
+                &DOWN,
+                sweep,
+            ),
         ],
     );
+}
+
+#[test]
+fn an_edit_stays_a_conflict_when_the_other_side_may_have_moved_it_too() {
+    let base: Edits = &[(
+        "    out.send(first, 1)\n    job.mark()\n",
+        "    job.open()\n    job.warm()\n    job.mark()\n    out.send(first, 1)\n",
+    )];
+    let second = "    out.send(first, 2)\n";
+    let above = |line: &str| [line, "    job.open()\n"].concat();
+    let (same, wrapped) = (
+        above(SEND),
+        above("    if job:\n        out.send(first, 1)\n"),
+    );
+    let (changed, kept) = (
+        above("    out.send(first, 3)\n"),
+        above("    n = out.send(first, 1)\n"),
+    );
+    let open = "    job.open()\n";
+    stays(
+        REPORT,
+        &[
+            (
+                "moved up, a new one here",
+                base,
+                &DOWN,
+                &[(SEND, second), (open, &same)],
+            ),
+            (
+                "moved into an `if`",
+                base,
+                &DOWN,
+                &[(SEND, second), (open, &wrapped)],
+            ),
+            (
+                "moved and changed",
+                base,
+                &DOWN,
+                &[(SEND, second), (open, &changed)],
+            ),
+            (
+                "moved and its result kept",
+                base,
+                &DOWN,
+                &[(SEND, second), (open, &kept)],
+            ),
+        ],
+    );
+}
+
+const BUILD: &str = "\
+import os
+import random
+from os import chdir
+from random import seed as reseed
+
+
+def build(job, cards):
+    job.mark()
+    os.system(\"make\")
+    job.sweep()
+    job.rest()
+    try:
+        job.done()
+    except ValueError:
+        job.fail()
+";
+
+#[test]
+fn a_statement_does_not_pass_new_code_that_reaches_its_module() {
+    const SWEEP: &str = "    job.sweep()\n";
+    let system = "    os.system(\"make\")\n";
+    let rest = |line: &str| ["    job.rest()\n", line].concat();
+    let system_down = rest(system);
+    let down: Edits = &[(system, ""), ("    job.rest()\n", &system_down)];
+    let all = ("\"make\"", "\"make all\"");
+    let added = |line: &str| format!("{SWEEP}    {line}\n");
+    for line in [
+        "os.environ.update(CC=\"x\")\n    os.chdir(\"/tmp\")",
+        "os.chdir(\"/tmp\")",
+        "chdir(\"/tmp\")",
+        "job.setup(os)",
+        "job.env = os.environ",
+        "os.environ[\"CC\"] = \"x\"",
+        "import os.path as p\n    p.reset()",
+    ] {
+        stays(BUILD, &[(line, &[], down, &[all, (SWEEP, &added(line))])]);
+        // The other side takes such a call away.
+        let old = added(line);
+        stays(
+            BUILD,
+            &[(line, &[(SWEEP, &old)], down, &[all, (&old, SWEEP)])],
+        );
+    }
+    let shuffle = "    random.shuffle(cards)\n";
+    let shuffle_down = rest(shuffle);
+    for line in ["random.seed(0)", "reseed(0)"] {
+        stays(
+            BUILD,
+            &[(
+                line,
+                &[(system, shuffle)],
+                &[(shuffle, ""), ("    job.rest()\n", &shuffle_down)],
+                &[("(cards)", "(cards[1:])"), (SWEEP, &added(line))],
+            )],
+        );
+    }
+    // What an `except` line catches is only read, unless it takes a call.
+    let x = edit(BUILD, down);
+    let caught = |what: &str| {
+        let new = format!("    except {what}:\n        job.stop()\n    except ValueError:\n");
+        edit(BUILD, &[all, ("    except ValueError:\n", &new)])
+    };
+    let y = caught("(os.error, KeyError)");
+    both(
+        "caught",
+        [BUILD, &x, &y],
+        Some(&edit(
+            &y,
+            &[
+                ("    os.system(\"make all\")\n", ""),
+                (
+                    "    job.rest()\n",
+                    "    job.rest()\n    os.system(\"make all\")\n",
+                ),
+            ],
+        )),
+    );
+    both(
+        "a call in `except`",
+        [BUILD, &x, &caught("os.errors()")],
+        None,
+    );
+}
+
+#[test]
+fn a_move_between_functions_that_read_alike_stays_a_conflict() {
+    let base = "\
+def outer(job, out):
+    def run(job):
+        job.mark()
+        out.send(1)
+        job.sweep()
+    out.add(run)
+    def run(job):
+        job.rest()
+        job.stop()
+    return run
+";
+    let x = edit(
+        base,
+        &[
+            ("        out.send(1)\n", ""),
+            (
+                "        job.rest()\n",
+                "        job.rest()\n        out.send(1)\n",
+            ),
+        ],
+    );
+    let y = edit(base, &[("send(1)", "send(2)")]);
+    both("same header", [base, &x, &y], None);
 }
 
 #[test]
@@ -325,7 +550,11 @@ fn odd_texts_stay_a_conflict_and_never_panic() {
     let cut = [REPORT, &x, &y].map(cut);
     both("no final newline", cut.each_ref().map(String::as_str), None);
     // A side that has no body left, or no code at all.
-    for gone in ["def report(job, out):\n    pass\n", "", "def report(job, out):\n"] {
+    for gone in [
+        "def report(job, out):\n    pass\n",
+        "",
+        "def report(job, out):\n",
+    ] {
         assert_eq!(merge("a.py", REPORT, &x, gone), None, "{gone:?}");
         assert_eq!(merge("a.py", REPORT, gone, &x), None, "{gone:?}");
     }
@@ -360,7 +589,8 @@ def start(room, ask):
     talk.open = True
     return talk
 ";
-const ANNOUNCE: &str = "        announce(\n            room.id,\n            Event.NEW,\n        )\n";
+const ANNOUNCE: &str =
+    "        announce(\n            room.id,\n            Event.NEW,\n        )\n";
 const BODY: &str = "        talk.add(Line(ask.text))\n";
 const SPLIT: &str = "        line = Line(ask.text)
         if fresh:
@@ -403,6 +633,9 @@ fn conditions_that_stay_a_conflict() {
         1,
     );
     let uses = SPLIT.replacen("Line(ask.text)", "Line(ask.text, ask.sound)", 1);
+    let hold = "        talk.hold()\n";
+    let held = [BODY, hold, ANNOUNCE].concat();
+    let released = SPLIT.replacen("\n    if fresh:", &[hold, "\n    if fresh:"].concat(), 1);
     let leaks = [SPLIT, "    talk.last = line\n"].concat();
     let inside = SPLIT.replacen(
         "\n    if fresh:\n        announce(\n            room.id,\n            Event.NEW,\n        )\n",
@@ -442,6 +675,12 @@ fn conditions_that_stay_a_conflict() {
                 "the new body binds a name used after it",
                 &[],
                 &[(ANNOUNCE, ""), (BODY, &leaks)],
+                grown,
+            ),
+            (
+                "moved out of the `if`",
+                &[(ANNOUNCE, ""), (BODY, &held)],
+                &[(&held, &released)],
                 grown,
             ),
             (

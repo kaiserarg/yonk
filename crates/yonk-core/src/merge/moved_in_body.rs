@@ -19,9 +19,12 @@
 //! - exactly one statement moved, over both sides ([`moves`]): it and the
 //!   statement before it are there once, unchanged, and it stayed in the same
 //!   function and the same loops;
-//! - the other side only did one thing where it was ([`Beside`]);
+//! - the other side only did one thing where it was ([`Beside`]), and if that
+//!   was a change, the old statement and other calls like it aren't elsewhere
+//!   in its edits ([`moved_too`]): it may have moved the statement as well;
 //! - the other side's edits share no names with the moved statement where it
-//!   passed them, and never one that is bound on the way ([`independent`]);
+//!   passed them, and never one that is bound on the way ([`independent`]). The
+//!   one exception is an imported name in an `except` line ([`is_caught`]);
 //! - every line of the result is there as often as the two sides say
 //!   ([`conserved`]).
 
@@ -350,6 +353,30 @@ impl<'a> Version<'a> {
         found
     }
 
+    /// The module that each name comes from which an import anywhere in the
+    /// file binds: `os` for `import os` and for `from os import chdir`.
+    fn modules(&self) -> Vec<(&'a str, &'a str)> {
+        let mut found = Vec::new();
+        for import in descendants(self.tree.root_node()) {
+            let from = match import.kind() {
+                "import_statement" => None,
+                "import_from_statement" => import.child_by_field_name("module_name"),
+                _ => continue,
+            };
+            let mut cursor = import.walk();
+            for name in import.children_by_field_name("name", &mut cursor) {
+                let alias = name.child_by_field_name("alias");
+                let path = name.child_by_field_name("name").unwrap_or(name);
+                // `import a.b` binds `a`, `import a.b as c` binds `a.b`.
+                let first = path.named_child(0).unwrap_or(path);
+                let bound = alias.unwrap_or(first);
+                let module = from.unwrap_or(if alias.is_some() { path } else { first });
+                found.push((self.src(bound), self.src(module)));
+            }
+        }
+        found
+    }
+
     /// What is before the body of each statement and clause around `node`,
     /// innermost first.
     fn headers(&self, node: Node) -> Vec<(Node<'_>, &'a str)> {
@@ -383,16 +410,19 @@ impl<'a> Version<'a> {
         self.headers(node).into_iter().map(|(_, h)| h).collect()
     }
 
-    /// The functions, classes and loops around `node`. `None` if a loop reads
-    /// like another one.
+    /// The functions, classes and loops around `node`. `None` if one of them
+    /// reads like another one in the unit.
     fn scope(&self, node: Node) -> Option<Vec<&'a str>> {
         let mut scope = Vec::new();
         for (at, header) in self.headers(node) {
             match at.kind() {
-                "function_definition" | "class_definition" => scope.push(header),
-                "for_statement" | "while_statement" => {
-                    let first = header.lines().next()?;
-                    if self.lines.iter().filter(|l| l.trim() == first).count() != 1 {
+                "function_definition"
+                | "class_definition"
+                | "for_statement"
+                | "while_statement" => {
+                    // A class around a method is outside the unit.
+                    let first = header.lines().next()?.trim_end();
+                    if self.lines.iter().filter(|l| l.trim() == first).count() > 1 {
                         return None;
                     }
                     scope.push(header);
@@ -796,6 +826,9 @@ fn independent(
         names.extend(other.names(b));
         names
     };
+    if edited.is_some() && moved_too(base, other, moved, &rest.1) {
+        return false;
+    }
     let binds = |(a, b): &(Vec<Rows>, Vec<Rows>)| -> Names {
         let mut names = base.binds(a);
         names.extend(other.binds(b));
@@ -839,12 +872,88 @@ fn independent(
     let mut mover_binds = base.binds(&mover.0);
     mover_binds.extend(undone.binds(&mover.1));
 
+    // Code on the way can change what an imported module does (`os.chdir`), by
+    // whatever name it reaches the module. Only an `except` line just reads it.
+    let modules: Vec<(&str, &str)> = [base, undone, other]
+        .iter()
+        .flat_map(|v| v.modules())
+        .collect();
+    let modules_of = |name: &str| {
+        let name = name.to_owned();
+        modules
+            .iter()
+            .filter(move |(bound, _)| *bound == name)
+            .map(|(_, module)| *module)
+    };
+    let own_modules: Names = own.iter().flat_map(|n| modules_of(n)).collect();
+    let apart = |version: &Version, rows: &[Rows]| {
+        version.nodes().into_iter().all(|n| {
+            let row = version.rows(n).start;
+            if !is_name(n) || !rows.iter().any(|r| r.contains(&row)) {
+                return true;
+            }
+            let name = version.src(n);
+            if is_caught(n) {
+                return !own.contains(name) || imported(name);
+            }
+            !own.contains(name)
+                && !modules_of(name).any(|m| own_modules.iter().any(|o| same_module(m, o)))
+        })
+    };
+
     names(&rest).is_disjoint(&own_binds)
         && binds(&rest).is_disjoint(&own)
         && names(&all).is_disjoint(&mover_binds)
-        && names(&passed)
-            .intersection(&own)
-            .all(|shared| imported(shared))
+        && apart(base, &passed.0)
+        && apart(other, &passed.1)
+}
+
+/// Whether the other side, which has a changed statement at the old place, may
+/// have moved the old one too: it is still somewhere in its unit, or its other
+/// new lines (`added`) call the same function. Then the statement at the old
+/// place may be a new one.
+fn moved_too(base: &Version, other: &Version, moved: &Move, added: &[Rows]) -> bool {
+    let Some(was) = base.text(moved.old.rows.clone()) else {
+        return true;
+    };
+    let called = |version: &Version, node: Node| {
+        let function = node.child_by_field_name("function");
+        function.filter(|_| node.kind() == "call").map(|f| {
+            let text = version.src(f).split_whitespace();
+            text.collect::<String>()
+        })
+    };
+    let own: HashSet<String> = descendants(moved.old.node)
+        .into_iter()
+        .filter_map(|n| called(base, n))
+        .collect();
+    count(&other.lines, was) > 0
+        || other.nodes().into_iter().any(|n| {
+            added.iter().any(|r| overlap(r, &other.rows(n)))
+                && called(other, n).is_some_and(|f| own.contains(&f))
+        })
+}
+
+/// Whether `node` is in what an `except` line catches, as a name or attribute.
+fn is_caught(node: Node) -> bool {
+    let mut at = node;
+    while let Some(parent) = at.parent() {
+        match parent.kind() {
+            "except_clause" => return at.kind() != "block",
+            "attribute" | "tuple" | "as_pattern" => at = parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether two module paths are the same, or one is inside the other.
+fn same_module(a: &str, b: &str) -> bool {
+    let inside = |a: &str, b: &str| {
+        a.strip_prefix(b)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    inside(a, b) || inside(b, a)
 }
 
 /// The names in the unit's functions, their parameters and the lines `but`
@@ -968,7 +1077,8 @@ fn grown_condition<'a>(
         return None;
     }
 
-    // The moved statement doesn't go in or out of this `if`.
+    // The moved statement doesn't go into this `if`. That it wasn't in it
+    // before is known: `beside` found the same headers around its old place.
     let body = undone.rows(kept.child_by_field_name("consequence")?);
     if undone
         .text(body.clone())?
