@@ -56,6 +56,10 @@
 //! objects, new items that may be the same one or share an id, or a number
 //! anywhere in the document that both sides changed alike and that may count
 //! the list keep the conflict: see `keep_both_added` and `same_new_count`.
+//! Items told apart by `metadata.name`, as Kubernetes writes them, may also be
+//! edited or removed on one side while the other leaves them alone, and a list
+//! sorted by that name in all three versions stays sorted: see
+//! `merge_by_metadata_name`.
 //!
 //! Key order follows ours. A key only theirs added goes right after the key
 //! that precedes it in theirs (after any keys ours added at the same place).
@@ -207,6 +211,8 @@ pub fn merge_with(
 /// Where those lines conflict only because both sides added objects at one
 /// place, all of them are kept, ours first, when each object of the list is
 /// told apart by its `author_id`, `name` or `url` (see `keep_both_added`).
+/// Objects told apart by `metadata.name` may also be edited or removed on one
+/// side, and stay sorted by it (see `merge_by_metadata_name`).
 /// A duplicate key elsewhere is kept as it is when neither side touched any
 /// of its copies, or when one side only added copies and the other side
 /// touched none (in the strict layout only); a line on stderr then names the
@@ -2229,6 +2235,9 @@ const ITEM_KEYS: [&str; 3] = ["author_id", "name", "url"];
 /// - Each version is laid out over several lines, with no duplicate key.
 /// - Nothing in the document that both sides changed alike may be a count of
 ///   the list ([`ArrayLines::add_items`]).
+///
+/// Where no [`ITEM_KEYS`] key fits, [`merge_by_metadata_name`] decides on the
+/// items instead of the first three points.
 fn keep_both_added<'a>(
     b: &Value<'a>,
     o: &Value<'a>,
@@ -2245,29 +2254,227 @@ fn keep_both_added<'a>(
     let (Kind::Array(bi), Kind::Array(oi), Kind::Array(ti)) = (&b.kind, &o.kind, &t.kind) else {
         return None;
     };
-    if !ITEM_KEYS
+    let told_apart = ITEM_KEYS
         .iter()
-        .any(|key| [bi, oi, ti].iter().all(|items| told_apart_by(items, key)))
-    {
-        return None;
-    }
-    let (ours, theirs) = (added_items(bi, oi)?, added_items(bi, ti)?);
-    let base: Vec<_> = bi.iter().collect();
-    if share_a_new_value(&base, &ours.concat(), &theirs.concat(), true)? {
-        return None;
-    }
-    let mut items = Vec::with_capacity(oi.len() + ti.len() - bi.len());
-    let mut old = bi.iter();
-    for (ours, theirs) in ours.into_iter().zip(theirs) {
-        items.extend(ours.into_iter().chain(theirs).cloned());
-        items.extend(old.next().cloned());
-    }
+        .any(|key| [bi, oi, ti].iter().all(|items| told_apart_by(items, key)));
+    let items = if told_apart {
+        add_both(bi, oi, ti)?
+    } else {
+        merge_by_metadata_name(bi, oi, ti)?
+    };
     let merged = Value {
         kind: Kind::Array(items),
         inline: None,
         gaps: None,
     };
     items_kept(b, o, t, &merged, lines.indent).then_some(merged)
+}
+
+/// The items of `b` with those only added on each side, ours first in each
+/// place. `None` (a conflict) when a side did anything else, or when new items
+/// of both sides may clash.
+fn add_both<'a>(b: &[Value<'a>], o: &[Value<'a>], t: &[Value<'a>]) -> Option<Vec<Value<'a>>> {
+    let (ours, theirs) = (added_items(b, o)?, added_items(b, t)?);
+    let base: Vec<_> = b.iter().collect();
+    if share_a_new_value(&base, &ours.concat(), &theirs.concat(), true)? {
+        return None;
+    }
+    let mut items = Vec::with_capacity((o.len() + t.len()).saturating_sub(b.len()));
+    let mut old = b.iter();
+    for (ours, theirs) in ours.into_iter().zip(theirs) {
+        items.extend(ours.into_iter().chain(theirs).cloned());
+        items.extend(old.next().cloned());
+    }
+    Some(items)
+}
+
+/// What one side did to a base item.
+#[derive(Clone, Copy)]
+enum OldItem<'v, 'a> {
+    Kept,
+    Edited(&'v Value<'a>),
+    Removed,
+}
+
+/// What one side did to a list whose items `metadata.name` tells apart.
+struct NamedEdits<'v, 'a> {
+    /// One entry per base item.
+    old: Vec<OldItem<'v, 'a>>,
+    /// The new items: one list for the place before each base item and one
+    /// for the end.
+    new: Vec<Vec<&'v Value<'a>>>,
+}
+
+impl<'v, 'a> NamedEdits<'v, 'a> {
+    /// `None` when `side` holds the base items in another order, or changed
+    /// what an item is (see [`same_identity`]). `names` are those of `base`.
+    fn read(
+        base: &[Value<'a>],
+        names: &HashMap<Cow<'_, str>, usize>,
+        side: &'v [Value<'a>],
+    ) -> Option<Self> {
+        let mut old = vec![OldItem::Removed; base.len()];
+        let mut new = vec![Vec::new(); base.len() + 1];
+        // The place after the last base item seen.
+        let mut place = 0;
+        for item in side {
+            let Some(&i) = names.get(&metadata_name(item)?) else {
+                new.get_mut(place)?.push(item);
+                continue;
+            };
+            if i < place {
+                return None;
+            }
+            place = i + 1;
+            let was = base.get(i)?;
+            *old.get_mut(i)? = if same_text(was, item) {
+                OldItem::Kept
+            } else if same_identity(was, item) {
+                OldItem::Edited(item)
+            } else {
+                return None;
+            };
+        }
+        Some(Self { old, new })
+    }
+
+    /// The items this side added or edited.
+    fn changed(&self) -> Vec<&'v Value<'a>> {
+        let edited = self.old.iter().filter_map(|old| match old {
+            OldItem::Edited(item) => Some(*item),
+            _ => None,
+        });
+        self.new.iter().flatten().copied().chain(edited).collect()
+    }
+}
+
+/// The items of a list whose items `metadata.name` tells apart, the
+/// Kubernetes form: each side's additions, edits and removals. New items go
+/// after the base item they follow, ours' first; when the names rise in byte
+/// order in all three versions, the result is sorted by name instead. `None`
+/// (a conflict) unless all of this holds:
+///
+/// - Every item has a `metadata.name`, a non-empty string no other item of
+///   that version has.
+/// - No name is new on both sides, whatever the items hold.
+/// - No base item is edited or removed on both sides, not even alike.
+/// - No side reordered the base items, or changed the `kind`, `apiVersion` or
+///   `metadata.namespace` of one.
+/// - The new and edited items of the two sides share no new value (see
+///   [`share_a_new_value`]).
+/// - No new or edited item mentions the name of an item the other side removed.
+fn merge_by_metadata_name<'a>(
+    b: &[Value<'a>],
+    o: &[Value<'a>],
+    t: &[Value<'a>],
+) -> Option<Vec<Value<'a>>> {
+    let names = by_metadata_name(b)?;
+    let (our_names, their_names) = (by_metadata_name(o)?, by_metadata_name(t)?);
+    if our_names
+        .keys()
+        .any(|name| their_names.contains_key(name) && !names.contains_key(name))
+    {
+        return None;
+    }
+    let ours = NamedEdits::read(b, &names, o)?;
+    let theirs = NamedEdits::read(b, &names, t)?;
+    let (our_changes, their_changes) = (ours.changed(), theirs.changed());
+    let base: Vec<_> = b.iter().collect();
+    if share_a_new_value(&base, &our_changes, &their_changes, true)? {
+        return None;
+    }
+    let mut items: Vec<&Value<'a>> = Vec::with_capacity(o.len() + t.len());
+    let mut places = ours.new.iter().zip(&theirs.new);
+    for ((was, our), their) in b.iter().zip(&ours.old).zip(&theirs.old) {
+        let (new_ours, new_theirs) = places.next()?;
+        items.extend(new_ours.iter().chain(new_theirs));
+        let (done, other_changes) = match (our, their) {
+            (done, OldItem::Kept) => (done, &their_changes),
+            (OldItem::Kept, done) => (done, &our_changes),
+            _ => return None,
+        };
+        match done {
+            OldItem::Kept => items.push(was),
+            OldItem::Edited(item) => items.push(item),
+            OldItem::Removed => {
+                let name = metadata_name(was)?;
+                if other_changes.iter().any(|v| mentions(v, &name)) {
+                    return None;
+                }
+            }
+        }
+    }
+    let (new_ours, new_theirs) = places.next()?;
+    items.extend(new_ours.iter().chain(new_theirs));
+    if [b, o, t].into_iter().all(names_rise) {
+        items.sort_by_cached_key(|item| metadata_name(item));
+    }
+    Some(items.into_iter().cloned().collect())
+}
+
+/// Where each `metadata.name` of `items` is. `None` when an item has none or
+/// two items share one.
+fn by_metadata_name<'v>(items: &'v [Value<'_>]) -> Option<HashMap<Cow<'v, str>, usize>> {
+    let mut names = HashMap::with_capacity(items.len());
+    for (i, item) in items.iter().enumerate() {
+        if names.insert(metadata_name(item)?, i).is_some() {
+            return None;
+        }
+    }
+    Some(names)
+}
+
+/// Whether each item's `metadata.name` is greater, in byte order, than the one
+/// before it.
+fn names_rise(items: &[Value<'_>]) -> bool {
+    items
+        .windows(2)
+        .all(|w| matches!(w, [a, b] if metadata_name(a) < metadata_name(b)))
+}
+
+/// The member of object `v` whose key decodes to `key`.
+fn member<'v, 'a>(v: &'v Value<'a>, key: &str) -> Option<&'v Value<'a>> {
+    let Kind::Object(members) = &v.kind else {
+        return None;
+    };
+    members
+        .iter()
+        .find(|(k, _)| decode_key(k).is_some_and(|k| k == key))
+        .map(|(_, v)| v)
+}
+
+/// The `metadata.name` of `item`, if it is a non-empty string.
+fn metadata_name<'v>(item: &'v Value<'_>) -> Option<Cow<'v, str>> {
+    match member(member(item, "metadata")?, "name")?.kind {
+        Kind::Scalar(s) if s.starts_with('"') => decode_key(s).filter(|name| !name.is_empty()),
+        _ => None,
+    }
+}
+
+/// Whether two items of one `metadata.name` also agree on the members that
+/// say, with the name, which object it is. One that does not decode never
+/// agrees.
+fn same_identity(a: &Value<'_>, b: &Value<'_>) -> bool {
+    let same = |a: Option<&Value<'_>>, b: Option<&Value<'_>>| match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => plain_text(a).is_some_and(|a| plain_text(b) == Some(a)),
+        _ => false,
+    };
+    let namespace = |v| member(member(v, "metadata")?, "namespace");
+    same(member(a, "kind"), member(b, "kind"))
+        && same(member(a, "apiVersion"), member(b, "apiVersion"))
+        && same(namespace(a), namespace(b))
+}
+
+/// Whether the string `name` is a value anywhere in `v`. A string that does
+/// not decode is taken for it.
+fn mentions(v: &Value<'_>, name: &str) -> bool {
+    match &v.kind {
+        Kind::Scalar(s) => s.starts_with('"') && decode_key(s).map_or(true, |s| s == name),
+        Kind::Merged(_) => true,
+        Kind::Array(items) => items.iter().any(|v| mentions(v, name)),
+        Kind::Object(members) => members.iter().any(|(_, v)| mentions(v, name)),
+    }
 }
 
 /// Whether every item is an object whose member `key` is a non-empty string
@@ -2409,9 +2616,10 @@ fn plain_text(v: &Value<'_>) -> Option<String> {
 /// what both added. A value only both sides have counts as changed. This
 /// can't tell a count from any other number, so it answers for all of them.
 ///
-/// Items of an array have no key to match them by. When both sides only added
-/// some, an item both added is the same change; after any other edit on both
-/// sides, every number in the array may be one.
+/// When both sides only added items to an array, an item both added is the
+/// same change. After any other edit on both sides, items are matched by their
+/// `metadata.name`; where that does not tell them apart, every number in the
+/// array may be one.
 fn same_new_count(b: Option<&Value<'_>>, o: &Value<'_>, t: &Value<'_>) -> bool {
     if b == Some(o) || b == Some(t) {
         return false;
@@ -2438,18 +2646,39 @@ fn same_new_count(b: Option<&Value<'_>>, o: &Value<'_>, t: &Value<'_>) -> bool {
                 Some(Kind::Array(bi)) => bi.as_slice(),
                 _ => &[],
             };
-            let (Some(ours), Some(theirs)) = (added_items(bi, oi), added_items(bi, ti)) else {
+            if let (Some(ours), Some(theirs)) = (added_items(bi, oi), added_items(bi, ti)) {
+                return share_a_counting_item(&ours.concat(), &theirs.concat());
+            }
+            let (Some(bn), Some(on), Some(tn)) = (
+                by_metadata_name(bi),
+                by_metadata_name(oi),
+                by_metadata_name(ti),
+            ) else {
                 return holds_number(o);
             };
-            // An item that does not decode is taken for a shared one.
-            let ours: HashSet<_> = ours.into_iter().flatten().map(plain_text).collect();
-            theirs
-                .into_iter()
-                .flatten()
-                .any(|t| holds_number(t) && (ours.contains(&plain_text(t)) || ours.contains(&None)))
+            let new = |names: &HashMap<_, usize>| -> Vec<_> {
+                let new = names.iter().filter(|(name, _)| !bn.contains_key(*name));
+                new.map(|(_, &i)| i).collect()
+            };
+            let ours: Vec<_> = new(&on).into_iter().filter_map(|i| oi.get(i)).collect();
+            let theirs: Vec<_> = new(&tn).into_iter().filter_map(|i| ti.get(i)).collect();
+            on.iter().any(|(name, &i)| {
+                let b = bn.get(name).and_then(|&i| bi.get(i));
+                let t = tn.get(name).and_then(|&i| ti.get(i));
+                matches!((oi.get(i), t), (Some(o), Some(t)) if same_new_count(b, o, t))
+            }) || share_a_counting_item(&ours, &theirs)
         }
         _ => false,
     }
+}
+
+/// Whether an item of `ours` and one of `theirs` are the same value and hold a
+/// number. An item that does not decode is taken for a shared one.
+fn share_a_counting_item(ours: &[&Value<'_>], theirs: &[&Value<'_>]) -> bool {
+    let ours: HashSet<_> = ours.iter().map(|v| plain_text(v)).collect();
+    theirs
+        .iter()
+        .any(|t| holds_number(t) && (ours.contains(&plain_text(t)) || ours.contains(&None)))
 }
 
 /// Whether `v` is or holds a number, or a string with a digit in it (`"3"`,
