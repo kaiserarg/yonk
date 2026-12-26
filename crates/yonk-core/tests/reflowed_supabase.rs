@@ -1,6 +1,7 @@
 //! Two shapes of real files where both sides edited one statement or one JSX
 //! tag and one side also moved line breaks (bead yonk-cw5k9.50). They stay a
-//! conflict. The clean merges show how close they are to the rule of
+//! conflict, and so does a name one side lost and the other newly uses in
+//! another statement (bead yonk-7wgvu). The clean merges show how close they are to the rule of
 //! `reflowed_both_edit.rs`.
 
 use std::path::Path;
@@ -204,16 +205,107 @@ fn a_removed_or_renamed_name_the_other_side_newly_uses_conflicts() {
     }
 }
 
-/// A false clean merge, not made by `reflowed`: `same_statement` is asked
-/// first, merges the third statement alone, and does not see that the first
-/// one lost the name. `yonk check` reports the result as a broken reference.
+/// Not a case of `reflowed`: `same_statement` is asked first and merges the
+/// third statement, so it has to see that the first one lost the name.
 #[test]
-#[ignore = "known false clean merge of same_statement, found by yonk-cw5k9.50"]
 fn a_removed_name_newly_used_in_a_statement_only_reformatted_conflicts() {
     let edit = swap(SETUP, "makeMail(mailStubs)", "makeMail(mailStubs, readRow)");
     conflicts("removed", "a.ts", [SETUP, &without_read(), &edit]);
     let renamed = swap(SETUP_SPLIT, "    readRow,\n", "    scanRow,\n");
     conflicts("renamed", "a.ts", [SETUP, &renamed, &edit]);
+}
+
+/// The name stays in the text, but not as a name that is bound.
+#[test]
+fn a_lost_name_that_is_still_written_somewhere_conflicts() {
+    let edit = swap(SETUP, "makeMail(mailStubs)", "makeMail(mailStubs, readRow)");
+    let renamed = swap(SETUP_SPLIT, "    readRow,\n", "    readRow: scanRow,\n");
+    conflicts("key", "a.ts", [SETUP, &renamed, &edit]);
+
+    let member = |text: &str| swap(text, "fakeClock(10)", "fakeClock(rowStubs.readRow)");
+    let (base, removed) = (member(SETUP), member(&without_read()));
+    conflicts("member", "a.ts", [&base, &removed, &member(&edit)]);
+
+    // Bound again, but only inside a callback.
+    let inner = |text: &str| swap(text, "fakeClock(10)", "fakeClock((readRow) => readRow.at)");
+    let (base, removed) = (inner(SETUP), inner(&without_read()));
+    conflicts("inner", "a.ts", [&base, &removed, &inner(&edit)]);
+
+    let edit = swap(SETUP, "makeMail(mailStubs)", "makeMail(mailStubs, `${readRow}`)");
+    conflicts("template", "a.ts", [SETUP, &without_read(), &edit]);
+}
+
+/// The formatter takes the name out of the pattern and binds it next to it.
+#[test]
+fn a_name_bound_another_way_merges() {
+    let bound = "  } = makeRows(rowStubs);\n  const readRow = rowStubs.read;\n";
+    let formatted = swap(&without_read(), "  } = makeRows(rowStubs);\n", bound);
+    let edit = swap(SETUP, "makeMail(mailStubs)", "makeMail(mailStubs, readRow)");
+    let want = swap(&formatted, "makeMail(mailStubs)", "makeMail(mailStubs, readRow)");
+    clean("bound", "a.ts", [SETUP, &formatted, &edit], &want);
+}
+
+const PY: &str = "def setup(rows, mail):
+    open_row, read_row, close_row = make_rows(rows)
+    clock = fake_clock(10)
+    pair = make_mail([\"a\", \"b\"], mail)
+    return clock, pair
+";
+
+const PY_LIST: &str = "[
+        \"a\",
+        \"b\",
+    ]";
+
+const GO: &str = "package a
+
+func setup(rows Rows, mail Mail) Pair {
+\topenRow, readRow, closeRow := makeRows(rows)
+\tclock := fakeClock(10)
+\tpair := makeMail([]string{\"a\", \"b\"}, mail)
+\treturn use(clock, pair)
+}
+";
+
+const GO_LIST: &str = "[]string{
+\t\t\"a\",
+\t\t\"b\",
+\t}";
+
+/// The first statement loses a name, the third one is only split, and the
+/// other side passes that name, or another one, to the third.
+#[test]
+fn a_lost_name_newly_used_conflicts_and_another_one_merges() {
+    let ts_removed = without_read();
+    let ts_renamed = swap(SETUP_SPLIT, "    readRow,\n", "    scanRow,\n");
+    let py = swap(PY, "[\"a\", \"b\"]", PY_LIST);
+    let go = swap(GO, "[]string{\"a\", \"b\"}", GO_LIST);
+    for (path, base, sides, lost, call) in [
+        ("a.ts", SETUP, [ts_removed, ts_renamed], "readRow", "(mailStubs)"),
+        (
+            "a.py",
+            PY,
+            ["", " scan_row,"].map(|to| swap(&py, " read_row,", to)),
+            "read_row",
+            "], mail)",
+        ),
+        (
+            "a.go",
+            GO,
+            ["", " scanRow,"].map(|to| swap(&go, " readRow,", to)),
+            "readRow",
+            "}, mail)",
+        ),
+    ] {
+        let using = |text: &str, name: &str| {
+            swap(text, call, &call.replace(')', &format!(", {name})")))
+        };
+        for formatted in &sides {
+            conflicts("lost", path, [base, formatted, &using(base, lost)]);
+            let want = using(formatted, "other");
+            clean("other", path, [base, formatted, &using(base, "other")], &want);
+        }
+    }
 }
 
 #[test]
