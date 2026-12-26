@@ -4860,7 +4860,7 @@ fn unit_rules(
     .or_else(|| {
         offered(
             "keyed_list_items",
-            keyed_list_items::merge(texts, kind, lang),
+            keyed_list_items::merge(texts, kind, lang, files),
         )
     })
     .or_else(|| {

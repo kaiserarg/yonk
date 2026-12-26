@@ -21,6 +21,27 @@
 //! the unit stays a conflict. The result is parsed again and must hold exactly
 //! the items meant.
 //!
+//! The list can also be in the one argument of a call that is a statement of a
+//! function (bead yonk-cw5k9.73):
+//!
+//! ```text
+//! registry.register({
+//!   pluginId: 'core',
+//!   configs: [
+//!     { id: Components.TableV1, component: Table },
+//!     // ours adds { id: Components.FormV1, component: Form } here, ..
+//!   ],
+//! });
+//! ```
+//!
+//! There every object needs an `id` of its own, all strings or numbers or all
+//! members of one constant ([`ids_distinct`]), and none may have a key for its
+//! place, such as `order`. A new object may use a name the other side's list
+//! doesn't, as each side imports its own component: the checks of the whole
+//! file find one that the merge leaves without a definition. They don't look
+//! at the members of a constant, so [`ids_untouched`] does. That two members
+//! have the same value can't be seen here.
+//!
 //! When the two objects go to different places of the list, git's line merge
 //! is clean, also if they are two versions of one entry: the same `name`,
 //! another `url`. [`doubled`] finds that in a clean merge, in any list of a
@@ -60,10 +81,21 @@ const RIVAL: [&str; 18] = [
     "primary",
 ];
 
-/// Merge the units `[base, ours, theirs]` when both sides only inserted
-/// objects at the same place of the same list. `None` on any doubt.
-pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Option<String> {
-    if kind != EntityKind::Constant
+/// Parts of keys that give an object its place on screen, in lower case.
+const PLACE: [&str; 7] = [
+    "order", "position", "index", "priority", "rank", "weight", "sort",
+];
+
+/// Merge the units `[base, ours, theirs]` of `files` when both sides only
+/// inserted objects at the same place of the same list. `None` on any doubt.
+pub(super) fn merge(
+    texts: [&str; 3],
+    kind: EntityKind,
+    lang: Language,
+    files: [&str; 3],
+) -> Option<String> {
+    let call = kind == EntityKind::Function;
+    if !(call || kind == EntityKind::Constant)
         || !matches!(
             lang,
             Language::TypeScript | Language::Tsx | Language::JavaScript
@@ -79,11 +111,14 @@ pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Optio
     let [pb, po, pt] = [b, o, t].map(|src| parse_with_tree(lang, src).ok());
     let (pb, po, pt) = (pb?, po?, pt?);
     let srcs = [b, o, t];
-    let values = [
-        assigned(pb.tree.root_node())?,
-        assigned(po.tree.root_node())?,
-        assigned(pt.tree.root_node())?,
-    ];
+    let roots = [&pb, &po, &pt].map(|parsed| parsed.tree.root_node());
+    let (stmt, values) = if call {
+        let (i, values) = call_argument(roots, srcs)?;
+        (Some(i), values)
+    } else {
+        let [vb, vo, vt] = roots.map(assigned);
+        (None, [vb?, vo?, vt?])
+    };
     let (path, [lb, lo, lt]) = changed_list(srcs, values)?;
     let (lb, lo, lt) = (List::new(lb, b)?, List::new(lo, o)?, List::new(lt, t)?);
 
@@ -94,11 +129,23 @@ pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Optio
     let new_o = lb.inserted(&lo, k)?;
     let new_t = lb.inserted(&lt, k)?;
     let (add_o, add_t) = (lo.items.get(new_o)?, lt.items.get(new_t)?);
-    if !all_distinct([&lb.items, add_o, add_t])
+    let all = [&lb.items, add_o, add_t];
+    let allowed = if call {
+        ids_distinct(all)
+            && !all.into_iter().flatten().any(|it| it.placed)
+            && !add_o
+                .iter()
+                .any(|x| add_t.iter().any(|y| x.shares(y, "component")))
+            && names_known_in_call(add_o, &lt.items)
+            && names_known_in_call(add_t, &lo.items)
+            && ids_untouched(add_o, files[0], files[2])
+            && ids_untouched(add_t, files[0], files[1])
+    } else {
+        all_distinct(all) && names_known(add_o, &lt.items) && names_known(add_t, &lo.items)
+    };
+    if !allowed
         || add_o.iter().any(|x| add_t.iter().any(|y| x.rivals(y)))
         || !add_o.iter().chain(add_t).all(Item::is_plainly_named)
-        || !names_known(add_o, &lt.items)
-        || !names_known(add_t, &lo.items)
     {
         return None;
     }
@@ -109,7 +156,12 @@ pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Optio
 
     // Parse it again: the list must hold exactly the items meant.
     let again = parse_with_tree(lang, &merged).ok()?;
-    let list = follow(assigned(again.tree.root_node())?, &path)?;
+    let root = again.tree.root_node();
+    let value = match stmt {
+        Some(i) => argument(*body(root)?.get(i)?, &merged)?.1,
+        None => assigned(root)?,
+    };
+    let list = follow(value, &path)?;
     let got = List::new(list, &merged)?;
     let want = [lb.items.get(..k)?, add_o, add_t, lb.items.get(k..)?];
     got.items
@@ -305,6 +357,82 @@ fn assigned(root: Node) -> Option<Node> {
     bare(d.child_by_field_name("value")?)
 }
 
+/// The statement that differs in the function each of `roots` holds, and the
+/// argument of its call. `None` when more than one statement differs, or the
+/// call isn't the same in all three but for its argument.
+fn call_argument<'t>(roots: [Node<'t>; 3], srcs: [&str; 3]) -> Option<(usize, [Node<'t>; 3])> {
+    let [b, o, t] = roots.map(body);
+    let (b, o, t) = (b?, o?, t?);
+    if b.len() != o.len() || b.len() != t.len() {
+        return None;
+    }
+    let [src_b, src_o, src_t] = srcs;
+    let mut differs = b
+        .into_iter()
+        .zip(o)
+        .zip(t)
+        .enumerate()
+        .filter(|(_, ((b, o), t))| {
+            let base = src_b.get(b.byte_range());
+            base.is_none() || base != src_o.get(o.byte_range()) || base != src_t.get(t.byte_range())
+        });
+    let (i, ((b, o), t)) = differs.next()?;
+    if differs.next().is_some() {
+        return None;
+    }
+    let (callee_b, b) = argument(b, src_b)?;
+    let (callee_o, o) = argument(o, src_o)?;
+    let (callee_t, t) = argument(t, src_t)?;
+    (callee_b == callee_o && callee_b == callee_t).then_some((i, [b, o, t]))
+}
+
+/// The statements and comments in the body of the one (async) `function` that
+/// `root` holds, optionally exported.
+fn body(root: Node) -> Option<Vec<Node>> {
+    let mut stmts = named_children(root);
+    stmts.retain(|n| n.kind() != "comment");
+    let [stmt] = stmts.as_slice() else {
+        return None;
+    };
+    let decl = if stmt.kind() == "export_statement" {
+        stmt.child_by_field_name("declaration")?
+    } else {
+        *stmt
+    };
+    (decl.kind() == "function_declaration")
+        .then(|| decl.child_by_field_name("body").map(named_children))?
+}
+
+/// What the statement `stmt` calls, a name or an `a.b`, and the one argument.
+/// The result of the call may only be awaited: if it is assigned, returned or
+/// used in another call, the place of an item in the list may count.
+fn argument<'t, 's>(stmt: Node<'t>, src: &'s str) -> Option<(&'s str, Node<'t>)> {
+    if stmt.kind() != "expression_statement" {
+        return None;
+    }
+    let mut call = stmt.named_child(0)?;
+    if call.kind() == "await_expression" {
+        call = call.named_child(0)?;
+    }
+    if call.kind() != "call_expression" {
+        return None;
+    }
+    let callee = call.child_by_field_name("function")?;
+    let mut part = callee;
+    while part.kind() == "member_expression" {
+        part = part.child_by_field_name("object")?;
+    }
+    let args = call.child_by_field_name("arguments")?;
+    if !matches!(part.kind(), "identifier" | "this") || args.kind() != "arguments" {
+        return None;
+    }
+    let args = named_children(args);
+    let [arg] = args.as_slice() else {
+        return None;
+    };
+    Some((src.get(callee.byte_range())?, bare(*arg)?))
+}
+
 /// `value` without the `as T` and `satisfies T` after it.
 fn bare(mut value: Node) -> Option<Node> {
     while matches!(value.kind(), "as_expression" | "satisfies_expression") {
@@ -384,6 +512,8 @@ struct Item<'a> {
     fields: HashMap<&'a str, Value<'a>>,
     /// The variables, `a.b` accesses and types it uses.
     names: HashSet<&'a str>,
+    /// Whether it, or an object in it, has a key like those of [`PLACE`].
+    placed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -392,14 +522,19 @@ struct Value<'a> {
     text: &'a str,
     /// A non-empty string without escapes, or a decimal integer.
     plain: bool,
+    /// An `a.b`, not a string that looks like one.
+    is_member: bool,
 }
 
 impl Item<'_> {
     fn rivals(&self, other: &Item) -> bool {
-        RIVAL.iter().any(|key| {
-            let pair = self.fields.get(key).zip(other.fields.get(key));
-            pair.is_some_and(|(a, b)| a.text == b.text)
-        })
+        RIVAL.iter().any(|key| self.shares(other, key))
+    }
+
+    /// Whether both have `key`, with the same value.
+    fn shares(&self, other: &Item, key: &str) -> bool {
+        let pair = self.fields.get(key).zip(other.fields.get(key));
+        pair.is_some_and(|(a, b)| a.text == b.text)
     }
 
     /// Whether what it has of the [`IDENTITY`] keys can be compared.
@@ -418,6 +553,61 @@ fn all_distinct(items: [&[Item]; 3]) -> bool {
         items.into_iter().flatten().all(|it| {
             let value = it.fields.get(key).filter(|v| v.plain);
             value.is_some_and(|v| seen.insert(v.text))
+        })
+    })
+}
+
+/// Whether every object has another `id`, and all are written in one way: as
+/// plain values, or as members of one constant. `'form'` and `Components.Form`
+/// may be the same, and so may members of two constants.
+fn ids_distinct(items: [&[Item]; 3]) -> bool {
+    let mut seen = HashSet::new();
+    let mut form = None;
+    items.into_iter().flatten().all(|it| {
+        let Some(id) = it.fields.get("id") else {
+            return false;
+        };
+        let constant = member_of(id);
+        (id.plain || constant.is_some())
+            && *form.get_or_insert(constant) == constant
+            && seen.insert(id.text)
+    })
+}
+
+/// `Components` of the value `Components.Form`. A name that doesn't start with
+/// a capital may be a variable: `props.id`.
+fn member_of<'a>(value: &Value<'a>) -> Option<&'a str> {
+    let word = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$'))
+    };
+    let (constant, member) = value.text.split_once('.').filter(|_| value.is_member)?;
+    let capital = constant.starts_with(|c: char| c.is_ascii_uppercase());
+    (capital && word(constant) && word(member)).then_some(constant)
+}
+
+/// Whether the file `other` has the same lines with the member (`Form` of
+/// `Components.Form`) that the `id` of each `new` object names as `base` has.
+/// If not, the other side may have removed it or given it another value.
+fn ids_untouched(new: &[Item], base: &str, other: &str) -> bool {
+    new.iter()
+        .filter_map(|it| it.fields.get("id").filter(|id| id.is_member))
+        .filter_map(|id| id.text.rsplit('.').next())
+        .all(|member| {
+            let lines = |file| str::lines(file).filter(|line| line.contains(member));
+            lines(base).eq(lines(other))
+        })
+}
+
+/// [`names_known`] in a call: a new object may also use its own `id`, and a
+/// name that is all of a field's value, such as the component it is for.
+fn names_known_in_call(new: &[Item], other: &[Item]) -> bool {
+    new.iter().all(|it| {
+        it.names.iter().all(|name| {
+            other.iter().any(|x| x.names.contains(name))
+                || it.fields.get("id").is_some_and(|id| id.text == *name)
+                || (!name.contains('.') && it.fields.values().any(|v| !v.plain && v.text == *name))
         })
     })
 }
@@ -508,6 +698,7 @@ fn item<'a>(node: Node, lead: usize, src: &'a str) -> Option<Item<'a>> {
         }
     }
     let mut names = HashSet::new();
+    let mut placed = false;
     let mut todo = vec![node];
     while let Some(n) = todo.pop() {
         match n.kind() {
@@ -523,7 +714,8 @@ fn item<'a>(node: Node, lead: usize, src: &'a str) -> Option<Item<'a>> {
                 todo.extend(named_children(n));
             }
             "pair" => {
-                key_of(n, src)?;
+                let key = key_of(n, src)?.to_ascii_lowercase();
+                placed |= PLACE.iter().any(|part| key.contains(part));
                 todo.push(n.child_by_field_name("value")?);
             }
             "member_expression" => {
@@ -550,6 +742,7 @@ fn item<'a>(node: Node, lead: usize, src: &'a str) -> Option<Item<'a>> {
         at,
         fields,
         names,
+        placed,
     })
 }
 
@@ -587,13 +780,19 @@ fn value_of<'a>(value: Node, src: &'a str) -> Option<Value<'a>> {
             Value {
                 text,
                 plain: !text.is_empty() && !text.contains('\\'),
+                is_member: false,
             }
         }
         "number" => Value {
             text,
             plain: text.bytes().all(|c| c.is_ascii_digit()),
+            is_member: false,
         },
-        _ => Value { text, plain: false },
+        kind => Value {
+            text,
+            plain: false,
+            is_member: kind == "member_expression",
+        },
     })
 }
 
