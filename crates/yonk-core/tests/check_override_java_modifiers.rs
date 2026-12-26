@@ -396,6 +396,84 @@ fn a_problem_the_merge_did_not_cause_is_not_reported() {
     }
 }
 
+/// The side that adds the override does not compile alone: it fits the method
+/// the other side changes, but not that of another supertype.
+#[test]
+fn an_override_that_another_supertype_already_refused_is_not_reported() {
+    let m = |member: &str| {
+        let text = format!("class M extends K {{ {member} }}");
+        vec![same("p/M.java", &p(&text))]
+    };
+    let i = |member: &str| {
+        let text = format!("interface I {{ {member} }}");
+        vec![same("p/I.java", &p(&text))]
+    };
+    let b = |member: &str| {
+        let text = format!("class B {{ {member} }}");
+        vec![same("p/B.java", &p(&text))]
+    };
+    let under_m = |sub: &str| sub.replace("extends K", "extends M");
+    let and_i = |sub: &str| sub.replace("extends K", "extends K implements I");
+    let under_b = PLAIN.replace("implements K", "extends B implements K");
+    let marked = |sub: &str| sub.replace("public int", "@Override public int");
+    let string = "public String run() { return null; }";
+    no_finding(vec![
+        (
+            "weaker, a middle class is public",
+            made_public(&under_m(WEAKER), m("public void run() {}")),
+        ),
+        (
+            "weaker, a second interface is public",
+            made_public(&and_i(WEAKER), i("void run();")),
+        ),
+        (
+            "weaker, a second interface returns int",
+            made_public(&and_i(WEAKER), i("int run();")),
+        ),
+        (
+            "return, a superclass clashes",
+            retyped(&under_b, b(string)),
+        ),
+        (
+            "return, a superclass clashes, @Override",
+            retyped(&marked(&under_b), b(string)),
+        ),
+        (
+            "return, a second interface clashes",
+            retyped(&PLAIN.replace("implements K", "implements K, I"), i("String run();")),
+        ),
+        (
+            "static, a middle class is static",
+            made_static(&under_m(STATIC), m("static void run() {}")),
+        ),
+        (
+            "static, weaker than K before",
+            case(
+                &class("public void run() {}"),
+                &class("public static void run() {}"),
+                STATIC,
+                vec![],
+            ),
+        ),
+        (
+            "static, returned another type before",
+            made_static(&STATIC.replace("void run() {}", "int run() { return 2; }"), vec![]),
+        ),
+    ]);
+    // Legal before the merge: a class does not inherit an interface's static
+    // method.
+    assert_found(
+        "a static method of a second interface",
+        &made_static(&and_i(STATIC), i("static void run() {}")),
+        Some(STATIC_SAYS),
+    );
+    assert_found(
+        "a middle class without the method",
+        &made_public(&under_m(WEAKER), m("")),
+        Some(WEAKER_SAYS),
+    );
+}
+
 #[test]
 fn an_unclear_or_legal_case_is_not_reported() {
     let twice = || vec![same("q/K.java", "package q;\n\nclass K {}\n")];

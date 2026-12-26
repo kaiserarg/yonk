@@ -52,7 +52,9 @@
 //! same parameters, and one it can override; every other method it may match
 //! must disagree with it too. The rules for doubt above hold here as well. A
 //! method of the same name whose return type was already wrong before the
-//! merge, with or without `@Override`, keeps the check silent.
+//! merge, with or without `@Override`, keeps the check silent. So does an
+//! override that already did not fit one of its supertypes' methods, by its
+//! return type, its access or as that is static, even if it fit the others.
 //!
 //! A public method without `@Override` counts too when its class, enum or
 //! record names the interface with the method in its own `implements`: it can
@@ -183,6 +185,11 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
             let old: HashSet<&str> = old.iter().map(|c| c.method.name).collect();
             clashing.retain(|c| c.change != change || !old.contains(c.method.name));
         }
+        // Refused before the merge, even if another supertype's method fit.
+        clashing.retain(|c| {
+            let ty = merged.types.get(c.ty);
+            ty.is_some_and(|ty| !v.misfits(ty, c.method))
+        });
     }
 
     // The name of the supertype the method was in.
@@ -332,6 +339,26 @@ enum Change {
     Static,
     /// It is more visible than the override.
     Weaker,
+}
+
+impl Change {
+    const ALL: [Change; 3] = [Change::Returns, Change::Static, Change::Weaker];
+
+    /// Whether `method` of the type `ty` surely does not fit `m` of its
+    /// supertype `up` in this way, if it overrides that.
+    fn misfit(self, ty: &Type, method: &Method, up: &Type, m: &Method) -> bool {
+        if self == Change::Returns {
+            return m.clashes(method);
+        }
+        if method.is_static || method.access == Access::Private {
+            // It overrides nothing.
+            return false;
+        }
+        match self {
+            Change::Static => m.hides(),
+            _ => !m.is_fixed() && m.access_in(up.kind) > method.access_in(ty.kind),
+        }
+    }
 }
 
 /// What a finding is about: the merged type with the override, the method's
@@ -1261,20 +1288,9 @@ impl<'a> Version<'a> {
                     .filter_map(|&up| Some((up, self.types.get(up)?)))
             };
             for method in methods {
-                if change != Change::Returns
-                    && (method.is_static || method.access == Access::Private)
-                {
-                    // It overrides nothing.
-                    continue;
-                }
-                let misfit = |up: &Type, m: &Method| match change {
-                    Change::Returns => m.clashes(method),
-                    Change::Static => m.hides(),
-                    Change::Weaker => {
-                        !m.is_fixed() && m.access_in(up.kind) > method.access_in(ty.kind)
-                    }
+                let fits = |up: &Type, m: &Method| {
+                    m.may_match(method) && !change.misfit(ty, method, up, m)
                 };
-                let fits = |up: &Type, m: &Method| m.may_match(method) && !misfit(up, m);
                 if ups().any(|(_, up)| up.methods.iter().any(|m| fits(up, m))) {
                     continue;
                 }
@@ -1297,6 +1313,41 @@ impl<'a> Version<'a> {
             }
         }
         out
+    }
+
+    /// Whether `method` of `ty`, both of any version, is here too and in any way
+    /// surely does not fit one of the methods it overrides, whether or not it
+    /// fits the others.
+    fn misfits(&self, ty: &Type, method: &Method) -> bool {
+        self.types.iter().enumerate().any(|(t, own)| {
+            if own.file != ty.file || own.key() != ty.key() {
+                return false;
+            }
+            let mut methods = own
+                .methods
+                .iter()
+                .filter(|m| m.name == method.name && m.params == method.params)
+                .peekable();
+            if methods.peek().is_none() {
+                return false;
+            }
+            let Some(chain) = self.chain(t) else {
+                return false;
+            };
+            let ups = || chain.iter().filter_map(|&up| self.types.get(up));
+            methods.any(|method| {
+                ups().any(|up| {
+                    let same_package = self.same_package(up, own) == Some(true);
+                    Change::ALL.iter().any(|&change| {
+                        // Nothing inherits the static method of an interface.
+                        (change != Change::Static || up.kind != Kind::Interface)
+                            && up
+                                .pick(method, same_package, change)
+                                .is_some_and(|m| change.misfit(own, method, up, m))
+                    })
+                })
+            })
+        })
     }
 
     /// Whether the method of `c`, without `@Override`, surely implements one
