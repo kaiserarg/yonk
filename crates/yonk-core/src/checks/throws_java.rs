@@ -19,7 +19,11 @@
 //! - `new K(..).m(..)`, where `K` is a class that is not abstract;
 //! - a bare `m(..)` right in a method or constructor of `K`, not in a type
 //!   inside it, and for an instance method not from a static context;
-//! - `new K(..)` itself, for the constructor of a class that is not abstract.
+//! - `new K(..)` itself, for the constructor of a class that is not abstract;
+//! - `super(..)` in a constructor of a class that `extends K`, also the
+//!   `super()` Java adds to a constructor without one and to a class without a
+//!   constructor. No `try` can surround it, so only the `throws` of the
+//!   constructor handles it.
 //!
 //! A finding needs such a call that the other side added to a method or
 //! constructor, and that nothing around it handles in the merged text.
@@ -83,8 +87,9 @@
 //! # Known misses
 //!
 //! Inherited calls, a bare call in a nested class of a method of
-//! the class around it, `this.m()`, `this(..)`, `super(..)` and the `super()`
-//! Java adds itself, `new K() { .. }`, `new p.K()`, `var`,
+//! the class around it, `this.m()`, `this(..)`, `new K() { .. }`,
+//! `new p.K()`, `extends p.K`, the `super(..)` of a local or anonymous class or
+//! to a private constructor from a class nested in `K`, `var`,
 //! `(new K()).m()`, `p.K.m()`, `new p.K().m()`, and `K.m()` in a file with an
 //! `import static a.B.*`, which may bring a variable `K`. A class of the
 //! package that the merge does not show and that has the name of a JDK
@@ -318,6 +323,8 @@ enum Use {
     Lambda,
     /// A method reference for one of [`FUNCTIONAL`].
     Reference,
+    /// A subclass constructor's `super(..)`, written or implicit.
+    Super,
 }
 
 /// How many calls there are, and how many of them surely ignore an exception.
@@ -442,6 +449,10 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                 ),
                 (Use::Reference, Some((line, name))) => format!(
                     "a method reference to it for `{name}`, which may not throw {it} (line {line})"
+                ),
+                (Use::Super, _) => format!(
+                    "a `super(..)` call, written or implicit, in a constructor that does not \
+                     declare {it}"
                 ),
                 _ => format!("a {call} that neither catches nor declares {it}"),
             };
@@ -787,6 +798,8 @@ struct Method<'a> {
     varargs: bool,
     is_static: bool,
     is_private: bool,
+    /// It is `public` or `protected`: a subclass in any package can call it.
+    is_open: bool,
     /// It has the annotation `@Override`.
     is_override: bool,
     /// `None` for a form not read.
@@ -861,6 +874,8 @@ enum On {
     Bare,
     /// Nothing: it is the `new K(..)` itself.
     Constructor,
+    /// Nothing: it is the `super(..)` of a subclass of `K`.
+    Super,
 }
 
 /// The functional interface a lambda or method reference is for.
@@ -883,7 +898,7 @@ struct Call<'a> {
     on: On,
     using: Use,
     /// Of the innermost lambda around it or of the reference, if known. Always
-    /// there unless `using` is [`Use::Call`].
+    /// there unless `using` is [`Use::Call`] or [`Use::Super`].
     asked: Option<Asked<'a>>,
     line: usize,
     /// It has no `this`: in a static method, or in the arguments of
@@ -1173,7 +1188,7 @@ impl<'a, 'o> Version<'a, 'o> {
     fn compiles(&self, call: &Call, target: &Target) -> bool {
         let method = target.method;
         // A method may have the name of a class.
-        if method.is_constructor != (call.on == On::Constructor) {
+        if method.is_constructor != matches!(call.on, On::Constructor | On::Super) {
             return false;
         }
         let Some(ty) = self.types.get(target.ty) else {
@@ -1190,6 +1205,13 @@ impl<'a, 'o> Version<'a, 'o> {
             On::New => creates,
             On::Bare => call.ty == target.ty && (method.is_static || !call.static_context),
             On::Constructor => creates && (!method.is_private || call.file == ty.file),
+            // The superclass may be abstract.
+            On::Super => {
+                let package = |file: usize| self.files.get(file).map(|f| f.package);
+                ty.kind == Kind::Class
+                    && !method.is_private
+                    && (method.is_open || package(call.file) == package(ty.file))
+            }
         }
     }
 
@@ -1427,8 +1449,13 @@ impl<'a, 'o> Version<'a, 'o> {
                         .and_then(|n| text(n, src)),
                 ),
                 "method_declaration" | "constructor_declaration" => {
-                    if let Some(ty) = within.and_then(|t| self.types.get_mut(t)) {
+                    let owner = within.and_then(|t| Some((t, self.types.get_mut(t)?)));
+                    if let Some((t, ty)) = owner {
                         ty.methods.extend(method(node, &place));
+                        if node.kind() == "constructor_declaration" {
+                            let call = super_call(Some(node), names, &place, (t, ty));
+                            self.calls.extend(call);
+                        }
                     }
                 }
                 "field_declaration" => {
@@ -1480,10 +1507,24 @@ impl<'a, 'o> Version<'a, 'o> {
                 _ => {}
             }
         });
+        // Java gives a class without a constructor one that calls `super()`.
+        let place = Place {
+            src,
+            file,
+            within: None,
+        };
+        for (t, ty) in self.types.iter().enumerate() {
+            if ty.file == file && !ty.methods.iter().any(|m| m.is_constructor) {
+                let call = super_call(None, names, &place, (t, ty));
+                self.calls.extend(call);
+            }
+        }
         // A field may be declared after the method that uses it.
         let types = &self.types;
         self.calls.retain_mut(|call| {
-            if call.file != file || call.receiver.within.is_some() {
+            // The place of an `extends` has no `within` in a top-level class.
+            let known = call.receiver.within.is_some() || call.on == On::Super;
+            if call.file != file || known {
                 return true;
             }
             let field = types
@@ -1686,6 +1727,7 @@ fn method<'a>(node: Node, place: &Place<'a>) -> Option<Method<'a>> {
         argc: params.len(),
         is_static: has_modifier(node, "static"),
         is_private: has_modifier(node, "private"),
+        is_open: has_modifier(node, "public") || has_modifier(node, "protected"),
         is_override: children(node)
             .into_iter()
             .filter(|c| c.kind() == "modifiers")
@@ -1902,12 +1944,7 @@ fn call<'t, 'a>(
     for part in children(callable) {
         match part.kind() {
             "throws" if !in_lambda => take(place.types(part, false), &mut unclear),
-            "modifiers" => {
-                unclear |= children(part).iter().any(|a| {
-                    let name = || text(a.child_by_field_name("name")?, src);
-                    is_annotation(a.kind()) && !name().is_some_and(|n| HARMLESS.contains(&n))
-                });
-            }
+            "modifiers" => unclear |= may_handle(part, src),
             _ => {}
         }
     }
@@ -1941,6 +1978,75 @@ fn call<'t, 'a>(
         asked: interface,
         line: node.start_position().row + 1,
         static_context,
+        receiver,
+        handled,
+        unclear,
+        guard: None,
+    })
+}
+
+/// Whether the `modifiers` of a caller have an annotation that is not one of
+/// [`HARMLESS`].
+fn may_handle(modifiers: Node, src: &str) -> bool {
+    children(modifiers).iter().any(|a| {
+        let name = || text(a.child_by_field_name("name")?, src);
+        is_annotation(a.kind()) && !name().is_some_and(|n| HARMLESS.contains(&n))
+    })
+}
+
+/// The `super(..)` that the constructor `ctor` of the type `ty` runs, written or
+/// implicit, if the superclass is called one of `names`. Without `ctor`, that
+/// of the constructor Java adds to a class that has none.
+fn super_call<'a>(
+    ctor: Option<Node>,
+    names: &HashSet<&str>,
+    place: &Place<'a>,
+    (t, ty): (usize, &Type<'a>),
+) -> Option<Call<'a>> {
+    let receiver = ty.superclass.flatten()?;
+    let read = ty.named && ty.kind == Kind::Class && names.contains(receiver.text);
+    read.then_some(())?;
+    let mut argc = 0;
+    let mut handled = Vec::new();
+    let mut unclear = ctor.is_none() && ty.generates_constructors;
+    if let Some(ctor) = ctor {
+        let written = children(ctor.child_by_field_name("body")?)
+            .into_iter()
+            .find(|c| c.kind() == "explicit_constructor_invocation");
+        if let Some(call) = written {
+            // Not `this(..)` or `outer.super(..)`.
+            let plain = call.child_by_field_name("object").is_none()
+                && call.child_by_field_name("constructor")?.kind() == "super";
+            plain.then_some(())?;
+            argc = children(call.child_by_field_name("arguments")?)
+                .iter()
+                .filter(|n| n.is_named())
+                .count();
+        }
+        for part in children(ctor) {
+            match part.kind() {
+                "throws" => {
+                    let types = place.types(part, false);
+                    unclear |= types.iter().any(Option::is_none);
+                    handled.extend(types.into_iter().flatten());
+                }
+                "modifiers" => unclear |= may_handle(part, place.src),
+                _ => {}
+            }
+        }
+    }
+    Some(Call {
+        file: place.file,
+        ty: t,
+        caller: ty.name,
+        name: receiver.text,
+        argc,
+        on: On::Super,
+        using: Use::Super,
+        asked: None,
+        // Only read with `asked`.
+        line: 0,
+        static_context: true,
         receiver,
         handled,
         unclear,
