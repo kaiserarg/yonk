@@ -399,3 +399,10 @@ fn a_file_that_does_not_parse_is_silent() {
         assert!(!findings("a third file", &files, side).iter().any(ours));
     }
 }
+
+#[test]
+fn a_class_lombok_may_make_final_is_silent() {
+    for annotation in ["@Value", "@lombok.Value"] {
+        assert_silent(annotation, &case(&format!("{annotation} {K}"), NEW_K));
+    }
+}

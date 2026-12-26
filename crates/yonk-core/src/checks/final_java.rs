@@ -1243,35 +1243,23 @@ impl<'a> Scan<'a> {
                         self.imports.push(Import { path, is_static });
                     }
                 }
-                "class_declaration" => self.read_members(node, src),
+                "class_declaration" => {
+                    self.read_fields(node, src);
+                    self.read_methods(node, src);
+                }
                 _ => {}
             }
         }
     }
 
-    /// Note the fields and methods of `class`, unless Lombok may make the fields
-    /// or the class `final`.
-    fn read_members(&mut self, class: Node, src: &'a str) {
-        let lombok = modifiers(class).into_iter().any(|m| {
-            let name = node_field(m, "name", src).and_then(|n| n.rsplit('.').next());
-            matches!(name.map(str::trim), Some("Value" | "FieldDefaults"))
-        });
+    /// Note the fields of `class`, unless Lombok may make them `final`.
+    fn read_fields(&mut self, class: Node, src: &'a str) {
+        let lombok = lombok_may_make_final(class, src);
         let body = class.child_by_field_name("body");
         let (Some(name), Some(body), false) = (node_field(class, "name", src), body, lombok) else {
             return;
         };
         let class_public = has_modifier(class, "public");
-        let closed = has_modifier(class, "final") || has_modifier(class, "sealed");
-        let supertype = |field| class.child_by_field_name(field).is_some();
-        let inherits = supertype("superclass") || supertype("interfaces");
-        let methods = methods(body, src).into_iter();
-        self.methods.extend(methods.map(|method| ClassMethod {
-            class: name,
-            class_public,
-            closed,
-            inherits,
-            method,
-        }));
         let mut c = body.walk();
         for field in body.named_children(&mut c) {
             if field.kind() != "field_declaration" {
@@ -1290,6 +1278,27 @@ impl<'a> Scan<'a> {
                     }));
             }
         }
+    }
+
+    /// Note the methods of `class`, unless Lombok may make the class `final`.
+    fn read_methods(&mut self, class: Node, src: &'a str) {
+        let lombok = lombok_may_make_final(class, src);
+        let body = class.child_by_field_name("body");
+        let (Some(name), Some(body), false) = (node_field(class, "name", src), body, lombok) else {
+            return;
+        };
+        let class_public = has_modifier(class, "public");
+        let closed = has_modifier(class, "final") || has_modifier(class, "sealed");
+        let supertype = |field| class.child_by_field_name(field).is_some();
+        let inherits = supertype("superclass") || supertype("interfaces");
+        let methods = methods(body, src).into_iter();
+        self.methods.extend(methods.map(|method| ClassMethod {
+            class: name,
+            class_public,
+            closed,
+            inherits,
+            method,
+        }));
     }
 
     /// Bind the parameters of `owner`: a method, constructor, lambda or record.
@@ -1709,6 +1718,15 @@ fn dotted(declaration: Node, src: &str) -> String {
 /// Whether the declaration `node` has the modifier `word`.
 fn has_modifier(node: Node, word: &str) -> bool {
     modifiers(node).iter().any(|m| m.kind() == word)
+}
+
+/// Whether `class` has a Lombok annotation that may make it or its fields
+/// `final`.
+fn lombok_may_make_final(class: Node, src: &str) -> bool {
+    modifiers(class).into_iter().any(|m| {
+        let name = node_field(m, "name", src).and_then(|n| n.rsplit('.').next());
+        matches!(name.map(str::trim), Some("Value" | "FieldDefaults"))
+    })
 }
 
 /// The modifiers and annotations of the declaration `node`.
