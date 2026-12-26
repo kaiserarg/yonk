@@ -1,6 +1,7 @@
 //! Two breaks of Protocol Buffers files: one field number given to two fields,
-//! one by each side (bead yonk-ef9ju), and a field or an `rpc` whose message
-//! type the other side renamed or removed (beads yonk-1lp83.95 and
+//! one by each side (bead yonk-ef9ju), or a field whose number or name the
+//! other side reserved (bead yonk-1lp83.384), and a field or an `rpc` whose
+//! message type the other side renamed or removed (beads yonk-1lp83.95 and
 //! yonk-1lp83.233).
 //!
 //! # One number for two fields
@@ -9,13 +10,16 @@
 //! different places of it, merge without a conflict in git, and protoc then
 //! rejects the file. The same goes for two values of an enum without
 //! `allow_alias`, and for a number one side uses and the other `reserved`.
+//! protoc rejects a field or an enum value with a reserved name (`reserved
+//! "d";`, or `reserved d;` in a file with an `edition`) too.
 //!
 //! The rule: in one message or enum of the merged file, two fields with
 //! different names have one number, one side alone added the first and the
 //! other side alone added the second; or a field one side alone added has a
-//! number only the other side reserved. A number that clashes in base, ours or
-//! theirs already is left alone. Each is one
-//! [`FindingKind::DuplicateDefinition`].
+//! number, or a name, only the other side reserved. A number or name that
+//! clashes in base, ours or theirs already is left alone. Each is one
+//! [`FindingKind::DuplicateDefinition`]; a field whose number and name are both
+//! reserved gets the one for the number.
 //!
 //! Yonk has no `.proto` grammar, so a small scanner reads the messages and
 //! enums. It gives up on the whole file rather than guess: any statement it
@@ -25,7 +29,10 @@
 //!
 //! Not reported: one field name that both sides added twice, fields of an
 //! `extend` block, a number inside an `extensions` range, and a message that
-//! one side renamed.
+//! one side renamed. Of reserved names: the field of a `group`, a message with
+//! a name written with an escape (`"\x64"`), as joined strings (`"a" "b"`) or
+//! in the form its syntax doesn't allow, and a field base already had that one
+//! side moved while the other deleted it and reserved its name.
 //!
 //! # A field or an `rpc` of a lost type
 //!
@@ -72,15 +79,16 @@ const MAX_PATH_BYTES: usize = 1_000;
 const MAX_TOTAL_PATH_BYTES: usize = 1_000_000;
 
 /// Most clashing numbers looked into in one merged file; one with more is not
-/// checked, as each costs a pass over the fields of its scope.
+/// checked, as each costs a pass over the fields of its scope. The same cap
+/// goes for reserved names, which are then left out alone.
 const MAX_CLASHES: usize = 100;
 
 /// Most fields and `rpc`s of a possibly lost type looked into in one merge.
 const MAX_USES: usize = 1_000;
 
 /// Report each number that only the merged version of a `.proto` file gives
-/// out twice, and each field or `rpc` whose type the merge lost
-/// ([`lost_types`]).
+/// out twice, each field whose number or name is reserved only there, and each
+/// field or `rpc` whose type the merge lost ([`lost_types`]).
 pub(super) fn reused_numbers(files: &[FileVersions], out: &mut Vec<Finding>) {
     for f in files {
         if has_extension(f.path, &["proto"]) {
@@ -108,11 +116,22 @@ fn check_file(f: &FileVersions, out: &mut Vec<Finding>) -> Option<()> {
         .flat_map(|(path, s)| s.clashes().into_iter().map(move |n| (path, s, n)))
         .take(MAX_CLASHES + 1)
         .collect();
-    if clashes.is_empty() || clashes.len() > MAX_CLASHES {
+    let mut names: Vec<(&String, &Scope, &str)> = merged
+        .iter()
+        .flat_map(|(path, s)| s.name_clashes().into_iter().map(move |n| (path, s, n)))
+        // The field of `group D` is named `d`.
+        .filter(|(path, _, name)| !merged.contains_key(&format!("{path}.{name}")))
+        .take(MAX_CLASHES + 1)
+        .collect();
+    if names.len() > MAX_CLASHES {
+        names.clear();
+    }
+    if (clashes.is_empty() && names.is_empty()) || clashes.len() > MAX_CLASHES {
         return None;
     }
     let [base, ours, theirs] = [scan(f.base)?, scan(f.ours)?, scan(f.theirs)?];
     let none = Scope::default();
+    let first = out.len();
     for (path, m, n) in clashes {
         let [b, o, t] = [&base, &ours, &theirs].map(|v| v.get(path).unwrap_or(&none));
         let unsure = |s: &Scope| s.ambiguous || s.clashes_on(n);
@@ -128,6 +147,23 @@ fn check_file(f: &FileVersions, out: &mut Vec<Finding>) -> Option<()> {
                 message,
             });
         }
+    }
+    for (path, m, name) in names {
+        let [b, o, t] = [&base, &ours, &theirs].map(|v| v.get(path).unwrap_or(&none));
+        let Some((symbol, message)) = name_clash(path, name, m, b, o, t) else {
+            continue;
+        };
+        // Its number is reported already.
+        if out.iter().skip(first).any(|f| f.symbol == symbol) {
+            continue;
+        }
+        out.push(Finding {
+            path: Some(f.path.to_owned()),
+            kind: FindingKind::DuplicateDefinition,
+            symbol,
+            side: None,
+            message,
+        });
     }
     Some(())
 }
@@ -176,6 +212,41 @@ fn clash(
         format!(
             "one side gave the {kind} `{name}` of `{path}` the number {n}, \
              which the other side made `reserved`; protoc rejects that"
+        ),
+    ))
+}
+
+/// The symbol and message for the field `name`, which the merged scope `m` has
+/// and reserves, when one side added the field and the other reserved its name.
+fn name_clash(
+    path: &str,
+    name: &str,
+    m: &Scope,
+    b: &Scope,
+    o: &Scope,
+    t: &Scope,
+) -> Option<(String, String)> {
+    let unsure = |s: &Scope| s.ambiguous || s.names_unclear;
+    let broken = |s: &Scope| s.has_name(name) && s.reserves_name(name);
+    if [m, b, o, t].into_iter().any(unsure)
+        || [b, o, t].into_iter().any(broken)
+        || m.fields.iter().filter(|f| f.0 == name).count() != 1
+        || b.has_name(name)
+        || b.reserves_name(name)
+    {
+        return None;
+    }
+    // Neither side has both, so each did its half alone.
+    let split = |x: &Scope, y: &Scope| x.has_name(name) && y.reserves_name(name);
+    if !(split(o, t) || split(t, o)) {
+        return None;
+    }
+    let kind = if m.is_enum { "value" } else { "field" };
+    Some((
+        format!("{path}.{name}"),
+        format!(
+            "one side added the {kind} `{name}` to `{path}`, a name the other side \
+             made `reserved`; protoc rejects that"
         ),
     ))
 }
@@ -594,6 +665,10 @@ struct Scope<'a> {
     types: Vec<TypeUse<'a>>,
     /// The `reserved` ranges, ends included; sorted and disjoint after [`scan`].
     reserved: Vec<(i64, i64)>,
+    /// The `reserved` names; sorted after [`scan`].
+    reserved_names: Vec<&'a str>,
+    /// Whether some `reserved` names can't be read with certainty.
+    names_unclear: bool,
     is_enum: bool,
     /// Whether it mentions `allow_alias`.
     alias: bool,
@@ -617,6 +692,26 @@ impl<'a> Scope<'a> {
             .checked_sub(1)
             .and_then(|i| self.reserved.get(i))
             .is_some_and(|(_, high)| n <= *high)
+    }
+
+    fn has_name(&self, name: &str) -> bool {
+        self.fields.iter().any(|f| f.0 == name)
+    }
+
+    fn reserves_name(&self, name: &str) -> bool {
+        self.reserved_names.binary_search(&name).is_ok()
+    }
+
+    /// Every reserved name some field has.
+    fn name_clashes(&self) -> Vec<&'a str> {
+        if self.reserved_names.is_empty() {
+            return Vec::new();
+        }
+        let names = self.fields.iter().map(|f| f.0);
+        let mut found: Vec<&str> = names.filter(|n| self.reserves_name(n)).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     fn clashes_on(&self, n: i64) -> bool {
@@ -651,6 +746,8 @@ impl<'a> Scope<'a> {
             }
             overlap
         });
+        self.reserved_names.sort_unstable();
+        self.reserved_names.dedup();
     }
 }
 
@@ -755,6 +852,7 @@ fn parse(text: &str) -> Option<ProtoFile<'_>> {
         at: 0,
         open: Vec::new(),
         path_bytes: 0,
+        editions: false,
         file: ProtoFile::default(),
     };
     while p.peek().is_some() {
@@ -777,6 +875,9 @@ struct Scanner<'a> {
     open: Vec<(Block, String)>,
     /// The length of all paths built so far.
     path_bytes: usize,
+    /// Whether the file has an `edition`: reserved names are then identifiers,
+    /// not strings.
+    editions: bool,
     file: ProtoFile<'a>,
 }
 
@@ -847,7 +948,11 @@ impl<'a> Scanner<'a> {
         match (block, word) {
             (None, "import") => self.import(),
             (None, "package") => self.package(),
-            (None, "syntax" | "edition" | "option")
+            (None, "edition") => {
+                self.editions = true;
+                self.skip_statement()
+            }
+            (None, "syntax" | "option")
             | (Some(Block::Message), "option" | "extensions")
             | (Some(Block::Oneof), "option") => self.skip_statement(),
             (None | Some(Block::Message), "message") => self.definition(Block::Message),
@@ -1117,16 +1222,26 @@ impl<'a> Scanner<'a> {
         Some(())
     }
 
-    /// `reserved 2, 4 to 6, 9 to max;`. Reserved names are skipped.
+    /// `reserved 2, 4 to 6, 9 to max;` or `reserved "a", "b";`. Names that
+    /// can't be read make the scope's names unclear, not the file unreadable.
     fn reserved(&mut self, block: Block) -> Option<()> {
         self.at += 1;
         let signed = block == Block::Enum;
-        match self.peek()? {
-            Token::Str(_) => return self.skip_statement(),
-            Token::Word(w) if !w.starts_with(|c: char| c.is_ascii_digit()) => {
-                return self.skip_statement();
+        let named = match self.peek()? {
+            Token::Str(_) => true,
+            Token::Word(w) => !w.starts_with(|c: char| c.is_ascii_digit()),
+            Token::Punct(_) => false,
+        };
+        if named {
+            let start = self.at;
+            let names = self.reserved_names();
+            self.at = start;
+            let scope = self.scope()?;
+            match names {
+                Some(names) => scope.reserved_names.extend(names),
+                None => scope.names_unclear = true,
             }
-            _ => {}
+            return self.skip_statement();
         }
         loop {
             let low = self.int(signed)?;
@@ -1146,6 +1261,25 @@ impl<'a> Scanner<'a> {
             self.scope()?.reserved.push((low, high));
             if !self.eat(b',') {
                 return self.expect(b';');
+            }
+        }
+    }
+
+    /// `"a", "b";`, or `a, b;` in a file with an `edition`; `None` for the
+    /// other form, a string with an escape and joined strings.
+    fn reserved_names(&mut self) -> Option<Vec<&'a str>> {
+        let mut names = Vec::new();
+        loop {
+            names.push(if self.editions {
+                self.name()?
+            } else {
+                match self.next()? {
+                    Token::Str(s) if !s.contains('\\') => s,
+                    _ => return None,
+                }
+            });
+            if !self.eat(b',') {
+                return self.expect(b';').map(|()| names);
             }
         }
     }
