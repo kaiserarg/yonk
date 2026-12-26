@@ -198,6 +198,11 @@ fn every_form_of_declaration_is_reported() {
     let (base, moved) = (two("\tMax = 3\n", ""), two("", "\tMax = 3\n"));
     let def = file("a/a.go", &base, &moved, &base);
     found("moved", &[go_mod(), def, b(SET)], "b/b.go", "a.Max = 4", 5);
+    // The second of two groups.
+    let second = |k: &str| format!("package a\n\nvar (\n\tx = 1\n)\n\n{k} (\n\tMax = 3\n)\n");
+    let base = second("var");
+    let def = file("a/a.go", &base, &second("const"), &base);
+    found("second", &[go_mod(), def, b(SET)], "b/b.go", "a.Max = 4", 5);
 }
 
 #[test]
@@ -240,6 +245,10 @@ fn another_max_is_quiet() {
         "func F() (Max int) {\n\tMax = 4\n\treturn\n}",
         "func F() {\n\tfor Max := 0; Max < 3; Max++ {\n\t}\n}",
         "func F() { _ = func(Max int) { Max += 1 } }",
+        "func F() {\n\tif Max := 1; Max > 0 {\n\t\tMax = 4\n\t}\n}",
+        "func F(all []int) {\n\tfor _, Max := range all {\n\t\tMax++\n\t}\n}",
+        "func F(c chan int) {\n\tselect {\n\tcase Max := <-c:\n\t\tMax = 4\n\t}\n}",
+        "func F(v any) {\n\tswitch Max := v.(type) {\n\tcase int:\n\t\tMax = 4\n\t}\n}",
         "type S struct{ Max int }\n\nfunc F(s *S) { s.Max = 4 }",
         "type S struct{ Max int }\n\nfunc (s *S) F() { s.Max++ }",
         "type S struct{ Max int }\n\nvar s = S{Max: 4}",
@@ -328,4 +337,21 @@ fn anything_else_is_quiet() {
     quiet("dot import", &[go_mod(), def(), dot]);
     let other = user("import \"ex.com/x/a\"", SET);
     quiet("another package", &[go_mod(), def(), other]);
+    let cgo = user("import \"C\"\nimport \"ex.com/m/a\"", SET);
+    quiet("cgo", &[go_mod(), def(), cgo]);
+}
+
+/// What the module's documentation says is missed. These do not compile.
+#[test]
+fn documented_misses_are_quiet() {
+    for body in [
+        "func F() { _ = &a.Max }",
+        "func F(all []int) {\n\tfor a.Max = range all {\n\t}\n}",
+        "func F(c chan int) {\n\tselect {\n\tcase a.Max = <-c:\n\t}\n}",
+    ] {
+        quiet(body, &[go_mod(), def(), b(body)]);
+    }
+    let base = "package a\n\nvar A, Max = 1, 2\n";
+    let second = file("a/a.go", base, &base.replace("var", "const"), base);
+    quiet("second name", &[go_mod(), second, b(SET)]);
 }

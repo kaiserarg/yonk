@@ -13,8 +13,8 @@
 //! In one package (a directory and a package name) of the merge's files, the
 //! field or variable must be declared in base and on the side that adds the
 //! use, the method, function or constant on the other side and in the merge,
-//! and neither anywhere else. The side that made the change must have no such use
-//! left, or it was broken before the merge.
+//! and neither anywhere else. The side that made the change must have no such
+//! use left, or it was broken before the merge.
 //!
 //! A method or function is a value too, so only a use that no such value
 //! allows counts: an operand of an arithmetic, bitwise or comparison operator
@@ -34,10 +34,10 @@
 //! # Other packages
 //!
 //! A use through an import counts too: `a.Root + "/b"`, `a.Max = 4`, or
-//! `t.Timeout + 1` where `t` is written as an `a.C` or `*a.C`. The file must import exactly
-//! the path that the nearest `go.mod` gives the package, be in the same
-//! module, and both must hold in every version. `a` is the import's alias or
-//! the package's own name, and no local may hide it.
+//! `t.Timeout + 1` where `t` is written as an `a.C` or `*a.C`. The file must
+//! import exactly the path that the nearest `go.mod` gives the package, be in
+//! the same module, and both must hold in every version. `a` is the import's
+//! alias or the package's own name, and no local may hide it.
 //!
 //! Such uses are not reported at all if a file of the changed package has a
 //! build constraint, its directory's files disagree on the package's name, a
@@ -62,10 +62,10 @@
 //!
 //! A look at the names that changed Go files define. Trees are read only when
 //! one side seems to have converted a field or variable (for a constant, by
-//! the keyword `var` or `const` in its text) and the other side
-//! changed a file that has its name (in another directory, also the package's
-//! import path); then only those of the files in that directory, or with that
-//! import path, that have the names involved, each distinct version once.
+//! the keyword `var` or `const` in its text) and the other side changed a file
+//! that has its name (in another directory, also the package's import path);
+//! then only those of the files in that directory, or with that import path,
+//! that have the names involved, each distinct version once.
 
 use super::{
     arity::GoModules, count, fields::go_struct_members, go_dir, mentions, node_field,
@@ -617,7 +617,10 @@ fn report(
             Some(_) => ("field", "method"),
             None => ("variable", "function"),
         };
-        format!("{shape} made the {old} `{name}` a {new}, but {using} reads it without a call: `{text}`")
+        format!(
+            "{shape} made the {old} `{name}` a {new}, but {using} reads it without a call: \
+             `{text}`"
+        )
     };
     out.push(Finding {
         path: f.path.map(str::to_string),
