@@ -32,11 +32,12 @@
 //! with a module the file imports (`use crate::a; a::load()`).
 //!
 //! A method whose type is wrapped is followed the same way (`k.load() + 1`)
-//! when it is in a plain `impl K` next to a `K` without type parameters. Its
-//! calls are those on a parameter, or on a `let` before the call, whose written
+//! when every version declares it `pub`, in a plain `impl K` next to a `K`
+//! without type parameters. Its calls are those on a parameter, or on a `let` before the call, whose written
 //! type is exactly what the method takes: `k: &K` for `&self`, `k: &mut K` for
 //! `&mut self` and `k: K` for `self`. Rust then tries the type's own method
-//! before any trait's.
+//! before any trait's, but only if the caller may see it: it skips a private one
+//! and calls the trait's. A `pub` one is seen wherever its type is.
 //!
 //! # What is left out
 //!
@@ -55,6 +56,8 @@
 //!   one in a file or item that gives a name in it another meaning;
 //! - `.unwrap()` and `.expect(..)` when a text of the merge has a function of
 //!   either name: it may be a trait's, for plain types;
+//! - a method that is not plainly `pub` (private, `pub(crate)`, `pub(super)`): a
+//!   call may be of a trait's method, from a file that is not in the merge;
 //! - a method when a file names both its type and `Deref`, or when a trait or a
 //!   trait's `impl` has a method of that name.
 //!
@@ -578,13 +581,22 @@ fn definition<'a>(
     let (scope, false) = scope(block, src)? else {
         return None;
     };
+    // Where a call can't see the method, Rust takes a trait's of that name.
     let method = returns
+        .filter(|_| is_pub(item, src))
         .zip(self_via(item))
         .map(|(returns, via)| Definition {
             returns,
             via: Some(via),
         });
     Some((scope, Some(name(block, "type", src)?), method))
+}
+
+/// Whether `item` is declared `pub`, without a restriction like `pub(crate)`.
+fn is_pub(item: Node, src: &str) -> bool {
+    children(item)
+        .into_iter()
+        .any(|n| n.kind() == "visibility_modifier" && text(n, src) == Some("pub"))
 }
 
 /// How the function `item` takes `self`; `None` for `self: T` or no `self`.

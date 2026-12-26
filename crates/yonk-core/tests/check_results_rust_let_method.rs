@@ -372,6 +372,36 @@ fn an_unclear_method_is_left_out() {
     no_finding(vec![("unwrapped", files)]);
 }
 
+/// Rust skips a method the caller can't see and takes a trait's. The trait's
+/// file did not change, so it is not part of the merge.
+#[test]
+fn a_method_that_may_be_hidden_from_the_call_is_left_out() {
+    let text = |vis: &str, returns: &str| {
+        format!(
+            "pub struct K;\nimpl K {{ {vis} fn f(&self) -> {returns} {{ todo() }} \
+             pub fn h(&self) {{ let _ = self.f(); }} }}\n"
+        )
+    };
+    let calls = [
+        "pub fn g(k: &crate::a::K) -> u32 { use crate::t::T; k.f() + 1 }",
+        "use crate::t::T;\npub fn g(k: &crate::a::K) { let x: u32 = k.f(); }",
+    ];
+    for call in calls {
+        for vis in ["", "pub(self)", "pub(super)", "pub(crate)", "pub(in crate::a)"] {
+            no_finding(vec![(vis, vec![lib(&text(vis, "u32")), user(call)])]);
+        }
+        // It must be `pub` in every version, not only in some.
+        for (old, new) in [("", "pub"), ("pub", "")] {
+            let base = text(old, "u32");
+            let f = file(LIB, &base, &text(new, OPTION), &base);
+            no_finding(vec![("visibility changed too", vec![f, user(call)])]);
+        }
+    }
+    // The same call of a `pub` method is reported.
+    let files = [lib(&text("pub", "u32")), user(calls[0])];
+    assert_found("pub", &files, (USER, 2), "K::f", "u32", OPTION);
+}
+
 /// `M` may be added to an `Option` too.
 #[test]
 fn an_operator_of_the_projects_own_type_is_left_out() {
