@@ -71,7 +71,7 @@ fn service(build: &str) -> Vec<Change> {
 }
 
 /// The versions as ours and theirs.
-fn sided<'a>([_, removing, adding]: &'a [String; 3], remover: MergeSide) -> (&'a str, &'a str) {
+fn sided([_, removing, adding]: &[String; 3], remover: MergeSide) -> (&str, &str) {
     match remover {
         MergeSide::Ours => (removing, adding),
         MergeSide::Theirs => (adding, removing),
