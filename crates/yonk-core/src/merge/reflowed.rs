@@ -33,6 +33,10 @@
 //!
 //! The editor may not have touched any of it, see [`untouched`].
 //!
+//! The editor may also have moved line breaks of its own. When its edits cannot
+//! be written into the formatter's text, its code is the result as it is, and
+//! only the white space is merged, gap by gap (see [`both_laid_out`]).
+//!
 //! The formatter may also have edited code, far from the editor's edits: an
 //! unchanged statement, member or JSX element must lie between any two edits
 //! of different sides, and the edits may not share a name (see
@@ -84,8 +88,12 @@ pub(super) fn merge(
     };
     let [base, ours, theirs] = read(false)?;
     let sides = [&ours, &theirs];
-    if let Some(sides) = one_laid_out(&base, sides) {
-        return laid_out(&base, sides?, wrap, lang);
+    if let Some(pair) = one_laid_out(&base, sides) {
+        // When both have the base's code, either can be the editor.
+        let editor = usize::from(!same(&base, &theirs));
+        return pair
+            .and_then(|pair| laid_out(&base, pair, wrap, lang))
+            .or_else(|| both_laid_out(&base, sides, editor, wrap, lang));
     }
     repunctuated(&base, sides, wrap, lang)
         .or_else(|| both_edited(&base, sides, wrap, lang))
@@ -153,6 +161,212 @@ fn finish(
         return None;
     }
     unwrapped(&merged, wrap)
+}
+
+/// The merge when both sides moved line breaks and at most one, the editor,
+/// changed the code: the editor's tokens, with the white space merged gap by
+/// gap. A gap between two tokens that both sides kept comes from the side that
+/// changed it. When both did, it comes from the side that changed the
+/// indentation of the unit, else from ours. Only for the first pass: it takes
+/// the text of the tokens from the editor.
+///
+/// `editor` is the place in `sides`, ours and theirs, of that side. The other
+/// one, the formatter, must have the base's code.
+fn both_laid_out(
+    base: &Code,
+    sides: [&Code; 2],
+    editor: usize,
+    wrap: [&str; 2],
+    lang: Language,
+) -> Option<String> {
+    let other = 1 - editor;
+    let (edited, formatter) = (*sides.get(editor)?, *sides.get(other)?);
+    let hunks = token_hunks(&base.tokens, &edited.tokens);
+    let reflowed =
+        |side, hunks: &[Hunk]| Some(matches!(layout(base, side, hunks)?, Layout::Reflowed));
+    if [base, edited, formatter]
+        .iter()
+        .any(|c| c.text.contains('\r'))
+        || base.tokens.len() != formatter.tokens.len()
+        || !reflowed(formatter, &[])?
+        || !reflowed(edited, &hunks)?
+    {
+        return None;
+    }
+    let owner = indent_owner(base, sides)?;
+    let old = kept(base.tokens.len(), &hunks)?;
+    let mut body = String::new();
+    // For each gap of the result with a line break: the token before it, the
+    // side it is from and the token before it there.
+    let mut breaks = Vec::new();
+    for (i, token) in edited.tokens.iter().enumerate() {
+        let from = old.get(i)?;
+        if from.is_none() && owner == Some(other) && token.text.contains('\n') {
+            return None;
+        }
+        body.push_str(token.text);
+        let Some(next) = edited.tokens.get(i + 1) else {
+            body.push_str(edited.text.get(token.range.end..edited.end)?);
+            break;
+        };
+        let own = gap(edited, i)?;
+        let pair = from.filter(|at| old.get(i + 1) == Some(&Some(at + 1)));
+        // Beside an edit there is only the editor's gap.
+        let (mut side, mut text, mut place, mut mixed) = (editor, own, i, owner == Some(other));
+        if let Some(at) = pair {
+            let (before, new) = (gap(base, at)?, gap(formatter, at)?);
+            let broken = [before, new, own].map(|gap| gap.contains('\n'));
+            if broken != [broken[0]; 3]
+                && (token.is_comment() || next.is_comment() || risky(token, next))
+            {
+                return None;
+            }
+            // Whether the formatter's gap is the one to take.
+            let other_wins = new != before && (own == before || owner.unwrap_or(0) == other);
+            if !other_wins || same_node(base, at, edited, i, &old) {
+                if other_wins {
+                    (side, text, place) = (other, new, at);
+                }
+                mixed = owner.is_some_and(|owner| text != if owner == editor { own } else { new });
+            }
+        }
+        if text.contains('\n') {
+            if mixed {
+                // The two sides indent by different steps.
+                return None;
+            }
+            breaks.push((i, side, place));
+        }
+        body.push_str(text);
+    }
+    let merged = enclose(base, formatter, edited, &body, wrap)?;
+    let code = Code::read(&merged, wrap, lang, false)?;
+    if !same(&code, edited) {
+        return None;
+    }
+    // A line of one side may be in code that the other indented deeper.
+    for (i, side, place) in breaks {
+        if indent_around(&code, i)? != indent_around(sides.get(side)?, place)? {
+            return None;
+        }
+    }
+    unwrapped(&merged, wrap)
+}
+
+/// What is between the token `i` and the next one: white space, and maybe a
+/// trailing comma.
+fn gap<'a>(code: &Code<'a>, i: usize) -> Option<&'a str> {
+    let (token, next) = (code.tokens.get(i)?, code.tokens.get(i + 1)?);
+    code.text.get(token.range.end..next.range.start)
+}
+
+/// For each token after `hunks`, which of the `len` tokens before it was, or
+/// `None` for a new one.
+fn kept(len: usize, hunks: &[Hunk]) -> Option<Vec<Option<usize>>> {
+    let mut old = Vec::new();
+    let mut at = 0;
+    for (from, to) in hunks {
+        old.extend((at..from.start).map(Some));
+        if old.len() != to.start {
+            return None;
+        }
+        old.resize(to.end, None);
+        at = from.end;
+    }
+    old.extend((at..len).map(Some));
+    Some(old)
+}
+
+/// The smallest node that holds the token `i` and the next one.
+fn node_around<'c>(code: &'c Code, i: usize) -> Option<Node<'c>> {
+    let bytes = span(code, &(i..i + 2))?;
+    let root = code.tree.root_node();
+    root.descendant_for_byte_range(bytes.start, bytes.end)
+}
+
+/// Whether the token `at` of the base and the next one are still in the same
+/// node of `edited`, where they are the token `i` and the next: one that starts
+/// with the same token, and for JSX has the same name. `old` is from [`kept`].
+///
+/// The diff can take ` className=` of a new `<button>` for that of a `<Link>`.
+fn same_node(base: &Code, at: usize, edited: &Code, i: usize, old: &[Option<usize>]) -> bool {
+    let (Some(was), Some(is)) = (node_around(base, at), node_around(edited, i)) else {
+        return false;
+    };
+    let first = |code: &Code, node: Node| {
+        let start = node.start_byte();
+        code.tokens.partition_point(|t| t.range.start < start)
+    };
+    let (from, to) = (first(base, was), first(edited, is));
+    let names = usize::from(is.kind().starts_with("jsx_"));
+    was.kind() == is.kind() && (0..=names).all(|n| old.get(to + n) == Some(&Some(from + n)))
+}
+
+/// The indentation of the line on which [`node_around`] starts.
+fn indent_around<'a>(code: &Code<'a>, i: usize) -> Option<&'a str> {
+    let node = node_around(code, i)?;
+    let start = code.text.get(..node.start_byte())?.rfind('\n');
+    let line = code.text.get(start.map_or(0, |at| at + 1)..)?;
+    line.get(..line.len() - line.trim_start_matches([' ', '\t']).len())
+}
+
+/// The indentation of a unit, and what a line one level deeper adds to it, if
+/// there is one.
+#[derive(Clone, Copy)]
+struct Indent<'a> {
+    unit: &'a str,
+    step: Option<&'a str>,
+}
+
+impl<'a> Indent<'a> {
+    /// `None` when tabs and spaces are mixed, or a line is indented less than
+    /// the unit. A line that is not indented at all does not count.
+    fn read(code: &Code<'a>) -> Option<Self> {
+        let last_line = |text: &'a str| text.rsplit('\n').next().unwrap_or_default();
+        let unit = last_line(code.lead());
+        let mut step: Option<&str> = None;
+        let mut blanks = unit.chars().next();
+        let mut uniform = |indent: &str| {
+            indent
+                .chars()
+                .all(|c| matches!(c, ' ' | '\t') && *blanks.get_or_insert(c) == c)
+        };
+        if !uniform(unit) {
+            return None;
+        }
+        for i in 0..code.tokens.len().saturating_sub(1) {
+            let gap = gap(code, i)?;
+            let line = last_line(gap);
+            if !gap.contains('\n') || line.is_empty() {
+                continue;
+            }
+            let rest = line.strip_prefix(unit).filter(|_| uniform(line))?;
+            if !rest.is_empty() && step.map_or(true, |step| rest.len() < step.len()) {
+                step = Some(rest);
+            }
+        }
+        Some(Indent { unit, step })
+    }
+
+    fn agrees(self, other: Indent) -> bool {
+        let steps = self.step.zip(other.step);
+        self.unit == other.unit && steps.map_or(true, |(a, b)| a == b)
+    }
+}
+
+/// The side that changed the indentation, `Some(None)` when the two sides
+/// indent alike. `None` when both changed it, each in another way.
+fn indent_owner(base: &Code, [ours, theirs]: [&Code; 2]) -> Option<Option<usize>> {
+    let base = Indent::read(base)?;
+    let (ours, theirs) = (Indent::read(ours)?, Indent::read(theirs)?);
+    if ours.agrees(theirs) {
+        return Some(None);
+    }
+    match (ours.agrees(base), theirs.agrees(base)) {
+        (false, true) => Some(Some(0)),
+        (true, false) => Some(Some(1)),
+        _ => None,
+    }
 }
 
 /// Whether the editor's `edits` of the formatter's tokens stay clear of every
