@@ -5,9 +5,10 @@
 //! only white space between tokens and trailing commas may differ, and no line
 //! break may come or go where it can change the meaning. The other side, the
 //! editor, must not. The editor's token edits are then written into the
-//! formatter's text. An edit may span lines only when it adds whole statements
-//! before another one: they get the formatter's indentation (see
-//! [`added_statements`]).
+//! formatter's text. An edit may span lines only when it adds whole code (see
+//! [`added_lines`]): statements before another one or a JSX element between two
+//! others, which get the formatter's indentation, or arguments of a call after
+//! another one, which go on its line.
 //!
 //! Tokens come from the parser. Strings, templates, regular expressions,
 //! comments and JSX text are one token each, spaces included. The one
@@ -22,6 +23,16 @@
 //! The result is parsed again, and must be the editor's code in another
 //! layout. Every doubt answers `None`, which leaves the conflict.
 //!
+//! When all of that finds no merge, a second pass looks again and also ignores
+//! what JSX and templates ignore (the `loose` of [`Code::build`]):
+//!
+//! - white space in JSX text that is not on the page, see [`jsx_text_key`];
+//! - white space between the tokens in `${...}`, see [`template_key`];
+//! - parentheses that the formatter added, on lines of their own, around JSX
+//!   after `&&` or in a branch of `? :`, see [`Bones::changes`].
+//!
+//! The editor may not have touched any of it, see [`untouched`].
+//!
 //! The formatter may also have edited code, far from the editor's edits: an
 //! unchanged statement, member or JSX element must lie between any two edits
 //! of different sides, and the edits may not share a name (see
@@ -30,7 +41,8 @@
 use super::line::{self, DiffAlgorithm};
 use crate::parse::parse_with_tree;
 use crate::{EntityKind, Language};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
@@ -61,22 +73,65 @@ pub(super) fn merge(
         ["", ""]
     };
     let [b, o, t] = texts.map(|text| format!("{}{text}{}", wrap[0], wrap[1]));
-    let base = Code::read(&b, wrap, lang)?;
-    let ours = Code::read(&o, wrap, lang)?;
-    let theirs = Code::read(&t, wrap, lang)?;
-    let (formatter, editor) = match (same(&base, &ours), same(&base, &theirs)) {
-        (true, false) => (&ours, &theirs),
-        (false, true) => (&theirs, &ours),
-        (true, true) => return None,
-        (false, false) => {
-            return repunctuated(&base, [&ours, &theirs], wrap, lang)
-                .or_else(|| both_edited(&base, [&ours, &theirs], wrap, lang))
-        }
+    let trees = [parsed(&b, lang)?, parsed(&o, lang)?, parsed(&t, lang)?];
+    let read = |loose| {
+        let [x, y, z] = &trees;
+        Some([
+            Code::build(&b, x, wrap, loose)?,
+            Code::build(&o, y, wrap, loose)?,
+            Code::build(&t, z, wrap, loose)?,
+        ])
     };
-    if only_reindented(&base, formatter) {
+    let [base, ours, theirs] = read(false)?;
+    let sides = [&ours, &theirs];
+    if let Some(sides) = one_laid_out(&base, sides) {
+        return laid_out(&base, sides?, wrap, lang);
+    }
+    repunctuated(&base, sides, wrap, lang)
+        .or_else(|| both_edited(&base, sides, wrap, lang))
+        .or_else(|| {
+            // Without a template or JSX the second pass sees the same.
+            let more = |text: &String| ["${", "</", "/>"].iter().any(|s| text.contains(s));
+            if ![&b, &o, &t].into_iter().any(more) {
+                return None;
+            }
+            let [base, ours, theirs] = read(true)?;
+            let sides = [&ours, &theirs];
+            match one_laid_out(&base, sides) {
+                Some(sides) => laid_out(&base, sides?, wrap, lang),
+                None => repunctuated(&base, sides, wrap, lang),
+            }
+        })
+}
+
+fn parsed(text: &str, lang: Language) -> Option<Tree> {
+    Some(parse_with_tree(lang, text).ok()?.tree)
+}
+
+/// The formatter and the editor, when a side has the base's code in another
+/// layout: `Some(None)` when both have.
+fn one_laid_out<'c, 'a>(
+    base: &Code,
+    [ours, theirs]: [&'c Code<'a>; 2],
+) -> Option<Option<[&'c Code<'a>; 2]>> {
+    match (same(base, ours), same(base, theirs)) {
+        (true, false) => Some(Some([ours, theirs])),
+        (false, true) => Some(Some([theirs, ours])),
+        (true, true) => Some(None),
+        (false, false) => None,
+    }
+}
+
+fn laid_out(
+    base: &Code,
+    [formatter, editor]: [&Code; 2],
+    wrap: [&str; 2],
+    lang: Language,
+) -> Option<String> {
+    if only_reindented(base, formatter) {
         return None;
     }
-    finish(&base, formatter, editor, wrap, lang)
+    finish(base, formatter, editor, wrap, lang)
 }
 
 /// The editor's token edits in the formatter's text, where the formatter has
@@ -89,12 +144,47 @@ fn finish(
     lang: Language,
 ) -> Option<String> {
     let edits = token_hunks(&formatter.tokens, &editor.tokens);
-    let body = apply(formatter, editor, &edits, Lines::Statements)?;
+    if base.loose && !untouched(base, formatter, editor, &edits)? {
+        return None;
+    }
+    let body = apply(formatter, editor, &edits, Lines::Whole)?;
     let merged = enclose(base, formatter, editor, &body, wrap)?;
-    if !same(&Code::read(&merged, wrap, lang)?, editor) {
+    if !same(&Code::read(&merged, wrap, lang, base.loose)?, editor) {
         return None;
     }
     unwrapped(&merged, wrap)
+}
+
+/// Whether the editor's `edits` of the formatter's tokens stay clear of every
+/// text and template that the formatter laid out anew, and the editor laid out
+/// none in a third way. The formatter has the base's tokens.
+fn untouched(base: &Code, formatter: &Code, editor: &Code, edits: &[Hunk]) -> Option<bool> {
+    if base.tokens.len() != formatter.tokens.len() {
+        return None;
+    }
+    let near = |i: usize| (edits.iter()).any(|(from, _)| from.start <= i + 1 && i <= from.end);
+    let mut pairs = base.tokens.iter().zip(&formatter.tokens).enumerate();
+    if pairs.any(|(i, (b, f))| b.text != f.text && near(i)) {
+        return Some(false);
+    }
+    // Where the unchanged tokens before the next edit start.
+    let (mut f, mut e) = (0, 0);
+    let end = formatter.tokens.len();
+    let end = (end..end, editor.tokens.len()..editor.tokens.len());
+    for (from, to) in edits.iter().chain([&end]) {
+        let old = base.tokens.get(f..from.start)?;
+        let new = formatter.tokens.get(f..from.start)?;
+        let edited = editor.tokens.get(e..to.start)?;
+        if old.len() != edited.len() {
+            return None;
+        }
+        let mut kept = old.iter().zip(new).zip(edited);
+        if kept.any(|((b, f), e)| e.text != b.text && e.text != f.text) {
+            return Some(false);
+        }
+        (f, e) = (from.end, to.end);
+    }
+    Some(true)
 }
 
 /// `body` between the merged text before and after the code, wrapped.
@@ -137,7 +227,8 @@ fn pick<'a>(base: &str, formatter: &'a str, editor: &'a str) -> Option<&'a str> 
 /// A token, or the start or end of a named node.
 #[derive(PartialEq, Eq)]
 enum Mark<'a> {
-    Token(&'static str, &'a str),
+    /// Its kind and [`Token::key`].
+    Token(&'static str, Cow<'a, str>),
     Open(&'static str),
     Close,
 }
@@ -145,6 +236,8 @@ enum Mark<'a> {
 struct Token<'a> {
     kind: &'static str,
     text: &'a str,
+    /// What is equal in two layouts of the token, see [`key`].
+    key: Cow<'a, str>,
     range: Range<usize>,
     /// Part of a JSX tag.
     jsx: bool,
@@ -159,6 +252,8 @@ impl Token<'_> {
 struct Code<'a> {
     text: &'a str,
     tree: Tree,
+    /// Whether this is for the second pass, which ignores more.
+    loose: bool,
     /// Where the unit is in `text`, without what it was wrapped in.
     unit: Range<usize>,
     /// Everything that must be equal in two layouts of one code.
@@ -175,12 +270,17 @@ struct Code<'a> {
 impl<'a> Code<'a> {
     /// `None` when `text` has a parse error, no token, or a trailing comma
     /// where the language allows none.
-    fn read(text: &'a str, wrap: [&str; 2], lang: Language) -> Option<Self> {
+    fn read(text: &'a str, wrap: [&str; 2], lang: Language, loose: bool) -> Option<Self> {
+        Self::build(text, &parsed(text, lang)?, wrap, loose)
+    }
+
+    /// [`Code::read`] for a parsed text.
+    fn build(text: &'a str, tree: &Tree, wrap: [&str; 2], loose: bool) -> Option<Self> {
         let unit = wrap[0].len()..text.len().checked_sub(wrap[1].len())?;
-        let tree = parse_with_tree(lang, text).ok()?.tree;
         let mut code = Code {
             text,
             tree: tree.clone(),
+            loose,
             unit,
             shape: Vec::new(),
             comments: Vec::new(),
@@ -230,6 +330,11 @@ impl<'a> Code<'a> {
         if kind == "html_comment" {
             return None;
         }
+        let key = key(node, self.text, self.loose)?;
+        if key.is_empty() {
+            // Like the white space between tokens.
+            return Some(());
+        }
         let comment = kind == "comment";
         let inside = range.start >= self.unit.start && range.end <= self.unit.end;
         if comment && self.tokens.is_empty() {
@@ -252,12 +357,13 @@ impl<'a> Code<'a> {
                 *comma = Some((self.shape.len(), self.tokens.len(), no_comma_after(node)));
             }
         }
-        self.shape.push(Mark::Token(kind, text));
+        self.shape.push(Mark::Token(kind, key.clone()));
         if inside {
             self.end = range.end;
             self.tokens.push(Token {
                 kind,
                 text,
+                key,
                 range,
                 jsx: node.parent().is_some_and(|p| p.kind().starts_with("jsx_")),
             });
@@ -292,6 +398,140 @@ fn whole(node: Node) -> bool {
         node.kind(),
         "string" | "template_string" | "template_literal_type" | "regex" | "comment" | "jsx_text"
     )
+}
+
+/// What is equal in two layouts of the token `node` of `source`: its text, but
+/// for JSX text and templates in the second pass, `loose`. Empty for JSX text
+/// that is not on the page at all.
+fn key<'a>(node: Node, source: &'a str, loose: bool) -> Option<Cow<'a, str>> {
+    let text = source.get(node.byte_range())?;
+    let key = match node.kind() {
+        "jsx_text" if loose => jsx_text_key(node, text),
+        "template_string" if loose => template_key(node, source, TEMPLATES),
+        _ => None,
+    };
+    Some(key.map_or(Cow::Borrowed(text), Cow::Owned))
+}
+
+/// JSX text as it is on the page: a line break goes with the blanks around it,
+/// and is one space between two words. `None` when only the text itself will
+/// do: on one line every blank counts, and an unusual blank or a character
+/// reference such as `&nbsp;` in or beside the text is left alone.
+fn jsx_text_key(node: Node, text: &str) -> Option<String> {
+    let usual = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r');
+    let unusual = |c: char| {
+        c == '&'
+            || c.is_whitespace() && !usual(c)
+            || matches!(c, '\u{FEFF}' | '\u{200B}' | '\u{2060}')
+    };
+    let reference = |n: Option<Node>| n.is_some_and(|n| n.kind() == "html_character_reference");
+    if !text.contains(LINE_BREAK)
+        || text.contains(unusual)
+        || reference(node.prev_sibling())
+        || reference(node.next_sibling())
+    {
+        return None;
+    }
+    let blanks = [' ', '\t'];
+    let mut lines = text.split(LINE_BREAK).enumerate().peekable();
+    let mut key = String::new();
+    while let Some((i, mut line)) = lines.next() {
+        if i > 0 {
+            line = line.trim_start_matches(blanks);
+        }
+        if lines.peek().is_some() {
+            line = line.trim_end_matches(blanks);
+        }
+        if !line.is_empty() {
+            if !key.is_empty() {
+                key.push(' ');
+            }
+            key.push_str(line);
+        }
+    }
+    Some(key)
+}
+
+/// How deep templates may hold templates to be read.
+const TEMPLATES: usize = 8;
+
+/// The text of a template outside `${...}`, and the tokens and nodes inside.
+/// It starts with a character no template starts with. `None` when only the
+/// text itself will do.
+fn template_key(template: Node, source: &str, depth: usize) -> Option<String> {
+    let depth = depth.checked_sub(1)?;
+    let mut key = String::from("\0");
+    // Where the text outside `${...}` starts.
+    let mut at = template.start_byte();
+    let mut cursor = template.walk();
+    for child in template.children(&mut cursor) {
+        if child.kind() == "template_substitution" {
+            add_part(&mut key, "text", source.get(at..child.start_byte())?);
+            add_substitution(&mut key, child, source, depth)?;
+            at = child.end_byte();
+        }
+    }
+    add_part(&mut key, "text", source.get(at..template.end_byte())?);
+    Some(key)
+}
+
+/// With its length, no text can look like the parts after it.
+fn add_part(key: &mut String, kind: &str, text: &str) {
+    let _ = write!(key, "{kind} {}:{text}", text.len());
+}
+
+/// The tokens and nodes of one `${...}`, and the line breaks that can change
+/// their meaning. `None` for a comment, JSX or a block, where more than the
+/// tokens counts.
+fn add_substitution(key: &mut String, part: Node, source: &str, depth: usize) -> Option<()> {
+    if part.has_error() {
+        return None;
+    }
+    // The token before, and where it ends.
+    let mut before: Option<(&str, usize)> = None;
+    let mut cursor = part.walk();
+    loop {
+        let node = cursor.node();
+        let (kind, range) = (node.kind(), node.byte_range());
+        if kind.starts_with("jsx_")
+            || matches!(
+                kind,
+                "comment" | "html_comment" | "statement_block" | "class_body"
+            )
+        {
+            return None;
+        }
+        if !whole(node) && node.child_count() > 0 {
+            if node.is_named() {
+                add_part(key, "open", kind);
+            }
+            cursor.goto_first_child();
+            continue;
+        }
+        if !range.is_empty() {
+            if let Some((last, end)) = before {
+                let gap = source.get(end..range.start)?;
+                blank(gap)?;
+                if gap.contains(LINE_BREAK) && break_counts(last, kind, false) {
+                    add_part(key, "break", "");
+                }
+            }
+            before = Some((kind, range.end));
+            let inner = (kind == "template_string").then(|| template_key(node, source, depth));
+            match inner.flatten() {
+                Some(inner) => add_part(key, kind, &inner),
+                None => add_part(key, kind, source.get(range)?),
+            }
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return Some(());
+            }
+            if cursor.node().is_named() {
+                add_part(key, "close", "");
+            }
+        }
+    }
 }
 
 fn unindented(line: &str) -> &str {
@@ -366,11 +606,18 @@ fn same(x: &Code, y: &Code) -> bool {
 /// Whether a line break between `a` and `b` can end a statement, or its
 /// absence can join two.
 fn risky(a: &Token, b: &Token) -> bool {
-    if a.jsx && b.jsx {
-        return false;
+    if a.kind == "html_character_reference" && b.kind == a.kind {
+        // `&amp;` and `&lt;` on two lines have a space between them.
+        return true;
     }
+    !(a.jsx && b.jsx) && break_counts(a.kind, b.kind, b.jsx)
+}
+
+/// [`risky`] for two kinds of tokens that are not both part of JSX tags. `jsx`
+/// is whether the second is.
+fn break_counts(a: &str, b: &str, jsx: bool) -> bool {
     let after = matches!(
-        a.kind,
+        a,
         "return"
             | "throw"
             | "break"
@@ -392,15 +639,29 @@ fn risky(a: &Token, b: &Token) -> bool {
             | "readonly"
             | "using"
     );
-    let before = match b.kind {
+    let before = match b {
         "(" | "[" | "template_string" | "regex" | "/" | "!" | "++" | "--" | "as" | "satisfies"
         | "is" | "=>" => true,
-        "<" => !b.jsx,
+        "<" => !jsx,
         _ => false,
     };
     let open = matches!(
-        a.kind,
-        "(" | "[" | "{" | "," | ";" | "=" | "=>" | "&&" | "||" | "??" | "?" | ":" | "|" | "&" | "."
+        a,
+        "(" | "["
+            | "{"
+            | "${"
+            | ","
+            | ";"
+            | "="
+            | "=>"
+            | "&&"
+            | "||"
+            | "??"
+            | "?"
+            | ":"
+            | "|"
+            | "&"
+            | "."
     );
     after || (before && !open)
 }
@@ -414,7 +675,9 @@ fn token_hunks(a: &[Token], b: &[Token]) -> Vec<Hunk> {
     let mut lines = |tokens: &[Token]| {
         tokens.iter().fold(String::new(), |mut out, t| {
             let next = ids.len();
-            let id = *ids.entry((t.kind, t.text.to_owned())).or_insert(next);
+            let id = *ids
+                .entry((t.kind, t.key.clone().into_owned()))
+                .or_insert(next);
             let _ = writeln!(out, "{id}");
             out
         })
@@ -428,8 +691,8 @@ fn token_hunks(a: &[Token], b: &[Token]) -> Vec<Hunk> {
 enum Lines {
     /// None.
     One,
-    /// Those that [`added_statements`] can lay out.
-    Statements,
+    /// Those that [`added_lines`] can lay out.
+    Whole,
     Any,
 }
 
@@ -456,7 +719,7 @@ fn apply(target: &Code, source: &Code, hunks: &[Hunk], lines: Lines) -> Option<S
             if lines == Lines::One {
                 return None;
             }
-            let (at, new) = added_statements(target, source, hunks, i)?;
+            let (at, new) = added_lines(target, source, hunks, i)?;
             text.get(at..at)?;
             text.insert_str(at, &new);
             continue;
@@ -468,23 +731,36 @@ fn apply(target: &Code, source: &Code, hunks: &[Hunk], lines: Lines) -> Option<S
     text.get(start..).map(str::to_owned)
 }
 
-/// Where in `target` to add the new tokens of `hunks[i]`, and their text in the
-/// indentation of `target`. `None` unless they are whole statements on lines
-/// of their own, before another statement of the same block.
+/// Where in `target` to add the new tokens of `hunks[i]`, which span lines, and
+/// their text there. `None` unless they are whole statements, arguments of a
+/// call or a JSX child, each where it is safe to lay them out anew.
+fn added_lines(target: &Code, source: &Code, hunks: &[Hunk], i: usize) -> Option<(usize, String)> {
+    [statements_at, arguments_at, child_at]
+        .into_iter()
+        .find_map(|place| {
+            slid(target, source, hunks, i, |at, new| {
+                place(target, source, at, new)
+            })
+        })
+}
+
+/// The first answer of `place` for the tokens that `hunks[i]` adds: it is asked
+/// for the token of `target` they come before, and for the new tokens.
 ///
 /// The diff of `a(); b();` and `a(); new(); b();` may as well say that
 /// `; new()` was added as `new();`, so every such place is tried.
-fn added_statements(
+fn slid(
     target: &Code,
     source: &Code,
     hunks: &[Hunk],
     i: usize,
+    place: impl Fn(usize, &Range<usize>) -> Option<(usize, String)>,
 ) -> Option<(usize, String)> {
     let (from, to) = hunks.get(i)?;
     if !from.is_empty() || to.is_empty() {
         return None;
     }
-    if let Some(found) = statements_at(target, source, from.start, to) {
+    if let Some(found) = place(from.start, to) {
         return Some(found);
     }
     let equal = |a: usize, b: usize| {
@@ -502,30 +778,150 @@ fn added_statements(
             equal(start, to.end - by)?;
             Some((from.start - by, start..to.end - by))
         })
-        .find_map(|(at, new)| statements_at(target, source, at, &new));
+        .find_map(|(at, new)| place(at, &new));
     let later = || {
         (1..high.saturating_sub(from.start))
             .map_while(|by| {
                 equal(to.start + by - 1, to.end + by - 1)?;
                 Some((from.start + by, to.start + by..to.end + by))
             })
-            .find_map(|(at, new)| statements_at(target, source, at, &new))
+            .find_map(|(at, new)| place(at, &new))
     };
     earlier.or_else(later)
 }
 
-/// [`added_statements`] for the tokens `new` of `source`, added before the
-/// token `at` of `target`.
+/// [`added_lines`] for the tokens `new` of `source`, added before the token
+/// `at` of `target`, when they are whole statements on lines of their own,
+/// before another statement of the same block.
 fn statements_at(
     target: &Code,
     source: &Code,
     at: usize,
     new: &Range<usize>,
 ) -> Option<(usize, String)> {
-    let bytes = span(source, new)?;
-    if !are_statements(source, &bytes) {
+    if !are_statements(source, &span(source, new)?) {
         return None;
     }
+    on_own_lines(target, source, at, new)
+}
+
+/// [`added_lines`] for whole new arguments of a call, after another argument:
+/// they go on the line where that one ends.
+fn arguments_at(
+    target: &Code,
+    source: &Code,
+    at: usize,
+    new: &Range<usize>,
+) -> Option<(usize, String)> {
+    let tokens = source.tokens.get(new.clone())?;
+    let (comma, args) = tokens.split_first()?;
+    let (first, last) = (args.first()?, args.last()?);
+    let prev = target.tokens.get(at.checked_sub(1)?)?;
+    // A line break in JSX can mean something, and so can one in a token. After
+    // a comment the rest of the line can be part of it.
+    let fixed =
+        |t: &Token| t.is_comment() || t.jsx || t.kind == "jsx_text" || t.text.contains(LINE_BREAK);
+    if comma.kind != "," || prev.is_comment() || tokens.iter().any(fixed) {
+        return None;
+    }
+    let root = source.tree.root_node();
+    let comma = root.descendant_for_byte_range(comma.range.start, comma.range.end)?;
+    let call = comma.parent().filter(|n| n.kind() == "arguments")?;
+    let (mut starts, mut ends) = (false, false);
+    let mut cursor = call.walk();
+    for node in call.named_children(&mut cursor) {
+        if node.kind() == "comment" {
+            return None;
+        }
+        starts |= node.start_byte() == first.range.start;
+        ends |= node.end_byte() == last.range.end;
+        let added = node.start_byte() >= first.range.start && node.end_byte() <= last.range.end;
+        if added && holds_body(node) {
+            return None;
+        }
+    }
+    if !(starts && ends) {
+        return None;
+    }
+    let mut text = String::new();
+    for pair in tokens.windows(2) {
+        let [token, next] = pair else { return None };
+        text.push_str(token.text);
+        let gap = source.text.get(token.range.end..next.range.start)?;
+        if gap.contains(LINE_BREAK) {
+            // It can hold a trailing comma, which goes with the line break.
+            let space = gap.trim_start();
+            blank(space.strip_prefix(',').unwrap_or(space))?;
+            text.push(' ');
+        } else {
+            text.push_str(gap);
+        }
+    }
+    text.push_str(last.text);
+    Some((prev.range.end, text))
+}
+
+/// Whether there is a function or a class in `node`.
+fn holds_body(node: Node) -> bool {
+    let mut todo = vec![node];
+    while let Some(node) = todo.pop() {
+        if matches!(
+            node.kind(),
+            "arrow_function"
+                | "function_expression"
+                | "generator_function"
+                | "method_definition"
+                | "class"
+                | "class_body"
+                | "statement_block"
+        ) {
+            return true;
+        }
+        let mut cursor = node.walk();
+        todo.extend(node.named_children(&mut cursor));
+    }
+    false
+}
+
+/// [`added_lines`] for one whole new JSX child on lines of its own, between two
+/// elements. Beside text or `{...}` a line break can be a space on the page.
+fn child_at(
+    target: &Code,
+    source: &Code,
+    at: usize,
+    new: &Range<usize>,
+) -> Option<(usize, String)> {
+    if target.tokens.get(at)?.kind != "<" {
+        return None;
+    }
+    let bytes = span(source, new)?;
+    let root = source.tree.root_node();
+    let element = |n: Node| matches!(n.kind(), "jsx_element" | "jsx_self_closing_element");
+    let inner = root.descendant_for_byte_range(bytes.start, bytes.end)?;
+    let child = std::iter::successors(Some(inner), |n| n.parent())
+        .take_while(|n| n.byte_range() == bytes)
+        .find(|n| element(*n) || n.kind() == "jsx_expression")?;
+    let within = child.parent().is_some_and(|n| n.kind() == "jsx_element");
+    if !within
+        || ![child.prev_sibling()?, child.next_sibling()?]
+            .into_iter()
+            .all(element)
+    {
+        return None;
+    }
+    on_own_lines(target, source, at, new)
+}
+
+/// Where in `target` to add the tokens `new` of `source` before the token `at`,
+/// and their text in the indentation of `target`. `None` unless they are on
+/// lines of their own, and there is a line break at that place in `target`.
+fn on_own_lines(
+    target: &Code,
+    source: &Code,
+    at: usize,
+    new: &Range<usize>,
+) -> Option<(usize, String)> {
+    let bytes = span(source, new)?;
     // Another indentation would change what a line break inside a token means,
     // and can break up what a comment draws.
     let tokens = source.tokens.get(new.clone())?;
@@ -639,6 +1035,7 @@ fn beside(code: &Code, hunk: &Range<usize>) -> Option<(Range<usize>, bool)> {
 
 /// The merge when both sides edited different places, and one of them, the
 /// formatter, also moved line breaks. The other's layout must be the base's.
+/// Only for the first pass: it compares the text of the tokens.
 fn both_edited(
     base: &Code,
     [ours, theirs]: [&Code; 2],
@@ -665,9 +1062,9 @@ fn both_edited(
     // The same merge in the editor's layout, to compare with.
     let body = apply(editor, formatter, &shifted(&hf, &he)?, Lines::Any)?;
     let check = enclose(base, formatter, editor, &body, wrap)?;
-    let code = Code::read(&merged, wrap, lang)?;
+    let code = Code::read(&merged, wrap, lang, false)?;
     let got = code.tokens.iter().map(|t| (t.kind, t.text));
-    if !got.eq(with_edits(base, sides)?) || !same(&code, &Code::read(&check, wrap, lang)?) {
+    if !got.eq(with_edits(base, sides)?) || !same(&code, &Code::read(&check, wrap, lang, false)?) {
         return None;
     }
     unwrapped(&merged, wrap)
@@ -916,7 +1313,8 @@ fn repunctuated(
         bones.punctuate(base, &changes)?,
         edited.punctuate(editor, &moved)?,
     );
-    let (b, e) = (Code::read(&b, wrap, lang)?, Code::read(&e, wrap, lang)?);
+    let read = |text| Code::read(text, wrap, lang, base.loose);
+    let (b, e) = (read(&b)?, read(&e)?);
     let safe = same(&b, formatter)
         && !same(&b, &e)
         && Bones::read(&b)?.marks == bones.marks
@@ -933,7 +1331,8 @@ type Changes<'a> = BTreeMap<usize, Option<&'a str>>;
 /// Code without its soft punctuation, which a formatter may add or remove:
 /// the leading `|` of a union type, one `;` or `,` after a member of an
 /// interface or object type, and parentheses directly around JSX that is
-/// returned, assigned or the body of an arrow function.
+/// returned, assigned or the body of an arrow function. In the second pass
+/// also around JSX after `&&` or in a branch of `? :`.
 struct Bones<'a> {
     /// Like [`Code::shape`]. Equal marks are one code but for soft
     /// punctuation, trailing commas and white space.
@@ -942,6 +1341,8 @@ struct Bones<'a> {
     tokens: Vec<Token<'a>>,
     /// The soft punctuation by slot: how many of `tokens` are before it.
     soft: BTreeMap<usize, (&'a str, Range<usize>)>,
+    /// The slots of the parentheses only the second pass takes for soft.
+    guarded: BTreeSet<usize>,
 }
 
 impl<'a> Bones<'a> {
@@ -951,6 +1352,7 @@ impl<'a> Bones<'a> {
             marks: Vec::new(),
             tokens: Vec::new(),
             soft: BTreeMap::new(),
+            guarded: BTreeSet::new(),
         };
         let mut members = Members::default();
         // The place in `marks` and `tokens` of what may be a trailing comma.
@@ -960,10 +1362,10 @@ impl<'a> Bones<'a> {
             let node = cursor.node();
             if !whole(node) && node.child_count() > 0 {
                 if members.unseparated.remove(&node.start_byte()) {
-                    bones.marks.push(Mark::Token("no separator", ""));
+                    bones.marks.push(Mark::Token("no separator", "".into()));
                 }
                 members.read(node);
-                if node.is_named() && !is_soft(node, code.text) {
+                if node.is_named() && !is_soft(node, code) {
                     bones.marks.push(Mark::Open(node.kind()));
                 }
                 cursor.goto_first_child();
@@ -977,7 +1379,7 @@ impl<'a> Bones<'a> {
                     return Some(bones);
                 }
                 let node = cursor.node();
-                if node.is_named() && !is_soft(node, code.text) {
+                if node.is_named() && !is_soft(node, code) {
                     bones.marks.push(Mark::Close);
                 }
             }
@@ -993,6 +1395,10 @@ impl<'a> Bones<'a> {
     ) -> Option<()> {
         let (kind, range) = (node.kind(), node.byte_range());
         let text = code.text.get(range.clone())?;
+        let key = key(node, code.text, code.loose)?;
+        if key.is_empty() {
+            return Some(());
+        }
         let comment = kind == "comment";
         if comment && self.tokens.is_empty() {
             // `Code::lead_only_moved` compares these.
@@ -1001,13 +1407,17 @@ impl<'a> Bones<'a> {
         let soft = match kind {
             "|" => node
                 .parent()
-                .is_some_and(|p| p.start_byte() == range.start && is_soft(p, code.text)),
-            "(" | ")" => node.parent().is_some_and(|p| is_soft(p, code.text)),
+                .is_some_and(|p| p.start_byte() == range.start && is_soft(p, code)),
+            "(" | ")" => node.parent().is_some_and(|p| is_soft(p, code)),
             "," | ";" => members.separators.contains(&range.start),
             _ => false,
         };
         if soft {
             *comma = None;
+            let parens = node.parent().filter(|_| matches!(kind, "(" | ")"));
+            if parens.is_some_and(|p| !around_jsx(p, code.text, false)) {
+                self.guarded.insert(self.tokens.len());
+            }
             let taken = self.soft.insert(self.tokens.len(), (text, range));
             return taken.is_none().then_some(());
         }
@@ -1030,11 +1440,12 @@ impl<'a> Bones<'a> {
                 *comma = Some((self.marks.len(), self.tokens.len()));
             }
         }
-        self.marks.push(Mark::Token(kind, text));
+        self.marks.push(Mark::Token(kind, key.clone()));
         if inside {
             self.tokens.push(Token {
                 kind,
                 text,
+                key,
                 range,
                 jsx: false,
             });
@@ -1048,13 +1459,28 @@ impl<'a> Bones<'a> {
 
     /// What `new`, the bones of `formatter`, changed. `None` when a `,` and a
     /// `;` were swapped inside a line: only a member on a line of its own is
-    /// taken for a formatter's work.
+    /// taken for a formatter's work. `None` too when parentheses around JSX
+    /// after `&&` or in a branch of `? :` were removed, or added without a line
+    /// break inside of both.
     fn changes(&self, new: &Bones<'a>, formatter: &Code) -> Option<Changes<'a>> {
         let mut changes = Changes::new();
         for &slot in self.soft.keys().chain(new.soft.keys()) {
             let (from, to) = (self.soft_at(slot), new.soft_at(slot));
             if from == to {
                 continue;
+            }
+            if self.guarded.contains(&slot) || new.guarded.contains(&slot) {
+                let (paren, range) = new.soft.get(&slot)?;
+                let gap = if *paren == "(" {
+                    let after = formatter.text.get(range.end..)?;
+                    after.get(..after.len() - after.trim_start().len())?
+                } else {
+                    let before = formatter.text.get(..range.start)?;
+                    before.get(before.trim_end().len()..)?
+                };
+                if from.is_some() || !gap.contains(LINE_BREAK) {
+                    return None;
+                }
             }
             if from.is_some() && to.is_some() {
                 let end = new.soft.get(&slot)?.1.end;
@@ -1133,10 +1559,10 @@ impl<'a> Bones<'a> {
 
 /// Whether the node is there only for soft punctuation: the union type of a
 /// leading `|`, or parentheses around JSX.
-fn is_soft(node: Node, text: &str) -> bool {
+fn is_soft(node: Node, code: &Code) -> bool {
     match node.kind() {
         "union_type" => leading_bar(node),
-        "parenthesized_expression" => around_jsx(node, text),
+        "parenthesized_expression" => around_jsx(node, code.text, code.loose),
         _ => false,
     }
 }
@@ -1166,8 +1592,9 @@ fn leading_bar(union: Node) -> bool {
 }
 
 /// Whether the parentheses hold JSX alone, without a comment, and are
-/// returned, assigned or the body of an arrow function.
-fn around_jsx(parens: Node, text: &str) -> bool {
+/// returned, assigned or the body of an arrow function. With `loose` they may
+/// also come after `&&` or be a branch of `? :`.
+fn around_jsx(parens: Node, text: &str, loose: bool) -> bool {
     let jsx = parens.child_count() == 3
         && parens
             .child(1)
@@ -1178,6 +1605,18 @@ fn around_jsx(parens: Node, text: &str) -> bool {
             "variable_declarator" => "value",
             "assignment_expression" => "right",
             "arrow_function" => "body",
+            "binary_expression" if loose => {
+                let operator = parent.child_by_field_name("operator");
+                if !operator.is_some_and(|o| o.kind() == "&&") {
+                    return false;
+                }
+                "right"
+            }
+            "ternary_expression" if loose => {
+                return ["consequence", "alternative"]
+                    .iter()
+                    .any(|field| parent.child_by_field_name(field) == Some(parens));
+            }
             _ => return false,
         };
         parent.child_by_field_name(field) == Some(parens)

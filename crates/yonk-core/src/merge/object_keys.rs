@@ -58,13 +58,19 @@
 //! declarations for that, and lists what it can't see.
 //!
 //! The literal scanner ([`literal`]) is shared with the list-append merge.
+//!
+//! [`named_additions`] is for TS/JS functions and methods, where an object is
+//! an argument of a call: it keeps two different options added at one place,
+//! and a renamed listener method's call beside a new one's.
 
+use super::beside_statement::{join_regions, only as only_at};
+use super::{list_removals, mentions};
 use crate::line::{self, ConflictStyle, Labels};
 use crate::parse::{named_children, parse_with_tree, Parsed};
-use crate::Language;
+use crate::{EntityKind, Language};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use tree_sitter::Node;
+use tree_sitter::{Node, Tree};
 
 /// Which literal a unit must hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1525,6 +1531,549 @@ fn check(lang: Language, units: [&str; 3], depth: usize) -> bool {
         }
     }
     false
+}
+
+/// Merge a unit of `files` in which each side added something with a name of
+/// its own at one place (bead yonk-cw5k9.36). TS/JS functions and methods only;
+/// every conflict of the line merge must be one of these:
+///
+/// - different options in one object that is an argument of a call, with
+///   literal values and no way for their order to count ([`Files::options`]):
+///   ours' come first;
+/// - `this.a();` that one side renamed and beside which the other added
+///   `this.b();`, where all the methods do is register listeners
+///   ([`Files::listeners`]): the adding side's order is kept.
+pub(super) fn named_additions(
+    texts: [&str; 3],
+    kind: EntityKind,
+    opts: &line::MergeOptions,
+    lang: Language,
+    files: [&str; 3],
+) -> Option<String> {
+    if !is_ecma(lang) || !matches!(kind, EntityKind::Function | EntityKind::Method) {
+        return None;
+    }
+    // One kind of line ending in all three.
+    let ends = files.map(|f| (f.matches("\r\n").count(), f.matches('\n').count()));
+    if !(ends.iter().all(|e| e.0 == 0) || ends.iter().all(|e| e.0 == e.1)) {
+        return None;
+    }
+    let mut options: Vec<[String; 3]> = Vec::new();
+    let mut renames: Vec<Renamed> = Vec::new();
+    let merged = join_regions(texts, opts, |parts| {
+        let [base, ours, theirs] = parts;
+        if base.is_empty() {
+            // Cheap, before the files are parsed: both are whole entries.
+            if ![ours, theirs].iter().all(|p| p.trim_end().ends_with(',')) {
+                return None;
+            }
+            let joined = [ours, theirs].concat();
+            options.push([ours.to_owned(), theirs.to_owned(), joined.clone()]);
+            return Some(joined);
+        }
+        let renamed = Renamed::read(parts)?;
+        let joined = renamed.joined.clone();
+        renames.push(renamed);
+        Some(joined)
+    })?;
+    // The merged unit in the base file: what the other units become is theirs
+    // to check.
+    let at = only_at(files[0], texts[0])?;
+    let file = [
+        files.first()?.get(..at.start)?,
+        &merged,
+        files[0].get(at.end..)?,
+    ]
+    .concat();
+    let whole = list_removals::parse(lang, &file)?;
+    let [b, o, t] = files.map(|f| list_removals::parse(lang, f));
+    let all = Files {
+        texts: files,
+        units: texts,
+        trees: [b?, o?, t?],
+        words: files.map(words),
+        opts,
+    };
+    let fine = options
+        .iter()
+        .all(|p| all.options(p, [&file, &merged], &whole).is_some())
+        && renames.iter().all(|r| all.listeners(r).is_some());
+    fine.then_some(merged)
+}
+
+/// Every word of `text`, in strings and comments too.
+fn words(text: &str) -> HashSet<&str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// A conflict in which side `renamer` (1 ours, 2 theirs) has `this.new();` for
+/// base's `this.old();`, and the other side added `this.added();` beside it.
+struct Renamed {
+    renamer: usize,
+    old: String,
+    new: String,
+    added: String,
+    /// The conflict's text in base, ours and theirs, and the merged one.
+    parts: [String; 3],
+    joined: String,
+}
+
+impl Renamed {
+    fn read(parts: [&str; 3]) -> Option<Self> {
+        let [base, ours, theirs] = parts;
+        let old = self_call(base)?;
+        let (renamer, renamed, adder) = match (self_call(ours), self_call(theirs)) {
+            (Some(_), None) => (1, ours, theirs),
+            (None, Some(_)) => (2, theirs, ours),
+            _ => return None,
+        };
+        let new = self_call(renamed)?;
+        let (added, joined) = if let Some(added) = adder.strip_prefix(base) {
+            (added, [renamed, added].concat())
+        } else {
+            let added = adder.strip_suffix(base)?;
+            (added, [added, renamed].concat())
+        };
+        // Only the name changed, not the indentation.
+        if base.replacen(old, new, 1) != renamed || !added.ends_with('\n') {
+            return None;
+        }
+        Some(Self {
+            renamer,
+            old: old.to_owned(),
+            new: new.to_owned(),
+            added: self_call(added)?.to_owned(),
+            parts: parts.map(str::to_owned),
+            joined,
+        })
+    }
+}
+
+/// `name` when `line` is just `this.name();`.
+fn self_call(line: &str) -> Option<&str> {
+    let name = line.trim().strip_prefix("this.")?.strip_suffix("();")?;
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    (line.matches('\n').count() == 1 && !name.is_empty() && name.chars().all(word)).then_some(name)
+}
+
+/// Base, ours and theirs, whole, for [`named_additions`].
+struct Files<'a> {
+    texts: [&'a str; 3],
+    /// The unit being merged, part of each text.
+    units: [&'a str; 3],
+    trees: [Tree; 3],
+    words: [HashSet<&'a str>; 3],
+    opts: &'a line::MergeOptions,
+}
+
+impl Files<'_> {
+    /// Whether the lines ours and theirs added, and both together in the
+    /// `merged` file and its unit, are options that don't depend on each other.
+    fn options(&self, parts: &[String; 3], merged: [&str; 2], whole: &Tree) -> Option<()> {
+        let [ours, theirs, both] = parts;
+        let o = Options::read(self.trees.get(1)?, [self.texts[1], self.units[1]], ours)?;
+        let t = Options::read(self.trees.get(2)?, [self.texts[2], self.units[2]], theirs)?;
+        let merged = Options::read(whole, merged, both)?;
+        if o.call != merged.call || t.call != merged.call {
+            return None;
+        }
+        // No spread, computed key, method or comment, and no key twice.
+        let mut seen = HashSet::new();
+        if !merged.keys()?.into_iter().all(|k| seen.insert(k)) {
+            return None;
+        }
+        // An option the other side did away with.
+        let gone = |key: &str, other: usize| {
+            self.words[0].contains(key) && !self.words[other].contains(key)
+        };
+        if o.added.iter().any(|k| gone(k, 2)) || t.added.iter().any(|k| gone(k, 1)) {
+            return None;
+        }
+        // What reads the entries one after the other can tell their order.
+        if ordered(merged.call.0) {
+            return None;
+        }
+        // `enableZoom` beside `zoomDisabled`, or `margin` beside `marginTop`,
+        // wherever in the object they are.
+        let (o, t) = (o.keys()?, t.keys()?);
+        let related = o.iter().filter(|k| !t.contains(k)).any(|a| {
+            let mut theirs = t.iter().filter(|k| !o.contains(k));
+            theirs.any(|b| related(a, b))
+        });
+        (!related).then_some(())
+    }
+
+    /// Whether `r` is a rename of a method that only registers listeners,
+    /// beside a call of a new one that does the same for other events.
+    fn listeners(&self, r: &Renamed) -> Option<()> {
+        let (renamer, adder) = (r.renamer, 3 - r.renamer);
+        let (base, renaming, adding) = (self.texts[0], self.texts[renamer], self.texts[adder]);
+        if mentions(renaming, &r.old)
+            || [base, adding].iter().any(|f| mentions(f, &r.new))
+            || [base, renaming].iter().any(|f| mentions(f, &r.added))
+        {
+            return None;
+        }
+        // Nothing new uses a name that the other side did away with, and
+        // the adding side has no new use of the old method.
+        for (side, other) in [(renamer, adder), (adder, renamer)] {
+            let lines: Vec<&str> = self.texts[side].split_inclusive('\n').collect();
+            for (_, new) in line::diff_ranges(base, self.texts[side], self.opts.diff_algorithm) {
+                let gone = |w: &str| self.words[0].contains(w) && !self.words[other].contains(w);
+                if lines
+                    .get(new)?
+                    .iter()
+                    .any(|l| words(l).into_iter().any(gone))
+                {
+                    return None;
+                }
+            }
+        }
+        // All in one class, called from one method of it.
+        let old = self.method(0, &r.old)?;
+        let kept = self.method(adder, &r.old)?;
+        let new = self.method(renamer, &r.new)?;
+        let added = self.method(adder, &r.added)?;
+        let home = self.caller(0, &r.parts[0], old)?;
+        if self.caller(renamer, &r.parts[renamer], new)? != home
+            || self.caller(adder, &r.parts[adder], kept)? != home
+            || self.caller(adder, &r.parts[adder], added)? != home
+        {
+            return None;
+        }
+        let body = |side: usize, method: Node| {
+            let block = method.child_by_field_name("body")?;
+            self.texts[side].get(block.byte_range())
+        };
+        // The adding side left the old method alone, and the new one starts
+        // like it: a rename, not one method removed and another added.
+        let first = |body: &str| {
+            let mut lines = body.lines().skip(1).map(str::trim);
+            lines
+                .find(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with("/*"))
+                .map(str::to_owned)
+        };
+        let (was, now) = (body(0, old)?, body(renamer, new)?);
+        if body(adder, kept)? != was || first(was)? != first(now)? {
+            return None;
+        }
+        // Listeners of one event run in the order they were added.
+        events(old, base)?;
+        let new = events(new, renaming)?;
+        new.is_disjoint(&events(added, adding)?).then_some(())
+    }
+
+    /// The only definition of `name` in version `side`, when it is a plain
+    /// method of a class without parameters.
+    fn method(&self, side: usize, name: &str) -> Option<Node<'_>> {
+        const PARTS: &[&str] = &[
+            "accessibility_modifier",
+            "property_identifier",
+            "formal_parameters",
+            "type_annotation",
+            "statement_block",
+        ];
+        let src = self.texts.get(side)?;
+        let mut found = descendants(self.trees.get(side)?.root_node())
+            .into_iter()
+            .filter(|n| {
+                let field = match n.kind() {
+                    "field_definition" => "property",
+                    _ => "name",
+                };
+                n.child_by_field_name(field)
+                    .is_some_and(|n| src.get(n.byte_range()) == Some(name))
+            });
+        let method = found.next().filter(|_| found.next().is_none())?;
+        let mut cursor = method.walk();
+        let plain = method.kind() == "method_definition"
+            && method.parent()?.kind() == "class_body"
+            && method
+                .children(&mut cursor)
+                .all(|n| PARTS.contains(&n.kind()))
+            && named_children(method.child_by_field_name("parameters")?).is_empty()
+            && method
+                .prev_named_sibling()
+                .map_or(true, |n| n.kind() != "decorator");
+        plain.then_some(method)
+    }
+
+    /// The names of the class and the method whose body the calls `part` stand
+    /// in directly, when `method` is of that class.
+    fn caller(&self, side: usize, part: &str, method: Node) -> Option<[&str; 2]> {
+        let src = *self.texts.get(side)?;
+        let at = only_at(src, part)?;
+        let start = at.start + (part.len() - part.trim_start().len());
+        let mut node = self
+            .trees
+            .get(side)?
+            .root_node()
+            .descendant_for_byte_range(start, start + 1)?;
+        while node.kind() != "expression_statement" {
+            node = node.parent()?;
+        }
+        let caller = of_kind(
+            of_kind(node.parent()?, "statement_block")?.parent()?,
+            "method_definition",
+        )?;
+        let class = caller.parent()?;
+        if node.start_byte() != start || method.parent()? != class {
+            return None;
+        }
+        let name = |n: Node| src.get(n.child_by_field_name("name")?.byte_range());
+        Some([name(class.parent()?)?, name(caller)?])
+    }
+}
+
+/// An object with added options, in one version of the file.
+struct Options<'a> {
+    src: &'a str,
+    object: Node<'a>,
+    /// What is called with the object, and which argument it is.
+    call: (&'a str, usize),
+    added: Vec<&'a str>,
+}
+
+impl<'a> Options<'a> {
+    /// `part`, whole lines of `unit` in the file `src`, when it is whole
+    /// `name: literal,` entries. Other units may hold the same lines.
+    fn read(tree: &'a Tree, [src, unit]: [&'a str; 2], part: &str) -> Option<Self> {
+        let first = only_at(src, unit)?.start + only_at(unit, part)?.start;
+        let start = first + (part.len() - part.trim_start().len());
+        let end = first + part.trim_end().strip_suffix(',')?.len();
+        let mut object = tree.root_node().descendant_for_byte_range(start, end)?;
+        while start <= object.start_byte() || object.end_byte() <= end {
+            object = object.parent()?;
+        }
+        of_kind(object, "object")?;
+        let entries: Vec<Node> = named_children(object)
+            .into_iter()
+            .filter(|n| n.start_byte() < end && start < n.end_byte())
+            .collect();
+        if entries.first()?.start_byte() != start || entries.last()?.end_byte() != end {
+            return None;
+        }
+        let mut added = Vec::with_capacity(entries.len());
+        for entry in entries {
+            // A comment in it is a third child.
+            let [key, value] = named_children(of_kind(entry, "pair")?)[..] else {
+                return None;
+            };
+            of_kind(key, "property_identifier")?;
+            if !matches!(
+                value.kind(),
+                "true" | "false" | "null" | "number" | "string"
+            ) {
+                return None;
+            }
+            added.push(src.get(key.byte_range())?);
+        }
+        let arguments = of_kind(object.parent()?, "arguments")?;
+        let call = of_kind(arguments.parent()?, "call_expression")?;
+        let callee = src.get(call.child_by_field_name("function")?.byte_range())?;
+        let place = named_children(arguments)
+            .iter()
+            .position(|n| *n == object)?;
+        Some(Self {
+            src,
+            object,
+            call: (callee, place),
+            added,
+        })
+    }
+
+    /// The keys of the object, when all of them are plain.
+    fn keys(&self) -> Option<Vec<String>> {
+        named_children(self.object)
+            .into_iter()
+            .map(|n| key_of(n, self.src, false).filter(|k| !k.contains('\\') && k != "__proto__"))
+            .collect()
+    }
+}
+
+/// The words of a name or an expression in lower case: `use`, `html` and `view`
+/// for `useHTMLView`.
+fn name_words(name: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let chars: Vec<char> = name.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        let before = i.checked_sub(1).and_then(|i| chars.get(i));
+        let lower = |c: Option<&char>| c.is_some_and(|c| c.is_lowercase());
+        let starts = c.is_uppercase()
+            && (before.is_some_and(|c| !c.is_uppercase()) || lower(chars.get(i + 1)));
+        if starts || !c.is_alphanumeric() {
+            out.push(String::new());
+        }
+        if let Some(word) = out.last_mut().filter(|_| c.is_alphanumeric()) {
+            word.extend(c.to_lowercase());
+        }
+    }
+    out.retain(|w| !w.is_empty());
+    out
+}
+
+/// Whether what is called may go through its object entry by entry, so that
+/// their order counts: `Object.assign(el.style, ...)` runs setters, `css(...)`
+/// writes declarations, `sort(...)` sorts by the first key first, and `cn(...)`
+/// lists the classes in order, where the last of two that clash can win.
+fn ordered(callee: &str) -> bool {
+    #[rustfmt::skip]
+    const WORDS: &[&str] = &[
+        // Copies, or sets one after the other.
+        "object", "reflect", "assign", "extend", "merge", "mixin", "defaults", "set", "attr",
+        "attrs", "attributes", "prop", "props", "apply", "patch",
+        // Styles and elements.
+        "css", "style", "styles", "styled", "sx", "keyframes", "animate", "animation", "anime",
+        "gsap", "tween", "element", "h", "jsx", "dom",
+        // Lists the entries, or ranks by them.
+        "entries", "keys", "values", "map", "each", "json", "stringify", "serialize", "sort",
+        "order", "index", "indexes",
+        // Class lists: `twMerge` and what is built on it keep the last class.
+        "cn", "cx", "clsx", "cva", "tv", "tw", "class", "classes", "classname", "classnames",
+        "classcat",
+    ];
+    name_words(callee)
+        .iter()
+        .any(|w| WORDS.contains(&w.as_str()))
+}
+
+/// Whether two different options may set the same thing, so that the later one
+/// wins or they contradict each other. That is when
+///
+/// - all words of one are in the other, apart from those that turn something
+///   on or off: `margin` and `marginTop`, `enableZoom` and `zoomDisabled`;
+/// - one starts with the other, whatever the case: `readOnly` and `readonly`;
+/// - both are properties of a style or an element. Those override each other
+///   under unlike names (`inset` and `top`, `font` and `lineHeight`), so no two
+///   of them are told apart.
+fn related(a: &str, b: &str) -> bool {
+    const SWITCHES: &[&str] = &[
+        "enable", "enabled", "disable", "disabled", "not", "no", "non", "is", "allow", "allowed",
+        "disallow", "prevent", "show", "shown", "hide", "hidden", "visible", "with", "without",
+    ];
+    /// The first words of CSS properties, their short forms in style libraries
+    /// (`mt`, `px`), and element properties whose setters touch each other.
+    #[rustfmt::skip]
+    const STYLES: &[&str] = &[
+        "accent", "align", "all", "animation", "appearance", "aspect", "backdrop", "backface",
+        "background", "baseline", "block", "border", "bottom", "box", "break", "caption", "caret",
+        "clear", "clip", "color", "column", "columns", "contain", "container", "content",
+        "counter", "cursor", "direction", "display", "dominant", "empty", "fill", "filter",
+        "flex", "float", "flood", "font", "gap", "glyph", "grid", "hanging", "height", "hyphenate",
+        "hyphens", "image", "initial", "inline", "inset", "isolation", "justify", "left",
+        "letter", "lighting", "line", "list", "margin", "marker", "mask", "max", "min", "mix",
+        "object", "offset", "opacity", "order", "orphans", "outline", "overflow", "overlay",
+        "overscroll", "padding", "page", "paint", "perspective", "place", "pointer", "position",
+        "quotes", "resize", "right", "rotate", "row", "ruby", "scale", "scroll", "scrollbar",
+        "shape", "size", "stop", "stroke", "tab", "table", "text", "top", "touch", "transform",
+        "transition", "translate", "unicode", "user", "vector", "vertical", "view", "visibility",
+        "white", "widows", "width", "will", "word", "writing", "z",
+        "webkit", "moz", "ms", "o", "epub",
+        "m", "mt", "mr", "mb", "ml", "mx", "my", "me", "p", "pt", "pr", "pb", "pl", "px", "py",
+        "ps", "pe", "bg", "bgcolor", "w", "h", "minw", "maxw", "minh", "maxh", "rounded",
+        "shadow", "x", "y",
+        "checked", "class", "html", "inner", "outer", "selected", "selection", "step", "style",
+        "type", "value",
+    ];
+    let negates = |a: &str, b: &str| {
+        let prefixes = ["un", "non", "in", "dis"];
+        prefixes.iter().any(|p| a.strip_prefix(p) == Some(b))
+    };
+    let (mut a, mut b) = (name_words(a), name_words(b));
+    let style = |words: &[String]| words.first().is_some_and(|w| STYLES.contains(&w.as_str()));
+    let (one, other) = (a.concat(), b.concat());
+    if (style(&a) && style(&b)) || one.starts_with(&other) || other.starts_with(&one) {
+        return true;
+    }
+    for words in [&mut a, &mut b] {
+        words.retain(|w| !SWITCHES.contains(&w.as_str()));
+    }
+    let (short, mut long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    // `enabled` alone says nothing about `title`.
+    short.is_empty() == long.is_empty()
+        && short.iter().all(|x| {
+            let same = |y: &String| x == y || negates(x, y) || negates(y, x);
+            let found = long.iter().position(same);
+            found.map(|i| long.swap_remove(i)).is_some()
+        })
+}
+
+/// What `method` listens to, as object and event, when registering listeners
+/// is all it does: `x.onEvent(fn)` or `x.addEventListener('event', fn)`, also
+/// inside `this._register(...)`.
+fn events(method: Node, src: &str) -> Option<HashSet<(String, String)>> {
+    let mut out = HashSet::new();
+    for statement in named_children(method.child_by_field_name("body")?) {
+        if statement.kind() == "comment" {
+            continue;
+        }
+        let [call] = named_children(of_kind(statement, "expression_statement")?)[..] else {
+            return None;
+        };
+        let parts = |call: Node<'_>| {
+            let call = of_kind(call, "call_expression")?;
+            // No type arguments and no `?.`.
+            let [callee, arguments] = named_children(call)[..] else {
+                return None;
+            };
+            Some((
+                callee.byte_range(),
+                of_kind(arguments, "arguments")?.byte_range(),
+            ))
+        };
+        parts(call)?;
+        let mut callee = call.child_by_field_name("function")?;
+        let mut arguments = named_children(call.child_by_field_name("arguments")?);
+        if src.get(callee.byte_range())? == "this._register" {
+            let [inner] = arguments[..] else {
+                return None;
+            };
+            parts(inner)?;
+            callee = inner.child_by_field_name("function")?;
+            arguments = named_children(inner.child_by_field_name("arguments")?);
+        }
+        let [object, name] = named_children(of_kind(callee, "member_expression")?)[..] else {
+            return None;
+        };
+        let name = src.get(name.byte_range())?;
+        let (event, listener) = match arguments[..] {
+            [listener] => (name.strip_prefix("on")?.to_owned(), listener),
+            [event, listener] if name == "addEventListener" => {
+                (plain_key(of_kind(event, "string")?, src, false)?, listener)
+            }
+            _ => return None,
+        };
+        if event.is_empty()
+            || (arguments.len() == 1 && !event.starts_with(char::is_uppercase))
+            || !matches!(listener.kind(), "arrow_function" | "function_expression")
+        {
+            return None;
+        }
+        // `this` and names only: nothing that runs.
+        let mut left = object;
+        while left.kind() == "member_expression" {
+            let [inner, property] = named_children(left)[..] else {
+                return None;
+            };
+            if !matches!(
+                property.kind(),
+                "property_identifier" | "private_property_identifier"
+            ) {
+                return None;
+            }
+            left = inner;
+        }
+        if !matches!(left.kind(), "this" | "identifier") {
+            return None;
+        }
+        // `this.tree` is often a getter for `this._tree`.
+        let mut on = src.get(object.byte_range())?.to_owned();
+        on.retain(|c| !c.is_whitespace() && c != '_' && c != '#');
+        out.insert((on, event.to_lowercase()));
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// The whole unit as one conflict block, for a literal [`clashes`] flags
