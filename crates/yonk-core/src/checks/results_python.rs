@@ -42,7 +42,10 @@
 //! - The import is a statement of the module, or of the body of the function
 //!   the call is in, and can only mean the defining file ([`Target::reaches`]).
 //! - The first name of the module and the parameter have no other meaning
-//!   where they are used.
+//!   where they are used. The module may get another name in a plain `Z = a`
+//!   (bead yonk-1lp83.341), if that is the only binding of `Z` in the file and
+//!   `Z` is used only for attributes that are not assigned to
+//!   ([`module_alias`]).
 //! - No file of the merge may subclass the class, give it another name or
 //!   replace the method ([`Target::class_is_kept`]).
 //! - For `K().f()` and `k = K()`, the defining file has no `__getattr__`.
@@ -50,7 +53,9 @@
 //!   alone, over all files: one that only moved was broken before the merge.
 //!   So was one through a receiver that only now is certain ([`gained`]).
 //!
-//! Limits: aliases of the function or class, a module from `from pkg import a`
+//! Limits: aliases of the function or class, a call through another name of the
+//! module (`Z.f()` after `Z = a`), any call through a module whose other name is
+//! passed on or bound again (`wrap(Z)`, `Y = Z`), a module from `from pkg import a`
 //! or imported twice (`import p.a` beside `import p.b`), a method on any other
 //! receiver (`cls.f()`, `a.K().f()`, `(K()).f()`, `k = a.K()`, `k: "K"`,
 //! `k: a.K`, a `K` imported under `TYPE_CHECKING`), inherited methods, classes
@@ -68,7 +73,9 @@
 //! `return self`), nor an unpacking spelled exactly like an uncertain one that
 //! the file already has (`a, b = self.f()` in another class). Files the merge
 //! did not change are not seen, so neither is a subclass there that overrides
-//! the method.
+//! the method. Nor is it seen that another file replaces the function through
+//! the module or its other name (`from b import Z`, then `Z.f = g`), unless
+//! the side that adds the unpacking changed that file.
 //!
 //! The kind is [`FindingKind::ArityMismatch`], as for the number of results of
 //! a Go function.
@@ -882,15 +889,36 @@ impl<'a> Target<'_, 'a> {
             }
         }
         if !found.is_empty() {
+            // Each `Z` of a `Z = a`, with the `a`.
+            let mut others = Vec::new();
             any_under(root, |n| {
                 if n.kind() == "identifier" {
                     let text = src.get(n.byte_range());
                     found.retain(|(names, binds)| {
-                        names.first().copied() != text || *binds == n.id() || keeps_module(n)
+                        let first = names.first().copied();
+                        if first != text || *binds == n.id() || keeps_module(n) {
+                            return true;
+                        }
+                        let other = module_alias(n);
+                        others.extend(other.map(|other| (other, first)));
+                        other.is_some()
                     });
                 }
                 found.is_empty()
             });
+            if !others.is_empty() && !found.is_empty() {
+                any_under(root, |n| {
+                    if n.kind() == "identifier" && !keeps_module(n) {
+                        let text = src.get(n.byte_range());
+                        for (other, first) in &others {
+                            if other.id() != n.id() && src.get(other.byte_range()) == text {
+                                found.retain(|(names, _)| names.first().copied() != *first);
+                            }
+                        }
+                    }
+                    found.is_empty()
+                });
+            }
         }
         found.into_iter().map(|(names, _)| names).collect()
     }
@@ -1240,6 +1268,19 @@ fn keeps_module(name: Node) -> bool {
     }
 }
 
+/// The `Z` of a statement `Z = a` in a function or the module, where `name` is
+/// the `a`, an imported module.
+fn module_alias(name: Node) -> Option<Node> {
+    let assignment = name.parent().filter(|p| p.kind() == "assignment")?;
+    let left = assignment.child_by_field_name("left")?;
+    // Not `Z = Y = a`, and not in a class, where it makes an attribute.
+    let plain = is_field(assignment, "right", name)
+        && left.kind() == "identifier"
+        && assignment.parent()?.kind() == "expression_statement"
+        && scope_of(assignment).is_some();
+    plain.then_some(left)
+}
+
 /// The names of `a.b.c`; `None` for any other expression.
 fn dotted<'a>(node: Node, src: &'a str) -> Option<Vec<&'a str>> {
     let mut names = Vec::new();
@@ -1536,11 +1577,13 @@ mod tests {
         const A_OTHER: &str = "async def f():\n    return 3, 4\n";
         const K_NEW: &str = "from a import K\n\ndef g():\n    x, y = K().f()\n";
         const K_LOCAL: &str = "from a import K\n\ndef g():\n    k = K()\n    x, y = k.f()\n";
+        const MODULE: &str = "import a\n\nZ = a\n\n\ndef g():\n    r = a.f()\n    x, y = r\n";
         for (use_, two, three, other) in [
             (K_NEW, K_TWO, K_THREE, K_OTHER),
             (K_LOCAL, K_TWO, K_THREE, K_OTHER),
             (VARIABLE, TWO, THREE, OTHER),
             (AWAIT, A_TWO, A_THREE, A_OTHER),
+            (MODULE, TWO, THREE, OTHER),
         ] {
             let caller = ("b.py", ["", "", use_, use_]);
             let same_size = ("a.py", [two, other, two, other]);
