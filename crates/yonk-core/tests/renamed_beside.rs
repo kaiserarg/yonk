@@ -421,6 +421,73 @@ fn a_class_pattern_with_the_new_name_conflicts() {
     }
 }
 
+/// `case item.link:` reads the attribute, though the syntax tree has no
+/// attribute there.
+#[test]
+fn a_value_pattern_with_the_new_name_conflicts() {
+    for pattern in [
+        "NAME.link",
+        "(NAME.link, _)",
+        "[_, NAME.link]",
+        "NAME.link | None",
+        "{NAME.link: _}",
+        "{\"state\": NAME.link}",
+        "object(state=NAME.link)",
+        "NAME.link()",
+        "NAME.link.up",
+        "NAME.link as found",
+    ] {
+        let code = |head: &str, name: &str, indent: &str| {
+            let pattern = pattern.replace("NAME", name);
+            [
+                head,
+                indent,
+                "match state:\n",
+                indent,
+                "    case ",
+                &pattern,
+                ":\n",
+                indent,
+                "        return True\n",
+            ]
+            .concat()
+        };
+        let inside = code("\n    def is_up(self, state):\n", "self", "        ");
+        let outside = code("\n\ndef is_up(item, state):\n", "item", "    ");
+        for extra in [inside, outside] {
+            conflict_in_base_or_added(&extra);
+            // The old name in new code of the other side.
+            conflict(with_method(&extra.replace(".link", "._link")));
+            // Another attribute is fine.
+            clean(with_method(&extra.replace(".link", ".size")));
+        }
+    }
+}
+
+/// A variable, a parameter or an import of the new name is no attribute.
+#[test]
+fn a_variable_with_the_new_name_merges() {
+    for body in [
+        "link = 1\nlink += 1\nreturn -link + 1, not link, link < 2 or link",
+        "for link in state:\n    print(link, link[0], state[link], state[link:], f\"{link:{link}}\")",
+        "with state as link:\n    link.read()",
+        "return [link for link in state if link], {link: link}, {link}, (link,)",
+        "first, link = state\n[first, link] = state\ndel link",
+        "return lambda link, *rest: (yield link) if link else state(*link, **link)",
+        "import link\nfrom state import link\nimport state as link",
+        "def read(link: int = 1, *, other=link) -> None:\n    raise link from link\nreturn read",
+        "if link := state:\n    assert link\nwhile link:\n    return link",
+        "try:\n    state()\nexcept ValueError as link:\n    return state(link=link)",
+    ] {
+        let code = |head: &str, indent: &str| {
+            let lines = body.lines().map(|l| [indent, l, "\n"].concat());
+            [head.to_owned(), lines.collect()].concat()
+        };
+        clean(with_method(&code("\n    def use(self, state):\n", "        ")));
+        clean(with_method(&code("\n\ndef use(state):\n", "    ")));
+    }
+}
+
 /// `isinstance(item, HasLink)` asks whether `item` has the new name.
 #[test]
 fn a_protocol_with_the_new_name_conflicts() {

@@ -28,7 +28,10 @@
 //!   other letters as the ASCII ones;
 //! - that class has no use for the new name as an attribute, method or
 //!   class-level name, and the file doesn't look attributes up by name, list
-//!   them, match on the new one (`case Any(link=x)`) or define a protocol;
+//!   them, match on the new one (`case Any(link=x)`, or `case item.link` in any
+//!   pattern) or define a protocol;
+//! - every other use of the new name stands where only a variable can
+//!   ([`VARIABLE`]) or in an import;
 //! - what the other side added beside the renamed statement is plain
 //!   assignments that share no name with it;
 //! - no old name is left in the merged text: not in new code of the other
@@ -107,6 +110,77 @@ const PLAIN: &[&str] = &[
     "call",
     "argument_list",
     "keyword_argument",
+];
+
+/// The nodes whose own identifiers are variables, parameters, keywords of a
+/// call or names a statement defines; an `attribute` only for its object. Any
+/// other parent may read an attribute: the `self.link` of `case self.link:` is a
+/// `dotted_name`.
+const VARIABLE: &[&str] = &[
+    "argument_list",
+    "as_pattern",
+    "as_pattern_target",
+    "assert_statement",
+    "assignment",
+    "attribute",
+    "augmented_assignment",
+    "await",
+    "binary_operator",
+    "boolean_operator",
+    "call",
+    "class_definition",
+    "comparison_operator",
+    "conditional_expression",
+    "decorator",
+    "default_parameter",
+    "delete_statement",
+    "dictionary_splat",
+    "dictionary_splat_pattern",
+    "elif_clause",
+    "except_clause",
+    "expression_list",
+    "expression_statement",
+    "for_in_clause",
+    "for_statement",
+    "format_expression",
+    "function_definition",
+    "generator_expression",
+    "generic_type",
+    "global_statement",
+    "if_clause",
+    "if_statement",
+    "interpolation",
+    "keyword_argument",
+    "lambda",
+    "lambda_parameters",
+    "list",
+    "list_comprehension",
+    "list_pattern",
+    "list_splat",
+    "list_splat_pattern",
+    "match_statement",
+    "named_expression",
+    "nonlocal_statement",
+    "not_operator",
+    "pair",
+    "parameters",
+    "parenthesized_expression",
+    "pattern_list",
+    "raise_statement",
+    "return_statement",
+    "set",
+    "set_comprehension",
+    "slice",
+    "subscript",
+    "tuple",
+    "tuple_pattern",
+    "type",
+    "typed_default_parameter",
+    "typed_parameter",
+    "unary_operator",
+    "while_statement",
+    "with_item",
+    "yield",
 ];
 
 /// Merge `files` (base, ours, theirs), whose line merge conflicts.
@@ -272,8 +346,9 @@ impl<'a> Rename<'a> {
                         .child_by_field_name(field)
                         .is_some_and(|n| n.id() == node.id())
                 };
-                if parent.kind() == "keyword_pattern" {
-                    // `case Any(link=x)` reads the attribute of any object.
+                if !VARIABLE.contains(&parent.kind()) && !in_import(node) {
+                    // `case Any(link=x)` and `case item.link` read the attribute
+                    // of any object.
                     false
                 } else if parent.kind() == "attribute" && is("attribute") {
                     !inside && of_self(node, src) && nearest.is_some_and(top_level)
