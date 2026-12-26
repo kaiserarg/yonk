@@ -40,13 +40,23 @@
 //! the package (a dependent resolved against the losing version). The
 //! dangling-reference check then runs against the unrewritten sides, so a
 //! dependency still pinning the dropped version is a conflict again.
+//!
+//! uv sorts a project's `requires-dist` by name and then by its own rules
+//! (`specifier` before `marker` for one name), which the shared array
+//! sub-merge does not take. A `uv.lock` project block that it refuses is
+//! merged here instead (`settle`): `requires-dist` by name, all of a
+//! name's lines from one side, and the rest of the block by the sub-merge.
+//! That needs more to hold than the sub-merge asks for: the preambles are
+//! equal, no requirement changed on one side is for a package that the other
+//! side locked differently, and everything the merged block names has a
+//! block in the result.
 
 use super::blocks::{self, Block, Doc, Failure, Part};
 use super::bump::{self, Scheme, Side};
 use super::Structured;
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Which tool wrote the lockfile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +100,19 @@ pub fn merge<'a>(flavor: Flavor, base: &'a str, ours: &'a str, theirs: &'a str) 
         t2 = rewrite(&t, &o, Side::Theirs, &bumps);
         (&o2, &t2)
     };
+    let settled = if flavor == Flavor::Uv {
+        settle(&b, &o, &t, mo, mt)
+    } else {
+        Vec::new()
+    };
+    let (o3, t3);
+    let (mo, mt) = if settled.is_empty() {
+        (mo, mt)
+    } else {
+        o3 = with_settled(mo, &settled);
+        t3 = with_settled(mt, &settled);
+        (&o3, &t3)
+    };
     let text = match blocks::merge(&b, mo, mt, order, |k: &Key<'_>| Some(k.name), true) {
         Ok(text) => text,
         Err(Failure::Unsupported) => return Structured::Unsupported,
@@ -105,6 +128,9 @@ pub fn merge<'a>(flavor: Flavor, base: &'a str, ours: &'a str, theirs: &'a str) 
         return Structured::unnamed_conflict();
     };
     if let Some(name) = breaks_refs(flavor, &m, &o, &t) {
+        return Structured::conflict_on(&format!("package.{name}"));
+    }
+    if let Some(name) = unlocked(&m, &settled) {
         return Structured::conflict_on(&format!("package.{name}"));
     }
     Structured::Clean(text)
@@ -242,6 +268,234 @@ fn rewrite<'a>(
         blocks,
         post: d.post,
     }
+}
+
+/// The start of a project's `requires-dist` array, one item per line.
+const REQUIRES: &str = "\n[package.metadata]\nrequires-dist = [\n";
+
+/// A `requires-dist` name and all of its lines, which are consecutive.
+type Run<'a> = (&'a str, &'a str);
+
+/// A uv block cut around the items of its `requires-dist`: the text through
+/// [`REQUIRES`], the items by name, and the rest from the closing `]`.
+/// `None` unless the array looks as uv writes it: one item per line, sorted
+/// by name.
+fn cut_requires(block: &str) -> Option<(&str, Vec<Run<'_>>, &str)> {
+    const OPEN: &str = "{ name = \"";
+    let start = block.find(REQUIRES)? + REQUIRES.len();
+    let (before, body) = (block.get(..start)?, block.get(start..)?);
+    if body.contains(REQUIRES) {
+        return None;
+    }
+    let mut runs: Vec<Run<'_>> = Vec::new();
+    // Where the last run starts, and where the next line does.
+    let (mut run_at, mut at) = (0, 0);
+    for line in body.split_inclusive('\n') {
+        if line == "]\n" {
+            return Some((before, runs, body.get(at..)?));
+        }
+        let (name, _) = line
+            .strip_prefix("    ")?
+            .strip_prefix(OPEN)?
+            .split_once('"')?;
+        if name.is_empty() || !line.ends_with(" },\n") || line.matches(OPEN).count() != 1 {
+            return None;
+        }
+        let end = at + line.len();
+        match runs.last_mut() {
+            Some((last, _)) if *last > name => return None,
+            Some((last, text)) if *last == name => *text = body.get(run_at..end)?,
+            _ => {
+                run_at = at;
+                runs.push((name, line));
+            }
+        }
+        at = end;
+    }
+    None
+}
+
+/// 3-way merge of `requires-dist` by name. `None` if both sides changed a
+/// name differently (removing it counts), or if nothing is left.
+fn merge_requires(b: &[Run<'_>], o: &[Run<'_>], t: &[Run<'_>]) -> Option<String> {
+    let mut by_name: BTreeMap<&str, [Option<&str>; 3]> = BTreeMap::new();
+    for (side, runs) in [b, o, t].into_iter().enumerate() {
+        for &(name, text) in runs {
+            by_name.entry(name).or_default()[side] = Some(text);
+        }
+    }
+    let mut out = String::new();
+    for [b, o, t] in by_name.into_values() {
+        let text = if o == t || t == b {
+            o
+        } else if o == b {
+            t
+        } else {
+            return None;
+        };
+        out.push_str(text.unwrap_or_default());
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The text of the block with this key. `d` is in [`order`], or the merge is
+/// unsupported anyway.
+fn block_text<'a>(d: &Doc<'a, Key<'a>>, key: &Key<'_>) -> Option<&'a str> {
+    let i = d.blocks.binary_search_by(|x| order(&x.key, key)).ok()?;
+    d.blocks.get(i).map(|x| x.text)
+}
+
+/// The uv project blocks changed on both sides that only [`merge_project`]
+/// merges, with their merged text. `mo` and `mt` are `o` and `t` after the
+/// bump rewrite. A block left out is a conflict in [`blocks::merge`].
+fn settle<'a>(
+    b: &Doc<'a, Key<'a>>,
+    o: &Doc<'a, Key<'a>>,
+    t: &Doc<'a, Key<'a>>,
+    mo: &Doc<'a, Key<'a>>,
+    mt: &Doc<'a, Key<'a>>,
+) -> Vec<(Key<'a>, String)> {
+    // Different Python versions or resolution markers.
+    if o.pre != t.pre {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for bb in &b.blocks {
+        if registry(Flavor::Uv, bb.key.source) {
+            continue;
+        }
+        let (Some(ot), Some(tt)) = (block_text(mo, &bb.key), block_text(mt, &bb.key)) else {
+            continue;
+        };
+        if ot == tt
+            || ot == bb.text
+            || tt == bb.text
+            || blocks::merge_segments(bb.text, ot, tt).is_some()
+            || relocked(b, t, o, &changed_requirements(bb.text, ot))
+            || relocked(b, o, t, &changed_requirements(bb.text, tt))
+        {
+            continue;
+        }
+        if let Some(text) = merge_project(bb.text, ot, tt) {
+            out.push((bb.key, text));
+        }
+    }
+    out
+}
+
+/// Merge a project block with `requires-dist` merged by name and everything
+/// else by [`blocks::merge_segments`].
+fn merge_project(b: &str, o: &str, t: &str) -> Option<String> {
+    let (b0, rb, b1) = cut_requires(b)?;
+    let (o0, ro, o1) = cut_requires(o)?;
+    let (t0, rt, t1) = cut_requires(t)?;
+    let runs = merge_requires(&rb, &ro, &rt)?;
+    let mut text =
+        blocks::merge_segments(&[b0, b1].concat(), &[o0, o1].concat(), &[t0, t1].concat())?;
+    let at = text.find(REQUIRES)? + REQUIRES.len();
+    text.insert_str(at, &runs);
+    Some(text)
+}
+
+/// The lines of a uv block's `[package.metadata]` and
+/// `[package.metadata.requires-dev]` tables.
+fn metadata_lines(block: &str) -> impl Iterator<Item = &str> {
+    let mut inside = false;
+    block.lines().filter(move |l| {
+        if l.starts_with('[') {
+            inside = matches!(*l, "[package.metadata]" | "[package.metadata.requires-dev]");
+            return false;
+        }
+        inside
+    })
+}
+
+/// The packages whose items in some metadata array are not the same in both
+/// versions of a block.
+fn changed_requirements<'a>(base: &'a str, side: &'a str) -> HashSet<&'a str> {
+    // Array and package name to its items.
+    let items = |block: &'a str| {
+        let mut m: HashMap<(&'a str, &'a str), Vec<&'a str>> = HashMap::new();
+        let mut head = "";
+        for l in metadata_lines(block) {
+            if l.starts_with(' ') {
+                m.entry((head, blocks::item_name(l))).or_default().push(l);
+            } else {
+                head = l;
+            }
+        }
+        m
+    };
+    let (old, new) = (items(base), items(side));
+    old.keys()
+        .chain(new.keys())
+        .filter(|k| old.get(*k) != new.get(*k))
+        .map(|k| k.1)
+        .collect()
+}
+
+/// `other` locks one of `names` differently from both base and `side`, which
+/// changed the requirements on them: `side`'s range was never resolved
+/// against that version.
+fn relocked(
+    b: &Doc<'_, Key<'_>>,
+    other: &Doc<'_, Key<'_>>,
+    side: &Doc<'_, Key<'_>>,
+    names: &HashSet<&str>,
+) -> bool {
+    names.iter().any(|&name| {
+        let same = |d: &Doc<'_, Key<'_>>| {
+            fn keys<'d, 'a>(
+                d: &'d Doc<'a, Key<'a>>,
+                name: &'d str,
+            ) -> impl Iterator<Item = Key<'a>> + 'd {
+                d.blocks
+                    .iter()
+                    .map(|x| x.key)
+                    .filter(move |k| k.name == name)
+            }
+            keys(d, name).eq(keys(other, name))
+        };
+        !same(b) && !same(side)
+    })
+}
+
+/// `d` with the text of each settled block replaced.
+fn with_settled<'a>(d: &Doc<'a, Key<'a>>, settled: &'a [(Key<'a>, String)]) -> Doc<'a, Key<'a>> {
+    let blocks = d.blocks.iter().map(|x| Block {
+        key: x.key,
+        text: settled
+            .iter()
+            .find(|(k, _)| *k == x.key)
+            .map_or(x.text, |(_, text)| text),
+    });
+    Doc {
+        pre: d.pre,
+        blocks: blocks.collect(),
+        post: d.post,
+    }
+}
+
+/// The first settled block in the merged file `m` that names a package
+/// without a block, as a dependency or in its metadata. Unlike
+/// [`breaks_refs`], a name that had no block on either side counts too.
+fn unlocked<'a>(m: &Doc<'a, Key<'a>>, settled: &[(Key<'_>, String)]) -> Option<&'a str> {
+    if settled.is_empty() {
+        return None;
+    }
+    let idx = index(Flavor::Uv, m);
+    let blk = m.blocks.iter().find(|blk| {
+        settled.iter().any(|(k, _)| *k == blk.key)
+            && (refs(Flavor::Uv, blk.text)
+                .iter()
+                .any(|r| !resolves(Flavor::Uv, &idx, r))
+                || metadata_lines(blk.text)
+                    // An array of one item can be on one line.
+                    .flat_map(|l| l.split("{ name = \"").skip(1))
+                    .filter_map(|rest| rest.split('"').next())
+                    .any(|name| !idx.contains_key(name)))
+    })?;
+    Some(blk.key.name)
 }
 
 /// A package index source: Cargo's `registry+` or `sparse+`, uv's
