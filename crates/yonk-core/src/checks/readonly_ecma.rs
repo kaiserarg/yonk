@@ -1,7 +1,8 @@
 //! A new write to a TypeScript property the other side made `readonly` (bead
 //! yonk-jls5j): `k.n = 2`, `k.n += 1`, `k.n++`, `[k.n] = a` or `delete k.n`,
-//! which no longer compiles. The property is one of a class or an interface, and
-//! the receiver a variable or, in a method of the class, `this`.
+//! which no longer compiles. The property is one of a class or an interface,
+//! which may be written on one line (bead yonk-1lp83.392), and the receiver a
+//! variable or, in a method of the class, `this`.
 //!
 //! Also a new write to the elements of such a property after the other side
 //! changed its written type from `T[]` or `Array<T>` to `readonly T[]` or
@@ -46,9 +47,12 @@
 //! a field, receivers without a written type, `for (k.n of a)`, `delete` of a
 //! property without `?` (also `n: T | undefined`, or where `strictNullChecks`
 //! is off), `delete k?.n`, `delete k["n"]`, variables of a generic class,
-//! interfaces that are generic, extending or extended, a property that became
-//! `readonly` in an interface written on one line, a field that became a
-//! parameter property, barrel files and path aliases are not reported. Nor are
+//! interfaces that are generic, extending or extended, object type aliases, a
+//! field that became a parameter property, barrel files and path aliases are not
+//! reported. Nor is an interface that is on one line in one version and split
+//! over lines in another, or one on one line that lost another `readonly` in the
+//! same change, as only their number is compared before a tree is read, or a
+//! property whose name is in quotes. Nor are
 //! `k: a.default`, `export { K as default }`, `export =`, a default export that
 //! is new or changed in the merge, a file that imports the class both by name
 //! and as the default, and a namespace that is also passed on as a value or
@@ -216,7 +220,7 @@ fn changed_members<'f>(
             let grew = |words: fn(&str) -> usize| {
                 words(text) > words(base) && words(merged) > words(using)
             };
-            let property = !whole && grew(|text| text.matches("readonly").count());
+            let property = grew(|text| text.matches("readonly").count());
             let array = grew(array_words);
             let used = || {
                 let default = may_be_default(f);
@@ -274,7 +278,8 @@ fn may_be_default(f: &FileAnalysis) -> bool {
 
 /// The parameter properties of the class `class` in version `v`, or the
 /// properties of the interface, that are `readonly` or a readonly array, one
-/// item for each. Of an interface only the arrays.
+/// item for each. Some may have been so in base. Of an interface, a name that
+/// is declared twice, also once in quotes, is left out.
 fn readonly_members<'a>(
     f: &FileAnalysis<'a>,
     v: usize,
@@ -290,9 +295,29 @@ fn readonly_members<'a>(
     if is_interface(class) {
         let body = class.child_by_field_name("body")?;
         let mut c = body.walk();
+        // `n`, `'n'` and `['n']` are one property, but [`declared`] compares
+        // the names as written.
+        let bare = |c: char| matches!(c, '[' | ']' | '\'' | '"') || c.is_whitespace();
+        let names: Vec<&str> = body
+            .named_children(&mut c)
+            .filter_map(|m| node_field(m, "name", src))
+            .map(|name| name.trim_matches(bare))
+            .collect();
         for m in body.named_children(&mut c) {
-            if m.kind() == "property_signature" && array_type(m, src) == Some(true) {
-                out.extend(node_field(m, "name", src).map(|name| (name, Change::Array)));
+            if m.kind() != "property_signature" {
+                continue;
+            }
+            let Some(name) = node_field(m, "name", src).filter(|n| is_identifier(n)) else {
+                continue;
+            };
+            if names.iter().filter(|other| **other == name).count() != 1 {
+                continue;
+            }
+            if has_child(m, "readonly") {
+                out.push((name, Change::Property));
+            }
+            if array_type(m, src) == Some(true) {
+                out.push((name, Change::Array));
             }
         }
         return Some(out);
@@ -1818,25 +1843,36 @@ mod tests {
                 assert_eq!((peak, found.len()), (0, 0), "{after}");
             }
         }
-        // On one line, a property made `readonly` is not looked at.
-        let (before, after) = (line("a: number"), line("readonly a: number"));
-        let (peak, found) = cost(&[
-            FileVersions {
-                path: "k.ts",
-                base: &before,
-                ours: &after,
-                theirs: &before,
-                merged: &after,
-            },
-            FileVersions {
-                path: "b.ts",
-                base: "",
-                ours: "",
-                theirs: USER,
-                merged: USER,
-            },
-        ]);
-        assert_eq!((peak, found.len()), (0, 0));
+    }
+
+    #[test]
+    fn no_tree_is_read_for_an_interface_on_one_line_without_a_new_readonly() {
+        const BEFORE: &str = "export interface K { n: number }\n";
+        const WIDER: &str = "export interface K { n: number | string }\n";
+        const READONLY: &str = "export interface K { readonly n: number }\n";
+        const USER: &str = "import { K } from './k';\n\nexport function f(k: K) {\n  k.n = 2;\n}\n";
+        // The other side may also add nothing that names the interface.
+        const OTHER: &str = "export const g = 1;\n";
+        for (after, added, want) in [(WIDER, USER, 0), (READONLY, USER, 1), (READONLY, OTHER, 0)] {
+            let (peak, found) = cost(&[
+                FileVersions {
+                    path: "k.ts",
+                    base: BEFORE,
+                    ours: after,
+                    theirs: BEFORE,
+                    merged: after,
+                },
+                FileVersions {
+                    path: "b.ts",
+                    base: "",
+                    ours: "",
+                    theirs: added,
+                    merged: added,
+                },
+            ]);
+            assert_eq!(found.len(), want, "{after}{added}");
+            assert_eq!(peak, want * after.len().max(added.len()), "{after}{added}");
+        }
     }
 
     #[test]
