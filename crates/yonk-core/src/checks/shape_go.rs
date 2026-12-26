@@ -29,6 +29,9 @@
 //! a build constraint, or that declares `Load` again, does not silence a
 //! finding. Go allows no second `Load` in one build of a package, so such a
 //! finding is wrong only for builds that already failed in base.
+//! A call of the old form that is left in such a file is not seen either: the
+//! converted side was then broken before the merge, but the added call does not
+//! compile all the same.
 //!
 //! Missed on purpose: method calls from other packages (`v.Load()` with
 //! `v a.C`), packages imported with a dot, importers in another module or with

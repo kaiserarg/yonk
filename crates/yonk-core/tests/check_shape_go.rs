@@ -663,6 +663,8 @@ fn a_go_mod_that_only_the_repository_has_is_enough() {
 /// The limit in the module docs: the check is not given the files that only the
 /// repository has. Each of these declares `Load` twice in some build of base,
 /// which fails there already, or only has a build constraint.
+/// The orchestrator settled this in the bead's notes (Dec 25, 2026): the case of
+/// an unchanged file that also declares `Load` is dropped, and documented.
 #[test]
 fn a_file_that_only_the_repository_has_does_not_hide_a_call() {
     let files = go_shape_other_pkg();
@@ -715,6 +717,10 @@ fn a_shadowed_package_name_is_quiet() {
         "func use(x any) {\n\tswitch a := x.(type) {\n\tcase T:\n\t\ta.Load(1)\n\t}\n}",
         "func use() { _ = func(a T) { a.Load(1) } }",
         "func use[a interface{ Load(int) }](x a) { a.Load(x, 1) }",
+        "func use() {\n\ttype a struct{}\n\ta.Load(a{})\n}",
+        "func use() {\n\tconst a = 1\n\ta.Load(1)\n}",
+        "func use() {\n\tif a := (T{}); true {\n\t\ta.Load(1)\n\t}\n}",
+        "func use(ch chan T) {\n\tselect {\n\tcase a := <-ch:\n\t\ta.Load(1)\n\t}\n}",
     ] {
         let body = format!("type T struct{{}}\n\nvar c a.C\n\n{body}");
         quiet(&body, &[go_mod(), a_go(), b_go(&body)]);
