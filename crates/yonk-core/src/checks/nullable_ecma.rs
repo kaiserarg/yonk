@@ -4,7 +4,8 @@
 //! or made the property `s` of an interface optional. With `strictNullChecks`
 //! the merge no longer compiles. Any member that is read or called counts.
 //! Likewise a new `k.run()` after the other side turned the method `run(): T` of
-//! an interface into `run?(): T` (bead yonk-1lp83.306, `TS2722`).
+//! an interface into `run?(): T` (bead yonk-1lp83.306, `TS2722`). And a new
+//! `v.length` after `const v = load()` (bead yonk-1lp83.346, `TS18048`).
 //!
 //! Whether `strictNullChecks` is on is only known with a repository, so this is
 //! a finding of `yonk check` alone: [`super::check_merge`] and the merge driver
@@ -32,6 +33,11 @@
 //!   may be a guard. The same goes for `k.run()`, where any other mention of
 //!   `k.run` may be a guard too. Before `load().length`, no `load()` is a
 //!   condition, compared or passed to a call.
+//! - A variable that holds the result is a `const` without a written type, in a
+//!   block or at the top level, whose whole value is the call ([`holder`]).
+//!   Nothing else in its scope has its name. Before the read `v.length`, `v` is
+//!   mentioned only in other such reads: anything else may be a guard, and so
+//!   may a mention before the declaration.
 //! - The side that changed the type has no such use itself, and the using file
 //!   has no `@ts-ignore` or the like.
 //! - The nearest `tsconfig.json` above the using file turns on `strict` or
@@ -40,12 +46,14 @@
 //!
 //! Missed: `load()[0]`, `k.s[0]`, `k.s()` of a property with a function type,
 //! `k.run.call(o)`, overloaded and generic methods, a method whose signature
-//! changed too or that became a property, a value that goes through a variable
-//! (`const v = load(); v.length`) or a destructuring, classes and their methods,
-//! type aliases, `s: T | undefined`, a type that changed in another way too,
-//! other old types (`Date`, `bigint`, imported ones), namespace and default imports,
-//! barrel files, path aliases, JavaScript, a config that extends a package that
-//! is not checked in, and files the merge did not change.
+//! changed too or that became a property, a result in a `let`, a `var` or a
+//! variable with a type, `v[0]`, a destructuring, a read after any other mention
+//! of `v`, an old read that only lost its guard, a variable that holds `k.s`,
+//! classes and their methods, type aliases, `s: T | undefined`, a type that
+//! changed in another way too, other old types (`Date`, `bigint`, imported ones),
+//! namespace and default imports, barrel files, path aliases, JavaScript, a
+//! config that extends a package that is not checked in, and files the merge did
+//! not change.
 //!
 //! The kind is [`FindingKind::MissingField`], the one for code out of step
 //! with a changed declaration, as in `readonly_ecma.rs`. The helpers for names
@@ -391,8 +399,15 @@ struct Confirmed<'a> {
     method: bool,
 }
 
-/// Where a use starts, and its source.
-type Use<'a> = (usize, &'a str);
+/// A use of the value.
+#[derive(Clone, Copy)]
+struct Use<'a> {
+    /// Where it starts.
+    at: usize,
+    text: &'a str,
+    /// The declarator `v = load()`, if this reads the variable `v`.
+    held: Option<&'a str>,
+}
 
 /// What one version of a file does with the value.
 #[derive(Default)]
@@ -405,11 +420,15 @@ struct Uses<'a> {
     in_condition: bool,
     /// How many accesses or calls of that shape there are, on anything.
     all: usize,
+    /// The source of each member read of a variable that may hold the result,
+    /// however it is declared, typed or guarded.
+    reads: Vec<&'a str>,
     /// The module the name is imported from.
     source: Option<&'a str>,
 }
 
-/// A variable or parameter annotated with the interface.
+/// A variable or parameter annotated with the interface, or a `const` that
+/// holds the result of the function.
 struct Receiver<'a> {
     name: &'a str,
     /// The id of the node that declares it.
@@ -417,8 +436,12 @@ struct Receiver<'a> {
     scope: Range<usize>,
     /// Nothing in its scope may rebind the name.
     known: bool,
-    /// Something before this point may have checked the property.
+    /// Something before this point may have checked the property or result.
     guarded: bool,
+    /// A read of the result is in a condition, with no check before it.
+    in_condition: bool,
+    /// Of a `const` that holds the result: its declarator's end and source.
+    held: Option<(usize, &'a str)>,
     uses: Vec<Use<'a>>,
 }
 
@@ -477,7 +500,7 @@ impl<'a> Target<'_, 'a> {
         i: usize,
         side: MergeSide,
         confirmed: &Confirmed,
-        (at, access): Use,
+        access: Use,
         source: Option<&str>,
     ) -> Option<Found> {
         let (symbol, made) = match self.member {
@@ -493,8 +516,11 @@ impl<'a> Target<'_, 'a> {
         };
         let file = self.files.get(i)?;
         let path = file.path;
-        let line = if confirmed.method {
-            let before = file.src[MERGED].get(..at)?;
+        let of = access.held.map_or(String::new(), |held| {
+            format!(" of `{}`", snippet(&format!("const {held}")))
+        });
+        let line = if confirmed.method || access.held.is_some() {
+            let before = file.src[MERGED].get(..access.at)?;
             format!(" (line {})", before.matches('\n').count() + 1)
         } else {
             String::new()
@@ -505,10 +531,10 @@ impl<'a> Target<'_, 'a> {
             kind: FindingKind::MissingField,
             side: Some(side),
             message: format!(
-                "{} made {made}, but {} added `{}`{line}",
+                "{} made {made}, but {} added `{}`{of}{line}",
                 side.name(),
                 side.other().name(),
-                snippet(access),
+                snippet(access.text),
             ),
             symbol,
         };
@@ -609,21 +635,27 @@ impl<'a> Target<'_, 'a> {
         y: usize,
         method: bool,
     ) -> Option<(Use<'a>, Option<&'a str>)> {
+        // Whether `new` has more uses like `one` than `old`. More that break is
+        // not enough: an annotation, or a `const` for a `let`, added to an old
+        // use doesn't make the use new.
+        let grew = |new: &Uses, old: &Uses, one: &Use| {
+            let bad = |uses: &Uses| uses.bad.iter().filter(|u| u.text == one.text).count();
+            let any = |uses: &Uses| match one.held {
+                Some(_) => uses.reads.iter().filter(|r| **r == one.text).count(),
+                None => uses.all,
+            };
+            bad(new) > bad(old) && any(new) > any(old)
+        };
         let merged = self.uses(i, MERGED, method).filter(|u| !u.bad.is_empty())?;
-        // An annotation added to an old use doesn't make the use new.
         let old = self.uses(i, x, method)?;
-        if merged.all <= old.all {
+        let mut new = merged.bad.clone();
+        new.retain(|one| grew(&merged, &old, one));
+        if new.is_empty() {
             return None;
         }
         let (base, using) = (self.uses(i, BASE, method)?, self.uses(i, y, method)?);
-        if using.all <= base.all {
-            return None;
-        }
-        let times = |uses: &Uses, text: &str| uses.bad.iter().filter(|(_, u)| *u == text).count();
-        let new = merged.bad.iter().find(|(_, text)| {
-            times(&using, text) > times(&base, text) && times(&merged, text) > times(&old, text)
-        })?;
-        Some((*new, merged.source))
+        let new = new.into_iter().find(|one| grew(&using, &base, one))?;
+        Some((new, merged.source))
     }
 
     /// The uses in version `v` of file `i`; `None` if it can't be judged. For
@@ -669,7 +701,8 @@ impl<'a> Target<'_, 'a> {
             && self.files.iter().filter(|f| names(f)).count() == 1
     }
 
-    /// The uses `load().length`; `None` if the name may mean something else
+    /// The uses `load().length`, then the reads `v.length` of a `const` that
+    /// holds the result; `None` if the name may mean something else
     /// somewhere in the file.
     fn function_uses(
         &self,
@@ -685,10 +718,31 @@ impl<'a> Target<'_, 'a> {
         };
         let mut uses = Uses::default();
         let (mut known, mut guarded, mut declared) = (true, false, 0);
+        let mut holders: Vec<Receiver<'a>> = Vec::new();
+        // The variables that may hold the result, and the member reads of any.
+        let mut held: HashSet<&'a str> = HashSet::new();
+        let mut reads: Vec<(&'a str, &'a str)> = Vec::new();
         walk(tree, |node| {
-            if node.kind() == "member_expression" {
-                uses.all += usize::from(self.is_any_result(node, src, local));
-                return;
+            match node.kind() {
+                "member_expression" => {
+                    uses.all += usize::from(self.is_any_result(node, src, local));
+                    let object = node
+                        .child_by_field_name("object")
+                        .map(inside)
+                        .filter(|o| o.kind() == "identifier")
+                        .and_then(|o| src.get(o.byte_range()));
+                    reads.extend(object.zip(src.get(node.byte_range())));
+                    return;
+                }
+                "variable_declarator" => {
+                    held.extend(self.may_hold(node, ("name", "value"), src, local));
+                    return;
+                }
+                "assignment_expression" => {
+                    held.extend(self.may_hold(node, ("left", "right"), src, local));
+                    return;
+                }
+                _ => {}
             }
             if !known
                 || local.is_none()
@@ -711,8 +765,10 @@ impl<'a> Target<'_, 'a> {
                             if in_condition(access, src) {
                                 uses.in_condition = true;
                             } else if !guarded {
-                                uses.bad.extend(use_at(access, src));
+                                uses.bad.extend(use_at(access, src, None));
                             }
+                        } else if !guarded {
+                            holders.extend(holder(parent, src));
                         }
                     }
                     guarded = guarded || may_check(parent, src);
@@ -740,7 +796,34 @@ impl<'a> Target<'_, 'a> {
                 _ => false,
             };
         });
-        known.then_some(uses)
+        if !known {
+            return None;
+        }
+        reads.retain(|(object, _)| held.contains(object));
+        uses.reads = reads.into_iter().map(|(_, access)| access).collect();
+        if !holders.is_empty() {
+            let (bad, in_condition) = bad_reads(tree, src, None, holders);
+            uses.bad.extend(bad);
+            uses.in_condition |= in_condition;
+        }
+        Some(uses)
+    }
+
+    /// The variable that the declarator or assignment `node` gives a value
+    /// which names the function.
+    fn may_hold<'s>(
+        &self,
+        node: Node,
+        (name, value): (&str, &str),
+        src: &'s str,
+        local: Option<&str>,
+    ) -> Option<&'s str> {
+        let name = node
+            .child_by_field_name(name)
+            .filter(|n| n.kind() == "identifier")?;
+        let value = node_field(node, value, src)?;
+        let named = mentions(value, self.name) || local.is_some_and(|l| mentions(value, l));
+        src.get(name.byte_range()).filter(|_| named)
     }
 
     /// Whether `access` reads a member of the result of anything that may be
@@ -821,23 +904,29 @@ impl<'a> Target<'_, 'a> {
             return None;
         }
         if !receivers.is_empty() && uses.all > 0 {
-            uses.bad = bad_reads(tree, src, (member, method), receivers);
+            (uses.bad, _) = bad_reads(tree, src, Some((member, method)), receivers);
         }
         Some(uses)
     }
 }
 
-fn use_at<'a>(node: Node, src: &'a str) -> Option<Use<'a>> {
-    Some((node.start_byte(), src.get(node.byte_range())?))
+fn use_at<'a>(node: Node, src: &'a str, held: Option<&'a str>) -> Option<Use<'a>> {
+    Some(Use {
+        at: node.start_byte(),
+        text: src.get(node.byte_range())?,
+        held,
+    })
 }
 
-/// The uses of the property or method `member` of one of `receivers`.
+/// The uses of the property or method `member` of one of `receivers`, or of any
+/// member of one that holds the result of the function when `member` is `None`.
+/// Also whether there is one of the latter in a condition.
 fn bad_reads<'a>(
     tree: &Tree,
     src: &'a str,
-    member: (&str, bool),
+    member: Option<(&str, bool)>,
     mut receivers: Vec<Receiver<'a>>,
-) -> Vec<Use<'a>> {
+) -> (Vec<Use<'a>>, bool) {
     // Nodes come in the order they start in, so the receivers in scope are a
     // stack, the innermost last.
     receivers.sort_by_key(|r| (r.scope.start, Reverse(r.scope.end)));
@@ -869,10 +958,21 @@ fn bad_reads<'a>(
             };
             if r.declared != node.id() {
                 r.known = r.known && is_read(node, src);
-                match read_of(node, src, member) {
+                let read = match (member, r.held) {
+                    (Some(member), _) => read_of(node, src, member),
+                    // Already broken before the declaration.
+                    (None, Some((end, _))) if at < end => Read::Unknown,
+                    (None, _) => read_of_result(node, src),
+                };
+                match read {
                     Read::Other => {}
                     Read::Bad(access) if innermost && !r.guarded => {
-                        r.uses.extend(use_at(access, src));
+                        r.uses
+                            .extend(use_at(access, src, r.held.map(|(_, text)| text)));
+                    }
+                    Read::InCondition if innermost && !r.guarded => {
+                        r.in_condition = true;
+                        r.guarded = true;
                     }
                     _ => r.guarded = true,
                 }
@@ -880,11 +980,10 @@ fn bad_reads<'a>(
             innermost = false;
         }
     });
-    receivers
-        .into_iter()
-        .filter(|r| r.known)
-        .flat_map(|r| r.uses)
-        .collect()
+    receivers.retain(|r| r.known);
+    let in_condition = receivers.iter().any(|r| r.in_condition);
+    let uses = receivers.into_iter().flat_map(|r| r.uses).collect();
+    (uses, in_condition)
 }
 
 /// What a mention of a receiver does.
@@ -893,6 +992,9 @@ enum Read<'t> {
     Other,
     /// It is the `k` of this `k.s.length`, or of this `k.run()` of a method.
     Bad(Node<'t>),
+    /// It is the `v` of `if (v.length)`, where `v` holds the result: as broken,
+    /// but not reported.
+    InCondition,
     /// Anything else, which may check the property.
     Unknown,
 }
@@ -916,6 +1018,29 @@ fn read_of<'t>(node: Node<'t>, src: &str, (member, method): (&str, bool)) -> Rea
         Some(access) if !is_optional(property) && !in_condition(access, src) => Read::Bad(access),
         _ => Read::Unknown,
     }
+}
+
+/// What the mention `node` of a variable that holds the result does.
+fn read_of_result<'t>(node: Node<'t>, src: &str) -> Read<'t> {
+    match accessed(node) {
+        // It runs after the body, which may check the variable.
+        Some(access) if in_increment(access) => Read::Unknown,
+        Some(access) if in_condition(access, src) => Read::InCondition,
+        Some(access) => Read::Bad(access),
+        None => Read::Unknown,
+    }
+}
+
+/// Whether `node` is in the `i++` of a `for (;; i++)`, at any depth.
+fn in_increment(node: Node) -> bool {
+    let mut at = node;
+    while let Some(p) = at.parent() {
+        if p.kind() == "for_statement" && is_field(p, "increment", at) {
+            return true;
+        }
+        at = p;
+    }
+    false
 }
 
 /// `node` with the parentheses around it, but no `!`, and the parent of that.
@@ -1358,14 +1483,7 @@ fn receiver<'a>(node: Node, src: &'a str, class: &str) -> Option<Receiver<'a>> {
         let declaration = node
             .parent()
             .filter(|d| d.kind() == "lexical_declaration")?;
-        let around = match declaration.parent()? {
-            e if e.kind() == "export_statement" => e.parent()?,
-            around => around,
-        };
-        (
-            node.child_by_field_name("name")?,
-            Some(around).filter(|a| matches!(a.kind(), "statement_block" | "program"))?,
-        )
+        (node.child_by_field_name("name")?, block_of(declaration)?)
     } else {
         let function = node.parent()?.parent().filter(|f| {
             matches!(
@@ -1387,8 +1505,48 @@ fn receiver<'a>(node: Node, src: &'a str, class: &str) -> Option<Receiver<'a>> {
         scope: scope.byte_range(),
         known: true,
         guarded: false,
+        in_condition: false,
+        held: None,
         uses: Vec::new(),
     })
+}
+
+/// The variable `v` of `const v = load()`, where `call` is all of its value and
+/// it has no type of its own.
+fn holder<'a>(call: Node, src: &'a str) -> Option<Receiver<'a>> {
+    // Not of `load()!`, which is never `undefined`.
+    let (value, parent) = parenthesized(call);
+    let declarator = parent.filter(|p| {
+        p.kind() == "variable_declarator"
+            && is_field(*p, "value", value)
+            && p.child_by_field_name("type").is_none()
+    })?;
+    let name = declarator
+        .child_by_field_name("name")
+        .filter(|n| n.kind() == "identifier")?;
+    let declaration = declarator.parent().filter(|d| {
+        d.kind() == "lexical_declaration" && node_field(*d, "kind", src) == Some("const")
+    })?;
+    Some(Receiver {
+        name: src.get(name.byte_range())?,
+        declared: name.id(),
+        scope: block_of(declaration)?.byte_range(),
+        known: true,
+        guarded: false,
+        in_condition: false,
+        held: Some((declarator.end_byte(), src.get(declarator.byte_range())?)),
+        uses: Vec::new(),
+    })
+}
+
+/// The block or file that is the scope of the `let` or `const` `declaration`;
+/// `None` for one in the header of a `for` or in a `case`.
+fn block_of(declaration: Node) -> Option<Node> {
+    let around = match declaration.parent()? {
+        e if e.kind() == "export_statement" => e.parent()?,
+        around => around,
+    };
+    Some(around).filter(|a| matches!(a.kind(), "statement_block" | "program"))
 }
 
 fn is_ident_char(c: char) -> bool {
@@ -1859,6 +2017,8 @@ mod tests {
     #[test]
     fn no_tree_or_config_is_read_unless_a_value_became_nullable() {
         const LOAD: &str = "import { load } from './a';\nexport const n = load().length;\n";
+        const HELD: &str =
+            "import { load } from './a';\nconst v = load();\nexport const n = v.length;\n";
         const K: &str =
             "import { K } from './a';\nexport function u(k: K) {\n  return k.s.length;\n}\n";
         let load = |returns: &str, value: &str| {
@@ -1878,6 +2038,12 @@ mod tests {
                 LOAD,
                 0,
             ),
+            (
+                load(string, "'x'"),
+                load(string, "f(null, undefined)"),
+                HELD,
+                0,
+            ),
             (load(string, "'x'"), load("number", "null"), LOAD, 0),
             (arrow(string, "'x'"), arrow(string, "g(null)"), LOAD, 0),
             (load(nullable, "'x'"), load(nullable, "undefined"), LOAD, 0),
@@ -1886,6 +2052,7 @@ mod tests {
             (line(s, "t: 1"), line(s, "t: 2 | null"), K, 0),
             // The counter does see the trees when there is something to find.
             (load(string, "'x'"), load(nullable, "'x'"), LOAD, 1),
+            (load(string, "'x'"), load(nullable, "'x'"), HELD, 1),
             (arrow(string, "'x'"), arrow(nullable, "'x'"), LOAD, 1),
             (split(s, "t: 1"), split(optional, "t: 1"), K, 1),
             (line(s, "t: 1"), line(optional, "t: 1"), K, 1),
