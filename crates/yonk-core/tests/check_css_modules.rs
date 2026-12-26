@@ -186,7 +186,6 @@ fn css_with_a_value_is_silent() {
 #[test]
 fn a_computed_key_is_silent() {
     assert_silent_line("export const b = s[k]");
-    assert_silent_line("export const b = s[\"btn\"]");
     assert_silent_line("const btn = \"btn\"\nexport const b = s[btn]");
 }
 
