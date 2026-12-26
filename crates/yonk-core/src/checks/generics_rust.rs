@@ -1,7 +1,9 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side changes how many
 //! generic parameters a Rust type takes, the other adds a use with the old
 //! number of arguments. Git merges this cleanly, but the result does not
-//! compile (`E0107`, wrong number of generic arguments).
+//! compile (`E0107`, wrong number of generic arguments). Or one side gives a
+//! type its first lifetime (`S` -> `S<'a>`), and the other adds a field of the
+//! bare type `S`, where a lifetime can't be left out (`E0106`).
 //!
 //! # What counts
 //!
@@ -24,6 +26,12 @@
 //! `|s: S<i32>| ..`), and `S::<i32>` counts before another `::`. Any other `<`
 //! is a comparison.
 //!
+//! When the type had no lifetime and now has one, a bare path to it (`S`,
+//! `crate::a::S`) is a use too, but only as the type of a field of a struct, a
+//! union or an enum variant, or inside that type: in the arguments of another
+//! type (`Vec<S>`), behind a reference or pointer, or in an array or a tuple.
+//! In a function's signature or body the lifetime may be left out.
+//!
 //! # What is left out
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
@@ -33,12 +41,19 @@
 //! Parameters with a default may be missing, and so may all lifetimes, and in
 //! an expression (`S::<'a>::new()`) all types.
 //!
-//! Known misses: a bare `S` where a type is needed, `S::<i32>(..)` (it may be a
-//! function), a glob import other than `super::*`, a re-export, an argument of
-//! the wrong kind (a type for a constant), and a type under `#[cfg]`. So is `a::S<i32>` when the file binds `a` twice, or imports
-//! it with a glob, a `pub use`, a `use` in a function or under `#[cfg]`, or
-//! through a re-export or another import; and `self::a::S<i32>` for any
-//! imported `a`.
+//! Known misses: `S::<i32>(..)` (it may be a function), a glob import other
+//! than `super::*`, a re-export, an argument of the wrong kind (a type for a
+//! constant), and a type under `#[cfg]`. So is `a::S<i32>` when the file binds
+//! `a` twice, or imports it with a glob, a `pub use`, a `use` in a function or
+//! under `#[cfg]`, or through a re-export or another import; and
+//! `self::a::S<i32>` for any imported `a`.
+//!
+//! Of a bare `S`, the misses are: one in a type alias, an associated type or an
+//! `impl` header (`impl S {}`, `E0726`); one that lacks only types or constants
+//! (`S` -> `S<T>`); one inside a `dyn`, a `fn` or a binding (`Item = S`) in a
+//! field; one in the default of a type parameter; and a field, or an item
+//! around it, under `#[cfg]` or an attribute not known to leave it alone. So is
+//! a field of type `S<i32>` after `S<T>` became `S<'a, T>`.
 //!
 //! With macros, the misses are: the arguments of any other macro, and
 //! `macro_rules!` bodies; a standard macro whose name the merge's files
@@ -53,10 +68,11 @@
 //! # Cost
 //!
 //! One text scan for type headers in the files a side changed. Only when a
-//! generic type of the base has other parameters on one side, and the other
-//! side changed a file with its name: one walk of each version of the files
-//! with that name for the definitions, then of the merged ones for the uses,
-//! and then, only if one doesn't fit, of the other versions.
+//! generic type of the base has other parameters on one side, or a type without
+//! parameters got a lifetime there, and the other side changed a file with its
+//! name: one walk of each version of the files with that name for the
+//! definitions, then of the merged ones for the uses, and then, only if one
+//! doesn't fit, of the other versions.
 
 use super::paths_rust::{
     children, field_text, name, scope, segments, text, At, Home, Names, Resolver, RustFile,
@@ -184,17 +200,22 @@ fn findings(files: &[RustFile], names: &BTreeSet<&str>) -> Option<Vec<Finding>> 
                     count(other, &key) > count(&base, &key)
                 });
             if let Some(added) = added {
+                let text = added.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let place = if added.args.bare {
+                    format!(" without a lifetime in a field (line {})", added.line)
+                } else {
+                    String::new()
+                };
                 out.push(Finding {
                     path: f.path.map(str::to_string),
                     kind: FindingKind::BrokenReference,
                     symbol: name.to_string(),
                     side: Some(t.side),
                     message: format!(
-                        "{} {}, but {} added `{}`",
+                        "{} {}, but {} added `{text}`{place}",
                         t.side.name(),
                         change(name, t.old, t.new),
                         t.side.other().name(),
-                        added.text.split_whitespace().collect::<Vec<_>>().join(" "),
                     ),
                 });
             }
@@ -205,6 +226,13 @@ fn findings(files: &[RustFile], names: &BTreeSet<&str>) -> Option<Vec<Finding>> 
 
 /// What a side did to the parameters of the type `name`.
 fn change(name: &str, old: Params, new: Params) -> String {
+    let first_lifetime = Params {
+        lifetimes: 1,
+        ..old
+    };
+    if old.lifetimes == 0 && new == first_lifetime {
+        return format!("gave `{name}` a lifetime parameter");
+    }
     let only_types = old.lifetimes == new.lifetimes && old.consts == new.consts;
     let (kind, from, to) = if only_types {
         ("type", old.max - old.consts, new.max - new.consts)
@@ -257,15 +285,15 @@ impl Params {
 
 // ---------------------------------------------------------------- Text
 
-/// The generic types of the base whose parameters only one side may have
-/// changed, and that side, by a look at the text alone.
+/// The types of the base whose parameters only one side may have changed, and
+/// that side, by a look at the text alone. One without parameters only counts
+/// when it may have got a lifetime.
 fn candidates<'a>(src: &[&'a str; 4]) -> Vec<(&'a str, MergeSide)> {
     let [base, ours, theirs, _] = *src;
     if ours == base && theirs == base {
         return Vec::new();
     }
-    let mut old = headers(base);
-    old.retain(|_, all| all.iter().any(|p| *p != Some(Params::default())));
+    let old = headers(base);
     if old.is_empty() {
         return Vec::new();
     }
@@ -277,11 +305,18 @@ fn candidates<'a>(src: &[&'a str; 4]) -> Vec<(&'a str, MergeSide)> {
                     .and_then(|all| all.get(name))
                     .is_some_and(|new| new != params)
             };
-            match (changed(&in_ours), changed(&in_theirs)) {
-                (true, false) => Some((*name, MergeSide::Ours)),
-                (false, true) => Some((*name, MergeSide::Theirs)),
-                _ => None,
-            }
+            let (side, new) = match (changed(&in_ours), changed(&in_theirs)) {
+                (true, false) => (MergeSide::Ours, &in_ours),
+                (false, true) => (MergeSide::Theirs, &in_theirs),
+                _ => return None,
+            };
+            let generic = || params.iter().any(|p| *p != Some(Params::default()));
+            let has_lifetime = || {
+                new.as_ref()
+                    .and_then(|all| all.get(name))
+                    .is_some_and(|new| new.iter().flatten().any(|p| p.lifetimes > 0))
+            };
+            (generic() || has_lifetime()).then_some((*name, side))
         })
         .collect()
 }
@@ -374,6 +409,13 @@ struct Target<'a> {
     side: MergeSide,
     old: Params,
     new: Params,
+}
+
+impl Target<'_> {
+    /// Whether a bare use in a field, fine before, now lacks a lifetime.
+    fn gained_lifetime(&self) -> bool {
+        self.old.lifetimes == 0 && self.new.lifetimes > 0
+    }
 }
 
 impl<'a> Versions<'a> for Target<'a> {
@@ -646,12 +688,14 @@ impl<'a> Imports<'a> {
 
 // ---------------------------------------------------------------- Uses
 
-/// A path to a target with generic arguments.
+/// A path to a target with generic arguments, or a bare one in a field.
 struct Use<'a> {
     /// The target's name.
     name: &'a str,
     file: usize,
     text: &'a str,
+    /// Its line in this version, from 1; for a use in a macro, the macro's.
+    line: usize,
     args: Args,
     /// Whether the path surely leads to the target. If not, the use is neither
     /// reported nor taken as a sign that a side was broken before the merge. It
@@ -666,8 +710,10 @@ impl Use<'_> {
             lifetimes,
             others,
             inferred,
+            bare,
         } = self.args;
         (lifetimes == 0 || lifetimes == p.lifetimes)
+            && !(bare && p.lifetimes > 0)
             && (inferred || (p.required..=p.max).contains(&others))
     }
 
@@ -685,17 +731,20 @@ struct Args {
     others: usize,
     /// Whether types and constants are left to the compiler: `S::<'a>::new()`.
     inferred: bool,
+    /// A field's type without any `<..>`, where a lifetime can't be left out.
+    bare: bool,
 }
 
-/// The uses of `targets` in version `v`, by file: first those in ordinary code,
-/// in source order, then those in macros. `None` when a file can't be parsed
-/// again.
+/// The uses of `targets` in version `v`, by file: first those with arguments in
+/// ordinary code, in source order, then the bare ones in fields, then those in
+/// macros. `None` when a file can't be parsed again.
 fn uses<'a>(
     files: &[RustFile<'_, 'a>],
     targets: &BTreeMap<&'a str, Target<'a>>,
     v: usize,
 ) -> Option<Vec<Use<'a>>> {
     let resolver = Resolver::new(files, targets);
+    let read_fields = targets.values().any(Target::gained_lifetime);
     let redefined: HashSet<&str> = files.iter().flat_map(|f| macro_rules(f.src[v])).collect();
     let mut out = Vec::new();
     for (file, f) in files.iter().enumerate() {
@@ -707,6 +756,8 @@ fn uses<'a>(
         // `Names` leaves enums out, but one may hide an import's `as` name.
         let mut enums = HashSet::new();
         let mut generic = Vec::new();
+        // The first node of each field, for its attributes, and its type.
+        let mut fields = Vec::new();
         // The tokens of a macro, and whether they may be plain values.
         let mut macros = Vec::new();
         let mut imports = Imports::default();
@@ -719,6 +770,14 @@ fn uses<'a>(
                     if name(node, "name", src).is_some_and(|n| targets.contains_key(n)) => {}
                 "enum_item" => enums.extend(name(node, "name", src)),
                 "generic_type" | "generic_type_with_turbofish" => generic.push(node),
+                "field_declaration" if read_fields => {
+                    fields.extend(node.child_by_field_name("type").map(|t| (node, t)));
+                }
+                "ordered_field_declaration_list" if read_fields => {
+                    let mut cursor = node.walk();
+                    let types = node.children_by_field_name("type", &mut cursor);
+                    fields.extend(types.map(|t| (tuple_field(t), t)));
+                }
                 "macro_invocation" => {
                     let tokens = children(node)
                         .into_iter()
@@ -757,8 +816,35 @@ fn uses<'a>(
                     name,
                     file,
                     text,
+                    line: line(node),
                     args,
                     clear,
+                });
+            }
+        }
+        for (field, field_type) in fields {
+            for node in bare_types(field_type) {
+                let Some(text) = text(node, src) else {
+                    continue;
+                };
+                let Some((name, clear)) = resolve(node, &segments(text)) else {
+                    continue;
+                };
+                if !targets.get(name).is_some_and(Target::gained_lifetime) {
+                    continue;
+                }
+                out.push(Use {
+                    name,
+                    file,
+                    text,
+                    line: line(node),
+                    args: Args {
+                        lifetimes: 0,
+                        others: 0,
+                        inferred: false,
+                        bare: true,
+                    },
+                    clear: clear && always_there(field, src),
                 });
             }
         }
@@ -775,6 +861,7 @@ fn uses<'a>(
                     name,
                     file,
                     text: found.text,
+                    line: line(tokens),
                     args: found.args,
                     clear: clear && found.clear,
                 });
@@ -782,6 +869,45 @@ fn uses<'a>(
         }
     }
     Some(out)
+}
+
+/// The line `node` starts on, from 1.
+fn line(node: Node) -> usize {
+    node.start_position().row + 1
+}
+
+/// The first node after the attributes of the tuple field with type
+/// `field_type`: its `pub`, if it has one.
+fn tuple_field(field_type: Node) -> Node {
+    let mut before = field_type.prev_sibling();
+    while let Some(n) = before.filter(Node::is_extra) {
+        before = n.prev_sibling();
+    }
+    before
+        .filter(|n| n.kind() == "visibility_modifier")
+        .unwrap_or(field_type)
+}
+
+/// The paths without arguments in a field's type, in source order, where a
+/// lifetime can't be left out. In `fn(S)` and `dyn Fn(S)` it can.
+fn bare_types(field_type: Node) -> Vec<Node> {
+    let mut out = Vec::new();
+    let mut todo = vec![field_type];
+    while let Some(node) = todo.pop() {
+        match node.kind() {
+            "type_identifier" | "scoped_type_identifier" => out.push(node),
+            "generic_type" => {
+                let list = node.child_by_field_name("type_arguments");
+                todo.extend(list.into_iter().flat_map(children));
+            }
+            "reference_type" | "pointer_type" => todo.extend(node.child_by_field_name("type")),
+            "array_type" => todo.extend(node.child_by_field_name("element")),
+            "tuple_type" => todo.extend(children(node)),
+            _ => {}
+        }
+    }
+    out.sort_by_key(Node::start_byte);
+    out
 }
 
 /// The arguments of a generic type; `None` for any that a struct, enum or
@@ -802,6 +928,7 @@ fn arguments(node: Node, src: &str) -> Option<Args> {
         lifetimes,
         others,
         inferred: others == 0 && path.trim_end().ends_with("::"),
+        bare: false,
     })
 }
 
@@ -887,6 +1014,7 @@ impl Frame {
                 lifetimes: self.lifetimes,
                 others: self.others,
                 inferred: self.others == 0 && self.turbofish,
+                bare: false,
             },
             clear,
         })
@@ -1224,6 +1352,50 @@ mod tests {
             ("no use of the name", [changed, ["", "", OTHER, OTHER]]),
             ("a use on the same side", [changed, ["", USE, "", USE]]),
             ("an old use", [changed, [USE; 4]]),
+        ] {
+            assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_first_lifetime_is_put_into_words() {
+        for (old, new, want) in [
+            (
+                params(0, 0, 0, 0),
+                params(1, 0, 0, 0),
+                "gave `S` a lifetime parameter",
+            ),
+            (
+                params(0, 1, 2, 1),
+                params(1, 1, 2, 1),
+                "gave `S` a lifetime parameter",
+            ),
+            (
+                params(0, 0, 0, 0),
+                params(2, 0, 0, 0),
+                "changed `S` from 0 generic parameters to 2",
+            ),
+            (
+                params(0, 0, 0, 0),
+                params(1, 1, 1, 0),
+                "changed `S` from 0 generic parameters to 2",
+            ),
+        ] {
+            assert_eq!(change("S", old, new), want);
+        }
+    }
+
+    #[test]
+    fn trees_are_read_after_a_plain_type_got_a_lifetime() {
+        const PLAIN: &str = "pub struct S(pub &'static str);\n";
+        const LIFETIME: &str = "pub struct S<'a>(pub &'a str);\n";
+        const FIELD: &str = "pub struct Q(pub crate::a::S);\n";
+        const OTHER: &str = "pub struct Q(pub i32);\n";
+        let changed = [PLAIN, LIFETIME, PLAIN, LIFETIME];
+        assert_eq!(cost(&[changed, ["", "", FIELD, FIELD]]), (1, true));
+        for (name, files) in [
+            ("no use of the name", [changed, ["", "", OTHER, OTHER]]),
+            ("an old use", [changed, [FIELD; 4]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
         }
