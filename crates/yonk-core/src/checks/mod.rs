@@ -1679,7 +1679,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     patch_python::run(files, opaque, context.repo, &mut out);
     pick_ecma::run(files, opaque, context.repo, &mut out);
     readonly_ecma::run(files, opaque, &mut out);
-    receiver_go::run(files, opaque, &context.go_modules, &mut out);
+    receiver_go::run_in(files, opaque, &context.go_modules, context.repo, &mut out);
     record_java::run(files, opaque, &mut out);
     reexport_dups_ecma::run(files, opaque, context.repo, &mut out);
     results_go::run(files, opaque, context.repo, &mut out);
