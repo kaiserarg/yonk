@@ -123,17 +123,21 @@
 //!   edits can't belong to another `if` or call. The other edits go through
 //!   the plain line merge with the call as it was, which must be clean, and
 //!   the inserted code can't slide: it sets names nobody else has.
-//! - Check 5 (no interaction) holds for everything the call's side *added*:
-//!   no name of it is one the other side writes, adds or drops, or one of
-//!   either condition, and no literal of it is in the other side's hunks.
-//!   It is not asked of the arguments the call already had. They are the same
-//!   in all versions, so the call reads what the side that dropped the term
-//!   already made it read; that is the only relaxation.
-//! - The function called must be the one the new argument was written for.
-//!   No statement the other side changed, either condition included, may name
-//!   any part of its path (`log`, `record`), and the unit may not define a
-//!   function or class of such a name, whose body or decorators could change
-//!   without naming it ([`callee_may_change`]).
+//! - Check 5 (no interaction) is asked, more strictly, of everything the
+//!   call's side *added* and of the path of the function called (`log`,
+//!   `record`), which must be the one the new argument was written for. No
+//!   name of it is in either condition or in a statement the other side
+//!   changed, `cls` or `func` included ([`python_names`]), and no literal of
+//!   it is in the other side's hunks. The unit may not define a function or
+//!   class of such a name, whose body could change without naming it, and the
+//!   other side may not change the header of a block that sets one
+//!   ([`OtherSide::may_change`]). It is not asked of the arguments the call already had.
+//!   They are the same in all versions, so the call reads what the side that
+//!   dropped the term already made it read.
+//! - Two changed statements may still name what the added code reads, never
+//!   the function called: an `if` that only loses a term and tests other
+//!   members (`request.user`, not the `request.data` that is read), and the
+//!   unit's own signature when the parameter is the same in both versions.
 //!
 //! TS/JS with JSX lines and languages other than TS/JS, Python and Go are
 //! never merged here. The result still goes through the caller's result
@@ -1035,20 +1039,17 @@ fn add_argument(
     }
     let (old_code, new_code) = (old_call.concat(), new_call.concat());
     let added = added_arguments(&pieces(&old_code)?, &pieces(&new_code)?)?;
-    let callee: HashSet<&str> = idents(old_code.split('(').next()?).collect();
-    if callee_may_change(&callee, a, base, av, fam) {
-        return None;
-    }
 
     // Everything else the call's side did: new lines above the `if` that only
     // set new names.
     let known: HashSet<&str> = [base, av]
         .iter()
         .flat_map(|v| &v.lexed)
-        .flat_map(|l| idents(&l.code).chain(idents(&l.interp)))
+        .flat_map(python_names)
         .collect();
     let mut set: Vec<(&str, usize)> = Vec::new();
     let mut names: HashSet<&str> = HashSet::new();
+    let mut new_paths: HashSet<String> = HashSet::new();
     let mut values: Vec<String> = added.iter().flat_map(|(_, v)| literals(v)).collect();
     for h in c.iter().filter(|h| !std::ptr::eq(*h, q)) {
         if !h.base.is_empty() || h.base.start >= p.base.start {
@@ -1061,9 +1062,9 @@ fn add_argument(
         if a.iter().any(|x| x.base.end > prev && x.base.start <= next) {
             return None;
         }
+        new_paths.extend(paths(cv, h.new.clone()));
         for i in h.new.clone() {
-            let l = &cv.lexed[i];
-            names.extend(idents(&l.code).chain(idents(&l.interp)));
+            names.extend(python_names(&cv.lexed[i]));
             values.extend(literals(cv.lines[i]));
         }
     }
@@ -1088,20 +1089,31 @@ fn add_argument(
     }
 
     // None of it depends on what the other side changed or the `if` tests.
-    let changed = presence_changed(versions);
-    let header_names = [(base, h0), (av, h1)]
-        .into_iter()
-        .flat_map(|(v, i)| idents(&v.lexed[i].code).chain(idents(&v.lexed[i].interp)));
-    if header_names.into_iter().any(|w| names.contains(w)) {
+    if python_names(&base.lexed[h0])
+        .chain(python_names(&av.lexed[h1]))
+        .any(|w| names.contains(w))
+    {
+        return None;
+    }
+    let given = added.iter().map(|(name, _)| name).chain(&used);
+    new_paths.extend(given.map(|n| (*n).to_owned()));
+    let call = &base.lexed[q.base.clone()];
+    let callee: HashSet<&str> = python_words(call.first()?.code.split('(').next()?).collect();
+    names.extend(&callee);
+    let added = Added {
+        names,
+        callee,
+        paths: new_paths,
+    };
+    let theirs = OtherSide {
+        hunks: a,
+        versions: [base, av],
+        ifs: [h0, h1],
+    };
+    if theirs.may_change(&added)? {
         return None;
     }
     for h in a {
-        if touched(h, base, av, &changed, fam)
-            .iter()
-            .any(|w| names.contains(w.as_str()))
-        {
-            return None;
-        }
         let lines = base.lines[h.base.clone()].iter();
         let mut theirs = lines
             .chain(&av.lines[h.new.clone()])
@@ -1178,40 +1190,281 @@ fn add_argument(
     Some(out)
 }
 
-/// Whether the side `v` with the hunks `hunks` may have changed what the names
-/// `callee` (the path of a call) stand for: a statement it changed names one,
-/// before or after, on any of its lines (`from x import (` with the name
-/// further down), it changed a star import, or the unit defines one.
-fn callee_may_change(
-    callee: &HashSet<&str>,
-    hunks: &[Hunk],
-    base: &Version,
-    v: &Version,
-    fam: Family,
-) -> bool {
-    let named = |v: &Version, r: &Range<usize>| {
-        let lines = &v.lexed[v.whole(r, fam)];
-        let mut names = lines
-            .iter()
-            .flat_map(|l| idents(&l.code).chain(idents(&l.interp)));
-        names.any(|w| callee.contains(w))
-            || lines
+/// What the side that adds the arguments relies on.
+struct Added<'a> {
+    /// Every name of its new code and of the path of the call.
+    names: HashSet<&'a str>,
+    /// Those of the path of the call.
+    callee: HashSet<&'a str>,
+    /// The member paths of the new code (see [`paths`]).
+    paths: HashSet<String>,
+}
+
+impl Added<'_> {
+    /// Whether `code`, which holds the names `hit` of [`Added::names`], may
+    /// still leave alone all that is relied on: it names nothing of the call,
+    /// and reads or passes on other members only. `request.user` is not
+    /// `request.data`, but a function given `request` may change both.
+    fn apart<'w>(&self, code: &str, mut hit: impl Iterator<Item = &'w str>) -> bool {
+        // `paths_in` hides the ignored ones.
+        !hit.any(|w| self.callee.contains(w) || IGNORED.contains(&w))
+            && !paths_in(code)
                 .iter()
-                .any(|l| l.code.ends_with('*') && l.code.contains("import"))
-    };
-    let defined = |v: &Version| {
-        v.lexed.iter().any(|l| {
+                .any(|p| self.paths.iter().any(|q| same_value(p, q)))
+    }
+}
+
+/// What the side that drops the term did, for [`OtherSide::may_change`]: its
+/// hunks, base and its version, and the line of the `if` in each.
+struct OtherSide<'v, 'a> {
+    hunks: &'v [Hunk],
+    versions: [&'v Version<'a>; 2],
+    ifs: [usize; 2],
+}
+
+impl OtherSide<'_, '_> {
+    /// Whether this side may have changed what a name of `added` stands for or
+    /// holds. `None` is a yes, too.
+    fn may_change(&self, added: &Added) -> Option<bool> {
+        let fam = Family::Python;
+        let [base, av] = self.versions;
+        let names = &added.names;
+        let defines = |l: &Line| {
             let words: Vec<&str> = tokens(&l.code).collect();
             words
                 .windows(2)
-                .any(|w| matches!(w[0], "def" | "class") && callee.contains(w[1]))
-        })
-    };
-    defined(base)
-        || defined(v)
-        || hunks
-            .iter()
-            .any(|h| named(base, &h.base) || named(v, &h.new))
+                .any(|w| matches!(w[0], "def" | "class") && names.contains(w[1]))
+        };
+        if base.lexed.iter().chain(&av.lexed).any(defines) {
+            return Some(true);
+        }
+        for h in self.hunks {
+            let old = python_statements(base, base.whole(&h.base, fam));
+            let new = python_statements(av, av.whole(&h.new, fam));
+            for (v, at, list) in [(base, self.ifs[0], &old), (av, self.ifs[1], &new)] {
+                for r in list {
+                    let lines = v.lexed.get(r.clone())?;
+                    let star = |l: &Line| l.code.ends_with('*') && l.code.contains("import");
+                    if lines.iter().any(star) || block_touches(v, r, at, added)? {
+                        return Some(true);
+                    }
+                }
+            }
+            let hits = |v: &Version, r: &Range<usize>| -> HashSet<String> {
+                let lines = v.lexed.get(r.clone()).unwrap_or(&[]).iter();
+                let hit = lines.flat_map(python_names).filter(|w| names.contains(w));
+                hit.map(str::to_owned).collect()
+            };
+            // Statement by statement; when they don't pair up, none may hit.
+            let paired = old.len() == new.len();
+            for (i, r) in old.iter().enumerate() {
+                let mut hit = hits(base, r);
+                let pair = new.get(i).filter(|_| paired);
+                hit.extend(pair.iter().flat_map(|n| hits(av, n)));
+                if hit.is_empty() {
+                    continue;
+                }
+                if hit.iter().any(|w| added.callee.contains(w.as_str())) {
+                    return Some(true);
+                }
+                let n = pair?;
+                if !self.only_drops_a_term(r, n, &hit, added) && !self.keeps_parameters(r, n, &hit)
+                {
+                    return Some(true);
+                }
+            }
+            if !paired && new.iter().any(|r| !hits(av, r).is_empty()) {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    /// Statement `old` of base and `new` of this side as [`pieces`]. `None`
+    /// with an f-string, a comment or anything else that is not plain.
+    fn plain(&self, old: &Range<usize>, new: &Range<usize>) -> Option<[String; 2]> {
+        let text = |v: &Version, r: &Range<usize>| {
+            let interp = v
+                .lexed
+                .get(r.clone())?
+                .iter()
+                .any(|l| !l.interp.trim().is_empty());
+            (!interp).then(|| v.lines.get(r.clone()).map(<[&str]>::concat))?
+        };
+        Some([text(self.versions[0], old)?, text(self.versions[1], new)?])
+    }
+
+    /// Whether the statement is the header of an `if` that only loses a term
+    /// and is [`Added::apart`].
+    fn only_drops_a_term(
+        &self,
+        old: &Range<usize>,
+        new: &Range<usize>,
+        hit: &HashSet<String>,
+        added: &Added,
+    ) -> bool {
+        let Some([old, new]) = self.plain(old, new) else {
+            return false;
+        };
+        let (Some(o), Some(n)) = (pieces(&old), pieces(&new)) else {
+            return false;
+        };
+        drops_a_term(&o, &n) && added.apart(&old, hit.iter().map(String::as_str))
+    }
+
+    /// Whether the statement is the signature of the function that is the
+    /// unit, and each parameter with a name of `hit` is in both versions,
+    /// token for token.
+    fn keeps_parameters(
+        &self,
+        old: &Range<usize>,
+        new: &Range<usize>,
+        hit: &HashSet<String>,
+    ) -> bool {
+        let own = |v: &Version, r: &Range<usize>, at: usize| {
+            let lead = python_statements(v, 0..r.start);
+            let decorator = |d: &Range<usize>| v.lexed[d.start].code.starts_with('@');
+            let indent = indent_of(v.lines[r.start]);
+            // The `if` is in it.
+            lead.iter().all(decorator)
+                && python_statements(v, r.end..at + 1).iter().all(|s| {
+                    let own = indent_of(v.lines[s.start]);
+                    own.len() > indent.len() && own.starts_with(indent)
+                })
+        };
+        if !own(self.versions[0], old, self.ifs[0]) || !own(self.versions[1], new, self.ifs[1]) {
+            return false;
+        }
+        let Some([old, new]) = self.plain(old, new) else {
+            return false;
+        };
+        let (Some(o), Some(n)) = (pieces(&old), pieces(&new)) else {
+            return false;
+        };
+        let names_one = |words: &[&str]| words.iter().any(|w| hit.contains(*w));
+        let parameters = |words: &[&str]| -> Option<Vec<String>> {
+            let from = if words.first() == Some(&"async") {
+                1
+            } else {
+                0
+            };
+            let ["def", _, "(", rest @ ..] = words.get(from..)? else {
+                return None;
+            };
+            let mut depth = 1usize;
+            let close = rest.iter().position(|w| {
+                match *w {
+                    "(" | "[" | "{" => depth += 1,
+                    ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                depth == 0
+            })?;
+            if rest.last() != Some(&":") || names_one(&rest[close..]) {
+                return None;
+            }
+            let list = &rest[..close];
+            let mut out = Vec::new();
+            let mut start = 0;
+            let commas = top_level(list, |w| w[0] == ",");
+            for end in commas.into_iter().chain([list.len()]) {
+                if names_one(&list[start..end]) {
+                    out.push(list[start..end].join(" "));
+                }
+                start = end + 1;
+            }
+            out.sort_unstable();
+            Some(out)
+        };
+        parameters(&o).is_some_and(|o| parameters(&n) == Some(o))
+    }
+}
+
+/// Whether statement `r` of `v` is a block header, not a `def`'s, whose block
+/// or a later clause of it (`else`, `except`, `case`) binds a name of `added`
+/// or is not [`Added::apart`]: whether that runs may have changed. When the
+/// header is above line `at`, the `if`, only up to there; the `if` itself is
+/// checked elsewhere. `None` when the lines are not there.
+fn block_touches(v: &Version, r: &Range<usize>, at: usize, added: &Added) -> Option<bool> {
+    const BINDS: &[&str] = &[
+        "for", "with", "import", "from", "def", "class", "del", "global", "nonlocal", "async",
+        "except", "case",
+    ];
+    let first = first_word(&v.lexed.get(r.start)?.code);
+    let last = v.lexed.get(r.end.checked_sub(1)?)?;
+    // An `async def` counts as any other block.
+    if !last.code.ends_with(':') || first == "def" || r.start == at {
+        return Some(false);
+    }
+    let indent = indent_of(v.lines.get(r.start)?);
+    let end = if r.start < at { at } else { v.lexed.len() };
+    for s in python_statements(v, r.end..end.max(r.end)) {
+        let l = v.lexed.get(s.start)?;
+        let own = indent_of(v.lines.get(s.start)?);
+        let clause = matches!(
+            first_word(&l.code),
+            "else" | "elif" | "except" | "finally" | "case"
+        );
+        let inside = own.len() > indent.len() && own.starts_with(indent);
+        if !inside && !(clause && own == indent) {
+            break;
+        }
+        let mut code = String::new();
+        for l in v.lexed.get(s)? {
+            // What an f-string reads, apart from the code around it.
+            for part in [&l.code, &l.interp] {
+                code.push_str(part);
+                code.push(' ');
+            }
+        }
+        let ours = |text: &str| python_words(text).any(|w| added.names.contains(w));
+        let binds = if BINDS.contains(&first_word(&code)) || code.contains(":=") {
+            ours(&code)
+        } else {
+            let mut sets = assignments(&code).filter(|(_, depth)| *depth == 0);
+            sets.any(|(at, _)| ours(&code[..at]))
+        };
+        let hit = python_words(&code).filter(|w| added.names.contains(w));
+        if binds || (ours(&code) && !added.apart(&code, hit)) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Lines `r` of `v`, which start at a statement, split into Python statements
+/// (a block's header is one of its own) without the blank and comment lines
+/// between them.
+fn python_statements(v: &Version, r: Range<usize>) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for i in r.clone() {
+        let Some(l) = v.lexed.get(i) else { break };
+        if l.code.is_empty() && !l.open && start.is_none() {
+            continue;
+        }
+        let from = *start.get_or_insert(i);
+        if !l.open && !l.cont && l.stack.is_empty() {
+            out.push(from..i + 1);
+            start = None;
+        }
+    }
+    out.extend(start.map(|from| from..r.end));
+    out
+}
+
+/// Every name in line `l` of Python source, f-strings included: all words but
+/// numbers and Python's own keywords. Unlike [`idents`] it hides no word that
+/// another language reserves (`func`, `new`) and no receiver (`self`, `cls`).
+fn python_names(l: &Line) -> impl Iterator<Item = &str> {
+    python_words(&l.code).chain(python_words(&l.interp))
+}
+
+/// The names in `code` (see [`python_names`]).
+fn python_words(code: &str) -> impl Iterator<Item = &str> {
+    code.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| w.chars().next().is_some_and(|c| !c.is_ascii_digit()))
+        .filter(|w| !PYTHON_KEYWORDS.contains(w))
 }
 
 /// `Some` when the assignment `line` of `v`, there once, has run whenever the
@@ -2646,27 +2899,6 @@ fn first_word(code: &str) -> &str {
         .unwrap_or("")
 }
 
-/// The names hunk `h`, from `base` to its side `v`, writes before or after the
-/// edit, and those its side added to or removed from the unit.
-fn touched(
-    h: &Hunk,
-    base: &Version,
-    v: &Version,
-    changed: &[HashSet<&str>; 3],
-    fam: Family,
-) -> HashSet<String> {
-    let mut w = HashSet::new();
-    let old = &base.lexed[h.base.clone()];
-    for l in old.iter().chain(&v.lexed[h.new.clone()]) {
-        writes(&l.code, &mut w);
-    }
-    let mut out: HashSet<String> = w.into_iter().map(str::to_owned).collect();
-    base.targets(&h.base, fam, &mut out);
-    v.targets(&h.new, fam, &mut out);
-    out.extend(changed[h.side].iter().map(|s| (*s).to_owned()));
-    out
-}
-
 /// Check 5 of the module doc for hunks `p` and `q` of different sides.
 fn independent(
     p: &Hunk,
@@ -2676,7 +2908,18 @@ fn independent(
     fam: Family,
 ) -> Option<()> {
     let (base, pv, qv) = (&versions[0], &versions[p.side], &versions[q.side]);
-    let touched = |h: &Hunk, v: &Version| touched(h, base, v, changed, fam);
+    let touched = |h: &Hunk, v: &Version| -> HashSet<String> {
+        let mut w = HashSet::new();
+        let old = &base.lexed[h.base.clone()];
+        for l in old.iter().chain(&v.lexed[h.new.clone()]) {
+            writes(&l.code, &mut w);
+        }
+        let mut out: HashSet<String> = w.into_iter().map(str::to_owned).collect();
+        base.targets(&h.base, fam, &mut out);
+        v.targets(&h.new, fam, &mut out);
+        out.extend(changed[h.side].iter().map(|s| (*s).to_owned()));
+        out
+    };
     let uses = |h: &Hunk, v: &Version| -> HashSet<String> {
         // Whole statements: a rewritten one may read a name on a line it
         // kept.

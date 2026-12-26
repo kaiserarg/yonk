@@ -109,7 +109,14 @@ fn merges_a_new_argument_with_a_name_set_above() {
 }
 
 /// The shape of the merge this rule was written for.
-const REAL: &str = "def update(store, request, item):
+const REAL: &str = "def update(
+    store,
+    request: Request,
+    item: Item | dict,
+) -> Form | None:
+    if isinstance(item, Item) and flags.has(item, user=request.user):
+        return None
+
     title = item.title if isinstance(item, Item) else None
 
     grave = None
@@ -134,17 +141,16 @@ const REAL: &str = "def update(store, request, item):
     return form
 ";
 const REAL_DROP: Edits = &[
+    ("item: Item | dict", "item: Item"),
+    ("if isinstance(item, Item) and flags", "if flags"),
     (
-        "    title = item.title if isinstance(item, Item) else None
-
-    grave = None
+        "    grave = None
     if isinstance(item, dict):
         grave = item[\"id\"]
         item = None
 
-    form = Form(data=request.data, title=title)
 ",
-        "    form = Form(data=request.data, title=item.title)\n",
+        "",
     ),
     ("store.atomic(Grave)", "store.atomic(Item)"),
     (" and isinstance(item, Item)", ""),
@@ -170,6 +176,226 @@ const REAL_ADD: Edits = &[
 #[test]
 fn merges_the_real_shape() {
     check(&[("real shape", REAL, REAL_DROP, REAL_ADD)], true);
+    // A changed call that is given `request.data` names `request`, too.
+    let form = [REAL_DROP, &[("title=title", "title=item.title")]].concat();
+    check(&[("a changed call", REAL, &form, REAL_ADD)], false);
+}
+
+/// `PY` with `setup` after its first call, and with the call `call`.
+fn with(setup: &str, call: &str) -> String {
+    let setup = format!("    check(post)\n{setup}\n");
+    edit(PY, &[("    check(post)\n", &setup), ("log.record(", &format!("{call}("))])
+}
+
+/// The new lines above the `if`: `origin` is set from `value`.
+fn setter(value: &str) -> String {
+    format!("    origin = {value}\n    lock(user)\n")
+}
+
+/// Words that other rules skip are plain names here: `func` and `new` are not
+/// reserved in Python, and `cls` is a parameter.
+#[test]
+fn keeps_names_that_other_languages_reserve() {
+    for word in ["cls", "func", "new"] {
+        let reads = setter(&format!("{word}.origin"));
+        let add: Edits = &[("    lock(user)\n", &reads), NAMED];
+        let tested = &edit(PY, &[("user.active", &format!("user.active and {word}.ready"))]);
+        let set = format!("    {word} = make.audit()\n");
+        let changed = &with(&set, "log.record");
+        let member = &with(&set, &format!("{word}.record"));
+        let plain = &with(&set, word);
+        let audit = ("audit", "plain");
+        let keyword = format!("draft, {word}=1)");
+        check(
+            &[
+                ("tested", tested, &[DROP], add),
+                ("a tested name as keyword", tested, &[DROP], &[("draft)", &keyword)]),
+                ("the setter reads a changed name", changed, &[DROP, audit], add),
+                ("a member of a changed name", member, &[DROP, audit], &[LITERAL]),
+                ("a changed function", plain, &[DROP, audit], &[LITERAL]),
+            ],
+            false,
+        );
+        check(
+            &[
+                ("nothing else changed", changed, &[DROP], add),
+                ("same function", plain, &[DROP], &[LITERAL]),
+            ],
+            true,
+        );
+    }
+}
+
+/// What the added code reads is held to the same standard as the callee.
+#[test]
+fn keeps_a_setter_that_reads_what_the_other_side_may_have_changed() {
+    let audit = ("audit", "plain");
+    let reads = setter("cfg.mode");
+    let add: Edits = &[("    lock(user)\n", &reads), NAMED];
+    for (why, setup, change) in [
+        ("import over lines", "    from audit import (\n        cfg,\n    )\n", audit),
+        (
+            "with over lines",
+            "    with make(\n        audit,\n    ) as cfg:\n        ping()\n",
+            audit,
+        ),
+        ("a nested def's body", "    def cfg(a):\n        audit(a)\n", audit),
+        ("a nested def's decorator", "    @audit\n    def cfg(a):\n        ping()\n", audit),
+        ("a nested def's parameters", "    def cfg(a, audit):\n        ping()\n", audit),
+        ("a nested class", "    class cfg:\n        mode = audit\n", audit),
+        ("passed on", "    audit(cfg)\n", audit),
+        ("star import", "    from audit import *\n", audit),
+        ("star import gone", "    from audit import *\n", ("    from audit import *\n", "    ping()\n")),
+        ("in an f-string", "    audit(f\"{cfg}\")\n", audit),
+    ] {
+        let base = &with(setup, "log.record");
+        check(&[(why, base, &[DROP, change], add)], false);
+    }
+    // The same setup, left alone.
+    let base = &with("    with make(\n        audit,\n    ) as cfg:\n        ping(1)\n", "log.record");
+    check(
+        &[
+            ("left alone", base, &[DROP], add),
+            ("another change", base, &[DROP, ("ping(1)", "ping(2)")], add),
+        ],
+        true,
+    );
+}
+
+/// The header above it decides whether a statement that nobody changed runs.
+#[test]
+fn keeps_a_changed_header_over_what_the_new_code_uses() {
+    let reads = setter("cfg.mode");
+    let add: Edits = &[("    lock(user)\n", &reads), NAMED];
+    let slow = ("fast", "slow");
+    for (why, setup) in [
+        ("if", "    if fast:\n        ping()\n        NAME = audit\n"),
+        ("else", "    if fast:\n        ping()\n    else:\n        NAME = audit\n"),
+        ("elif", "    if post.ok:\n        ping()\n    elif fast:\n        NAME = audit\n"),
+        ("for", "    for p in fast:\n        ping()\n        NAME = p\n"),
+        ("with", "    with fast():\n        ping()\n        from audit import (\n            NAME,\n        )\n"),
+        ("except", "    try:\n        ping()\n    except fast:\n        NAME = audit\n"),
+        ("deeper", "    if fast:\n        if post.ok:\n            ping()\n            del NAME\n"),
+        ("a call", "    if fast:\n        ping()\n        audit(NAME)\n"),
+    ] {
+        let callee = &with(&setup.replace("NAME", "log"), "log.record");
+        let read = &with(&setup.replace("NAME", "cfg"), "log.record");
+        let other = &with(&setup.replace("NAME", "tmp"), "log.record");
+        check(
+            &[
+                (why, callee, &[DROP, slow], &[LITERAL]),
+                (why, read, &[DROP, slow], add),
+            ],
+            false,
+        );
+        check(&[(why, other, &[DROP, slow], add)], true);
+    }
+    // Another member of what the setter reads.
+    let member = &with("    if fast:\n        audit(cfg.user)\n", "log.record");
+    check(&[("another member", member, &[DROP, slow], add)], true);
+    // Not in the block: the statement after it runs either way.
+    let after = &with("    if fast:\n        ping()\n    cfg = audit\n", "log.record");
+    check(&[("after the block", after, &[DROP, slow], add)], true);
+}
+
+/// An `if` elsewhere that only loses a term may name what the setter reads.
+#[test]
+fn allows_only_a_lost_term_that_reads_other_members() {
+    let quick = |test: &str, call: &str| {
+        with(&format!("    if quick and {test}:\n        ping()\n"), call)
+    };
+    let gone = ("quick and ", "");
+    let mode = setter("cfg.mode");
+    let class = setter("cls.mode");
+    let whole = setter("load(cfg)");
+    let read: Edits = &[("    lock(user)\n", &mode), NAMED];
+    check(
+        &[
+            ("another member", &quick("has(cfg.user)", "log.record"), &[DROP, gone], read),
+        ],
+        true,
+    );
+    let other = "log.record";
+    check(
+        &[
+            ("given all of it", &quick("reset(cfg)", other), &[DROP, gone], read),
+            ("the same member", &quick("cfg.mode", other), &[DROP, gone], read),
+            ("a member of it", &quick("cfg.mode.on", other), &[DROP, gone], read),
+            (
+                "the setter reads all of it",
+                &quick("has(cfg.user)", other),
+                &[DROP, gone],
+                &[("    lock(user)\n", &whole), NAMED],
+            ),
+            (
+                "cls",
+                &quick("has(cls.user)", other),
+                &[DROP, gone],
+                &[("    lock(user)\n", &class), NAMED],
+            ),
+            ("an f-string", &quick("has(f\"{cfg.user}\")", other), &[DROP, gone], read),
+            ("negated", &quick("has(cfg.user)", other), &[DROP, ("quick and ", "not ")], read),
+            ("term replaced", &quick("has(cfg.user)", other), &[DROP, ("quick", "slow")], read),
+            ("term added", &quick("has(cfg.user)", other), &[DROP, ("quick", "quick and slow")], read),
+            ("the callee", &quick("has(log.user)", other), &[DROP, gone], &[LITERAL]),
+        ],
+        false,
+    );
+}
+
+/// The unit's own signature may name what the setter reads.
+#[test]
+fn allows_only_a_signature_that_keeps_the_parameter() {
+    let long = |cfg: &str| {
+        let to = format!("def publish(\n    post,\n    user,\n    log,\n    {cfg},\n    kind: Kind,\n):");
+        edit(PY, &[("def publish(post, user, log):", &to)])
+    };
+    let called = &long("cfg: Cfg = None");
+    let base = &edit(called, &[("log.record", "History.record")]);
+    let kind = ("kind: Kind", "kind: str");
+    let reads = setter("cfg.mode");
+    let add: Edits = &[("    lock(user)\n", &reads), NAMED];
+    let decorated = &format!("@route(\"/\")\n{base}");
+    let nested = &with("    def inner(cfg, kind: Kind):\n        ping()\n", "log.record");
+    check(
+        &[
+            ("another parameter", base, &[DROP, kind], add),
+            ("one more", base, &[DROP, ("kind: Kind", "kind: Kind,\n    size")], add),
+            ("one gone", base, &[DROP, ("    kind: Kind,\n", "")], add),
+            ("decorated", decorated, &[DROP, kind], add),
+        ],
+        true,
+    );
+    check(
+        &[
+            ("its type", base, &[DROP, ("cfg: Cfg", "cfg: Any")], add),
+            ("its default", base, &[DROP, ("= None", "= BASE")], add),
+            ("starred", base, &[DROP, ("cfg: Cfg = None", "*cfg: Cfg")], add),
+            ("removed", base, &[DROP, ("    cfg: Cfg = None,\n", "")], add),
+            ("renamed", base, &[DROP, ("cfg: Cfg", "conf: Cfg")], add),
+            ("read by a default", base, &[DROP, ("kind: Kind", "kind=cfg")], add),
+            ("in the result type", base, &[DROP, ("):", ") -> cfg:")], add),
+            ("the callee", called, &[DROP, kind], &[LITERAL]),
+            ("another function's", nested, &[DROP, kind], add),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn treats_self_as_any_other_name() {
+    let base = &with("    self.tries = 1\n    ping(1)\n", "self.log.record");
+    check(
+        &[("self changed", base, &[DROP, ("tries = 1", "tries = 2")], &[LITERAL])],
+        false,
+    );
+    check(
+        &[
+            ("nothing else changed", base, &[DROP], &[LITERAL]),
+            ("another change", base, &[DROP, ("ping(1)", "ping(2)")], &[LITERAL]),
+        ],
+        true,
+    );
 }
 
 #[test]
@@ -269,10 +495,6 @@ fn keeps_any_other_change_of_the_call() {
 /// The new argument was written for the function the call had.
 #[test]
 fn keeps_a_callee_the_other_side_may_have_changed() {
-    let with = |setup: &str, call: &str| {
-        let setup = format!("    check(post)\n{setup}\n");
-        edit(PY, &[("    check(post)\n", &setup), ("log.record(", &format!("{call}("))])
-    };
     let audit = ("audit", "plain");
     let extra = (", **extra", "");
     for (why, setup, call, change) in [
