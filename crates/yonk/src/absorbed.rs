@@ -616,13 +616,91 @@ fn tokens(line: &str) -> Vec<&str> {
     tokens
 }
 
+/// The tokens of a line without the `,` and `;` it ends in: a formatter may add
+/// or drop those, and change the spaces between tokens.
+fn key(line: &str) -> Vec<&str> {
+    let mut key = tokens(line);
+    while key.len() > 1 && matches!(key.last(), Some(&("," | ";"))) {
+        key.pop();
+    }
+    key
+}
+
+/// Whether a line with this [`key`] has a word, so that it is more than brackets.
+fn has_word(key: &[&str]) -> bool {
+    key.iter().any(|token| token.starts_with(in_word))
+}
+
+fn times<K: Ord>(of: &BTreeMap<K, usize>, what: &K) -> usize {
+    of.get(what).copied().unwrap_or(0)
+}
+
+fn count_keys<'a>(lines: &[&'a str]) -> BTreeMap<Vec<&'a str>, usize> {
+    let mut times = BTreeMap::new();
+    for line in lines {
+        *times.entry(key(line)).or_insert(0) += 1;
+    }
+    times
+}
+
+/// How often each of `keys` is in `text`, also inside a line or over several.
+fn count_inside<'k>(text: &str, keys: &[&'k [&'k str]]) -> BTreeMap<&'k [&'k str], usize> {
+    let mut by_first: BTreeMap<&str, Vec<&'k [&'k str]>> = BTreeMap::new();
+    for key in keys {
+        if let Some(first) = key.first() {
+            by_first.entry(first).or_default().push(key);
+        }
+    }
+    let tokens = tokens(text);
+    let mut times = BTreeMap::new();
+    for (i, token) in tokens.iter().enumerate() {
+        for key in by_first.get(token).into_iter().flatten() {
+            if tokens[i..].starts_with(key) {
+                *times.entry(*key).or_insert(0) += 1;
+            }
+        }
+    }
+    times
+}
+
+/// Two lines that follow each other, blank lines aside, by their [`key`]s.
+type Pair<'a> = (Vec<&'a str>, Vec<&'a str>);
+
+/// Each [`Pair`] in `lines`, with the numbers of its two lines.
+fn pairs<'a>(lines: &[&'a str]) -> Vec<(Pair<'a>, [usize; 2])> {
+    let filled: Vec<(usize, Vec<&str>)> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty())
+        .map(|(i, line)| (i, key(line)))
+        .collect();
+    filled
+        .iter()
+        .zip(filled.iter().skip(1))
+        .map(|((i, a), (j, b))| ((a.clone(), b.clone()), [*i, *j]))
+        .collect()
+}
+
+fn count_pairs<'a>(lines: &[&'a str]) -> BTreeMap<Pair<'a>, usize> {
+    let mut times = BTreeMap::new();
+    for (pair, _) in pairs(lines) {
+        *times.entry(pair).or_insert(0) += 1;
+    }
+    times
+}
+
 /// Whether no commit of `short` since the merge base ever had one of the extra
 /// lines, or lacked a line that only the longer side removed. `versions` are
 /// the merge base's, the shorter tip's and the longer tip's.
 ///
 /// Counting a line in each version misses one that moved, so also no commit
 /// may take out an extra line or put in a removed one, wherever it is, and no
-/// version may have a line that git finds again among the extra ones.
+/// version may have a line that git finds again among the extra ones, or an
+/// extra line next to a line that it is next to in the longer version.
+///
+/// A line that was only laid out in another way is the same line ([`key`]), and
+/// an extra line also counts where it was a part of a longer one, such as a
+/// name in an import list.
 ///
 /// Every commit of the branch counts, also one on a side branch whose work a
 /// merge dropped ([`history`] leaves those out). So git's shortcuts for the
@@ -693,25 +771,23 @@ fn never_had(
     }
     const HAD: &str = "the other side once had one of the extra lines";
     const PUT_BACK: &str = "the other side put back a line that it deletes";
-    let at_tip = count(&tip.lines);
+    let extra: BTreeSet<Vec<&str>> = held.extra.iter().map(|l| key(l)).collect();
+    let removed: BTreeSet<Vec<&str>> = held.removed.iter().map(|l| key(l)).collect();
+    let (at_tip, keys_at_tip) = (count(&tip.lines), count_keys(&tip.lines));
     let mut bodies = BTreeMap::new();
     for id in blobs {
         let body = text(top, id)?;
         let lines: Vec<&str> = body.lines().collect();
-        let then = count(&lines);
-        let times = |of: &BTreeMap<&str, usize>, line: &str| of.get(line).copied().unwrap_or(0);
-        if held
-            .extra
-            .iter()
-            .any(|l| times(&then, l) > times(&at_tip, l))
-        {
+        // By key alone, a line that lost its `;` and got it back never changed.
+        let (then, keys_then) = (count(&lines), count_keys(&lines));
+        let more = |l: &&str| times(&then, l) > times(&at_tip, l);
+        let more_keys = |k: &Vec<&str>| times(&keys_then, k) > times(&keys_at_tip, k);
+        if held.extra.iter().any(more) || extra.iter().any(more_keys) {
             return Err(HAD.into());
         }
-        if held
-            .removed
-            .iter()
-            .any(|l| times(&then, l) < times(&at_tip, l))
-        {
+        let less = |l: &&str| times(&then, l) < times(&at_tip, l);
+        let less_keys = |k: &Vec<&str>| times(&keys_then, k) < times(&keys_at_tip, k);
+        if held.removed.iter().any(less) || removed.iter().any(less_keys) {
             return Err(PUT_BACK.into());
         }
         bodies.insert(id, body);
@@ -730,20 +806,49 @@ fn never_had(
         };
         let (map, runs) = line_map(top, old, new)?;
         let mut gone = old.lines.iter().zip(&map).filter(|(_, to)| to.is_none());
-        if gone.any(|(line, _)| held.extra.contains(line.trim())) {
+        if gone.any(|(line, _)| extra.contains(&key(line))) {
             return Err(HAD.into());
         }
         let mut put_in = runs
             .iter()
             .flat_map(|(_, run)| new.lines.get(run.clone()).unwrap_or_default());
-        if put_in.any(|line| held.removed.contains(line.trim())) {
+        if put_in.any(|line| removed.contains(&key(line))) {
             return Err(PUT_BACK.into());
         }
     }
+    let worded: Vec<&[&str]> = extra
+        .iter()
+        .map(Vec::as_slice)
+        .filter(|key| has_word(key))
+        .collect();
+    let inside_tip = bodies.get(tip.id).ok_or("its lines are lost")?;
+    let inside_tip = count_inside(inside_tip, &worded);
+    for body in bodies.values() {
+        let inside = count_inside(body, &worded);
+        if inside.iter().any(|(k, n)| *n > times(&inside_tip, k)) {
+            return Err(HAD.into());
+        }
+    }
     // git may see the lines around an extra line as the ones that moved.
+    let is_extra = |l: usize| held.runs.iter().any(|(_, run)| run.contains(&l));
+    let beside: BTreeSet<Pair> = pairs(&longer.lines)
+        .into_iter()
+        .filter(|((a, b), [i, j])| (is_extra(*i) && has_word(a)) || (is_extra(*j) && has_word(b)))
+        .map(|(pair, _)| pair)
+        .collect();
+    let pairs_at_tip = count_pairs(&tip.lines);
     for version in versions.values() {
+        // The lines that the shorter side added part some of the base's own.
+        if version.id != base.id && version.id != tip.id {
+            let then = count_pairs(&version.lines);
+            if beside
+                .iter()
+                .any(|pair| times(&then, pair) > times(&pairs_at_tip, pair))
+            {
+                return Err(HAD.into());
+            }
+        }
         let (map, _) = line_map(top, version, longer)?;
-        let is_extra = |l: usize| held.runs.iter().any(|(_, run)| run.contains(&l));
         let mut lines = version.lines.iter().zip(&map);
         if lines.any(|(line, to)| !line.trim().is_empty() && to.is_some_and(is_extra)) {
             return Err(HAD.into());
@@ -774,7 +879,9 @@ const MAX_RUNS: usize = 64;
 /// - The shorter version still parses with any one run of extra lines put in,
 ///   so no run needs another one to close what it opens.
 /// - The lines that enclose the added line, by indentation, are the same, and
-///   so is its top-level entity.
+///   so is its top-level entity. So are the lines that open what an `else`,
+///   a `case` or a closing bracket among them goes on with, and no run is in
+///   the condition that they are under ([`same_head`]).
 /// - No run closes a JSX tag that it did not open ([`closes_foreign_tag`]).
 /// - No run closes a tag or a type argument list with a `>` whose `<` it does
 ///   not have, or the other way round ([`splits_angles`]).
@@ -939,6 +1046,9 @@ fn line_starts(version: &Version) -> Vec<usize> {
 /// are enclosed by the same lines. A JSX tag whose line was edited in place
 /// still counts as the same.
 fn same_parents(versions: [&Version; 2], mut at: [usize; 2], held: &More) -> bool {
+    if !same_head(versions, at, at[1], held) {
+        return false;
+    }
     loop {
         let [Ok(s), Ok(l)] = [0, 1].map(|i| parent(&versions[i].lines, at[i])) else {
             return false;
@@ -962,8 +1072,92 @@ fn same_parents(versions: [&Version; 2], mut at: [usize; 2], held: &More) -> boo
         if held.across.get(s) != Some(&Some(l)) && !edited_tag() {
             return false;
         }
+        if !same_head(versions, [s, l], at[1], held) {
+            return false;
+        }
         at = [s, l];
     }
+}
+
+/// Whether line `at[0]` of the shorter version and `at[1]` of the longer one go
+/// on with the same lines ([`head`]). `inner` is the line of the longer version
+/// that this one encloses, or the line itself. Under a condition or a loop, no
+/// extra line may be between its first line and the end of its head, or in a
+/// branch before this one: it may change when `inner` runs.
+fn same_head([short, long]: [&Version; 2], at: [usize; 2], inner: usize, held: &More) -> bool {
+    let (s, l) = (head(&short.lines, at[0]), head(&long.lines, at[1]));
+    let same = |(s, l): (&usize, &usize)| held.across.get(*s) == Some(&Some(*l));
+    if s.len() != l.len() || !s.iter().zip(&l).all(same) {
+        return false;
+    }
+    let first = l.last().copied().unwrap_or(at[1]);
+    let words = long.lines[first].trim_start().trim_start_matches('}');
+    let word = first_word(words.trim_start());
+    // `) && (` or `) : (`, but not the `}: Props) {` after a parameter list.
+    let operand = |&l: &usize| {
+        let line = long.lines[l].trim();
+        let rest = line.trim_start_matches([')', ']', '}']);
+        rest.len() < line.len()
+            && rest.ends_with('(')
+            && [" ? ", " : ", " && ", " || ", " ?? "]
+                .iter()
+                .any(|op| rest.starts_with(op))
+    };
+    let branches = HEADS.contains(&word)
+        || ["elif", "try", "select", "match"].contains(&word)
+        || operand(&at[1])
+        || l.iter().any(operand);
+    // `if a &&` goes on in the next lines, which are indented like its body.
+    let ends = |&l: &usize| {
+        let text = long.lines[at[1]..=l].join("\n");
+        let text = text.trim().trim_start_matches([')', ']', '}']);
+        text.strip_suffix(['{', ':'])
+            .is_some_and(|text| balanced(&[text]))
+    };
+    let last = if operand(&at[1]) {
+        at[1]
+    } else {
+        (at[1]..inner).find(ends).unwrap_or(inner)
+    };
+    !branches
+        || !held
+            .runs
+            .iter()
+            .any(|(_, run)| run.start <= last && run.end > first)
+}
+
+/// The lines that line `at` goes on with, nearest first: of an `else` its `if`,
+/// of a closing bracket the line that opens it, and so on up to the first one.
+/// They are the ones above it with the same indent, comments aside.
+fn head(lines: &[&str], at: usize) -> Vec<usize> {
+    const NEXT: &[&str] = &[
+        "else", "elif", "except", "finally", "catch", "case", "default",
+    ];
+    let mut found = Vec::new();
+    let mut at = at;
+    while let Some(line) = lines.get(at) {
+        let (depth, code) = (indent(line), line.trim_start());
+        if !code.starts_with([')', ']', '}']) && !NEXT.contains(&first_word(code)) {
+            break;
+        }
+        let above = lines[..at]
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, l)| !l.trim().is_empty())
+            .take_while(|(_, l)| indent(l).starts_with(depth))
+            .find(|(_, l)| {
+                let code = l.trim_start();
+                let comment = ["//", "/*", "*", "#"].iter().any(|c| code.starts_with(c));
+                indent(l) == depth && !comment
+            });
+        let Some((above, _)) = above else {
+            break;
+        };
+        found.push(above);
+        at = above;
+    }
+    found
 }
 
 /// The nearest line above `at` that is indented less. `Err`: tabs and spaces
@@ -2694,6 +2888,280 @@ export function ShareMenu({
         };
         repo("moved-back", &[&away, &short]).stays("a.ts", "put back a line that it deletes");
         repo("not-moved", &[&short]).keeps_long("a.ts");
+    }
+
+    /// The first commit has the extra line in another form.
+    #[test]
+    fn an_extra_line_the_shorter_side_once_had_laid_out_differently_stays() {
+        let go = |lines: &str| {
+            format!(
+                "package a\n\ntype T struct {{\n\tURL string\n\n{lines}\tExtraItems string\n}}\n"
+            )
+        };
+        let go_base = "package a\n\ntype T struct {\n\tURL string\n}\n".to_owned();
+        let ts = |lines: &str| format!("f()\n{lines}");
+        let had = |line: &str| edit(&short(), &[("  extraItems,\n", line)]);
+        let prop = edit(
+            &short(),
+            &[(
+                "  extraItems?: ReactNode\n",
+                "  showMail?: boolean;\n  extraItems?: ReactNode\n",
+            )],
+        );
+        let menu = |had: String| [BASE.to_owned(), had, short(), long()];
+        for (tag, name, [base, had, short, long]) in [
+            (
+                "spaces",
+                "a.go",
+                [
+                    go_base,
+                    go("\tMail bool\n"),
+                    go(""),
+                    go("\tMail       bool\n"),
+                ],
+            ),
+            (
+                "comma",
+                FILE,
+                menu(had("  extraItems,\n  showMail = false\n")),
+            ),
+            ("semicolon", FILE, menu(prop)),
+            (
+                "in-a-line",
+                "a.ts",
+                [
+                    ts(""),
+                    ts("export { a, mail }\n"),
+                    ts("export {\n  a,\n}\n"),
+                    ts("export {\n  a,\n  mail,\n}\n"),
+                ],
+            ),
+            // git sees `b()` as the line that moved.
+            (
+                "beside",
+                "a.ts",
+                [
+                    "a()",
+                    "a(),flush(x),g(),h(),b()",
+                    "a(),b(),flush(x),g(),h()",
+                    "a(),flush( x ),b(),flush(x),g(),h()",
+                ]
+                .map(body),
+            ),
+            (
+                "moved",
+                "a.ts",
+                [
+                    "a()",
+                    "a(),flush(x),b()",
+                    "a(),b(),flush(x)",
+                    "a(),flush( x ),b(),flush(x)",
+                ]
+                .map(body),
+            ),
+        ] {
+            let repo = |tag: &str, shorts: &[&str]| {
+                let r = Repo::new(&format!("longer-form-{tag}"), name, &base);
+                r.commits("short", name, shorts);
+                r.commits("long", name, &[&long]);
+                r
+            };
+            repo(tag, &[&had, &short]).stays(name, "once had one of the extra lines");
+            repo(&format!("{tag}-not"), &[&short]).keeps_long(name);
+        }
+    }
+
+    /// Only the longer side removes `old(x)`. The shorter one had it in another
+    /// form in between.
+    #[test]
+    fn a_line_the_shorter_side_laid_out_differently_and_put_back_stays() {
+        let [base, short, long] = ["old(x),c()", "old(x),c(),b()", "y(),c(),z(),b()"].map(body);
+        for (i, form) in ["old( x ),c()", "old(x);,c()"].map(body).iter().enumerate() {
+            let r = Repo::new(&format!("longer-reformed-{i}"), "a.ts", &base);
+            r.commits("short", "a.ts", &[form, &short]);
+            r.commits("long", "a.ts", &[&long]);
+            r.stays("a.ts", "put back a line that it deletes");
+        }
+        file("reformed-not", "a.ts", [&base, &short, &long]).keeps_long("a.ts");
+    }
+
+    /// The longer side turns `x` into `!x` in the condition that the shared
+    /// `b()` is under. Its extra `c()` makes git conflict.
+    #[test]
+    fn an_edited_condition_around_a_shared_line_stays() {
+        let ts = |lines: &str| format!("function f(x: boolean) {{\n{lines}}}\n");
+        let jsx = |lines: &str| format!("const m = (\n  <A>\n{lines}  </A>\n)\n");
+        let block = "in another block";
+        for (i, (name, text, from, to, why)) in [
+            (
+                "a.ts",
+                ts("  if (\n    x\n  ) {\n    a()\n@  }\n"),
+                "    x\n",
+                "    !x\n",
+                block,
+            ),
+            (
+                "a.ts",
+                ts("  if (\n    x\n  ) {\n    d()\n  } else {\n    a()\n@  }\n"),
+                "    x\n",
+                "    !x\n",
+                block,
+            ),
+            (
+                "a.ts",
+                ts("  if (\n    x\n  ) {\n    d()\n  }\n  // no\n  else {\n    a()\n@  }\n"),
+                "    x\n",
+                "    !x\n",
+                block,
+            ),
+            (
+                "a.tsx",
+                jsx("    {a(\n      x\n    ) ? (\n      <D />\n    ) : (\n      <>\n        <E />\n@      </>\n    )}\n"),
+                "      x\n",
+                "      !x\n",
+                block,
+            ),
+            (
+                "a.tsx",
+                jsx("    {a(\n      x\n    ) && (\n      <>\n        <E />\n@      </>\n    )}\n"),
+                "      x\n",
+                "      !x\n",
+                block,
+            ),
+            // The rest of the head is indented like the body.
+            (
+                "a.py",
+                "def f(x):\n    if (y\n        and x\n        and z):\n        a()\n@".to_owned(),
+                "and x",
+                "and not x",
+                block,
+            ),
+            (
+                "a.py",
+                "def f(x):\n    if (\n        x\n    ):\n        d()\n    else:\n        a()\n@".to_owned(),
+                "        x\n",
+                "        not x\n",
+                block,
+            ),
+            (
+                "a.go",
+                "package a\n\nfunc f(x bool) {\n\tif y(a,\n\t\tx,\n\t\tz) {\n\t\ta()\n@\t}\n}\n".to_owned(),
+                "\t\tx,",
+                "\t\t!x,",
+                block,
+            ),
+            // A head on one line is an extra line that opens a block.
+            (
+                "a.ts",
+                ts("  if (x) {\n    d()\n  } else {\n    a()\n@  }\n"),
+                "(x) {",
+                "(!x) {",
+                "open or close a block",
+            ),
+            (
+                "a.tsx",
+                jsx("    {open ? (\n      <D />\n    ) : (\n      <>\n        <E />\n@      </>\n    )}\n"),
+                "{open ?",
+                "{!open ?",
+                "open or close a block",
+            ),
+            (
+                "a.py",
+                "def f(x):\n    if x:\n        d()\n    else:\n        a()\n@".to_owned(),
+                "if x:",
+                "if not x:",
+                "take over the line after",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (pad, [b, c]) = match name {
+                "a.tsx" => ("        ", ["<B />", "<C />"]),
+                "a.ts" => ("    ", ["b()", "c()"]),
+                "a.go" => ("\t\t", ["b()", "c()"]),
+                _ => ("        ", ["b()", "c()"]),
+            };
+            let base = text.replace('@', "");
+            let short = text.replace('@', &format!("{pad}{b}\n"));
+            let long = text.replace('@', &format!("{pad}{c}\n{pad}{b}\n"));
+            let edited = edit(&long, &[(from, to)]);
+            file(&format!("head-{i}"), name, [&base, &short, &edited]).stays(name, why);
+            file(&format!("head-{i}-same"), name, [&base, &short, &long]).keeps_long(name);
+        }
+    }
+
+    /// The condition has no extra line, but the branch before the shared one has.
+    #[test]
+    fn an_edited_branch_before_a_shared_one_stays() {
+        let text = |d: &str, b: &str| {
+            format!("function f(x) {{\n  if (x) {{\n    {d}\n  }} else {{\n    a()\n{b}  }}\n}}\n")
+        };
+        let versions = [
+            text("d()", ""),
+            text("d()", "    b()\n"),
+            text("e()", "    c()\n    b()\n"),
+        ];
+        let [base, short, long] = &versions;
+        file("branch", "a.ts", [base, short, long]).stays("a.ts", "in another block");
+    }
+
+    /// New parameters above the end of the list change no line of the body.
+    #[test]
+    fn an_extra_parameter_above_a_shared_line_is_kept() {
+        let text = |a: &str, b: &str| {
+            format!("export function X({{\n  url,\n{a}}}: Props) {{\n  a()\n{b}}}\n")
+        };
+        let versions = [
+            text("", ""),
+            text("", "  b()\n"),
+            text("  mail,\n", "  c()\n  b()\n"),
+        ];
+        let [base, short, long] = &versions;
+        file("parameter", "a.tsx", [base, short, long]).keeps_long("a.tsx");
+    }
+
+    #[test]
+    fn keys() {
+        for (line, want) in [
+            ("", &[][..]),
+            (";", &[";"]),
+            (",;", &[","]),
+            ("a,;", &["a"]),
+            ("  Mail \t bool", &["Mail", "bool"]),
+            ("é ,", &["é"]),
+            ("f( é );", &["f", "(", "é", ")"]),
+        ] {
+            assert_eq!(key(line), want, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn keys_inside_a_text() {
+        let keys: [&[&str]; 3] = [&["é"], &["f", "(", "x"], &["x"]];
+        let got = count_inside("f(é, x)\nf(\n  x)\nf(", &keys);
+        assert_eq!(keys.map(|k| times(&got, &k)), [1, 1, 2]);
+        assert!(count_inside("", &keys).is_empty());
+    }
+
+    #[test]
+    fn heads() {
+        for (text, want) in [
+            ("} else {", &[][..]),
+            ("a()\nb()", &[]),
+            ("if (\n  x\n) {\n  a()\n\n} else {", &[2, 0]),
+            ("if (x) {\n}\n// é\nelse {", &[1, 0]),
+            ("  a()\n}", &[]),
+            ("if x:\n  a()\nelif y:\n  b()\nelse:", &[2, 0]),
+            ("  a (\nb\n  )", &[]),
+            // Tabs and spaces are mixed.
+            ("\tif (x) {\n    a()\n\t}", &[]),
+            ("\tif (x) {\n\t    a()\n\t}", &[0]),
+        ] {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(head(&lines, lines.len() - 1), want, "{text}");
+        }
+        assert!(head(&[], 0).is_empty());
     }
 
     #[test]
