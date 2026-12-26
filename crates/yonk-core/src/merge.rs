@@ -4894,6 +4894,19 @@ fn unit_rules(
             object_keys::named_additions(texts, kind, opts, lang, files),
         )
     })
+    .or_else(|| {
+        offered(
+            "go_list_items",
+            go_list_items::merge(texts, kind, lang, files),
+        )
+    })
+    .or_else(|| offered("go_wire_set", go_wire_set::merge(texts, kind, lang, files)))
+    .or_else(|| {
+        offered(
+            "union_members",
+            union_members::merge(texts, kind, lang, files),
+        )
+    })
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
@@ -5663,9 +5676,11 @@ mod doubled_members_java; // bead yonk-t1d6n
 mod doubled_members_python; // bead yonk-t1d6n
 mod doubled_members_rust; // bead yonk-t1d6n
 mod go_interface_methods; // bead yonk-iwa9h
+mod go_list_items; // bead yonk-cw5k9.66
 mod go_map_keys; // bead yonk-ww9aa
 mod go_renamed_members; // bead yonk-9wcb3
 mod go_struct_fields; // bead yonk-jdlih
+mod go_wire_set; // bead yonk-cw5k9.66
 mod groups;
 mod import_edits; // bead yonk-cw5k9.2
 mod keyed_list_items; // bead yonk-cw5k9.39
@@ -5698,6 +5713,7 @@ mod split_end;
 mod statements; // bead yonk-he0h
 mod trailing_comment; // bead yonk-cw5k9.37
 mod unbound;
+mod union_members; // bead yonk-cw5k9.66
 mod version; // bead yonk-slg.64
 pub(crate) mod version_parts; // bead yonk-d95h
 mod whitespace; // bead yonk-4h9e
@@ -12572,6 +12588,9 @@ function defineGetter(obj, name, getter) {
             ("name_list_items", false),
             ("moved_in_body", false),
             ("object_keys", false),
+            ("go_list_items", false),
+            ("go_wire_set", false),
+            ("union_members", false),
             ("line_endings", true),
             ("same_edit", true),
             ("moved", true),
