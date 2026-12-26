@@ -5,11 +5,14 @@
 //!
 //! [`later_side`] is the per-file form of the walk, for one conflicted file of
 //! a merge in progress: `yonk resolve <path>` uses it (bead yonk-cw5k9.17).
+//! [`longer_side`] is the answer for such a file when neither side ever held
+//! the other's, but one holds every change of the other (bead yonk-cw5k9.46).
 //!
 //! Both only read refs; `git merge-tree --write-tree` writes loose objects but
 //! never touches the worktree, the index, the config or a ref.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -181,44 +184,16 @@ pub fn later_side(top: &Path, path: &str) -> Result<Result<Later, String>> {
     macro_rules! stay {
         ($($why:tt)*) => { return Ok(Err(format!($($why)*))) };
     }
-    let git_path = |name: &str| -> Result<std::path::PathBuf> {
-        Ok(top.join(ok(top, &["rev-parse", "--git-path", name])?))
+    let Merge {
+        ours,
+        theirs,
+        base,
+        stages,
+    } = match merge_in_progress(top, path)? {
+        Ok(merge) => merge,
+        Err(why) => stay!("{why}"),
     };
-    // Exactly one plain merge, whose whole history is here.
-    let Ok(heads) = std::fs::read_to_string(git_path("MERGE_HEAD")?) else {
-        stay!("no `git merge` is in progress");
-    };
-    let heads: Vec<&str> = heads.lines().collect();
-    let [theirs] = heads[..] else {
-        stay!("the merge in progress has more than two sides");
-    };
-    if git_path("rebase-merge")?.exists() || git_path("rebase-apply")?.exists() {
-        stay!("a rebase is in progress");
-    }
-    if ok(top, &["rev-parse", "--is-shallow-repository"])? != "false" {
-        stay!("the clone is shallow, so the branches' history is incomplete");
-    }
-    let ours = ok(top, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])?;
-    let (_, bases) = run(top, &["merge-base", "--all", &ours, theirs])?;
-    let bases: Vec<&str> = bases.lines().collect();
-    let [base] = bases[..] else {
-        stay!(
-            "the two sides have {} merge bases, not exactly one",
-            bases.len()
-        );
-    };
-
-    let mut stages: BTreeMap<u8, Entry> = BTreeMap::new();
-    for line in nul_list(top, &["ls-files", "-u", "-z"])? {
-        if let Some((entry, stage, file)) = index_entry(&line) {
-            if file == path {
-                stages.insert(stage, entry);
-            }
-        }
-    }
-    if stages.is_empty() {
-        stay!("git does not list it as in conflict");
-    }
+    let (theirs, base) = (theirs.as_str(), base.as_str());
     let set = conflict_set(top, &ours, theirs)?;
     let mut paths: Vec<&str> = set.iter().map(String::as_str).collect();
     if !set.contains(path) {
@@ -267,6 +242,500 @@ pub fn later_side(top: &Path, path: &str) -> Result<Result<Later, String>> {
         held_at,
         guard,
     }))
+}
+
+/// A merge in progress: its two sides' commits and their one merge base, and
+/// the index entries of one file in it, by stage.
+struct Merge {
+    ours: String,
+    theirs: String,
+    base: String,
+    stages: BTreeMap<u8, Entry>,
+}
+
+/// The one plain merge of two branches in progress, whose whole history is
+/// here, and `path`'s index entries in it; or why there is no such merge.
+fn merge_in_progress(top: &Path, path: &str) -> Result<Result<Merge, String>> {
+    macro_rules! stay {
+        ($($why:tt)*) => { return Ok(Err(format!($($why)*))) };
+    }
+    let git_path = |name: &str| -> Result<std::path::PathBuf> {
+        Ok(top.join(ok(top, &["rev-parse", "--git-path", name])?))
+    };
+    let Ok(heads) = std::fs::read_to_string(git_path("MERGE_HEAD")?) else {
+        stay!("no `git merge` is in progress");
+    };
+    let heads: Vec<&str> = heads.lines().collect();
+    let [theirs] = heads[..] else {
+        stay!("the merge in progress has more than two sides");
+    };
+    if git_path("rebase-merge")?.exists() || git_path("rebase-apply")?.exists() {
+        stay!("a rebase is in progress");
+    }
+    if ok(top, &["rev-parse", "--is-shallow-repository"])? != "false" {
+        stay!("the clone is shallow, so the branches' history is incomplete");
+    }
+    let ours = ok(top, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])?;
+    let (_, bases) = run(top, &["merge-base", "--all", &ours, theirs])?;
+    let bases: Vec<&str> = bases.lines().collect();
+    let [base] = bases[..] else {
+        stay!(
+            "the two sides have {} merge bases, not exactly one",
+            bases.len()
+        );
+    };
+
+    let mut stages: BTreeMap<u8, Entry> = BTreeMap::new();
+    for line in nul_list(top, &["ls-files", "-u", "-z"])? {
+        if let Some((entry, stage, file)) = index_entry(&line) {
+            if file == path {
+                stages.insert(stage, entry);
+            }
+        }
+    }
+    if stages.is_empty() {
+        stay!("git does not list it as in conflict");
+    }
+    Ok(Ok(Merge {
+        theirs: theirs.to_owned(),
+        base: base.to_owned(),
+        ours,
+        stages,
+    }))
+}
+
+/// [`longer_side`]'s answer: one side holds every change of the other.
+// `yonk resolve` does not call it yet: resolve.rs is outside this bead's scope.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Longer {
+    pub kept: Kept,
+    /// The kept side's tip, whose file is the result.
+    pub tip: String,
+}
+
+/// Of the conflicted file `path` in the merge in progress, the side that
+/// holds every change of the other and more, when no commit of the shorter
+/// side since the merge base ever had one of the extra lines: it then can't
+/// have removed them on purpose. The `Err` says why the file has to stay a
+/// conflict; in doubt, or when git can't read something, it does.
+///
+/// `top` is the top of the work tree and `path` is relative to it. Nothing is
+/// read from the worktree, and nothing is fetched into a partial clone.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn longer_side(top: &Path, path: &str) -> Result<Longer, String> {
+    let merge = merge_in_progress(top, path).map_err(|e| format!("{e:#}"))??;
+    let entry = |commit: &str| -> Result<Option<Entry>, String> {
+        let found = entries(top, commit, &[path]).map_err(|e| format!("{e:#}"))?;
+        Ok(found.get(path).cloned())
+    };
+    let [Some(base), Some(ours), Some(theirs)] = [1, 2, 3].map(|n| merge.stages.get(&n)) else {
+        return Err("the merge base or one side does not have the file".into());
+    };
+    for (commit, stage) in [
+        (&merge.base, base),
+        (&merge.ours, ours),
+        (&merge.theirs, theirs),
+    ] {
+        if entry(commit)?.as_ref() != Some(stage) {
+            return Err("the index does not hold the branches' own versions of it".into());
+        }
+    }
+    if base.0 != "100644" && base.0 != "100755" {
+        return Err("it is not a regular file".into());
+    }
+    if ours.0 != base.0 || theirs.0 != base.0 {
+        return Err("its file mode changed".into());
+    }
+
+    let texts = [
+        text(top, &base.1)?,
+        text(top, &ours.1)?,
+        text(top, &theirs.1)?,
+    ];
+    let [b, o, t] = [0, 1, 2].map(|i| Version {
+        id: [&base.1, &ours.1, &theirs.1][i],
+        lines: texts[i].lines().collect(),
+    });
+    let (kept, held) = match (contained(top, &b, &t, &o)?, contained(top, &b, &o, &t)?) {
+        (Ok(held), Err(_)) => (Kept::Ours, held),
+        (Err(_), Ok(held)) => (Kept::Theirs, held),
+        (Ok(_), Ok(_)) => return Err("each side holds every change of the other".into()),
+        (Err(in_ours), Err(in_theirs)) => {
+            return Err(format!(
+                "neither side holds every change of the other: in ours, {in_ours}; in theirs, \
+                 {in_theirs}"
+            ))
+        }
+    };
+    let (long, short, tip) = match kept {
+        Kept::Ours => (&merge.ours, &merge.theirs, &t),
+        Kept::Theirs => (&merge.theirs, &merge.ours, &o),
+    };
+    never_had(top, path, [long, short], &base.0, [&b, tip], &held)
+        .map_err(|why| format!("{} holds more, but {why}", kept.label()))?;
+    Ok(Longer {
+        kept,
+        tip: long.clone(),
+    })
+}
+
+/// One version of a file: its blob id and its lines.
+struct Version<'a> {
+    id: &'a str,
+    lines: Vec<&'a str>,
+}
+
+/// What the longer side has beyond the shorter one, as trimmed lines that are
+/// not blank.
+struct More<'a> {
+    /// Lines that only the longer side has.
+    extra: BTreeSet<&'a str>,
+    /// Lines of the merge base that only the longer side removed.
+    removed: BTreeSet<&'a str>,
+}
+
+/// Whether `long` holds every change `short` made to `base`, in the same
+/// places, and more. The inner `Err` names what is missing or unsafe.
+fn contained<'a>(
+    top: &Path,
+    base: &Version<'a>,
+    short: &Version<'a>,
+    long: &Version<'a>,
+) -> Result<Result<More<'a>, &'static str>, String> {
+    let (to_short, _) = line_map(top, base, short)?;
+    let (to_long, _) = line_map(top, base, long)?;
+    let (across, runs) = line_map(top, short, long)?;
+    Ok(contained_by(
+        [base, short, long],
+        [&to_short, &to_long, &across],
+        &runs,
+    ))
+}
+
+/// [`contained`], given the line maps base to short, base to long and short to
+/// long, and the runs in which short and long differ.
+fn contained_by<'a>(
+    [base, short, long]: [&Version<'a>; 3],
+    [to_short, to_long, across]: [&LineMap; 3],
+    runs: &[(Range<usize>, Range<usize>)],
+) -> Result<More<'a>, &'static str> {
+    let mut short_added = vec![true; short.lines.len()];
+    let mut removed = BTreeSet::new();
+    let mut short_removed = BTreeSet::new();
+    for (i, line) in base.lines.iter().enumerate() {
+        match (to_short[i], to_long[i]) {
+            (None, Some(_)) => return Err("a line the other side deleted is still there"),
+            (None, None) => {
+                short_removed.insert(line.trim());
+            }
+            (Some(s), l) => {
+                short_added[s] = false;
+                if across[s] != l {
+                    return Err("the lines do not line up in one way");
+                }
+                if l.is_none() {
+                    removed.insert(line.trim());
+                }
+            }
+        }
+    }
+    let mut adds = false;
+    for (s, line) in short.lines.iter().enumerate() {
+        if short_added[s] {
+            if across[s].is_none() {
+                return Err("a line the other side added is missing or elsewhere");
+            }
+            adds |= !line.trim().is_empty();
+        }
+    }
+    if !adds {
+        return Err("the other side added no line to look for");
+    }
+    let (in_short, in_long) = (count(&short.lines), count(&long.lines));
+    let times = |of: &BTreeMap<&str, usize>, line: &str| of.get(line).copied().unwrap_or(0);
+    short_removed.remove("");
+    if short_removed
+        .iter()
+        .any(|l| times(&in_long, l) > times(&in_short, l))
+    {
+        return Err("a line the other side deleted is there in another place");
+    }
+
+    let mut from_short = vec![None; long.lines.len()];
+    for (s, l) in across.iter().enumerate() {
+        if let Some(l) = l {
+            from_short[*l] = Some(s);
+        }
+    }
+    let mut extra = BTreeSet::new();
+    for (gone, new) in runs {
+        let (gone, new_lines) = (&short.lines[gone.clone()], &long.lines[new.clone()]);
+        if new_lines.is_empty() {
+            return Err("it only deletes lines somewhere");
+        }
+        if !balanced(gone) || !balanced(new_lines) {
+            return Err("its extra lines open or close a block");
+        }
+        extra.extend(new_lines.iter().map(|l| l.trim()));
+        // A new `def` above a line the other side added would take it over.
+        // Lines edited in place at the same depth open nothing new.
+        let in_place = gone.len() == new_lines.len()
+            && gone
+                .iter()
+                .zip(new_lines)
+                .all(|(a, b)| indent(a) == indent(b));
+        let next = (new.end..long.lines.len()).find(|&l| !long.lines[l].trim().is_empty());
+        if let Some(next) = next.filter(|_| !in_place) {
+            let depth = indent(long.lines[next]);
+            if from_short[next].is_some_and(|s| short_added[s])
+                && new_lines
+                    .iter()
+                    .any(|l| !l.trim().is_empty() && !indent(l).starts_with(depth))
+            {
+                return Err("its extra lines may take over a line the other side added");
+            }
+        }
+    }
+    extra.remove("");
+    removed.remove("");
+    if extra.is_empty() {
+        return Err("it has no extra line");
+    }
+    Ok(More { extra, removed })
+}
+
+/// Whether no commit of `short` since the merge base had one of the extra
+/// lines more often than its tip does, or lacked a line that only the longer
+/// side removed. `versions` are the merge base's and the shorter tip's.
+///
+/// Every commit of the branch counts, also one on a side branch whose work a
+/// merge dropped ([`history`] leaves those out). So git's shortcuts for the
+/// history of one path are off, and a merge is compared with each parent.
+fn never_had(
+    top: &Path,
+    path: &str,
+    [long, short]: [&str; 2],
+    mode: &str,
+    versions: [&Version; 2],
+    held: &More,
+) -> Result<(), String> {
+    let range = format!("{long}..{short}");
+    let log = raw(
+        top,
+        &[
+            "-c",
+            "log.follow=false",
+            "-c",
+            "log.showRoot=true",
+            "--literal-pathspecs",
+            "log",
+            "--full-history",
+            "--sparse",
+            "--diff-merges=separate",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "--no-color",
+            "--no-show-signature",
+            "--format=%x00%H",
+            &range,
+            "--",
+            path,
+        ],
+    )?;
+    let log = String::from_utf8_lossy(&log);
+    let mut commits = BTreeSet::new();
+    let mut blobs: BTreeSet<&str> = versions.iter().map(|v| v.id).collect();
+    // `\0<commit>`, then `:<old mode> <new mode> <old id> <new id> <status>\t<path>`.
+    for part in log.split('\0').skip(1) {
+        let mut lines = part.lines();
+        let commit = lines.next().unwrap_or_default();
+        for line in lines.filter(|l| !l.is_empty()) {
+            let fields: Vec<&str> = line.split([' ', '\t']).take(5).collect();
+            let [old_mode, new_mode, old, new, _] = fields[..] else {
+                return Err("git's history of the other side can't be read".into());
+            };
+            if [old, new].iter().any(|id| id.bytes().all(|b| b == b'0')) {
+                return Err("a commit of the other side added, deleted or renamed the file".into());
+            }
+            if old_mode.strip_prefix(':') != Some(mode) || new_mode != mode {
+                return Err("a commit of the other side changed its file mode".into());
+            }
+            commits.insert(commit);
+            blobs.extend([old, new]);
+        }
+    }
+    if commits.is_empty() {
+        return Err("no commit of the other side changed the file".into());
+    }
+    if commits.len() > MAX_ABSORB_WALK {
+        return Err(format!(
+            "the other side changed it in more than {MAX_ABSORB_WALK} commits"
+        ));
+    }
+    let tip = count(&versions[1].lines);
+    for id in blobs {
+        let body = text(top, id)?;
+        let lines: Vec<&str> = body.lines().collect();
+        let then = count(&lines);
+        let times = |of: &BTreeMap<&str, usize>, line: &str| of.get(line).copied().unwrap_or(0);
+        if held.extra.iter().any(|l| times(&then, l) > times(&tip, l)) {
+            return Err("the other side once had one of the extra lines".into());
+        }
+        if held
+            .removed
+            .iter()
+            .any(|l| times(&then, l) < times(&tip, l))
+        {
+            return Err("the other side put back a line that it deletes".into());
+        }
+    }
+    Ok(())
+}
+
+/// For each line of one version, its line in the other (`None`: it is gone).
+type LineMap = Vec<Option<usize>>;
+
+/// The line map from `a` to `b`, and the runs of lines in which they differ,
+/// by git's histogram diff.
+#[allow(clippy::type_complexity)]
+fn line_map(
+    top: &Path,
+    a: &Version,
+    b: &Version,
+) -> Result<(LineMap, Vec<(Range<usize>, Range<usize>)>), String> {
+    let diff = raw(
+        top,
+        &[
+            "diff",
+            "-U0",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-indent-heuristic",
+            "--inter-hunk-context=0",
+            "--diff-algorithm=histogram",
+            a.id,
+            b.id,
+        ],
+    )?;
+    let unread = || "git's diff of two versions can't be read".to_owned();
+    let mut map = LineMap::with_capacity(a.lines.len());
+    let mut runs = Vec::new();
+    let mut at = 0;
+    // The lines between two runs are the same on both sides.
+    let same = |map: &mut LineMap, at: usize, to: usize| -> Result<(), String> {
+        for l in at..to {
+            if a.lines.get(map.len()).is_none() || a.lines.get(map.len()) != b.lines.get(l) {
+                return Err(unread());
+            }
+            map.push(Some(l));
+        }
+        Ok(())
+    };
+    for line in String::from_utf8_lossy(&diff).lines() {
+        let Some(head) = line.strip_prefix("@@ -") else {
+            continue;
+        };
+        let run = head
+            .split_once(" @@")
+            .and_then(|(ranges, _)| ranges.split_once(" +"))
+            .and_then(|(old, new)| Some((hunk_range(old)?, hunk_range(new)?)));
+        let (old, new) = run.ok_or_else(unread)?;
+        if new.start < at || new.end > b.lines.len() || old.end > a.lines.len() {
+            return Err(unread());
+        }
+        same(&mut map, at, new.start)?;
+        if map.len() != old.start {
+            return Err(unread());
+        }
+        map.resize(old.end, None);
+        at = new.end;
+        runs.push((old, new));
+    }
+    same(&mut map, at, b.lines.len())?;
+    if map.len() != a.lines.len() {
+        return Err(unread());
+    }
+    Ok((map, runs))
+}
+
+/// The lines, counted from 0, of one side of a hunk header: `<start>[,<n>]`,
+/// where an empty range names the line before it.
+fn hunk_range(text: &str) -> Option<Range<usize>> {
+    let (start, n) = text.split_once(',').unwrap_or((text, "1"));
+    let (start, n): (usize, usize) = (start.parse().ok()?, n.parse().ok()?);
+    let start = if n == 0 { start } else { start.checked_sub(1)? };
+    Some(start..start.checked_add(n)?)
+}
+
+/// How often each line is there, trimmed.
+fn count<'a>(lines: &[&'a str]) -> BTreeMap<&'a str, usize> {
+    let mut times = BTreeMap::new();
+    for line in lines {
+        *times.entry(line.trim()).or_insert(0) += 1;
+    }
+    times
+}
+
+fn indent(line: &str) -> &str {
+    &line[..line.len() - line.trim_start().len()]
+}
+
+/// Whether `lines` close every bracket, block comment and multi-line string
+/// that they open, and no other. Text in strings counts too: that can only
+/// refuse more.
+fn balanced(lines: &[&str]) -> bool {
+    let text = lines.join("\n");
+    let mut open = Vec::new();
+    for c in text.chars() {
+        match c {
+            '(' => open.push(')'),
+            '[' => open.push(']'),
+            '{' => open.push('}'),
+            ')' | ']' | '}' if open.pop() != Some(c) => return false,
+            _ => {}
+        }
+    }
+    open.is_empty()
+        && text.matches("/*").count() == text.matches("*/").count()
+        && ["`", "\"\"\"", "'''"]
+            .iter()
+            .all(|quote| text.matches(quote).count() % 2 == 0)
+}
+
+/// A blob as text; an empty, binary or unreadable one is an error.
+fn text(top: &Path, id: &str) -> Result<String, String> {
+    let body = raw(top, &["cat-file", "blob", id])?;
+    if body.is_empty() {
+        return Err("a version of it is empty".into());
+    }
+    if body.contains(&0) {
+        return Err("a version of it is binary".into());
+    }
+    String::from_utf8(body).map_err(|_| "a version of it is not UTF-8".into())
+}
+
+/// Runs git and returns its stdout as it is. A partial clone does not fetch
+/// what it lacks: that is an error, as in a clone with missing history.
+fn raw(top: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(top)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("running git: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git can't read its history: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out.stdout)
 }
 
 /// Which side's version of `file` is the later one, and that side's newest
@@ -1030,6 +1499,455 @@ mod property {
             assert!(some.get() >= 5, "{some:?} absorbed");
             assert!(answers.get() >= 30, "{answers:?} answers");
             assert!(errors.get() >= 30, "{errors:?} errors");
+        }
+    }
+}
+
+/// [`longer_side`] on real merges: the clean case in both side orders, and one
+/// test for every case that must stay a conflict.
+#[cfg(test)]
+mod longer {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    const FILE: &str = "src/ShareMenu.tsx";
+
+    const BASE: &str = "\
+import { Copy } from 'icons'
+import { useState } from 'react'
+
+export interface ShareMenuProps {
+  url: string
+  title?: string
+}
+
+export function ShareMenu({
+  url,
+  title,
+}: ShareMenuProps) {
+  const [open, setOpen] = useState(false)
+
+  return (
+    <Menu open={open} onOpenChange={setOpen}>
+      <MenuContent className=\"w-40\">
+        <MenuItem icon={<Copy />}>{open ? 'Copied' : 'Copy link'}</MenuItem>
+      </MenuContent>
+    </Menu>
+  )
+}
+";
+
+    /// `text` with each `from` (which it has once) replaced.
+    fn edit(text: &str, edits: &[(&str, &str)]) -> String {
+        let mut text = text.to_owned();
+        for (from, to) in edits {
+            assert_eq!(text.matches(from).count(), 1, "{from:?} in {text}");
+            text = text.replace(from, to);
+        }
+        text
+    }
+
+    fn short() -> String {
+        edit(
+            BASE,
+            &[
+                (
+                    "  title?: string\n",
+                    "  title?: string\n  copyLabel?: string\n  extraItems?: ReactNode\n",
+                ),
+                (
+                    "  title,\n",
+                    "  title,\n  copyLabel = 'Copy link',\n  extraItems,\n",
+                ),
+                (
+                    "        <MenuItem",
+                    "        {extraItems}\n        <MenuItem",
+                ),
+                (": 'Copy link'}", ": copyLabel}"),
+            ],
+        )
+    }
+
+    /// Every edit of [`short`], and more between and after its lines.
+    fn long() -> String {
+        edit(
+            &short(),
+            &[
+                ("import { useState", "import { useTheme } from 'themes'\nimport { useState"),
+                ("  copyLabel?: string\n", "  copyLabel?: string\n  showMail?: boolean\n"),
+                ("  extraItems,\n", "  showMail = false,\n  extraItems,\n"),
+                ("  const [open", "  const theme = useTheme()\n  const [open"),
+                ("w-40", "w-44"),
+                (
+                    "</MenuItem>\n",
+                    "</MenuItem>\n        {showMail && (\n          <MenuItem theme={theme}>Mail</MenuItem>\n        )}\n",
+                ),
+            ],
+        )
+    }
+
+    struct Repo(TempDir);
+
+    impl Repo {
+        /// `main` with `base`, and the branches `short` and `long` on it.
+        fn new(tag: &str, file: &str, base: &str) -> Repo {
+            let r = Repo(TempDir::new(tag));
+            r.git(&["init", "-q", "-b", "main"]);
+            r.git(&["config", "user.name", "t"]);
+            r.git(&["config", "user.email", "t@example.com"]);
+            r.git(&["config", "commit.gpgsign", "false"]);
+            r.commit("README.md", "# menu\n");
+            if !base.is_empty() {
+                r.commit(file, base);
+            }
+            r.git(&["branch", "short"]);
+            r.git(&["branch", "long"]);
+            r
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            ok(self.0.path(), args).expect("git")
+        }
+
+        fn commit(&self, file: &str, body: &str) {
+            let path = self.0.path().join(file);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, body).expect("write");
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "--allow-empty", "-m", "work"]);
+        }
+
+        fn commits(&self, branch: &str, file: &str, bodies: &[&str]) {
+            self.git(&["checkout", "-q", branch]);
+            for body in bodies {
+                self.commit(file, body);
+            }
+        }
+
+        /// Merges `long` and `short` in both orders and hands each answer to
+        /// `check`, with the side that is `long`. Nothing may be written.
+        fn both(&self, file: &str, check: impl Fn(Kept, Result<Longer, String>)) {
+            for (ours, theirs, kept) in [
+                ("long", "short", Kept::Ours),
+                ("short", "long", Kept::Theirs),
+            ] {
+                self.git(&["checkout", "-q", ours]);
+                let (code, out) =
+                    run(self.0.path(), &["merge", "-q", "--no-edit", theirs]).expect("merge");
+                assert_eq!(code, 1, "{file} conflicts: {out}");
+                let state = || {
+                    let file = std::fs::read(self.0.path().join(file)).ok();
+                    (self.git(&["ls-files", "-s"]), file)
+                };
+                let before = state();
+                check(kept, longer_side(self.0.path(), file));
+                assert!(before == state(), "something was written");
+                self.git(&["reset", "-q", "--hard"]);
+            }
+        }
+
+        fn stays(&self, file: &str, why: &str) {
+            self.both(file, |_, got| {
+                let said = got.expect_err("stays a conflict");
+                assert!(said.contains(why), "want {why:?} in {said:?}");
+            });
+        }
+
+        fn keeps_long(&self, file: &str) {
+            let tip = self.git(&["rev-parse", "long"]);
+            self.both(file, |kept, got| {
+                let tip = tip.clone();
+                assert_eq!(got, Ok(Longer { kept, tip }));
+            });
+        }
+    }
+
+    /// The usual case, with these versions of the shorter and longer side.
+    fn menu(tag: &str, shorts: &[&str], longs: &[&str]) -> Repo {
+        let r = Repo::new(tag, FILE, BASE);
+        r.commits("short", FILE, shorts);
+        r.commits("long", FILE, longs);
+        r
+    }
+
+    #[test]
+    fn the_longer_side_is_kept_in_both_orders() {
+        menu("longer-clean", &[&short()], &[&long()]).keeps_long(FILE);
+    }
+
+    #[test]
+    fn several_commits_that_never_had_the_extra_lines_are_fine() {
+        let first = edit(BASE, &[("  title,\n", "  title,\n  extraItems,\n")]);
+        menu("longer-steps", &[&first, &short()], &[&short(), &long()]).keeps_long(FILE);
+    }
+
+    #[test]
+    fn an_extra_line_the_shorter_side_once_had_stays() {
+        let had = edit(
+            &short(),
+            &[("  extraItems,\n", "  showMail = false,\n  extraItems,\n")],
+        );
+        menu("longer-had", &[&had, &short()], &[&long()])
+            .stays(FILE, "once had one of the extra lines");
+    }
+
+    #[test]
+    fn an_extra_line_on_a_side_branch_whose_merge_dropped_it_stays() {
+        let r = menu("longer-dropped", &[&short()], &[&long()]);
+        r.git(&["checkout", "-q", "-b", "side", "short"]);
+        r.commit(FILE, &long());
+        r.git(&["checkout", "-q", "short"]);
+        r.git(&["merge", "-q", "-s", "ours", "--no-edit", "side"]);
+        r.stays(FILE, "once had one of the extra lines");
+    }
+
+    /// The extra line came with a merge from main and left with the next one,
+    /// so no commit of the branch itself added or removed it.
+    #[test]
+    fn an_extra_line_that_came_and_went_with_merges_stays() {
+        let r = Repo::new("longer-merged", FILE, BASE);
+        let mail = edit(BASE, &[("  title,\n", "  title,\n  showMail = false,\n")]);
+        r.commits("main", FILE, &[&mail, BASE]);
+        r.git(&["checkout", "-q", "short"]);
+        r.commit("other.txt", "other\n");
+        r.git(&["merge", "-q", "--no-edit", "main~1"]);
+        r.git(&["merge", "-q", "--no-edit", "main"]);
+        r.commit(FILE, &short());
+        r.git(&["branch", "-f", "long", "main"]);
+        r.commits("long", FILE, &[&long()]);
+        r.stays(FILE, "once had one of the extra lines");
+    }
+
+    #[test]
+    fn an_extra_line_the_shorter_side_deleted_from_the_base_stays() {
+        let kept_both = edit(&long(), &[("  title,\n", "  url,\n  title,\n")]);
+        let r = Repo::new(
+            "longer-deleted",
+            FILE,
+            &edit(BASE, &[("  title,\n", "  url,\n  title,\n")]),
+        );
+        r.commits("short", FILE, &[&short()]);
+        r.commits("long", FILE, &[&kept_both]);
+        r.stays(FILE, "a line the other side deleted is still there");
+    }
+
+    #[test]
+    fn a_line_the_shorter_side_deleted_that_is_elsewhere_in_the_longer_one_stays() {
+        let base = edit(BASE, &[("  const [open", "  trace(url)\n  const [open")]);
+        let moved = edit(&long(), &[("\n  return (", "  trace(url)\n\n  return (")]);
+        let r = Repo::new("longer-moved", FILE, &base);
+        r.commits("short", FILE, &[&short()]);
+        r.commits("long", FILE, &[&moved]);
+        r.stays(
+            FILE,
+            "a line the other side deleted is there in another place",
+        );
+    }
+
+    #[test]
+    fn a_line_the_shorter_side_deleted_and_put_back_stays() {
+        let without = edit(BASE, &[("      <MenuContent className=\"w-40\">\n", "")]);
+        menu("longer-back", &[&without, &short()], &[&long()])
+            .stays(FILE, "put back a line that it deletes");
+    }
+
+    #[test]
+    fn a_change_the_longer_side_lacks_stays() {
+        let more = [
+            ("line", ("  extraItems,\n", "  extraItems,\n  size,\n")),
+            ("deletion", ("  url: string\n", "")),
+            ("edit", (": copyLabel}", ": copyLabel.trim()}")),
+        ];
+        for (what, change) in more {
+            menu(
+                &format!("longer-lacks-{what}"),
+                &[&edit(&short(), &[change])],
+                &[&long()],
+            )
+            .stays(FILE, "neither side holds every change of the other");
+        }
+    }
+
+    #[test]
+    fn a_shared_line_at_another_place_stays() {
+        let moved = edit(
+            &long(),
+            &[
+                ("        {extraItems}\n", ""),
+                (
+                    "      </MenuContent>",
+                    "        {extraItems}\n      </MenuContent>",
+                ),
+            ],
+        );
+        menu("longer-place", &[&short()], &[&moved]).stays(FILE, "is missing or elsewhere");
+    }
+
+    /// `audit()` is in `save` on the shorter side and in `load` on the longer.
+    #[test]
+    fn a_new_def_that_takes_over_the_shorter_sides_line_stays() {
+        let base = "def save(x):\n    write(x)\n";
+        let short = "def save(x):\n    write(x)\n    audit()\n";
+        for (tag, head) in [("def", "def load(x):"), ("class", "class Load:")] {
+            let long = format!("def save(x):\n    write(x)\n\n{head}\n    audit()\n");
+            let r = Repo::new(&format!("longer-{tag}"), "a.py", base);
+            r.commits("short", "a.py", &[short]);
+            r.commits("long", "a.py", &[&long]);
+            r.stays("a.py", "may take over a line the other side added");
+        }
+    }
+
+    #[test]
+    fn extra_lines_that_open_a_block_around_a_shared_line_stay() {
+        let wrapped = edit(
+            &long(),
+            &[(
+                "        {extraItems}\n",
+                "        {showMail && (\n        {extraItems}\n        )}\n",
+            )],
+        );
+        menu("longer-block", &[&short()], &[&wrapped]).stays(FILE, "open or close a block");
+    }
+
+    #[test]
+    fn a_shorter_side_that_only_deletes_stays() {
+        let without = edit(BASE, &[("  title,\n", "")]);
+        let more = edit(BASE, &[("  title,\n", "  size,\n")]);
+        menu("longer-deletes", &[&without], &[&more]).stays(FILE, "added no line to look for");
+    }
+
+    #[test]
+    fn a_file_that_is_not_in_the_base_stays() {
+        let r = Repo::new("longer-new", FILE, "");
+        r.commits("short", FILE, &[&short()]);
+        r.commits("long", FILE, &[&long()]);
+        r.stays(FILE, "does not have the file");
+    }
+
+    #[test]
+    fn a_file_the_shorter_side_deleted_and_added_again_stays() {
+        let r = Repo::new("longer-again", FILE, BASE);
+        r.git(&["checkout", "-q", "short"]);
+        r.git(&["rm", "-q", FILE]);
+        r.git(&["commit", "-q", "-m", "gone"]);
+        r.commit(FILE, &short());
+        r.commits("long", FILE, &[&long()]);
+        r.stays(FILE, "added, deleted or renamed the file");
+    }
+
+    #[test]
+    fn a_file_the_shorter_side_renamed_stays() {
+        let r = Repo::new("longer-renamed", FILE, BASE);
+        r.git(&["checkout", "-q", "short"]);
+        r.git(&["mv", FILE, "src/Menu.tsx"]);
+        r.commit("src/Menu.tsx", &short());
+        r.commits("long", FILE, &[&long()]);
+        r.stays("src/Menu.tsx", "the branches' own versions");
+    }
+
+    #[test]
+    fn a_changed_file_mode_stays() {
+        let r = menu("longer-mode", &[&short()], &[&long()]);
+        for branch in ["short", "long"] {
+            r.git(&["checkout", "-q", branch]);
+            r.git(&["update-index", "--chmod=+x", FILE]);
+            r.git(&["commit", "-q", "-m", "mode"]);
+            r.git(&["reset", "-q", "--hard"]);
+        }
+        r.stays(FILE, "its file mode changed");
+    }
+
+    #[test]
+    fn more_commits_than_the_walk_reads_stay() {
+        let bodies: Vec<String> = (0..MAX_ABSORB_WALK)
+            .map(|n| edit(BASE, &[("  title,\n", &format!("  title,\n  step{n},\n"))]))
+            .collect();
+        let short = short();
+        let mut shorts: Vec<&str> = bodies.iter().map(String::as_str).collect();
+        shorts.push(&short);
+        menu("longer-many", &shorts, &[&long()]).stays(FILE, "in more than 200 commits");
+    }
+
+    #[test]
+    fn a_shallow_clone_stays() {
+        let r = menu("longer-shallow", &[&short()], &[&long()]);
+        let root = r.git(&["rev-parse", "main"]);
+        std::fs::write(r.0.path().join(".git/shallow"), format!("{root}\n")).expect("shallow");
+        r.stays(FILE, "the clone is shallow");
+    }
+
+    #[test]
+    fn a_missing_version_of_the_history_stays() {
+        let step = edit(BASE, &[("  title,\n", "  title,\n  step,\n")]);
+        let r = menu("longer-missing", &[&step, &short()], &[&long()]);
+        let id = r.git(&["rev-parse", &format!("short~1:{FILE}")]);
+        let object =
+            r.0.path()
+                .join(".git/objects")
+                .join(&id[..2])
+                .join(&id[2..]);
+        std::fs::remove_file(object).expect("a loose object");
+        r.stays(FILE, "can't read its history");
+    }
+
+    #[test]
+    fn a_binary_or_non_utf8_version_stays() {
+        for (tag, junk) in [("nul", &b"\0\n"[..]), ("latin", &b"\xe9\n"[..])] {
+            let r = Repo::new(&format!("longer-{tag}"), "a.txt", "a\nb\n");
+            for (branch, body) in [("short", "a\nx\nb\n"), ("long", "a\nx\ny\nb\n")] {
+                r.git(&["checkout", "-q", branch]);
+                std::fs::write(r.0.path().join("a.txt"), [body.as_bytes(), junk].concat())
+                    .expect("write");
+                r.git(&["commit", "-q", "-am", "work"]);
+            }
+            r.both("a.txt", |_, got| {
+                let said = got.expect_err("stays a conflict");
+                assert!(
+                    said.contains("is binary") || said.contains("is not UTF-8"),
+                    "{said}"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn no_merge_in_progress_stays() {
+        let r = menu("longer-idle", &[&short()], &[&long()]);
+        let said = longer_side(r.0.path(), FILE).expect_err("no merge");
+        assert!(said.contains("no `git merge` is in progress"), "{said}");
+    }
+
+    #[test]
+    fn hunk_ranges() {
+        for (text, want) in [
+            ("3", Some(2..3)),
+            ("3,2", Some(2..4)),
+            ("3,0", Some(3..3)),
+            ("0,0", Some(0..0)),
+            ("0,1", None),
+            ("x", None),
+            ("18446744073709551615,2", None),
+            ("18446744073709551616,1", None),
+        ] {
+            assert_eq!(hunk_range(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn balance() {
+        for (text, want) in [
+            ("f(a[1], {b})", true),
+            ("f(\n)", true),
+            (")(", false),
+            ("(]", false),
+            ("if (x) {", false),
+            ("/* note", false),
+            ("/* note */", true),
+            ("`a", false),
+            ("\"\"\"doc", false),
+            ("'''doc'''", true),
+        ] {
+            assert_eq!(balanced(&[text]), want, "{text}");
         }
     }
 }
