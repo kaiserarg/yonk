@@ -1,28 +1,25 @@
 //! Part of check 5, [`FindingKind::MissingField`]: one side adds a member to a
-//! TypeScript enum, a union of literals or a union of object types, the other
-//! adds a `switch` that lists the old members and ends in a `never` check:
-//! `default: const x: never = s`, `default: s satisfies never`, or
-//! `default: return assertNever(s)`. Git merges both clean, but the result no
-//! longer compiles (beads yonk-1lp83.100, yonk-1lp83.232 and yonk-1lp83.297).
+//! TypeScript enum or a union, the other adds a `switch` that lists the old
+//! members and ends in a `never` check: `default: const x: never = s`,
+//! `default: s satisfies never` or `default: return assertNever(s)`. Git merges
+//! both clean, but the result no longer compiles (beads yonk-1lp83.100,
+//! yonk-1lp83.232 and yonk-1lp83.297).
 //!
 //! The type must be a top-level enum or type alias of the switch's own file, or
 //! a named import, through a relative path, of one that another file of the
-//! merge exports where it declares it. A union must be made of plain strings and
-//! decimal integers only, and so must the values of an enum, or be implicit
-//! after an integer.
-//!
-//! In a union of object types, as in `switch (s.kind)`, every arm must be
-//! written out in the union, with nothing but properties. In each arm the
-//! property that the switch reads must be required and a plain string or decimal
-//! integer, and the arms must have at least two different ones: TypeScript
-//! doesn't narrow by it otherwise.
+//! merge exports where it declares it. The values of an enum must be plain
+//! strings and decimal integers, or be implicit after an integer. A union must
+//! be made of such literals only, for a `switch (s)`, or of object types written
+//! out in it, for a `switch (s.kind)`. Then every object has the property once,
+//! required and with one such literal as its type, and at least two of these
+//! differ, since TypeScript narrows nothing else.
 //!
 //! A switch counts only when
 //!
-//! - its subject is a parameter annotated with exactly that type, or for object
-//!   types a property of one, `s.kind`. The parameter is bound once in its
-//!   function, not mentioned before the switch, since any mention may narrow it,
-//!   and neither it nor a part of it is assigned in the switch,
+//! - its subject is a parameter annotated with exactly that type, or a property
+//!   of it (`s.kind`). The parameter is bound once in its function, never
+//!   assigned there, nor is anything in it, and not mentioned before the switch,
+//!   since any mention may narrow it,
 //! - no `return`, `throw`, `break` or `continue` stands before it in its block
 //!   or one around it,
 //! - every case is a plain string or integer, or `E.A` or `E["A"]` for an enum,
@@ -30,63 +27,54 @@
 //!   or with `s satisfies never`, alone or in a `return` or a `throw`, or holds
 //!   nothing but a call, alone or in a `return` or a `throw`, that passes the
 //!   parameter to a function whose parameter there is written `never`,
-//! - the clause before `default` can't fall through into it.
+//! - the clause before `default` can't fall through into it,
+//! - it can't be an old check in a form that this module can't read, since the
+//!   code was then broken before the merge. So the function, method or other
+//!   entity around it is new by its name, or what the base and the side that
+//!   adds the member have by that name, in any TypeScript file of the merge, has
+//!   no `switch`, `never` or `Record`, and no line that is gone and used the
+//!   parameter or its type. Such a line may declare the parameter, and may read
+//!   a property of it if the `switch` is on the parameter itself. Nor may the
+//!   side that adds the switch have removed or renamed code that names the type,
+//!   a `switch` or a `never`, or taken one of the last two, or a `Record` beside
+//!   the type, out of code it kept. Nor may code it kept that names the type
+//!   have lost a line and now mention the code around the switch, by any name
+//!   that an import or new code between them gives it: the line may have been
+//!   a check in any form, such as a table with a key for each member. Comments
+//!   don't count.
 //!
-//! That function may have any name. It must be a top-level `function` of the
-//! switch's own file, or a named import, through a relative path, of one that
-//! another file of the merge exports where it declares it. It has one
+//! The function called may have any name. It must be a top-level `function` of
+//! the switch's own file, or a named import, through a relative path, of one
+//! that another file of the merge exports where it declares it. It has one
 //! declaration, no type parameters, and only plain names as parameters; the
 //! call has only names and plain literals before the subject, and no spread.
 //!
 //! Anything else, or a name bound twice in a file, is unknown, and unknown gives
 //! no finding: the merge driver rejects a clean merge that has one.
 //!
-//! The base may already check the type in a form that isn't read, and then the
-//! merge breaks nothing new. So the switch's file also gives no finding when its
-//! base has a possible `never` check that can't be read and that
+//! Still missed: a switch added to an old function that has another one or
+//! that used the parameter in a line that is gone, or beside code that was moved
+//! or removed as above, which includes a new function with a switch that is
+//! called from an old one that names the type and lost a line, whatever the
+//! line did; a `never` check after another statement of
+//! `default`; a call beside any other statement, such as a `break`; a function
+//! that is an arrow function or another `const`, a method, a default export, a
+//! `declare function`, exported by `export { f }` or through a barrel, or in a
+//! file that the merge doesn't change, which this check never sees; subjects
+//! that are no parameter or property of one (`x.y.kind`, `s["kind"]`, `s?.kind`,
+//! a local), and optional and defaulted parameters; a `never` check on the
+//! property itself (`s.kind satisfies never`); a switch after any other mention
+//! of the parameter; a clause before `default` that ends in anything but a jump,
+//! such as an `if` and `else` that both return; a union with a member that is
+//! named, imported, generic, an intersection or in parentheses, or with a
+//! property that is an enum member; types that come through a barrel, a
+//! namespace import or a path alias; and a file that has another such switch
+//! that was already broken.
 //!
-//! - is in a top-level statement, or a member of a class, that the switch's side
-//!   edited or removed: the switch may be that check, rewritten,
-//! - is sure to be one, in a top-level statement that names the type, or
-//! - passes on a variable, in such a statement, after code there that names
-//!   every member that the new switch lists.
-//!
-//! Sure checks are any `satisfies never`, any variable of type `never`, a method
-//! call with `never` in the method's name, and a call anywhere, with an argument,
-//! of a function that is found as above, whatever its name, and has a `never`
-//! parameter. The other possible checks are a switch as above whose type or
-//! function can't be found, and a call or `new`, with an argument, of anything
-//! declared in the file or imported that can't be read. That call must be in a
-//! `default`, have `never` in its name, or pass a variable, or a property of one,
-//! that was mentioned since its declaration, and so may be narrowed:
-//! `if (s.kind === "a") return 1; return unreachable(s);`.
-//!
-//! A switch whose statement or class member the base has, letter for letter, in
-//! another file of the merge was only moved, and gives no finding either.
-//!
-//! Still missed: a `const x: never = s` or `s satisfies never` after another
-//! statement of `default`, and a `satisfies` inside a larger expression; a call
-//! beside any other statement, such as a `break`;
-//! a function that is an arrow function or another `const`, a method, a default
-//! export, a `declare function`, exported by `export { f }` or through a barrel,
-//! or in a file that neither side changed: `yonk check` passes only changed
-//! files, and this check has no reader for the others, so it can't see that the
-//! function takes a `never`; `s["kind"]`, `s?.kind`, `s.a.kind` and
-//! `never(s.kind)`; arms that are named, imported, generic or an intersection,
-//! or that have a method or an index signature; a property that is an enum
-//! member, a boolean or itself a union; subjects that are no parameter, such as
-//! a local, and optional and defaulted parameters; a switch after any other
-//! mention of the parameter; a clause before `default` that ends in anything but
-//! a jump, such as an `if` and `else` that both return; types that come through a
-//! barrel, a namespace import or a path alias; a call that replaces another call
-//! in the `default` of an old switch; a check added to an old switch whose
-//! `default` passes an argument to a function or class that can't be read; a new
-//! switch in a file where the same side edited a possible check that can't be
-//! read, such as any call that passes on a variable it has read before; a check
-//! that the base makes without a `never`, such as a return type that a function
-//! without a `default` no longer meets, which is reported although it was already
-//! broken; a switch that is moved to another file and edited, reported too; and a
-//! file that has another such switch that was already broken.
+//! One kind of code that was already broken is still reported: a check by other
+//! means than a `switch`, a `never` or a `Record` (such as a table with a key for
+//! each member) that a switch in a new function replaces, if the function it was
+//! in doesn't name the type, or reaches the new one only through other old code.
 //!
 //! No syntax tree is read before the entities show that one side changed an
 //! enum or a union, and the other side changed a file that names it beside a
@@ -95,13 +83,12 @@
 
 use super::keys_ecma::resolves_to;
 use super::{
-    enum_member_name, mentions, node_field, plain_string, walk, FileAnalysis, Finding, FindingKind,
-    MergeSide, BASE, MERGED, OURS, THEIRS,
+    enum_member_name, mentions, node_field, plain_string, strip_dup_suffix, walk, FileAnalysis,
+    Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
-use crate::{EntityKind, Language};
+use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 /// The largest integer JavaScript prints exactly.
@@ -131,8 +118,12 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     let helpers = helpers(&files);
     let mut candidates = Vec::new();
     for (home, side, name) in changed {
-        let users = users(&files, &helpers, name, side.other().version());
-        if !users.is_empty() && !declared_elsewhere(&files, opaque, home, name) {
+        let y = side.other().version();
+        let users = users(&files, &helpers, name, y);
+        if !users.is_empty()
+            && !lost_code(&files, name, y)
+            && !declared_elsewhere(&files, opaque, home, name)
+        {
             candidates.push(Candidate {
                 home,
                 name,
@@ -144,6 +135,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     if candidates.is_empty() {
         return;
     }
+    let homes: HashSet<usize> = candidates.iter().map(|c| c.home).collect();
     let mut world = World {
         files: &files,
         opaque,
@@ -153,7 +145,7 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         .iter()
         .flat_map(|c| c.users.iter().copied().chain([c.home]))
     {
-        world.read(file, true);
+        world.read(file, homes.contains(&file));
     }
     let users: BTreeSet<usize> = candidates.iter().flat_map(|c| &c.users).copied().collect();
     for file in world.imported_helpers(&users) {
@@ -192,14 +184,14 @@ struct Candidate<'s> {
     users: Vec<usize>,
 }
 
-/// The enums and unions of `f` that version `x` may have added a
+/// The enums and unions of literals of `f` that version `x` may have added a
 /// member to, by their entities alone.
 fn changed_types<'s>(f: &'s FileAnalysis, x: usize) -> BTreeSet<&'s str> {
     let mut out = BTreeSet::new();
     if f.src[BASE] == f.src[x] {
         return out;
     }
-    let text = |v: usize, span: &Range<usize>| f.src[v].get(span.clone()).unwrap_or("");
+    let text = |v: usize, span: &std::ops::Range<usize>| f.src[v].get(span.clone()).unwrap_or("");
     let mut before: HashMap<(EntityKind, &str), &str> = HashMap::new();
     let mut names = HashSet::new();
     for e in f.entities[BASE].iter() {
@@ -259,6 +251,347 @@ fn users(files: &[&FileAnalysis], helpers: &HashSet<&str>, name: &str, y: usize)
         .collect()
 }
 
+/// Whether version `y` removed or renamed code of the base that may check for a
+/// `never` on the type `name`, or took a `switch`, a `never` or a `Record` out of
+/// code it kept: a switch it adds may then be an old one that moved. Comments
+/// don't count.
+fn lost_code(files: &[&FileAnalysis], name: &str, y: usize) -> bool {
+    files.iter().filter(|f| f.src[y] != f.src[BASE]).any(|f| {
+        let kept: HashMap<(EntityKind, &str), &str> = f.entities[y]
+            .iter()
+            .map(|e| (e.key(), f.src[y].get(e.span.clone()).unwrap_or("")))
+            .collect();
+        f.entities[BASE].iter().any(|e| {
+            let whole = f.src[BASE].get(e.span.clone()).unwrap_or("");
+            let now = kept.get(&e.key()).copied();
+            if now == Some(whole) {
+                return false;
+            }
+            let text = without_comments(whole);
+            // A type may name `name` or a `never` as it likes, but a namespace is
+            // one too. A `Record` matters only if its keys may be of the type.
+            let words: &[&str] = match e.kind {
+                EntityKind::Type => &["switch"],
+                _ if mentions(&text, name) => &["switch", "never", "Record"],
+                _ => &["switch", "never"],
+            };
+            match e.kind {
+                EntityKind::Import => false,
+                // Its name says only where it stands.
+                EntityKind::Interstitial => {
+                    text.contains("switch") && !f.src[y].contains(whole.trim())
+                }
+                _ => match now.map(without_comments) {
+                    Some(now) => words
+                        .iter()
+                        .any(|w| now.matches(w).count() < text.matches(w).count()),
+                    None => {
+                        words.iter().any(|w| text.contains(w))
+                            || (e.kind != EntityKind::Type && mentions(&text, name))
+                    }
+                },
+            }
+        })
+    })
+}
+
+/// `text` with a space for each comment. What only looks like the start of one,
+/// in a string or a regex or after the `:` of a URL, stays.
+fn without_comments(text: &str) -> Cow<'_, str> {
+    if !text.contains("//") && !text.contains("/*") {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(['/', '"', '\'', '`', '\\']) {
+        let (before, tail) = rest.split_at(at);
+        out.push_str(before);
+        let comment = if tail.starts_with("//") && !out.ends_with(':') {
+            Some(tail.find('\n').unwrap_or(tail.len()))
+        } else if tail.starts_with("/*") {
+            tail.find("*/").filter(|end| *end > 1).map(|end| end + 2)
+        } else {
+            None
+        };
+        let end = match comment {
+            Some(end) => {
+                out.push(' ');
+                end
+            }
+            None => {
+                let end = quoted(tail).unwrap_or(1);
+                out.push_str(tail.get(..end).unwrap_or(""));
+                end
+            }
+        };
+        rest = tail.get(end..).unwrap_or("");
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
+/// The length of the string, template or escape that `text` starts with. `None`
+/// when it starts with something else, or that doesn't end.
+fn quoted(text: &str) -> Option<usize> {
+    let mut chars = text.char_indices();
+    let (_, quote) = chars.next()?;
+    if quote == '\\' {
+        return chars.next().map(|(i, c)| i + c.len_utf8());
+    }
+    if quote == '/' {
+        return None;
+    }
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '\n' if quote != '`' => return None,
+            c if c == quote => return Some(i + c.len_utf8()),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The smallest entity of the merged `f` around `site`.
+fn entity_around<'f>(f: &'f FileAnalysis, site: &Site) -> Option<&'f Entity> {
+    let around = f.entities[MERGED]
+        .iter()
+        .filter(|e| e.span.contains(&site.at));
+    around.min_by_key(|e| e.span.len())
+}
+
+/// Whether `site`, a switch of the merged `file`, can't be an old check in
+/// another form: what the base and version `x` have by the name of the entity
+/// around it, in any file, shows no sign of one ([`may_check`]). Other code
+/// of that name that version `y` left as it was doesn't matter.
+fn is_new(files: &[&FileAnalysis], file: usize, site: &Site, x: usize, y: usize) -> bool {
+    let Some(home) = files.get(file) else {
+        return false;
+    };
+    let Some(around) = entity_around(home, site) else {
+        return false;
+    };
+    let now = without_comments(home.src[MERGED].get(around.span.clone()).unwrap_or(""));
+    let name = strip_dup_suffix(&around.name);
+    let unnamed = around.kind == EntityKind::Interstitial;
+    !files.iter().enumerate().any(|(i, f)| {
+        [BASE, x].into_iter().any(|v| {
+            let mut old = f.entities[v].iter().filter(|e| match unnamed {
+                // Its name says only where it stands.
+                true => i == file && e.kind == EntityKind::Interstitial,
+                false => strip_dup_suffix(&e.name) == name,
+            });
+            old.any(|e| {
+                let text = f.src[v].get(e.span.clone()).unwrap_or("");
+                let same = i == file && (unnamed || e.key() == around.key());
+                (same || !f.src[y].contains(text.trim())) && may_check(text, &now, site)
+            })
+        })
+    })
+}
+
+/// Whether `old`, an earlier form of the code `now` around `site`, may fail to
+/// compile once the type of `site` has another member: it has a `switch`, a
+/// `never` or a `Record`, or a line that `now` lacks uses the parameter or the
+/// type. Reading a property of a literal or an enum member is no such use, and
+/// neither is declaring the parameter.
+fn may_check(old: &str, now: &str, site: &Site) -> bool {
+    let old = without_comments(old);
+    if ["switch", "never", "Never", "NEVER", "Record"]
+        .iter()
+        .any(|w| old.contains(w))
+    {
+        return true;
+    }
+    let kept: HashSet<&str> = now.lines().map(str::trim).collect();
+    old.lines()
+        .filter(|line| !kept.contains(line.trim()))
+        .any(|line| {
+            let mut declared = 0usize;
+            for after in after_mentions(line, site.name) {
+                let after = after.trim_start();
+                let ty = after.strip_prefix(':').map(str::trim_start);
+                if ty.is_some_and(|ty| ty.starts_with(site.ty)) {
+                    declared += 1;
+                } else if site.property.is_some() || !after.starts_with('.') {
+                    return true;
+                }
+            }
+            let types = after_mentions(line, site.ty).filter(|after| !after.starts_with('.'));
+            types.count() > declared
+        })
+}
+
+/// Whether version `y` may have taken `site`, a switch of the merged `file` on
+/// the type `ty`, out of code that it kept and that now leads to the code around
+/// the switch: code of the base that names the type, lost a line, and mentions
+/// that code or something new that does. The line may have been a check in any
+/// form, such as a table with a key for each member.
+fn taken_out(files: &[&FileAnalysis], file: usize, site: &Site, ty: &str, y: usize) -> bool {
+    let Some((home, around)) = files
+        .get(file)
+        .and_then(|f| Some((f, entity_around(f, site)?)))
+    else {
+        return true;
+    };
+    let names = names_leading_to(files, home, around, y);
+    let owner = around.name.rsplit_once('.').map(|(owner, _)| owner);
+    files.iter().filter(|f| f.src[y] != f.src[BASE]).any(|f| {
+        let same_file = f.path == home.path;
+        let kept: HashMap<(EntityKind, &str), &str> = f.entities[y]
+            .iter()
+            .map(|e| (e.key(), f.src[y].get(e.span.clone()).unwrap_or("")))
+            .collect();
+        let mut types = BTreeSet::from([ty, site.ty]);
+        types.extend(aliases(f.src[BASE], ty));
+        f.entities[BASE].iter().any(|e| {
+            let is_owner = e.kind == EntityKind::Class && owner == Some(e.name.as_str());
+            if matches!(e.kind, EntityKind::Import | EntityKind::Type)
+                || (same_file && (e.key() == around.key() || is_owner))
+            {
+                return false;
+            }
+            let old = f.src[BASE].get(e.span.clone()).unwrap_or("");
+            let now = match e.kind {
+                // Its name says only where it stands.
+                EntityKind::Interstitial => Some(f.src[y]),
+                _ => kept.get(&e.key()).copied(),
+            };
+            if now == Some(old) {
+                return false;
+            }
+            let old = without_comments(old);
+            if !types.iter().any(|ty| mentions(&old, ty)) {
+                return false;
+            }
+            // `lost_code` knows the type by its own name only.
+            let Some(now) = now.map(without_comments) else {
+                return true;
+            };
+            let lines: HashSet<&str> = now.lines().map(str::trim).collect();
+            let mut before = old.lines().map(str::trim);
+            before.any(|line| !line.is_empty() && !lines.contains(line))
+                && names.iter().any(|name| mentions(&now, name))
+        })
+    })
+}
+
+/// The names in version `y` that lead to the entity `around` of `home`: its own
+/// and its class's, what an import or an export calls them, and those of new
+/// code that mentions one.
+fn names_leading_to<'f>(
+    files: &[&'f FileAnalysis],
+    home: &'f FileAnalysis,
+    around: &'f Entity,
+    y: usize,
+) -> BTreeSet<&'f str> {
+    let mut names = BTreeSet::new();
+    if around.kind != EntityKind::Interstitial {
+        names.extend(name_parts(&around.name));
+    }
+    if home.src[y].contains("export default") {
+        for f in files {
+            names.extend(default_imports(f.src[y], |source| {
+                resolves_to(f.path, source, home.path) == Some(true)
+            }));
+        }
+    }
+    let mut new = Vec::new();
+    for f in files.iter().filter(|f| f.src[y] != f.src[BASE]) {
+        let before: HashSet<(EntityKind, &str)> =
+            f.entities[BASE].iter().map(Entity::key).collect();
+        for e in f.entities[y].iter() {
+            if !matches!(e.kind, EntityKind::Import | EntityKind::Interstitial)
+                && !before.contains(&e.key())
+            {
+                let text = f.src[y].get(e.span.clone()).unwrap_or("");
+                new.push((e.name.as_str(), without_comments(text)));
+            }
+        }
+    }
+    loop {
+        let known = names.len();
+        let mut more = Vec::new();
+        for name in &names {
+            for f in files {
+                more.extend(aliases(f.src[y], name));
+            }
+            for (user, text) in &new {
+                if mentions(text, name) {
+                    more.extend(name_parts(user));
+                }
+            }
+        }
+        names.extend(more);
+        if names.len() == known {
+            return names;
+        }
+    }
+}
+
+/// The names that other code may use for the entity `name`: `T` and `m` for the
+/// method `T.m`.
+fn name_parts(name: &str) -> impl Iterator<Item = &str> {
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '#');
+    strip_dup_suffix(name)
+        .split(move |c| !word(c))
+        .map(|part| part.trim_start_matches('#'))
+        .filter(|part| !matches!(*part, "" | "get" | "set" | "default" | "constructor"))
+}
+
+/// The name that `text` starts with, or nothing.
+fn leading_name(text: &str) -> &str {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let end = text.find(|c| !word(c)).unwrap_or(text.len());
+    text.get(..end).unwrap_or("")
+}
+
+/// Each `k` of an `h as k` in `text`, for the `name` `h`.
+fn aliases<'t>(text: &'t str, name: &'t str) -> Vec<&'t str> {
+    let mut out = Vec::new();
+    for after in after_mentions(text, name) {
+        let after = after.trim_start().strip_prefix("as");
+        let Some(alias) = after.filter(|after| after.starts_with(char::is_whitespace)) else {
+            continue;
+        };
+        out.push(leading_name(alias.trim_start()));
+    }
+    out.retain(|alias| !matches!(*alias, "" | "default"));
+    out
+}
+
+/// The local names of the default imports in `text` whose module is `home`.
+fn default_imports(text: &str, home: impl Fn(&str) -> bool) -> Vec<&str> {
+    let mut out = Vec::new();
+    for after in after_mentions(text, "import") {
+        let clause = after.split(';').next().unwrap_or("");
+        let source = clause
+            .split_once("from")
+            .and_then(|(_, rest)| rest.trim_start().split(['"', '\'']).nth(1));
+        if !source.is_some_and(&home) {
+            continue;
+        }
+        let name = leading_name(clause.trim_start());
+        if !matches!(name, "" | "type") {
+            out.push(name);
+        }
+        out.extend(aliases(clause, "default"));
+    }
+    out
+}
+
+/// What follows each mention of `name` in `text` as a whole word.
+fn after_mentions<'t>(text: &'t str, name: &'t str) -> impl Iterator<Item = &'t str> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    text.match_indices(name).filter_map(move |(i, _)| {
+        let after = text.get(i + name.len()..)?;
+        let inside = text.get(..i)?.ends_with(word) || after.starts_with(word);
+        (!inside).then_some(after)
+    })
+}
+
 /// Whether `text` seems to declare `name` with `keyword`.
 fn declares(text: &str, keyword: &str, name: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
@@ -316,7 +649,7 @@ enum Key<'s> {
     Num(i64),
 }
 
-/// The members of a type, or the values of one property of its arms.
+/// The members of a type, or the values of one property of its members.
 #[derive(Clone)]
 struct Members<'s> {
     is_enum: bool,
@@ -347,80 +680,57 @@ impl<'s> Members<'s> {
 /// The function a call names, and the index of the argument in question.
 type Helper<'s> = (&'s str, usize);
 
-/// The properties of one arm of a union of object types, each with its value if
-/// it is required and a plain literal.
-type Arm<'s> = Vec<(&'s str, Option<Key<'s>>)>;
-
-/// A `switch` on a parameter, or on a property of one, with a `never` check, all
-/// of its cases readable.
+/// A `switch` on a parameter, or a property of one, with a `never` check on the
+/// parameter, all of its cases readable.
 struct Site<'s> {
+    /// The start of the `switch`.
+    at: usize,
+    /// The parameter.
+    name: &'s str,
     /// The local name of the parameter's type.
     ty: &'s str,
-    /// The property of the parameter that it switches on.
+    /// The property of the parameter that is the subject, if it is one.
     property: Option<&'s str>,
     cases: BTreeSet<Key<'s>>,
     /// The function that `default` passes the subject to: it is a `never` check
     /// only if the parameter there is a `never`. `None` for a variable.
     helper: Option<Helper<'s>>,
-    /// The bytes of the statement with the `never` check.
-    check: Range<usize>,
-    place: Place<'s>,
     /// The line of the `never` check, from 1.
     line: usize,
     /// A comment turns off type errors there.
     silenced: bool,
 }
 
-/// The code around a check.
-#[derive(Clone, Copy)]
-struct Place<'s> {
-    /// The member of a class, or else the top-level statement.
-    part: &'s str,
-    /// The top-level statement.
-    whole: &'s str,
-    /// `part` up to the check.
-    before: &'s str,
-}
-
-/// Code that may be a `never` check, but that no [`Site`] describes.
-struct Doubt<'s> {
-    place: Place<'s>,
-    kind: DoubtKind<'s>,
-}
-
-#[derive(Clone, Copy)]
-enum DoubtKind<'s> {
-    /// A check by its own text.
-    Sure,
-    /// It passes a value to the function or class `callee`, or to a method of
-    /// it, and is a check only when that takes a `never`. `None`: to something
-    /// without a name, such as a method of `this`.
-    Passes {
-        callee: Option<&'s str>,
-        /// It looks like a check, even if `callee` can't be read.
-        likely: bool,
-        /// It passes a variable that the code before it may have narrowed.
-        narrowed: bool,
-    },
-}
-
-impl<'s> DoubtKind<'s> {
-    fn callee(self) -> Option<&'s str> {
-        match self {
-            Self::Sure => None,
-            Self::Passes { callee, .. } => callee,
-        }
-    }
-}
-
 /// A top-level enum or type alias.
 struct TypeDecl<'s> {
     /// Exported by its own statement.
     exported: bool,
-    /// `None`: not a type this check can read.
+    /// `None`: not an enum or a union of literals that this check can read.
     members: Option<Members<'s>>,
-    /// The arms of a union of object types. `None`: not one this check can read.
-    objects: Option<Vec<Arm<'s>>>,
+    /// For a union of object types only, the properties of each that have one
+    /// literal as their type.
+    objects: Option<Vec<HashMap<&'s str, Key<'s>>>>,
+}
+
+impl<'s> TypeDecl<'s> {
+    /// What a `switch` on a value of this type, or on its `property`, tells
+    /// apart. `None` when that is unknown, or narrows nothing.
+    fn members(&self, property: Option<&str>) -> Option<Members<'s>> {
+        let Some(property) = property else {
+            return self.members.clone();
+        };
+        let mut list = Vec::new();
+        for object in self.objects.as_ref()? {
+            let value = *object.get(property)?;
+            if !list.contains(&(value, value)) {
+                list.push((value, value));
+            }
+        }
+        (list.len() > 1).then_some(Members {
+            is_enum: false,
+            list,
+        })
+    }
 }
 
 /// A top-level function with only plain names as parameters.
@@ -442,7 +752,6 @@ struct Module<'s> {
     /// The module and the name there of each named import, by local name.
     imports: HashMap<&'s str, (&'s str, &'s str)>,
     sites: Vec<Site<'s>>,
-    doubts: Vec<Doubt<'s>>,
 }
 
 impl<'s> Module<'s> {
@@ -451,8 +760,6 @@ impl<'s> Module<'s> {
         // Where each name was last mentioned. The walk is in source order, and
         // sees a switch before its operands.
         let mut seen: HashMap<&'s str, usize> = HashMap::new();
-        // Where the `default` clauses so far end.
-        let mut default_end = 0;
         walk(tree, |node| {
             for name in bound_names(node, src) {
                 *out.bound.entry(name).or_default() += 1;
@@ -471,14 +778,6 @@ impl<'s> Module<'s> {
                     }
                 }
                 "switch_statement" => out.sites.extend(site(node, &seen, src)),
-                "switch_default" => default_end = default_end.max(node.end_byte()),
-                "satisfies_expression"
-                | "variable_declarator"
-                | "call_expression"
-                | "new_expression" => {
-                    let in_default = node.start_byte() < default_end;
-                    out.add_doubt(node, in_default, &seen, src);
-                }
                 _ => {}
             }
         });
@@ -491,7 +790,7 @@ impl<'s> Module<'s> {
         };
         let (members, objects) = match node.kind() {
             "enum_declaration" => (enum_members(node, src), None),
-            _ => (union_members(node, src), object_union(node, src)),
+            _ => (union_members(node, src), union_objects(node, src)),
         };
         let decl = TypeDecl {
             exported,
@@ -527,157 +826,8 @@ impl<'s> Module<'s> {
         }
     }
 
-    /// Note `node` if it may be a `never` check that no site has read.
-    fn add_doubt(
-        &mut self,
-        node: Node,
-        in_default: bool,
-        seen: &HashMap<&'s str, usize>,
-        src: &'s str,
-    ) {
-        let Some(kind) = possible_check(node, in_default, seen, src) else {
-            return;
-        };
-        let start = node.start_byte();
-        if self.sites.iter().any(|site| site.check.contains(&start)) {
-            return;
-        }
-        if let Some(place) = place(node, src) {
-            self.doubts.push(Doubt { place, kind });
-        }
-    }
-
     fn times_bound(&self, name: &str) -> usize {
         self.bound.get(name).copied().unwrap_or(0)
-    }
-}
-
-/// Whether `text` has every one of `cases`, as code that excludes them does.
-fn names_all(text: &str, cases: &BTreeSet<Key>) -> bool {
-    cases.iter().all(|case| match case {
-        Key::Member(name) => mentions(text, name),
-        Key::Str(value) => ['"', '\'', '`']
-            .iter()
-            .any(|quote| text.split(*quote).any(|part| part == *value)),
-        Key::Num(number) => text.contains(&number.to_string()),
-    })
-}
-
-/// How `node` may be a `never` check, if it may. `seen` is as in [`site`].
-fn possible_check<'s>(
-    node: Node,
-    in_default: bool,
-    seen: &HashMap<&'s str, usize>,
-    src: &'s str,
-) -> Option<DoubtKind<'s>> {
-    let is_never = |ty: Node| src.get(ty.byte_range()) == Some("never");
-    let callee = match node.kind() {
-        "satisfies_expression" => {
-            let ty = children(node).pop()?;
-            return is_never(ty).then_some(DoubtKind::Sure);
-        }
-        "variable_declarator" => {
-            return is_never(annotated_type(node)?).then_some(DoubtKind::Sure);
-        }
-        "new_expression" => node.child_by_field_name("constructor")?,
-        _ => node.child_by_field_name("function")?,
-    };
-    let arguments = node.child_by_field_name("arguments")?;
-    if arguments.kind() != "arguments" {
-        return None;
-    }
-    let arguments = children(arguments);
-    if arguments.is_empty() {
-        return None;
-    }
-    let narrowed = arguments.iter().any(|a| read_before(*a, seen, src));
-    if let Some(name) = identifier(callee, src) {
-        return Some(DoubtKind::Passes {
-            callee: Some(name),
-            likely: in_default || names_never(name) || narrowed,
-            narrowed,
-        });
-    }
-    if let Some(property) = callee.child_by_field_name("property") {
-        if names_never(src.get(property.byte_range())?) {
-            return Some(DoubtKind::Sure);
-        }
-    }
-    let mut object = callee;
-    while let Some(inner) = object.child_by_field_name("object") {
-        object = inner;
-    }
-    narrowed.then_some(DoubtKind::Passes {
-        callee: identifier(object, src),
-        likely: true,
-        narrowed,
-    })
-}
-
-/// Whether `argument` is a variable, or a property of one, that the code before
-/// it may have narrowed: it was mentioned after it was declared.
-fn read_before(argument: Node, seen: &HashMap<&str, usize>, src: &str) -> bool {
-    let mut object = argument;
-    while matches!(
-        object.kind(),
-        "parenthesized_expression" | "non_null_expression" | "member_expression"
-    ) {
-        let Some(inner) = children(object).first().copied() else {
-            return false;
-        };
-        object = inner;
-    }
-    if object.kind() == "this" {
-        return true;
-    }
-    let Some(name) = identifier(object, src) else {
-        return false;
-    };
-    let Some(&last) = seen.get(name) else {
-        return false;
-    };
-    let mut root = argument;
-    while let Some(parent) = root.parent() {
-        root = parent;
-    }
-    let mention = root.descendant_for_byte_range(last, last.saturating_add(name.len()));
-    let declares = |mention: Node| {
-        let field = match mention.parent()?.kind() {
-            "required_parameter" | "optional_parameter" => "pattern",
-            "variable_declarator" => "name",
-            "arrow_function" => "parameter",
-            _ => return None,
-        };
-        Some(mention.parent()?.child_by_field_name(field) == Some(mention))
-    };
-    mention.and_then(declares) != Some(true)
-}
-
-/// Whether `name` has the word `never`, in any case.
-fn names_never(name: &str) -> bool {
-    name.to_ascii_lowercase().contains("never")
-}
-
-fn place<'s>(check: Node, src: &'s str) -> Option<Place<'s>> {
-    let mut node = check;
-    let mut member = None;
-    loop {
-        let parent = node.parent()?;
-        match parent.kind() {
-            "program" => {
-                let whole = node.byte_range();
-                let part = member.unwrap_or_else(|| whole.clone());
-                return Some(Place {
-                    before: src.get(part.start..check.start_byte())?,
-                    part: src.get(part)?,
-                    whole: src.get(whole)?,
-                });
-            }
-            // The outermost class.
-            "class_body" => member = Some(node.byte_range()),
-            _ => {}
-        }
-        node = parent;
     }
 }
 
@@ -855,60 +1005,50 @@ fn union_members<'s>(node: Node, src: &'s str) -> Option<Members<'s>> {
     })
 }
 
-/// The arms of a type alias for a union of object types that are written out in
-/// it and have only properties.
-fn object_union<'s>(node: Node, src: &'s str) -> Option<Vec<Arm<'s>>> {
+/// The properties of each member of a type alias for a union of object types.
+fn union_objects<'s>(node: Node, src: &'s str) -> Option<Vec<HashMap<&'s str, Key<'s>>>> {
     if node.child_by_field_name("type_parameters").is_some() {
         return None;
     }
-    let mut arms = Vec::new();
+    let mut out = Vec::new();
     let mut stack = vec![node.child_by_field_name("value")?];
     while let Some(node) = stack.pop() {
         match node.kind() {
             "union_type" => stack.extend(children(node).into_iter().rev()),
-            "object_type" => arms.push(object_arm(node, src)?),
+            "object_type" => out.push(literal_properties(node, src)?),
             _ => return None,
         }
     }
-    Some(arms)
+    Some(out)
 }
 
-fn object_arm<'s>(object: Node, src: &'s str) -> Option<Arm<'s>> {
-    let mut arm: Arm = Vec::new();
-    for property in children(object) {
-        if property.kind() != "property_signature" {
+/// The required properties of an object type that have one plain literal as
+/// their type. `None` when it has a member without a plain name.
+fn literal_properties<'s>(object: Node, src: &'s str) -> Option<HashMap<&'s str, Key<'s>>> {
+    let mut all: HashMap<&'s str, Option<Key<'s>>> = HashMap::new();
+    for member in children(object) {
+        if !matches!(member.kind(), "property_signature" | "method_signature") {
             return None;
         }
-        let name = enum_member_name(property.child_by_field_name("name")?, src)
-            .filter(|n| !n.contains('\\'))?;
-        if arm.iter().any(|(known, _)| *known == name) {
-            return None;
-        }
-        let mut cursor = property.walk();
-        let optional = property.children(&mut cursor).any(|n| n.kind() == "?");
-        let value = annotated_type(property)
-            .filter(|ty| !optional && ty.kind() == "literal_type")
+        let name = member.child_by_field_name("name")?;
+        let name = match name.kind() {
+            "property_identifier" => src
+                .get(name.byte_range())
+                .filter(|text| !text.contains('\\'))?,
+            _ => plain_string(name, src)?,
+        };
+        let mut cursor = member.walk();
+        let optional = member.children(&mut cursor).any(|n| n.kind() == "?");
+        let literal = annotated_type(member)
+            .filter(|ty| ty.kind() == "literal_type" && !optional)
             .and_then(|ty| plain_literal(*children(ty).first()?, src));
-        arm.push((name, value));
+        // One that is declared twice has no known type.
+        all.entry(name)
+            .and_modify(|value| *value = None)
+            .or_insert(literal);
     }
-    Some(arm)
-}
-
-/// The values of `property` in `arms`: `None` when one is unknown, or when all
-/// are the same, since TypeScript doesn't narrow by it then.
-fn property_members<'s>(arms: &[Arm<'s>], property: &str) -> Option<Members<'s>> {
-    let mut list = Vec::new();
-    for arm in arms {
-        let (_, value) = arm.iter().find(|(name, _)| *name == property)?;
-        let member = ((*value)?, (*value)?);
-        if !list.contains(&member) {
-            list.push(member);
-        }
-    }
-    (list.len() > 1).then_some(Members {
-        is_enum: false,
-        list,
-    })
+    let known = all.into_iter();
+    Some(known.filter_map(|(k, v)| Some((k, v?))).collect())
 }
 
 /// What this check needs of the `switch` statement `node`, when it is one that
@@ -925,14 +1065,15 @@ fn site<'s>(node: Node, seen: &HashMap<&'s str, usize>, src: &'s str) -> Option<
     }
     let mut property = None;
     if subject.kind() == "member_expression" {
-        let read = subject
-            .child_by_field_name("property")
-            .filter(|p| p.kind() == "property_identifier")?;
-        let text = src.get(read.byte_range())?;
-        if text.contains('\\') || subject.child_by_field_name("optional_chain").is_some() {
+        let name = subject.child_by_field_name("property")?;
+        if name.kind() != "property_identifier"
+            || subject.child_by_field_name("optional_chain").is_some()
+        {
             return None;
         }
-        property = Some(text);
+        let text = src.get(name.byte_range())?;
+        property = Some(text).filter(|text| !text.contains('\\'));
+        property?;
         subject = subject.child_by_field_name("object")?;
     }
     let name = identifier(subject, src)?;
@@ -956,7 +1097,11 @@ fn site<'s>(node: Node, seen: &HashMap<&'s str, usize>, src: &'s str) -> Option<
     for clause in children(node.child_by_field_name("body")?) {
         match clause.kind() {
             "switch_case" => {
-                cases.insert(case_key(clause.child_by_field_name("value")?, ty, src)?);
+                let value = clause.child_by_field_name("value")?;
+                cases.insert(match property {
+                    Some(_) => plain_literal(value, src)?,
+                    None => case_key(value, ty, src)?,
+                });
             }
             "switch_default" if check.is_none() => {
                 if before.is_some_and(|clause| !jumps_at_end(clause)) {
@@ -970,19 +1115,16 @@ fn site<'s>(node: Node, seen: &HashMap<&'s str, usize>, src: &'s str) -> Option<
     }
     let (check, helper) = check?;
     // Last: these read the most.
-    if after_jump(node, function)
-        || !bound_once(function, name, src)
-        || assigned_in(node, name, src)
-    {
+    if after_jump(node, function) || !never_rebound(function, name, src) {
         return None;
     }
     Some(Site {
+        at: node.start_byte(),
+        name,
         ty,
         property,
         cases,
         helper,
-        check: check.byte_range(),
-        place: place(check, src)?,
         line: check.start_position().row.checked_add(1)?,
         silenced: silenced(check, src) || silenced_above(check, src),
     })
@@ -1039,7 +1181,7 @@ fn case_key<'s>(value: Node, ty: &str, src: &'s str) -> Option<Key<'s>> {
 }
 
 /// The statement of `default`, in a block or not, that checks that `name` is a
-/// `never`: a `const x: never = name` or `name satisfies never` that it starts
+/// `never`: a `const x: never = name` or a `name satisfies never` that it starts
 /// with, or a call that it holds alone, with what that calls.
 fn never_check<'t, 's>(
     default: Node<'t>,
@@ -1054,10 +1196,10 @@ fn never_check<'t, 's>(
         first = *statements.first()?;
         alone &= statements.len() == 1;
     }
-    if satisfies_never(first, name, src) {
-        return Some((first, None));
-    }
     if first.kind() != "lexical_declaration" {
+        if satisfies_never(first, name, src) {
+            return Some((first, None));
+        }
         let helper = passed_to(first, name, src).filter(|_| alone)?;
         return Some((first, Some(helper)));
     }
@@ -1070,41 +1212,33 @@ fn never_check<'t, 's>(
     (src.get(ty.byte_range()) == Some("never") && value == name).then_some((first, None))
 }
 
-fn is_value_statement(node: Node) -> bool {
-    matches!(
-        node.kind(),
+/// The expression that `statement` is, returns or throws.
+fn only_expression(statement: Node) -> Option<Node> {
+    if !matches!(
+        statement.kind(),
         "expression_statement" | "return_statement" | "throw_statement"
-    )
+    ) {
+        return None;
+    }
+    let inner = children(statement);
+    (inner.len() == 1).then(|| inner.first().copied())?
 }
 
-/// Whether `statement` is `name satisfies never`, or the `return` or `throw` of
-/// it.
+/// Whether `statement` is, returns or throws exactly `name satisfies never`.
 fn satisfies_never(statement: Node, name: &str, src: &str) -> bool {
-    let inner = children(statement);
-    let [check] = inner.as_slice() else {
+    let Some(check) = only_expression(statement).filter(|n| n.kind() == "satisfies_expression")
+    else {
         return false;
     };
-    if !is_value_statement(statement) || check.kind() != "satisfies_expression" {
-        return false;
-    }
-    let parts = children(*check);
-    let [value, ty] = parts.as_slice() else {
-        return false;
-    };
-    identifier(*value, src) == Some(name) && src.get(ty.byte_range()) == Some("never")
+    matches!(children(check).as_slice(), [value, ty]
+        if identifier(*value, src) == Some(name) && src.get(ty.byte_range()) == Some("never"))
 }
 
 /// The function that `statement`, a call or the `return` or `throw` of one,
 /// passes `name` to, once and as it is. `None` when an argument before it may
 /// do more than read a value, or the index is unsure.
 fn passed_to<'s>(statement: Node, name: &str, src: &'s str) -> Option<Helper<'s>> {
-    if !is_value_statement(statement) {
-        return None;
-    }
-    let inner = children(statement);
-    let [call] = inner.as_slice() else {
-        return None;
-    };
+    let call = only_expression(statement)?;
     if call.kind() != "call_expression" || call.child_by_field_name("type_arguments").is_some() {
         return None;
     }
@@ -1165,8 +1299,9 @@ fn after_jump(node: Node, function: Node) -> bool {
     false
 }
 
-/// Whether `function` binds `name` exactly once, in any scope.
-fn bound_once(function: Node, name: &str, src: &str) -> bool {
+/// Whether `function` binds `name` exactly once, in any scope, and never assigns
+/// to it or to anything in it.
+fn never_rebound(function: Node, name: &str, src: &str) -> bool {
     let mut times = 0usize;
     let mut stack = vec![function];
     while let Some(node) = stack.pop() {
@@ -1174,19 +1309,6 @@ fn bound_once(function: Node, name: &str, src: &str) -> bool {
             .iter()
             .filter(|n| **n == name)
             .count();
-        if times > 1 {
-            return false;
-        }
-        stack.extend(children(node));
-    }
-    times == 1
-}
-
-/// Whether an assignment, a `++` or `--`, or a loop in `switch` writes to `name`
-/// or to a part of it. An index that only reads it, as in `n[name] = 1`, doesn't.
-fn assigned_in(switch: Node, name: &str, src: &str) -> bool {
-    let mut stack = vec![switch];
-    while let Some(node) = stack.pop() {
         let target = match node.kind() {
             "assignment_expression" | "augmented_assignment_expression" | "for_in_statement" => {
                 node.child_by_field_name("left")
@@ -1194,16 +1316,17 @@ fn assigned_in(switch: Node, name: &str, src: &str) -> bool {
             "update_expression" => node.child_by_field_name("argument"),
             _ => None,
         };
-        if target.is_some_and(|target| writes_to(target, name, src)) {
-            return true;
+        if times > 1 || target.is_some_and(|target| assigns(target, name, src)) {
+            return false;
         }
         stack.extend(children(node));
     }
-    false
+    times == 1
 }
 
-/// Whether an assignment to `target` may write to `name` or to a part of it.
-fn writes_to(target: Node, name: &str, src: &str) -> bool {
+/// Whether an assignment to `target` changes `name` or something in it. A
+/// mention in a pattern counts too.
+fn assigns(target: Node, name: &str, src: &str) -> bool {
     let mut stack = vec![target];
     while let Some(node) = stack.pop() {
         match node.kind() {
@@ -1273,14 +1396,9 @@ struct World<'f, 's> {
     modules: HashMap<usize, Option<[Module<'s>; 4]>>,
 }
 
-/// How sure it is that a possible check of the base is one.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Certainty {
-    Sure,
-    /// If the code before it excludes every member of the type.
-    IfNarrowed,
-    Unsure,
-}
+/// What the type of a [`Candidate`] has in each version, by the property that a
+/// `switch` is on, if any.
+type Tables<'s> = HashMap<Option<&'s str>, [Option<Members<'s>>; 4]>;
 
 /// A switch of one version on the type of a [`Candidate`].
 struct Resolved<'m, 's> {
@@ -1291,17 +1409,17 @@ struct Resolved<'m, 's> {
 }
 
 impl<'s> World<'_, 's> {
-    /// Read every version of `file`, once. A file that is read only for its
-    /// functions is not read `whole`, so those come last: a user of one type may
-    /// hold the function of another.
-    fn read(&mut self, file: usize, whole: bool) {
+    /// Read every version of `file`, once. What is skipped can't depend on why
+    /// the file is read: a user of one type may hold the function of another.
+    fn read(&mut self, file: usize, home: bool) {
         if self.modules.contains_key(&file) {
             return;
         }
         let read = |f: &FileAnalysis<'s>, v: usize| {
             let src = f.src[v];
-            // A user may call an imported `never` check of any name.
-            if src.is_empty() || (!whole && !src.contains("never")) {
+            // Also a version without the file.
+            let calls = src.contains("switch") && src.contains("default");
+            if !home && !src.contains("never") && !calls {
                 return Some(Module::default());
             }
             if !f.tree_ok(v) {
@@ -1324,23 +1442,27 @@ impl<'s> World<'_, 's> {
         self.modules.get(&file)?.as_ref()?.get(v)
     }
 
-    /// The members of the type of `c` in version `v`, or the values of
-    /// `property` in its arms.
-    fn members(
-        &self,
-        c: &Candidate,
-        v: usize,
-        property: Option<&str>,
-    ) -> Option<Cow<'_, Members<'s>>> {
+    /// The members of the type of `c` in version `v`, or the values of their
+    /// `property`.
+    fn members(&self, c: &Candidate, v: usize, property: Option<&str>) -> Option<Members<'s>> {
         let module = self.module(c.home, v)?;
         let decl = module.types.get(c.name)?;
-        if module.times_bound(c.name) != 1 {
-            return None;
+        (module.times_bound(c.name) == 1).then(|| decl.members(property))?
+    }
+
+    /// The members of the type of `c` for every switch in its users.
+    fn tables(&self, c: &Candidate) -> Tables<'s> {
+        let mut out = Tables::new();
+        for &file in &c.users {
+            for v in [BASE, OURS, THEIRS, MERGED] {
+                for site in self.module(file, v).iter().flat_map(|m| &m.sites) {
+                    out.entry(site.property).or_insert_with(|| {
+                        [BASE, OURS, THEIRS, MERGED].map(|v| self.members(c, v, site.property))
+                    });
+                }
+            }
         }
-        match property {
-            None => decl.members.as_ref().map(Cow::Borrowed),
-            Some(p) => property_members(decl.objects.as_ref()?, p).map(Cow::Owned),
-        }
+        out
     }
 
     /// The only file of the merge that the import `source` in version `v` of
@@ -1354,8 +1476,7 @@ impl<'s> World<'_, 's> {
         homes.next().is_none().then_some(home)
     }
 
-    /// The files that the switches and doubts of `users` import their functions
-    /// from.
+    /// The files that the switches of `users` import their functions from.
     fn imported_helpers(&self, users: &BTreeSet<usize>) -> BTreeSet<usize> {
         let mut out = BTreeSet::new();
         for &file in users {
@@ -1363,9 +1484,7 @@ impl<'s> World<'_, 's> {
                 let Some(module) = self.module(file, v) else {
                     continue;
                 };
-                let sites = module.sites.iter().filter_map(|site| site.helper);
-                let doubts = module.doubts.iter().filter_map(|doubt| doubt.kind.callee());
-                for name in sites.map(|(name, _)| name).chain(doubts) {
+                for (name, _) in module.sites.iter().filter_map(|site| site.helper) {
                     if let Some((source, _)) = module.imports.get(name) {
                         out.extend(self.imported_file(file, v, source));
                     }
@@ -1405,78 +1524,6 @@ impl<'s> World<'_, 's> {
             .is_some_and(|(_, _, f)| f.never.get(index) == Some(&true))
     }
 
-    /// Whether the function or class `name` in version `v` of `file` may have a
-    /// parameter that is a `never`. A global that isn't declared here has none,
-    /// unless its name says so.
-    fn may_take_never(&self, file: usize, v: usize, name: &'s str) -> bool {
-        match self.function(file, v, name) {
-            Some((_, _, function)) => function.never.contains(&true),
-            None => {
-                let bound = |module: &Module| module.times_bound(name) > 0;
-                self.module(file, v).map_or(true, bound) || names_never(name)
-            }
-        }
-    }
-
-    /// Whether the function `name` in version `v` of `file` is known to have a
-    /// parameter that is a `never`.
-    fn has_never(&self, file: usize, v: usize, name: &'s str) -> bool {
-        self.function(file, v, name)
-            .is_some_and(|(_, _, function)| function.never.contains(&true))
-    }
-
-    /// The places in version `v` of `file` with a possible `never` check that
-    /// [`Self::sites`] doesn't know as one on the type of `c`, and how
-    /// sure it is that it is a check.
-    fn doubts(&self, file: usize, v: usize, c: &Candidate) -> Vec<(Place<'s>, Certainty)> {
-        let Some(module) = self.module(file, v) else {
-            return Vec::new();
-        };
-        let may = |callee: Option<&'s str>| {
-            callee.map_or(true, |name| self.may_take_never(file, v, name))
-        };
-        let mut out = Vec::new();
-        for doubt in &module.doubts {
-            let certainty = match doubt.kind {
-                DoubtKind::Sure => Certainty::Sure,
-                DoubtKind::Passes {
-                    callee,
-                    likely,
-                    narrowed,
-                } => {
-                    if callee.is_some_and(|name| self.has_never(file, v, name)) {
-                        Certainty::Sure
-                    } else if !likely || !may(callee) {
-                        continue;
-                    } else if narrowed {
-                        Certainty::IfNarrowed
-                    } else {
-                        Certainty::Unsure
-                    }
-                }
-            };
-            out.push((doubt.place, certainty));
-        }
-        for site in &module.sites {
-            let known = self
-                .resolve(file, v, site, c)
-                .is_some_and(|site| site.checked);
-            if !known && may(site.helper.map(|(name, _)| name)) {
-                out.push((site.place, Certainty::IfNarrowed));
-            }
-        }
-        out
-    }
-
-    /// Whether the base has the code of `site`, of `file`, in another file: a
-    /// side that only moves a switch adds no check.
-    fn moved(&self, file: usize, site: &Site) -> bool {
-        let text = site.place.part;
-        let text = text.strip_prefix("export ").unwrap_or(text);
-        let mut others = self.files.iter().enumerate().filter(|(i, _)| *i != file);
-        others.any(|(_, f)| f.src[BASE].contains(text))
-    }
-
     /// Whether another file may add an overload to `helper` in the merge.
     fn overloaded_elsewhere(&self, file: usize, (name, _): Helper<'s>) -> bool {
         self.function(file, MERGED, name)
@@ -1501,56 +1548,54 @@ impl<'s> World<'_, 's> {
     }
 
     /// The readable switches in version `v` of `file` on the type of `c`.
-    fn sites(&self, file: usize, v: usize, c: &Candidate) -> Option<Vec<Resolved<'_, 's>>> {
-        let sites = self.module(file, v)?.sites.iter();
-        Some(
-            sites
-                .filter_map(|site| self.resolve(file, v, site, c))
-                .collect(),
-        )
-    }
-
-    /// `site`, of version `v` of `file`, if it is on the type of `c`.
-    fn resolve<'m>(
+    fn sites(
         &self,
         file: usize,
         v: usize,
-        site: &'m Site<'s>,
         c: &Candidate,
-    ) -> Option<Resolved<'m, 's>> {
-        if self.names(file, v, site.ty, c) != Some(true) {
-            return None;
-        }
-        let missing = self.members(c, v, site.property)?.missing(&site.cases)?;
-        let checked = site.helper.map_or(true, |h| self.takes_never(file, v, h));
-        Some(Resolved {
-            site,
-            missing,
-            checked,
-        })
-    }
-
-    /// Whether the side of `c` alone added every one of `missing`, members that a
-    /// switch on `property` lacks.
-    fn added(&self, c: &Candidate, property: Option<&str>, missing: &[Key]) -> bool {
-        let (x, y) = (c.side.version(), c.side.other().version());
-        let [Some(base), Some(with), Some(without), Some(merged)] =
-            [BASE, x, y, MERGED].map(|v| self.members(c, v, property))
-        else {
-            return false;
-        };
-        [&base, &with, &without]
-            .iter()
-            .all(|m| m.is_enum == merged.is_enum)
-            && missing
-                .iter()
-                .all(|m| merged.has(m) && with.has(m) && !base.has(m) && !without.has(m))
+        tables: &Tables<'s>,
+    ) -> Option<Vec<Resolved<'_, 's>>> {
+        let module = self.module(file, v)?;
+        let found = module.sites.iter().filter_map(|site| {
+            if self.names(file, v, site.ty, c) != Some(true) {
+                return None;
+            }
+            let members = tables.get(&site.property)?.get(v)?.as_ref()?;
+            let missing = members.missing(&site.cases)?;
+            let checked = site.helper.map_or(true, |h| self.takes_never(file, v, h));
+            Some(Resolved {
+                site,
+                missing,
+                checked,
+            })
+        });
+        Some(found.collect())
     }
 
     fn report(&self, c: &Candidate, out: &mut Vec<Finding>) {
+        let (x, y) = (c.side.version(), c.side.other().version());
+        let tables = self.tables(c);
+        // Whether the side of `c` alone added `key`, and all versions are known.
+        let added = |property: Option<&str>, key: &Key| {
+            let Some(versions) = tables.get(&property) else {
+                return false;
+            };
+            let [Some(base), Some(with), Some(without), Some(merged)] =
+                [BASE, x, y, MERGED].map(|v| versions.get(v).and_then(Option::as_ref))
+            else {
+                return false;
+            };
+            [base, with, without]
+                .iter()
+                .all(|m| m.is_enum == merged.is_enum)
+                && merged.has(key)
+                && with.has(key)
+                && !base.has(key)
+                && !without.has(key)
+        };
         for &file in &c.users {
             let [Some(base), Some(ours), Some(theirs), Some(merged)] =
-                [BASE, OURS, THEIRS, MERGED].map(|v| self.sites(file, v, c))
+                [BASE, OURS, THEIRS, MERGED].map(|v| self.sites(file, v, c, &tables))
             else {
                 continue;
             };
@@ -1559,51 +1604,15 @@ impl<'s> World<'_, 's> {
             if inputs.any(|s| s.checked && !s.missing.is_empty()) {
                 continue;
             }
-            let other = match c.side.other() {
-                MergeSide::Ours => &ours,
-                MergeSide::Theirs => &theirs,
-            };
-            // Checks of the base that this one can't read. By text, not by number:
-            // a rewritten one and an unrelated new one would even out.
-            let doubts = self.doubts(file, BASE, c);
-            let kept = match doubts.is_empty() {
-                true => Vec::new(),
-                false => self.doubts(file, c.side.other().version(), c),
-            };
-            let kept: HashSet<&str> = kept.iter().map(|(place, _)| place.part).collect();
-            if doubts.iter().any(|(place, _)| !kept.contains(place.part)) {
-                continue;
-            }
             for Resolved { site, missing, .. } in merged.iter().filter(|s| s.checked) {
-                // An old switch may call a function that this check can't read,
-                // and that takes a `never` all the same: with a call, count it
-                // too, so that a side that only moves the function adds nothing.
-                let count = |all: &[Resolved], unsure: bool| {
-                    let same = |s: &&Resolved| {
-                        (s.checked || unsure)
-                            && s.site.ty == site.ty
-                            && s.site.property == site.property
-                            && s.site.cases == site.cases
-                    };
-                    all.iter().filter(same).count()
-                };
-                let checked_before = doubts.iter().any(|(place, certainty)| {
-                    mentions(place.whole, site.ty)
-                        && match certainty {
-                            Certainty::Sure => true,
-                            Certainty::IfNarrowed => names_all(place.before, &site.cases),
-                            Certainty::Unsure => false,
-                        }
-                });
                 if missing.is_empty()
-                    || checked_before
                     || site.silenced
-                    || !self.added(c, site.property, missing)
-                    || count(other, false) <= count(&base, site.helper.is_some())
-                    || self.moved(file, site)
+                    || !missing.iter().all(|key| added(site.property, key))
+                    || !is_new(self.files, file, site, x, y)
                     || site
                         .helper
                         .is_some_and(|helper| self.overloaded_elsewhere(file, helper))
+                    || taken_out(self.files, file, site, c.name, y)
                 {
                     continue;
                 }
@@ -1616,16 +1625,15 @@ impl<'s> World<'_, 's> {
                     kind: FindingKind::MissingField,
                     symbol: c.name.to_string(),
                     side: Some(c.side),
-                    message: message(c, missing, site),
+                    message: message(c, missing, site.line),
                 });
             }
         }
     }
 }
 
-fn message(c: &Candidate, missing: &[Key], site: &Site) -> String {
+fn message(c: &Candidate, missing: &[Key], line: usize) -> String {
     let mut to = format!(" to `{}`", c.name);
-    let property = site.property.map(|p| format!("{p}: ")).unwrap_or_default();
     let mut names = Vec::new();
     for key in missing {
         names.push(match key {
@@ -1633,17 +1641,16 @@ fn message(c: &Candidate, missing: &[Key], site: &Site) -> String {
                 to.clear();
                 format!("`{}.{m}`", c.name)
             }
-            Key::Str(text) => format!("`{property}\"{text}\"`"),
-            Key::Num(number) => format!("`{property}{number}`"),
+            Key::Str(text) => format!("`\"{text}\"`"),
+            Key::Num(number) => format!("`{number}`"),
         });
     }
     format!(
-        "{} added {}{to}, but {} added a `switch` with a `never` check that lacks {} (line {})",
+        "{} added {}{to}, but {} added a `switch` with a `never` check that lacks {} (line {line})",
         c.side.name(),
         names.join(", "),
         c.side.other().name(),
-        if missing.len() == 1 { "it" } else { "them" },
-        site.line
+        if missing.len() == 1 { "it" } else { "them" }
     )
 }
 
@@ -1712,20 +1719,38 @@ mod tests {
             assert_eq!(run_dropped(&files), (0, 0), "{name}");
         }
 
-        // The same for a union of object types and a `satisfies`.
-        let o = "export type O = { k: 'a' } | { k: 'b' };\n";
-        let o2 = "export type O = { k: 'a' } | { k: 'b' } | { k: 'c' };\n";
-        let l = "import { O } from './o';\nexport function g(o: O) {\n  switch (o.k) {\n    \
-                 case 'a':\n      return 1;\n    case 'b':\n      return 2;\n    default:\n      \
-                 o satisfies never;\n  }\n}\n";
-        let (found, bytes) = run_dropped(&[("o.ts", [o, o2, o, o2]), ("b.ts", ["", "", l, l])]);
+        // The same for a property of the parameter, and for `satisfies`.
+        let s = "export type S = { k: 'a' } | { k: 'b' };\n";
+        let s2 = "export type S = { k: 'a' } | { k: 'b' } | { k: 'c' };\n";
+        let l = "import { S } from './s';\nexport function g(s: S) {\n  switch (s.k) {\n    \
+                 case 'a':\n    case 'b':\n      return 1;\n    default:\n      s satisfies never;\n  \
+                 }\n}\n";
+        let edited = format!("{l}{other}");
+        let (found, bytes) = run_dropped(&[("s.ts", [s, s2, s, s2]), ("b.ts", ["", "", l, l])]);
         assert_eq!(found, 1);
         assert!(bytes > 0, "the counter must see a tree that is read");
         for (name, files) in [
-            ("no arm added", [("o.ts", [o; 4]), ("b.ts", ["", "", l, l])]),
             (
-                "an old satisfies",
-                [("o.ts", [o, o2, o, o2]), ("b.ts", [l; 4])],
+                "no union change",
+                [("s.ts", [s; 4]), ("b.ts", ["", "", l, l])],
+            ),
+            (
+                "no change beside a property switch",
+                [("s.ts", [s, s2, s, s2]), ("b.ts", [l; 4])],
+            ),
+            (
+                "one side changed both files",
+                [("s.ts", [s, s2, s, s2]), ("b.ts", [l, &edited, l, &edited])],
+            ),
+            (
+                "an old switch that was renamed",
+                [
+                    ("s.ts", [s, s2, s, s2]),
+                    (
+                        "b.ts",
+                        [&l.replace("g(", "h("), &l.replace("g(", "h("), l, l],
+                    ),
+                ],
             ),
         ] {
             assert_eq!(run_dropped(&files), (0, 0), "{name}");

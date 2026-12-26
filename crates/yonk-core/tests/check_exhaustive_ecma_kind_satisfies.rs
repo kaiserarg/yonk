@@ -1,6 +1,5 @@
-//! A `switch (s.kind)` on a union of object types that ends in a `never` check
-//! of `s`, or a switch that ends in `s satisfies never`, added without the case
-//! for the member the other side adds: git merges it clean and it no longer
+//! A `switch` on `s.kind`, or one whose `default` is `s satisfies never`, added
+//! without the member the other side adds: git merges it clean and it no longer
 //! compiles (bead yonk-1lp83.297).
 use yonk_core::checks::{check, check_merge, FileVersions, Finding, FindingKind, MergeSide};
 use yonk_core::line::{merge_lines, Labels};
@@ -12,15 +11,21 @@ use yonk_core::Language;
 type File<'a> = (&'a str, [&'a str; 3]);
 
 const S: &str = "export type S = { kind: \"a\"; n: number } | { kind: \"b\"; m: number };\n";
-const S_C: &str = "export type S = { kind: \"a\"; n: number } | { kind: \"b\"; m: number } | { \
-                   kind: \"c\"; k: number };\n";
-const N: &str = "export function never(x: never): never {\n  throw new Error(String(x));\n}\n";
-const Z: &str = "export function z(): number {\n  return 0;\n}\n";
+const S_C: &str = "export type S = { kind: \"a\"; n: number } | { kind: \"b\"; m: number } | \
+                   { kind: \"c\"; k: number };\n";
+const L: &str = "export type S = \"a\" | \"b\";\n";
+const L_C: &str = "export type S = \"a\" | \"b\" | \"c\";\n";
+const N: &str =
+    "export function never(x: never): never {\n  throw new Error(String(x));\n}\n";
+/// The unchanged start of the file that uses the type.
+const Z: &str = "import { S } from \"./a\";\nimport { never } from \"./n\";\n\n\
+                 export function z(): number {\n  return 0;\n}\n";
 /// The clauses of a switch that is complete before the merge.
 const OLD: &str = "case 'a': return 1;\ncase 'b': return 2;";
 const CALL: &str = "default: return never(s);";
-const SATISFIES: &str = "default: s satisfies never;";
-const LACKS: &str = "but {} added a `switch` with a `never` check that lacks it";
+const SATISFIES: &str = "default: s satisfies never; return 3;";
+const FOUND: &str =
+    "added `\"c\"` to `S`, but {} added a `switch` with a `never` check that lacks it";
 
 /// Git's clean merge of `files`, checked with the member added by `side`.
 fn findings(name: &str, files: &[File], side: MergeSide) -> Vec<Finding> {
@@ -87,493 +92,537 @@ fn assert_silent(name: &str, files: &[File]) {
     }
 }
 
-/// A function with the parameters `parameters` and a switch on `subject`.
-fn on(parameters: &str, subject: &str, clauses: &str, default: &str) -> String {
-    format!("function f({parameters}) {{\nswitch ({subject}) {{\n{clauses}\n{default}\n}}\n}}\n")
+/// `Z` and a function with the parameter `parameter` and a switch on `subject`.
+fn user(parameter: &str, subject: &str, clauses: &str, default: &str) -> String {
+    format!(
+        "{Z}\nexport function f({parameter}) {{\nswitch ({subject}) {{\n{clauses}\n{default}\n}}\n}}\n"
+    )
 }
 
-/// One file: the type, then `never`, then the added switch.
-fn one_file(base: &str, member: &str, added: &str) -> [String; 3] {
-    let home = |ty: &str| format!("{ty}\n{N}\n");
-    [home(base), home(member), format!("{}{added}", home(base))]
+/// The files of the merge: the type, the function `never` and the user.
+fn files<'a>(ty: [&'a str; 2], never: &'a str, user: [&'a str; 3]) -> [File<'a>; 3] {
+    let [old, new] = ty;
+    [
+        ("a.ts", [old, new, old]),
+        ("n.ts", [never; 3]),
+        ("b.ts", user),
+    ]
 }
 
-fn strs(versions: &[String; 3]) -> [&str; 3] {
-    versions.each_ref().map(String::as_str)
+/// The added switch is found, on the line of the first of `at` after it.
+fn found(name: &str, ty: [&str; 2], user: &str, at: &str) {
+    let switch = user.find("switch (").unwrap();
+    let offset = switch + user[switch..].find(at).unwrap();
+    let line = user[..offset].matches('\n').count() + 1;
+    let rest = format!("{FOUND} (line {line})");
+    assert_found(name, &files(ty, N, [Z, Z, user]), "b.ts", "S", &rest);
 }
 
-/// Found on the line of the first of `at` after the switch, with `what` as the
-/// added member.
-fn found_in_one(name: &str, types: [&str; 2], added: &str, at: &str, symbol: &str, what: &str) {
-    let versions = one_file(types[0], types[1], added);
-    // The merged file.
-    let text = format!("{}{added}", versions[1]);
-    let switch = text.find("switch (").unwrap();
-    let offset = switch + text[switch..].find(at).unwrap();
-    let line = text[..offset].matches('\n').count() + 1;
-    for path in ["x.ts", "x.tsx"] {
-        let file = (path, strs(&versions));
-        let rest = format!("added {what}, {LACKS} (line {line})");
-        assert_found(name, &[file], path, symbol, &rest);
-    }
+fn silent(name: &str, ty: [&str; 2], user: &str) {
+    assert_silent(name, &files(ty, N, [Z, Z, user]));
 }
 
-fn silent_in_one(name: &str, types: [&str; 2], added: &str) {
-    let versions = one_file(types[0], types[1], added);
-    assert_silent(name, &[("x.ts", strs(&versions))]);
+/// A switch that `base` had in a form this check can't read, made readable by
+/// the side that adds it.
+fn not_new(name: &str, ty: [&str; 2], base: &str, switch: &str) {
+    assert_silent(name, &files(ty, N, [base, base, switch]));
 }
 
-const KIND_C: &str = "`kind: \"c\"` to `S`";
-
-/// The bead's `ts-never-member`. This passes the unchanged `n.ts` too, as a
-/// caller that has it can: `yonk check` passes changed files only, and is silent
-/// without it (see `function_not_in_the_merge`).
+/// The bead's `ts-never-member`, with `n.ts` among the files of the merge.
 #[test]
 fn bead_member() {
-    let head = format!("import {{ S }} from \"./a\";\nimport {{ never }} from \"./n\";\n\n{Z}");
-    let user = format!(
-        "{head}\nexport function f(s: S): number {{\n  switch (s.kind) {{\n    case \"a\":\n      \
-         return 1;\n    case \"b\":\n      return 2;\n    default:\n      return never(s);\n  \
-         }}\n}}\n"
+    let b = format!(
+        "{Z}\nexport function f(s: S): number {{\n  switch (s.kind) {{\n    case \"a\":\n      \
+         return 1;\n    case \"b\":\n      return 2;\n    default:\n      return never(s);\n  }}\n}}\n"
     );
-    let files = [
-        ("a.ts", [S, S_C, S]),
-        ("n.ts", [N; 3]),
-        ("b.ts", [&head, &head, &user]),
-    ];
-    let rest = format!("added {KIND_C}, {LACKS} (line 15)");
-    assert_found("member", &files, "b.ts", "S", &rest);
+    let want = format!("{FOUND} (line 15)");
+    assert_found("bead", &files([S, S_C], N, [Z, Z, &b]), "b.ts", "S", &want);
+    let new_helper = [("a.ts", [S, S_C, S]), ("n.ts", ["", "", N]), ("b.ts", [Z, Z, &b])];
+    assert_found("added function", &new_helper, "b.ts", "S", &want);
+    // A limit, and what `yonk check` does for the bead's own files, since `n.ts` is
+    // unchanged: this check isn't given the file, so what `never` takes is unknown.
+    let two = [("a.ts", [S, S_C, S]), ("b.ts", [Z, Z, b.as_str()])];
+    assert_silent("n.ts is not in the merge", &two);
 }
 
 /// The bead's `ts-never-satisfies`.
 #[test]
 fn bead_satisfies() {
-    let base = "export type S = \"a\" | \"b\";\n";
-    let member = "export type S = \"a\" | \"b\" | \"c\";\n";
-    let head = format!("import {{ S }} from \"./a\";\n\n{Z}");
-    let user = format!(
-        "{head}\nexport const f = (s: S): number => {{\n  switch (s) {{\n    case \"a\":\n      \
+    let z = Z.replace("import { never } from \"./n\";\n", "");
+    let b = format!(
+        "{z}\nexport const f = (s: S): number => {{\n  switch (s) {{\n    case \"a\":\n      \
          return 1;\n    case \"b\":\n      return 2;\n    default:\n      s satisfies never;\n      \
          return 3;\n  }}\n}};\n"
     );
-    let files = [
-        ("a.ts", [base, member, base]),
-        ("b.ts", [&head, &head, &user]),
-    ];
-    let rest = format!("added `\"c\"` to `S`, {LACKS} (line 14)");
-    assert_found("satisfies", &files, "b.ts", "S", &rest);
+    let two = [("a.ts", [L, L_C, L]), ("b.ts", [&*z, &*z, b.as_str()])];
+    assert_found("bead", &two, "b.ts", "S", &format!("{FOUND} (line 14)"));
 }
 
 #[test]
-fn reported_checks() {
+fn reported_forms() {
     #[rustfmt::skip]
-    let table = [
-        ("call", CALL, "return never"),
-        ("call in a block", "default: {\nnever(s);\n}", "never(s)"),
-        ("const", "default: const x: never = s; return x;", "const x"),
-        ("satisfies", SATISFIES, "s satisfies"),
-        ("satisfies, then more", "default:\ns satisfies never;\nreturn 0;", "s satisfies"),
-        ("return satisfies", "default: return s satisfies never;", "return s"),
-        ("throw satisfies", "default: throw s satisfies never;", "throw s"),
-        ("block satisfies", "default: {\n// Never.\ns /* all */ satisfies never;\nreturn 0;\n}", "s /*"),
+    let defaults = [
+        (SATISFIES, "s satisfies"),
+        ("default: s satisfies never;", "s satisfies"),
+        ("default: {\ns satisfies never;\nq();\nreturn 3;\n}", "s satisfies"),
+        ("default: return s satisfies never;", "return s"),
+        ("default: throw s satisfies never;", "throw s"),
+        ("default:\n// Done.\ns satisfies /* no */ never;", "s satisfies"),
+        ("default: const x: never = s; return x;", "const x"),
+        ("default: {\nconst x: never = s;\nreturn x;\n}", "const x"),
+        (CALL, "return never"),
+        ("default: throw never(s);", "throw never"),
     ];
-    for (name, default, at) in table {
-        let added = on("s: S", "s.kind", OLD, default);
-        found_in_one(name, [S, S_C], &added, at, "S", KIND_C);
+    for (default, at) in defaults {
+        found(default, [L, L_C], &user("s: S", "s", OLD, default), at);
+        found(default, [S, S_C], &user("s: S", "s.kind", OLD, default), at);
     }
-    let first = on("s: S", "(s.kind)", SATISFIES, OLD);
-    found_in_one("default first", [S, S_C], &first, "s satisfies", "S", KIND_C);
+    for subject in ["(s.kind)", "s /* the */ .kind"] {
+        found(subject, [S, S_C], &user("s: S", subject, OLD, SATISFIES), "s satisfies");
+    }
+    // Other uses of the parameter in the switch.
+    let uses = "case 'a': return s.n;\ncase 'b': m[s.m] = s; return 2;";
+    found("uses", [S, S_C], &user("s: S", "s.kind", uses, CALL), "return never");
+
+    let method = format!(
+        "{Z}\nexport class T {{\n  m(s: S) {{\nswitch (s.kind) {{\n{OLD}\n{CALL}\n}}\n  }}\n}}\n"
+    );
+    found("method", [S, S_C], &method, "return never");
 }
 
 #[test]
-fn reported_types() {
-    let number = |s: &str| {
-        s.replace("\"a\"", "1")
-            .replace("\"b\"", "2")
-            .replace("\"c\"", "3")
-    };
-    let (n, n_c) = (number(S), number(S_C));
-    let added = on("s: S", "s.kind", "case 1: return 1;\ncase 2: return 2;", CALL);
-    let what = "`kind: 3` to `S`";
-    found_in_one("numbers", [&n, &n_c], &added, "return never", "S", what);
-
-    let added = on("s: S", "s.kind", OLD, CALL);
+fn reported_unions() {
     #[rustfmt::skip]
     let table = [
-        ("readonly", S.replace("kind", "readonly kind"), S_C.replace("kind", "readonly kind")),
-        ("quoted", S.replace("kind", "'kind'"), S_C.replace("kind", "'kind'")),
-        ("lines", "type S =\n  | {\n      kind: 'a';\n    }\n  | { kind: 'b', n?: string[] };\n".to_string(),
-         "type S =\n  | {\n      kind: 'a';\n    }\n  | { kind: 'b', n?: string[] } | { kind: 'c' };\n".to_string()),
-        ("two arms of one kind", format!("{} | {{ kind: 'a'; z: 1 }};\n", S.trim_end().trim_end_matches(';')),
-         format!("{} | {{ kind: 'a'; z: 1 }};\n", S_C.trim_end().trim_end_matches(';'))),
+        ("lines", "\n  | { kind: 'a' }\n  | { kind: 'b' }", "\n  | { kind: 'c' }"),
+        ("readonly", "{ readonly kind: 'a' } | { readonly kind: 'b' }", " | { readonly kind: 'c' }"),
+        ("quoted name", "{ 'kind': 'a' } | { kind: 'b' }", " | { 'kind': 'c' }"),
+        ("two of one kind", "{ kind: 'a' } | { kind: 'b' } | { kind: 'b'; m: 1 }", " | { kind: 'c' }"),
+        ("other members", "{ kind: 'a'; n?: 1; m(): void } | { kind: 'b' }", " | { kind: 'c'; n: S[] }"),
     ];
-    for (name, base, member) in &table {
-        found_in_one(name, [base, member], &added, "return never", "S", KIND_C);
+    let switch = user("s: S", "s.kind", OLD, SATISFIES);
+    for (name, old, new) in table {
+        let before = format!("export type S = {old};\n");
+        let after = format!("export type S = {old}{new};\n");
+        found(name, [&before, &after], &switch, "s satisfies");
     }
 
-    let base = "enum E {\n  A = 'a',\n  B = 'b',\n}\n";
-    let member = "enum E {\n  A = 'a',\n  B = 'b',\n  C = 'c',\n}\n";
-    let old = "case E.A: return 1;\ncase E.B: return 2;";
-    let added = on("s: E", "s", old, SATISFIES);
-    found_in_one("enum", [base, member], &added, "s satisfies", "E", "`E.C`");
-
-    let two = S_C.replace(" };\n", " } | { kind: \"d\" };\n");
-    let versions = one_file(S, &two, &on("s: S", "s.kind", OLD, SATISFIES));
-    let rest = "added `kind: \"c\"`, `kind: \"d\"` to `S`, but {} added a `switch` with a `never` \
-                check that lacks them (line 11)";
-    assert_found("two", &[("x.ts", strs(&versions))], "x.ts", "S", rest);
+    let before = "export type S = { v: 1 } | { v: 2 };\n";
+    let after = "export type S = { v: 1 } | { v: 2 } | { v: 3 };\n";
+    let numbers = user("s: S", "s.v", "case 1: case 2: return 1;", SATISFIES);
+    let line = numbers.lines().position(|l| l == SATISFIES).unwrap() + 1;
+    let want = format!("{} (line {line})", FOUND.replace("\"c\"", "3"));
+    let numbers = files([before, after], N, [Z, Z, &numbers]);
+    assert_found("numbers", &numbers, "b.ts", "S", &want);
 }
 
 /// "A `never(..)` whose parameter is not typed `never`."
 #[test]
-fn function_takes_no_never() {
-    let added = on("s: S", "s.kind", OLD, CALL);
-    for ty in ["unknown", "string", "S", "never[]"] {
-        let versions =
-            one_file(S, S_C, &added).map(|text| text.replace("x: never", &format!("x: {ty}")));
-        assert_silent(ty, &[("x.ts", strs(&versions))]);
+fn function_takes_more() {
+    let b = user("s: S", "s.kind", OLD, CALL);
+    for ty in ["unknown", "string", "never | null", "never[]"] {
+        let n = format!("export function never(x: {ty}): never {{\n  throw x;\n}}\n");
+        assert_silent(ty, &files([S, S_C], &n, [Z, Z, &b]));
     }
-}
-
-/// The check can't tell what the function takes. That holds for the bead's
-/// `ts-never-member` when only its changed files are passed.
-#[test]
-fn function_not_in_the_merge() {
-    let added = on("s: S", "s.kind", OLD, CALL);
-    let user = format!("import {{ S }} from './a';\nimport {{ never }} from './n';\n{added}");
-    let files = [("a.ts", [S, S_C, S]), ("b.ts", ["", "", &user])];
-    assert_silent("not in the merge", &files);
 }
 
 /// "A subject that was narrowed before the switch, or assigned in it."
 #[test]
-fn doubt_about_the_subject() {
-    let good = on("s: S, q: Q, n: N", "s.kind", OLD, SATISFIES);
-    let before = |code: &str| good.replace("switch", &format!("{code}\nswitch"));
-    let inside = |code: &str| good.replace("return 1;", &format!("{code} return 1;"));
+fn narrowed_or_assigned() {
+    let good = user("s: S, q: S", "s.kind", OLD, SATISFIES);
     #[rustfmt::skip]
-    let table = [
-        ("narrowed", before("if (s.kind === 'c') return 0;")),
-        ("assigned before", before("s = g();")),
-        ("after return", before("return 0;")),
-        ("assigned", inside("s = g();")),
-        ("property assigned", inside("s.kind = 'b';")),
-        ("destructured", inside("({ s } = g());")),
-        ("destructured to another name", inside("({ q: s } = g());")),
-        ("array", inside("[q, s] = g();")),
-        ("with an operator", inside("s ||= g();")),
-        ("increment", inside("s++;")),
-        ("element", inside("s['n'] = 1;")),
-        ("not null", inside("s!.n = 1;")),
-        ("loop", inside("for (s of g()) {}")),
-        ("optional chain", on("s: S", "s?.kind", OLD, SATISFIES)),
-        ("subscript", on("s: S", "s['kind']", OLD, SATISFIES)),
-        ("deeper", on("s: S", "s.a.kind", OLD, SATISFIES)),
-        ("another property", on("s: S", "s.n", OLD, SATISFIES)),
-        ("the object", on("s: S", "s", OLD, SATISFIES)),
-        ("optional parameter", on("s?: S", "s.kind", OLD, SATISFIES)),
-        ("falls through", on("s: S", "s.kind", "case 'a': return 1;\ncase 'b':", SATISFIES)),
-        ("local", "function f(q: S) {\nconst s: S = q;\nswitch (s.kind) {\ncase 'a': return 1;\ncase 'b': return 2;\ndefault: s satisfies never;\n}\n}\n".to_string()),
+    let before = [
+        "if (s.kind === 'c') return 0;",
+        "if (!g(s)) return 0;",
+        "s = q;",
+        "s.kind = 'a';",
+        "return 0;",
     ];
-    for (name, added) in table {
-        silent_in_one(name, [S, S_C], &added);
+    for code in before {
+        silent(code, [S, S_C], &good.replace("switch", &format!("{code}\nswitch")));
     }
-    // Only read, or a property of that name on something else.
-    for code in ["n[s.kind] = 1;", "n[s.kind]++;", "q.s = s;", "q = s;"] {
-        found_in_one(code, [S, S_C], &inside(code), "s satisfies", "S", KIND_C);
-    }
-
-    // Also for a union of literals.
-    let literals = ["type S = 'a' | 'b';\n", "type S = 'a' | 'b' | 'c';\n"];
-    let plain = good.replace("s.kind", "s");
-    let assigned = plain.replace("return 1;", "s = 'b'; return 1;");
-    silent_in_one("literal assigned", literals, &assigned);
-    let what = "`\"c\"` to `S`";
-    found_in_one("literal", literals, &plain, "s satisfies", "S", what);
-}
-
-#[test]
-fn doubt_about_the_check() {
-    for default in [
-        "default: return never(s.kind);",
-        "default: s.kind satisfies never;",
-        "default: q satisfies never;",
-        "default: s satisfies string;",
-        "default: s satisfies never[];",
-        "default: s as never;",
-        "default: (s as never) satisfies never;",
-        "default: g(s satisfies never);",
-        "default: g(); s satisfies never;",
-        "default: if (q) s satisfies never;",
-        "default:\n// @ts-expect-error later\ns satisfies never;",
-        "default: {\n// @ts-ignore\nreturn s satisfies never;\n}",
-        "default: return 0;",
-    ] {
-        silent_in_one(default, [S, S_C], &on("s: S, q: Q", "s.kind", OLD, default));
+    #[rustfmt::skip]
+    let within = [
+        "s = q;", "s.kind = 'a';", "s['kind'] = 'a';", "s.n += 1;", "s.n++;", "--s.n;", "(s) = q;",
+        "s!.n = 1;", "[s] = [q];", "({ s } = { s: q });", "({ q: s } = { q });", "[s.n] = [1];",
+        "for (s of [q]) g();", "for (s.n of [1]) g();", "(() => { s = q; })();",
+    ];
+    for code in within {
+        let inside = good.replace("return 1;", &format!("{code} return 1;"));
+        silent(code, [S, S_C], &inside);
+        let after = format!("{}{code}\n}}\n", good.strip_suffix("}\n").unwrap());
+        silent(code, [S, S_C], &after);
     }
 }
 
 /// "A union whose members can't all be read, such as one with an imported part."
 #[test]
-fn doubt_about_the_union() {
-    let added = on("s: S", "s.kind", OLD, SATISFIES);
-    let arm = |arm: &str| {
-        let with = |s: &str| s.replace("export type S = ", &format!("export type S = {arm} | "));
-        [with(S), with(S_C)]
-    };
+fn unreadable_unions() {
+    let switch = user("s: S", "s.kind", OLD, SATISFIES);
+    #[rustfmt::skip]
+    let members = [
+        "T", "T<1>", "T['x']", "{ kind: 'd' } & T", "({ kind: 'd' })", "'d'", "null",
+        "{ kind?: 'd' }", "{ kind: string }", "{ kind: 'd' | 'e' }", "{ kind: E.D }", "{ kind: true }",
+        "{ kind: 'd'; kind: 'e' }", "{ kind(): 'd' }", "{ type: 'd' }", "{}",
+        "{ [k: string]: 'd' }", "{ ['kind']: 'd' }", "{ kind: 'd'; (): void }",
+    ];
+    for member in members {
+        let import = "import { T, E } from './t';\n";
+        let before = format!("{import}export type S = {{ kind: 'a' }} | {{ kind: 'b' }} | {member};\n");
+        let after = before.replace("{ kind: 'b' } |", "{ kind: 'b' } | { kind: 'c' } |");
+        silent(member, [&before, &after], &switch);
+    }
+    let generic = [S, S_C].map(|s| s.replace("type S", "type S<T>"));
+    silent("generic", [&generic[0], &generic[1]], &switch);
+    // TypeScript narrows no object that is alone, or alike in the property.
+    let one = user("s: S", "s.kind", "case 'a': return 1;", SATISFIES);
+    let after = "export type S = { kind: 'a' } | { kind: 'c' };\n";
+    silent("one member", ["export type S = { kind: 'a' };\n", after], &one);
+    let alike = "export type S = { kind: 'a'; n: 1 } | { kind: 'a' };\n";
+    silent("one kind", [alike, after], &one);
+}
+
+#[test]
+fn doubt_about_the_switch() {
+    let c = "case 'c': return 3;";
     #[rustfmt::skip]
     let table = [
-        ("imported arm", arm("D").map(|s| format!("import {{ D }} from './d';\n{s}"))),
-        ("local arm", arm("D").map(|s| format!("type D = {{ kind: 'a' }};\n{s}"))),
-        ("intersection", arm("(D & { kind: 'a' })")),
-        ("bare intersection", arm("D & { kind: 'a' }")),
-        ("generic", [S, S_C].map(|s| s.replace("type S", "type S<T>"))),
-        ("optional kind", arm("{ kind?: 'a' }")),
-        ("string kind", arm("{ kind: string }")),
-        ("union kind", arm("{ kind: 'a' | 'b' }")),
-        ("boolean kind", arm("{ kind: true }")),
-        ("enum kind", arm("{ kind: E.A }")),
-        ("null", arm("null")),
-        ("no kind", arm("{ n: 1 }")),
-        ("no type", arm("{ kind }")),
-        ("empty", arm("{}")),
-        ("index signature", arm("{ kind: 'a'; [k: string]: unknown }")),
-        ("method", arm("{ kind: 'a'; g(): void }")),
-        ("kind twice", arm("{ kind: 'a'; kind: 'b' }")),
-        ("mapped", arm("{ [K in 'kind']: 'a' }")),
-        ("new arm reuses a kind", [S.to_string(), S_C.replace("\"c\"", "\"a\"")]),
-        ("interface", [S, S_C].map(|_| "interface S { kind: 'a' | 'b' }\n".to_string())),
+        ("has the member", user("s: S", "s.kind", &format!("{OLD}\n{c}"), SATISFIES)),
+        ("optional chain", user("s: S", "s?.kind", OLD, SATISFIES)),
+        ("subscript", user("s: S", "s['kind']", OLD, SATISFIES)),
+        ("deeper", user("s: S", "s.kind.kind", OLD, SATISFIES)),
+        ("another property", user("s: S", "s.type", OLD, SATISFIES)),
+        ("private", user("s: S", "s.#kind", OLD, SATISFIES)),
+        ("no annotation", user("s", "s.kind", OLD, SATISFIES)),
+        ("optional parameter", user("s?: S", "s.kind", OLD, SATISFIES)),
+        ("array", user("s: S[]", "s.kind", OLD, SATISFIES)),
+        ("whole object", user("s: S", "s", OLD, SATISFIES)),
+        ("unreadable case", user("s: S", "s.kind", &format!("{OLD}\ncase K: return 3;"), SATISFIES)),
+        ("member case", user("s: S", "s.kind", &format!("{OLD}\ncase S.c: return 3;"), SATISFIES)),
+        ("falls through", user("s: S", "s.kind", "case 'a': return 1;\ncase 'b':", SATISFIES)),
+        ("ts-nocheck", format!("// @ts-nocheck\n{}", user("s: S", "s.kind", OLD, SATISFIES))),
     ];
-    for (name, [base, member]) in &table {
-        silent_in_one(name, [base, member], &added);
+    for (name, text) in &table {
+        silent(name, [S, S_C], text);
     }
-    // Not a union: TypeScript doesn't narrow it, so the switch was broken.
-    let one = "export type S = { kind: \"a\"; n: number };\n";
-    let added = on("s: S", "s.kind", "case 'a': return 1;", SATISFIES);
-    silent_in_one("one arm", [one, S], &added);
+    for default in [
+        "default: s.kind satisfies never;",
+        "default: q satisfies never;",
+        "default: s satisfies unknown;",
+        "default: s satisfies never[];",
+        "default: (s as never) satisfies never;",
+        "default: s as never;",
+        "default: q(s satisfies never);",
+        "default: q(); s satisfies never;",
+        "default: if (q) s satisfies never;",
+        "default: return never(s.kind);",
+        "default: {\n// @ts-ignore\ns satisfies never;\n}",
+        "default: {\n// @ts-expect-error later\ns satisfies never;\n}",
+        "default: return 0;",
+    ] {
+        silent(default, [S, S_C], &user("s: S, q: Q", "s.kind", OLD, default));
+    }
+}
+
+/// The side that adds the member fails to compile alone: the base has a check
+/// that this one can't read, and the other side only rewrites it.
+#[test]
+fn already_broken_unreadable() {
+    let new = user("s: S", "s.kind", OLD, SATISFIES);
+    let lines = user("s: S", "s", OLD, SATISFIES);
+    #[rustfmt::skip]
+    let table = [
+        ("reordered", user("s: S", "s.kind", OLD, "default: q(); s satisfies never;")),
+        ("subscript", user("s: S", "s['kind']", OLD, SATISFIES)),
+        ("by its return type", user("s: S", "s.kind", OLD, "").replace("s: S)", "s: S): number")),
+        ("alias of never", user("s: S", "s.kind", OLD, "default: const x: Never = s;")),
+        ("local", user("p: S", "s.kind", OLD, SATISFIES).replace("switch", "const s = p;\nswitch")),
+        ("if and else", format!("{Z}\nexport function f(s: S) {{\nif (s.kind === 'a') return 1;\n\
+            if (s.kind === 'b') return 2;\nreturn never(s);\n}}\n")),
+    ];
+    for (name, base) in &table {
+        not_new(name, [S, S_C], base, &new);
+        let renamed = new.replace("function f(", "function h(");
+        not_new(&format!("{name}, renamed"), [S, S_C], base, &renamed);
+        let method = format!("{Z}\nclass T {{\nf(s: S) {{\nswitch (s.kind) {{\n{OLD}\n{SATISFIES}\n}}\n}}\n}}\n");
+        not_new(&format!("{name}, now a method"), [S, S_C], base, &method);
+
+        // Moved to another file, under its name or a new one.
+        for moved in [&new, &renamed] {
+            let [a, n, _] = files([S, S_C], N, [Z; 3]);
+            let four = [a, n, ("b.ts", [base, base, Z]), ("c.ts", ["", "", moved.as_str()])];
+            assert_silent(&format!("{name}, moved"), &four);
+        }
+        // Taken out of a function that stays.
+        let kept = format!("{Z}\nexport function f(s: S) {{\nreturn h(s);\n}}\n");
+        let split = renamed.replace(Z, &kept);
+        not_new(&format!("{name}, taken out"), [S, S_C], base, &split);
+    }
+    for base in [
+        user("s: S", "s", OLD, "default: q(); s satisfies never;"),
+        user("s: S", "s", OLD, "").replace("s: S)", "s: S): number"),
+        user("s: S", "s", OLD, "default: const x: Never = s;"),
+    ] {
+        not_new(&base, [L, L_C], &base, &lines);
+    }
+    // An unnamed statement moves into a function.
+    let base = format!("{Z}\n[1].map((s: S) => {{\nswitch (s['kind']) {{\n{OLD}\n{SATISFIES}\n}}\n}});\n");
+    not_new("unnamed statement", [S, S_C], &base, &new);
+}
+
+/// Code that stays, whatever it checks, doesn't hide a new function.
+#[test]
+fn beside_old_code() {
+    let g = format!("\nfunction g(s: S) {{\nswitch (s.kind) {{\n{OLD}\ndefault: return 0;\n}}\n}}\n");
+    let base = format!("{Z}{g}");
+    let new = user("s: S", "s.kind", OLD, SATISFIES).replace(Z, &base);
+    let line = new.lines().position(|l| l == SATISFIES).unwrap() + 1;
+    let want = format!("{FOUND} (line {line})");
+    let three = files([S, S_C], N, [&base, &base, &new]);
+    assert_found("beside", &three, "b.ts", "S", &want);
+}
+
+/// An old function that checked nothing gets the switch.
+#[test]
+fn added_to_an_old_function() {
+    let old = |parameter: &str, body: &str| {
+        format!("{Z}\nexport function f({parameter}): number {{\n{body}\n}}\n")
+    };
+    let added = |ty: [&str; 2], base: &str, new: &str| {
+        let line = new.lines().position(|l| l.starts_with("default:")).unwrap() + 1;
+        let want = format!("{FOUND} (line {line})");
+        assert_found(base, &files(ty, N, [base, base, new]), "b.ts", "S", &want);
+    };
+    let variable = "default: const x: never = s; return x;";
+    for default in [variable, SATISFIES, CALL] {
+        for (ty, subject) in [([L, L_C], "s"), ([S, S_C], "s.kind")] {
+            let switch = format!("switch ({subject}) {{\n{OLD}\n{default}\n}}");
+            let new = old("s: S", &switch);
+            added(ty, &old("s: S", "return 0;"), &new);
+            added(ty, &old("s: S", "// never a switch on s\nreturn 0;"), &new);
+            added(ty, &old("", "return 0;"), &new);
+            let one_line = format!("{Z}\nexport function f(s: S): number {{ return 0; }}\n");
+            added(ty, &one_line, &new);
+            // What stays may use the parameter.
+            let after = old("s: S", &format!("{switch}\nreturn g(s);"));
+            added(ty, &old("s: S", "return g(s);"), &after);
+        }
+    }
+    let new = old("s: S", &format!("switch (s) {{\n{OLD}\n{variable}\n}}"));
+    added([L, L_C], &old("s: S", "return s.length;"), &new);
+
+    // An unnamed statement.
+    let call = |body: &str| format!("{Z}\n[1].map((s: S) => {{\n{body}\n}});\n");
+    let switch = format!("switch (s) {{\n{OLD}\n{variable}\n}}");
+    added([L, L_C], &call("return 0;"), &call(&switch));
+    added([L, L_C], Z, &call(&switch));
+
+    // Each may have been broken by the new member.
+    let new = old("s: S", &format!("switch (s.kind) {{\n{OLD}\n{SATISFIES}\n}}"));
+    #[rustfmt::skip]
+    let table = [
+        old("s: S", "return T[s.kind];"),
+        old("s: S", "return s.n;"),
+        old("s: S", "return g(s);"),
+        old("s: S", "const t: Record<string, number> = {};\nreturn 0;"),
+        old("p: S", "return g(p);"),
+        old("{ kind }: S", "return T[kind];"),
+    ];
+    for base in &table {
+        not_new(base, [S, S_C], base, &new);
+    }
+}
+
+/// Moving a switch out of a function is seen whatever comments say.
+#[test]
+fn already_broken_taken_out() {
+    let new = |kept: &str| {
+        let h = user("s: S", "s.kind", OLD, SATISFIES).replace("function f(", "function h(");
+        let f = format!("{Z}\nexport function f(s: S) {{\n{kept}\nreturn h(s);\n}}\n");
+        h.replace(Z, &f)
+    };
+    let base = user("s: S", "s['kind']", OLD, SATISFIES);
+    #[rustfmt::skip]
+    let comments = [
+        "// the switch is in h, and it ends in never",
+        "/* the switch is in h,\nand it ends in never */",
+        "g('it\\'s'); // the switch is in h, and it ends in never",
+        "g(/\\//, `//`, 'http://x'); // the switch is in h, and it ends in never",
+    ];
+    for comment in comments {
+        not_new(comment, [S, S_C], &base, &new(comment));
+    }
+    let record = format!(
+        "{Z}\nexport function f(s: S) {{\nconst t: Record<S[\"kind\"], number> = {{ a: 1, b: 2 }};\n\
+         return t[s.kind];\n}}\n"
+    );
+    not_new("Record", [S, S_C], &record, &new(""));
+
+    // A comment that goes is no code that goes.
+    let kept = format!("{Z}\nexport function g() {{\n// never a switch\nreturn 0;\n}}\n");
+    let without = kept.replace("// never a switch\n", "");
+    let b = user("s: S", "s.kind", OLD, SATISFIES).replace(Z, &without);
+    let line = b.lines().position(|l| l == SATISFIES).unwrap() + 1;
+    let want = format!("{FOUND} (line {line})");
+    let three = files([S, S_C], N, [&kept, &kept, &b]);
+    assert_found("comment removed", &three, "b.ts", "S", &want);
+}
+
+/// The start of a file that uses the type, with what else it imports.
+fn head(import: &str) -> String {
+    format!("{import}{Z}")
+}
+
+/// `function name(s: S)` with `body`.
+fn function(name: &str, body: &str) -> String {
+    format!("\nexport function {name}(s: S): number {{\n{body}\n}}\n")
+}
+
+/// The new function that holds the switch.
+fn holder(name: &str) -> String {
+    function(name, &format!("switch (s.kind) {{\n{OLD}\n{SATISFIES}\n}}"))
+}
+
+/// Bodies of an old `f(s: S)` that fail to compile once `S` has another member,
+/// with no `switch`, `never` or `Record`.
+const OTHER_CHECKS: [&str; 6] = [
+    "const t = { a: 1, b: 2 };\nreturn t[s.kind];",
+    "const t: { [K in S[\"kind\"]]: number } = { a: 1, b: 2 };\nreturn t[s.kind];",
+    "const k: \"a\" | \"b\" = s.kind;\nreturn g(k);",
+    "if (s.kind === \"a\") return 1;\nreturn s.m;",
+    "if (s.kind === \"a\") {\nreturn 1;\n} else if (s.kind === \"b\") {\nreturn 2;\n}",
+    "return { a: 1, b: 2 }[s.kind];",
+];
+
+/// The old function checked by other means, and now calls the new one.
+#[test]
+fn already_broken_taken_out_other_forms() {
+    let (h, z) = (holder("h"), Z);
+    for body in OTHER_CHECKS {
+        let base = format!("{z}{}", function("f", body));
+        let f = function("f", "return h(s);");
+        not_new(body, [S, S_C], &base, &format!("{z}{f}{h}"));
+        let between = function("g", "return h(s);");
+        let through = format!("{z}{}{between}{h}", function("f", "return g(s);"));
+        not_new(&format!("{body}, through g"), [S, S_C], &base, &through);
+
+        // In a new file, under each name an import may give it.
+        let c = format!("{z}{h}");
+        let default = c.replace("export function h", "export default function h");
+        let unnamed = c.replace("export function h", "export default function ");
+        for (import, call, c) in [
+            ("import { h } from './c';\n", "return h(s);", &c),
+            ("import { h as k } from './c';\n", "return k(s);", &c),
+            ("import * as c from './c';\n", "return c.h(s);", &c),
+            ("import k from './c';\n", "return k(s);", &default),
+            ("import k from './c';\n", "return k(s);", &unnamed),
+            ("import { default as k } from './c';\n", "return k(s);", &unnamed),
+        ] {
+            let b = format!("{}{}", head(import), function("f", call));
+            let [a, n, _] = files([S, S_C], N, [z; 3]);
+            let four = [a, n, ("b.ts", [&base, &base, &b]), ("c.ts", ["", "", c])];
+            assert_silent(&format!("{body}, {import}"), &four);
+        }
+
+        // Under another name for the type.
+        let renamed = |text: &str| {
+            text.replace("{ S }", "{ S as T }")
+                .replace("s: S)", "s: T)")
+                .replace("S[", "T[")
+        };
+        let new = renamed(&format!("{z}{f}{h}"));
+        not_new(&format!("{body}, S as T"), [S, S_C], &renamed(&base), &new);
+        // Only the old function's file calls it so.
+        let import = "import { h } from './c';\n";
+        let b = renamed(&format!("{}{f}", head(import)));
+        let [a, n, _] = files([S, S_C], N, [z; 3]);
+        let old = renamed(&base);
+        let four = [a, n, ("b.ts", [&old, &old, &b]), ("c.ts", ["", "", &c])];
+        assert_silent(&format!("{body}, S as T in one file"), &four);
+        // The old one is gone.
+        let new = renamed(&format!("{z}{h}"));
+        not_new(&format!("{body}, S as T, removed"), [S, S_C], &renamed(&base), &new);
+
+        // Methods.
+        let class = |f: &str, h: &str| format!("{z}\nexport class C {{\nf(s: S): number {{\n{f}\n}}\n{h}}}\n");
+        let method = format!("h(s: S): number {{\nswitch (s.kind) {{\n{OLD}\n{SATISFIES}\n}}\n}}\n");
+        let new = class("return this.h(s);", &method);
+        not_new(&format!("{body}, method"), [S, S_C], &class(body, ""), &new);
+    }
+    let one_line = |body: &str| format!("{z}\nexport function f(s: S): number {{ {body} }}\n");
+    let base = one_line("const t = { a: 1, b: 2 }; return t[s.kind];");
+    let new = format!("{}{h}", one_line("return h(s);"));
+    not_new("one line", [S, S_C], &base, &new);
+
+    // An unnamed statement.
+    let call = |body: &str| format!("{z}\n[1].map((s: S) => {{\n{body}\n}});\n");
+    let new = format!("{}{h}", call("return h(s);"));
+    not_new("unnamed statement", [S, S_C], &call(OTHER_CHECKS[0]), &new);
+}
+
+/// Old code that shows no sign of a check doesn't hide the new function.
+#[test]
+fn new_function_called_by_old_code() {
+    let (h, z) = (holder("h"), Z);
+    let old = "const t = q();\nreturn t;";
+    let plain = |body: &str| format!("\nexport function f(q: Q): number {{\n{body}\n}}\n");
+    for (name, before, after) in [
+        ("gains a line", function("f", old), function("f", &format!("h(s);\n{old}"))),
+        ("loses a line, no call", function("f", old), function("f", "return q();")),
+        ("doesn't name the type", plain(old), plain("return h(q);")),
+        ("loses a comment", function("f", &format!("// q\n{old}")), function("f", &format!("h(s);\n{old}"))),
+    ] {
+        let base = format!("{z}{before}");
+        let new = format!("{z}{after}{h}");
+        let line = new.lines().position(|l| l == SATISFIES).unwrap() + 1;
+        let want = format!("{FOUND} (line {line})");
+        let three = files([S, S_C], N, [&base, &base, &new]);
+        assert_found(name, &three, "b.ts", "S", &want);
+    }
 }
 
 #[test]
 fn already_broken_or_not_new() {
-    let user = |clauses: &str, default: &str| {
-        let switch = on("s: S", "s.kind", clauses, default);
-        format!("import {{ S }} from './a';\n{switch}")
-    };
-    let good = user(OLD, SATISFIES);
-    let edited = format!("{good}\n{Z}");
-    let lacks_b = user("case 'a': return 1;", SATISFIES);
-    let has_c = user(&format!("{OLD}\ncase 'c': return 3;"), SATISFIES);
-    let loose = user(OLD, "default: return 0;");
-    let a: File = ("a.ts", [S, S_C, S]);
-    let u: File = ("b.ts", ["", "", &good]);
-    #[rustfmt::skip]
-    let table: [(&str, [File; 2]); 9] = [
-        ("one side did both", [a, ("b.ts", ["", &good, ""])]),
-        ("old switch", [a, ("b.ts", [&good; 3])]),
-        ("old switch in an edited file", [a, ("b.ts", [&good, &good, &edited])]),
-        ("added incomplete", [a, ("b.ts", ["", "", &lacks_b])]),
-        ("broken in the base", [a, ("b.ts", [&lacks_b, &lacks_b, &format!("{lacks_b}{Z}")])]),
-        ("has the case", [a, ("b.ts", ["", "", &has_c])]),
-        ("no member added", [("a.ts", [S; 3]), u]),
-        ("both sides add it", [("a.ts", [S, S_C, S_C]), u]),
-        ("old member", [("a.ts", [S_C; 3]), u]),
-    ];
-    for (name, files) in &table {
-        assert_silent(name, files);
+    let new = user("s: S", "s.kind", OLD, SATISFIES);
+    let edited = format!("{new}\nexport const y = 1;\n");
+    let lacks_b = new.replace("case 'b': return 2;\n", "");
+    let old_g = new.replace("function f(", "function g(");
+    let second = format!("{old_g}{}", new.strip_prefix(Z).unwrap());
+    for (name, versions) in [
+        ("one side did both", [Z, new.as_str(), Z]),
+        ("old switch", [&new, &new, &new]),
+        ("old switch left broken", [&new, &new, &edited]),
+        ("added incomplete", [Z, Z, &lacks_b]),
+        ("beside a broken one", [&old_g, &old_g, &second]),
+    ] {
+        assert_silent(name, &files([S, S_C], N, versions));
     }
-    // The same files with a new check in an old switch: found.
-    let files = [a, ("b.ts", [&*loose, &*loose, &*good])];
-    let rest = format!("added {KIND_C}, {LACKS} (line 6)");
-    assert_found("check added", &files, "b.ts", "S", &rest);
-}
-
-/// The type's file and a user of it that one side changes from `old` to `new`.
-fn edited<'a>(old: &'a str, new: &'a str) -> [File<'a>; 2] {
-    [("a.ts", [S, S_C, S]), ("b.ts", [old, old, new])]
-}
-
-/// The base already has a `never` check on the type, in a form that the check
-/// can't read, so the side that adds the member is broken alone.
-#[test]
-fn already_checked_in_another_form() {
-    let head = "import { S } from './a';\n";
-    let user = |code: &str| format!("{head}{code}");
-    let good = user(&on("s: S", "s.kind", OLD, SATISFIES));
-    let with = |default: &str| user(&on("s: S", "s.kind", OLD, default));
-    let imports = |names: &str, text: &str| format!("import {{ {names} }} from './n';\n{text}");
-    let ifs = |last: &str| {
-        user(&format!(
-            "function f(s: S) {{\nif (s.kind === 'a') return 1;\nelse if (s.kind === 'b') return \
-             2;\nelse {last}\n}}\n"
-        ))
-    };
-    let method = |default: &str| {
-        user(&format!(
-            "class K {{\nassertNever(x: never): never {{ throw x; }}\nf(s: S) {{\nswitch \
-             (s.kind) {{\n{OLD}\n{default}\n}}\n}}\n}}\n"
-        ))
-    };
-    let late = "default: g(); s satisfies never;";
-    let unchanged = with(late);
-    let beside = format!(
-        "{unchanged}{}",
-        on("s: S", "s.kind", OLD, SATISFIES).replace("function f", "function h")
-    );
-    #[rustfmt::skip]
-    let table = [
-        ("reordered", with(late), with("default: s satisfies never; g();")),
-        ("subscript", user(&on("s: S", "s['kind']", OLD, SATISFIES)), good.clone()),
-        ("local", good.replace("switch (s.kind)", "const k = s.kind;\nswitch (k)"), good.clone()),
-        ("if and satisfies", ifs("s satisfies never;"), good.clone()),
-        ("if and a call", imports("assertNever", &ifs("assertNever(s);")), good.clone()),
-        ("only a call", imports("assertNever", &ifs("assertNever(s);")),
-         imports("assertNever", &good)),
-        ("after the switch",
-         user(&format!("function f(s: S) {{\nswitch (s.kind) {{\n{OLD}\n}}\nconst x: never = s;\n}}\n")),
-         good.clone()),
-        ("method", method("default: return this.assertNever(s);"), method(SATISFIES)),
-        ("function not in the merge", imports("never", &with(CALL)), imports("never", &good)),
-        ("function of another name", imports("absurd", &with("default: return absurd(s);")),
-         imports("absurd", &good)),
-        ("class", imports("Unreachable", &with("default: throw new Unreachable(s);")),
-         imports("Unreachable", &good)),
-        ("barrel", good.replace("./a", "./index"), good.clone()),
-        ("beside an unchanged one", unchanged, beside),
+    let [_, n, b] = files([S, S_C], N, [Z, Z, &new]);
+    assert_silent("no member added", &[("a.ts", [S; 3]), n, b]);
+    assert_silent("both add the member", &[("a.ts", [S, S_C, S_C]), n, b]);
+    // An old switch on another property is broken before the merge.
+    let types = [
+        "export type S = { kind: 'a'; t: 1 } | { kind: 'b'; t: 2 };\n",
+        "export type S = { kind: 'a'; t: 1 } | { kind: 'b'; t: 2 } | { kind: 'c'; t: 3 };\n",
     ];
-    for (name, old, new) in &table {
-        assert_silent(name, &edited(old, new));
-    }
-}
-
-/// The base passes the value to a function that takes a `never`, of any name and
-/// outside a `switch`, so the side that adds the member is broken alone.
-#[test]
-fn already_checked_by_a_call_anywhere() {
-    let head = "import { S } from './a';\n";
-    let helper = N.replace("function never", "function unreachable");
-    let import = "import { unreachable } from './n';\n";
-    let chain = |last: &str| {
-        format!(
-            "function f(s: S) {{\nif (s.kind === 'a') return 1;\nif (s.kind === 'b') return \
-             2;\n{last}\n}}\n"
-        )
-    };
-    let old = chain("return unreachable(s);");
-    let new = on("s: S", "s.kind", OLD, SATISFIES);
-    let beside = format!("{old}{}", new.replace("function f", "function h"));
-    let kind = chain("return unreachable(s.kind);");
-    #[rustfmt::skip]
-    let table = [
-        ("rewritten", old.clone(), new.clone()),
-        ("statement", chain("unreachable(s);"), new.clone()),
-        ("an unchanged one beside", old.clone(), beside),
-        ("an unchanged switch beside", on("s: S", "s.kind", OLD, "default: return unreachable(s);"),
-         format!("{}{}", on("s: S", "s.kind", OLD, "default: return unreachable(s);"),
-                 new.replace("function f", "function h"))),
-        ("in a class", format!("class K {{\n{}}}\n", old.replace("function ", "")),
-         format!("class K {{\n{}}}\n", new.replace("function ", ""))),
-    ];
-    for (name, old, new) in &table {
-        let same_file = |code: &str| format!("{head}{helper}{code}");
-        assert_silent(name, &edited(&same_file(old), &same_file(new)));
-        let imported = |code: &str| format!("{head}{import}{code}");
-        let (old, new) = (imported(old), imported(new));
-        let [a, b] = edited(&old, &new);
-        assert_silent(name, &[a, b, ("n.ts", [&helper; 3])]);
-        // `yonk check` doesn't pass an unchanged `n.ts`.
-        assert_silent(name, &[a, b]);
-    }
-    // The import goes with the call, and no version of the base has a `never`.
-    let (old_user, new_user) = (format!("{head}{import}{old}"), format!("{head}{new}"));
-    assert_silent("import removed", &edited(&old_user, &new_user));
-    // Other callees and arguments that can't be read.
-    #[rustfmt::skip]
-    let table = [
-        ("namespace", format!("import * as n from './n';\n{}", chain("return n.unreachable(s);"))),
-        ("this", format!("{};\n", chain("return this.unreachable(s);").trim_end())),
-        ("arrow", format!("const unreachable = (x: never) => x;\n{old}")),
-        ("class", format!("import {{ Bad }} from './n';\n{}", chain("throw new Bad(s);"))),
-        ("property", format!("{import}{kind}")),
-    ];
-    for (name, old) in &table {
-        let new = format!("{head}{new}");
-        assert_silent(name, &edited(&format!("{head}{old}"), &new));
-    }
-}
-
-/// A side that only moves a complete switch to another file adds no check.
-#[test]
-fn switch_moved_to_another_file() {
-    let head = "import { S } from './a';\n";
-    let switch = on("s: S", "s.kind", OLD, SATISFIES);
-    let (old, rest) = (format!("{head}{switch}{Z}"), Z);
-    let new = format!("{head}export {switch}");
-    let a: File = ("a.ts", [S, S_C, S]);
-    let files = [a, ("b.ts", [&old, &old, rest]), ("c.ts", ["", "", &new])];
-    assert_silent("moved", &files);
-    // Another switch in the new file is found.
-    let other = switch.replace("function f", "function h");
-    let new = format!("{head}{other}");
-    let files = [a, ("b.ts", [&old, &old, rest]), ("c.ts", ["", "", &new])];
-    let rest = format!("added {KIND_C}, {LACKS} (line 6)");
-    assert_found("another", &files, "c.ts", "S", &rest);
-}
-
-/// Code of the base that is no `never` check on the type hides nothing.
-#[test]
-fn still_reported_beside() {
-    let head = "import { S } from './a';\nimport { T } from './t';\n";
-    let new = on("s: S", "s.kind", OLD, SATISFIES);
-    let other = |ty: &str, default: &str| {
-        let switch = on(&format!("s: {ty}"), "s.kind", OLD, default);
-        format!("{head}{}", switch.replace("function f", "function h"))
-    };
-    let plain = other("S", "default: return String(s);");
-    let error = other("S", "default: throw new Error(s);");
-    let on_t = other("T", "default: g(); s satisfies never;");
-    let loose = |default: &str| format!("{head}{}", on("s: S", "s.kind", OLD, default));
-    let plain_call = format!(
-        "{head}function log(x: S) {{}}\nfunction g(q: S) {{ if (q.kind === 'a') log(q); }}\nfunction \
-         f(s: S) {{\n"
-    );
-    let first_call = format!("{head}import {{ log }} from './n';\nfunction f(s: S) {{\nlog(s);\n");
-    let method = new.replace("function ", "");
-    let class = |added: &str| {
-        format!(
-            "{head}class K {{\ng(s: S) {{\nif (s.kind === 'a') return this.n(s);\n}}\n{added}}}\n"
-        )
-    };
-    #[rustfmt::skip]
-    let table = [
-        ("no check", loose("default: return 0;"), format!("{head}{new}"), 7),
-        ("a global", loose("default: return String(s);"), format!("{head}{new}"), 7),
-        ("a global beside", plain.clone(), format!("{plain}{new}"), 14),
-        ("an error beside", error.clone(), format!("{error}{new}"), 14),
-        ("another type", on_t.clone(), format!("{on_t}{new}"), 14),
-        ("a readable function", format!("{plain_call}return 0;\n}}\n"),
-         format!("{plain_call}{}\n", &new[new.find("switch").unwrap()..]), 9),
-        ("a call before any test", format!("{first_call}return 0;\n}}\n"),
-         format!("{first_call}return 0;\n}}\n{}", new.replace("function f", "function h")), 12),
-        ("another method", class(""), class(&method), 11),
-    ];
-    for (name, old, new, line) in &table {
-        let rest = format!("added {KIND_C}, {LACKS} (line {line})");
-        assert_found(name, &edited(old, new), "b.ts", "S", &rest);
-    }
+    let by_t = user("s: S", "s.t", "case 1: case 2: return 1;", SATISFIES)
+        .replace("function f(", "function g(");
+    let both = format!("{by_t}{}", new.strip_prefix(Z).unwrap());
+    assert_silent("another property", &files(types, N, [&by_t, &by_t, &both]));
 }
 
 #[test]
 fn no_panic() {
     let texts = [
         "",
-        "type S = { kind: 'a' } | { kind: 'b' };\nfunction f(s: S) { switch (s.kind) { case 'a': return; case 'b': return; default: s satisfies never } }\n",
-        "type S = { kind: 'a' } | { kind: 'b' } | { kind: 'c' };\nfunction f(s: S) { switch (s.) { case 'a': return; default: s satisfies } }\n",
-        "type S = { kind: } | { : 'b' } | {\nfunction f(s: S) { switch (s.kind) { default: satisfies never } }\n",
-        "type S = | { kind } | { 'kind': '' };\nfunction f(s: S) { switch (.kind) { default: return satisfies } }\n",
-        "type S = { é: 'é' } | { é: 'ü' };\nfunction f(é: S) { switch (é.é) { case 'é': return; case 'ü': return; default: é satisfies never } }\n",
-        "type S = {} | {};\nfunction f(s: S) { switch (s.kind) { case 'a': [, s = ] = ; ++; default: throw s satisfies never } }\n",
-        "type S = { kind: 'a' } | { kind: 'b' };\nsatisfies never; const : never = ; assertNever(; é.assertNever(é); new Never(\n",
-        "s satisfies never;\nconst é: never = s;\nassertNever(s);\nnew Never;\nthis.never`${s}`;\nswitch (s) { default: g(s); new G(s) }\n",
+        "type S = { kind: } | { kind: 'b' };\nfunction f(s: S) { switch (s.kind) { default: s satisfies never } }\n",
+        "type S = { kind: 'a' } | { kind: 'b' };\nfunction f(s: S) { switch (s.) { case 'a': return; default: s satisfies } }\n",
+        "type S = { kind: 'a' } | { : 'b' };\nfunction f(s: S) { switch (.kind) { default: satisfies never; } }\n",
+        "type S = { kind: 'a' } | { kind: 'b' } | { kind: 'c' };\nfunction f(s: S) { switch (s.kind) { case 'a': return; default: s satisfies never; } }\n",
+        "type S = | { kind 'a' ;\nfunction f(s: S) { switch (s.kind { case : return; default: { s satisfies never\n",
+        "type É = { é: 'é' } | { 'é': 'ü' };\nfunction é(é: É) { switch (é.é) { case 'é': return; default: return é satisfies never } }\n",
+        "type S = { kind: '' } | {};\nfunction f(s: S) { switch (s?.kind) { default: throw s satisfies never; } s. = 1; ++; }\n",
+        "type S = {} | {};\n[1].map((s: S) => { switch (s.kind) { default: s satisfies never; } });\n",
     ];
     for base in texts {
         for ours in texts {
