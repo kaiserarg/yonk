@@ -1,21 +1,24 @@
-//! `println!("{}", crate::a::f(1))` and `vec![crate::a::E::A]` in Rust after
-//! the other side changed `f`'s parameters or renamed the variant. Git merges
-//! this cleanly, but the result does not compile. The parser gives a macro's
-//! arguments as plain tokens, so [`super::arity`] and
-//! [`super::broken_references`] don't see what is in them.
+//! `println!("{}", crate::a::f(1))`, `format!("{}", crate::a::K::f(1))` and
+//! `vec![crate::a::E::A]` in Rust after the other side changed `f`'s parameters
+//! or renamed the variant. Git merges this cleanly, but the result does not
+//! compile. The parser gives a macro's arguments as plain tokens, so
+//! [`super::arity`] and [`super::broken_references`] don't see what is in them.
 //!
 //! # What is reported
 //!
 //! - [`FindingKind::ArityMismatch`]: one side changed how many parameters a free
-//!   function has, the other added a call with the old number of arguments.
+//!   function has, or an associated function without `self` that is called by
+//!   its type's path (`K::f(1)`); the other added a call with the old number of
+//!   arguments.
 //! - [`FindingKind::BrokenReference`]: one side renamed or removed an enum's
 //!   variant, the other added an `E::A`.
 //!
 //! Both only in the arguments of the standard macros that take expressions
-//! ([`MACROS`]), also in each other's and as `std::println!`. The function or
-//! enum must be defined once in every version, in the same place, and the path
-//! must lead to it: `crate::`, `self::` or `super::`, a module the file
-//! declares, or one import of the name. The side that changed it must have no
+//! ([`MACROS`]), also in each other's and as `std::println!`. The function,
+//! type or enum must be defined once in every version, in the same place, and
+//! the path must lead to it: `crate::`, `self::` or `super::`, a module the file
+//! declares, or one import of the name. An associated function must be in an
+//! `impl K` in the module of its type. The side that changed it must have no
 //! old use left, else it was broken before the merge or is misread here. There
 //! is one finding for each function or variant and file, and none where
 //! another check has reported the same name.
@@ -29,6 +32,8 @@
 //!   also on a module around it, and any `#[path]` in the merge;
 //! - a function whose name a macro's tokens may define, and one with an
 //!   attribute on a parameter;
+//! - an associated function whose name a trait or an `impl T for ..` in the
+//!   files read has too;
 //! - a variant whose name some text gives a constant, function or type
 //!   (`const A: E = E::A2` keeps `E::A` valid), or that a macro called as an
 //!   item mentions;
@@ -39,11 +44,12 @@
 //! - a bare `f(1)` when anything else in the file may bind `f`: a pattern, a
 //!   constant, another macro that mentions it.
 //!
-//! Known misses: any other macro (`matches!`, `log::info!`), methods and
-//! associated functions, `f::<T>(1)`, tuple structs and variants whose fields
-//! changed, `use a::f as g`, a module reached by an import (`use crate::a;
-//! a::f(1)`), `Self::A`, a variant without its enum, glob imports other than
-//! `super::*`, and names that are defined twice.
+//! Known misses: any other macro (`matches!`, `log::info!`), functions with
+//! `self` (`k.f(1)`, `K::f(k, 1)`), `Self::f(1)`, `K::<T>::f(1)`, `<K>::f(1)`, an
+//! `impl` in another module than its type, `f::<T>(1)`, tuple structs and
+//! variants whose fields changed, `use a::f as g`, a module reached by an import
+//! (`use crate::a; a::f(1)`), `Self::A`, a variant without its enum, glob
+//! imports other than `super::*`, and names that are defined twice.
 //!
 //! Not seen, so that a finding may be wrong: a glob import or a `#[macro_use]`
 //! that replaces a standard macro with one from outside the merge's files.
@@ -83,7 +89,7 @@ const HARMLESS: &[&str] = &[
     "warn",
 ];
 
-/// Attributes that leave an enum's variants alone.
+/// Attributes that leave a type and an enum's variants alone.
 const HARMLESS_ON_ENUMS: &[&str] = &["derive", "non_exhaustive", "repr", "serde"];
 
 /// The standard macros whose arguments are all expressions, apart from format
@@ -134,8 +140,10 @@ pub(super) fn run(
     };
     // `None`: a version can't be parsed again, so its uses are unknown.
     let found = findings(&files, &wanted, opaque).unwrap_or_default();
+    // Only other checks' findings: a free `f` here is not `K::f`.
+    let others = out.len();
     for (finding, also) in found {
-        let known = out.iter().any(|f| {
+        let known = out.iter().take(others).any(|f| {
             f.kind != FindingKind::BothEdited
                 && f.path == finding.path
                 && f.side == finding.side
@@ -564,6 +572,10 @@ type Def<'a, T> = Option<(Home<'a>, T)>;
 /// The definitions of each name, by version.
 type Defs<'a, T> = BTreeMap<&'a str, [Vec<Def<'a, T>>; 4]>;
 
+/// The associated functions without `self`, by type and name, and their number
+/// of parameters. The home is the `impl`'s.
+type Members<'a> = BTreeMap<(&'a str, &'a str), [Vec<Def<'a, usize>>; 4]>;
+
 /// A call by path of a candidate function, or a use of a candidate variant.
 struct Use<'a> {
     /// The path as written, with the variant.
@@ -596,6 +608,8 @@ struct Facts<'a> {
     fn_names: Names<'a>,
     /// For paths to an enum.
     enum_names: Names<'a>,
+    /// For paths to a type with associated functions.
+    type_names: Names<'a>,
     uses: Vec<Use<'a>>,
     /// What else a candidate function's bare name may be: a pattern's variable,
     /// a constant, or something of a macro that mentions it.
@@ -611,6 +625,12 @@ struct Reader<'w, 'a> {
     wanted: &'w Candidates<'a>,
     fns: Defs<'a, usize>,
     enums: Defs<'a, BTreeSet<&'a str>>,
+    /// Every struct, enum and union; none without a candidate function.
+    types: Defs<'a, ()>,
+    members: Members<'a>,
+    /// The candidate functions that a trait, its `impl` or a macro's tokens
+    /// have in some version.
+    trait_fns: HashSet<&'a str>,
 }
 
 impl<'a> Reader<'_, 'a> {
@@ -620,6 +640,7 @@ impl<'a> Reader<'_, 'a> {
         let mut facts = Facts {
             fn_names: Names::new(Target::Trait),
             enum_names: Names::new(Target::Enum),
+            type_names: Names::new(Target::Enum),
             uses: Vec::new(),
             unclear: HashSet::new(),
             imported: HashSet::new(),
@@ -628,6 +649,10 @@ impl<'a> Reader<'_, 'a> {
         walk(&*f.trees[v].get()?, |node| {
             facts.fn_names.add(node, src);
             facts.enum_names.add(node, src);
+            // Not the types looked for: nothing would resolve.
+            if !matches!(node.kind(), "struct_item" | "union_item") {
+                facts.type_names.add(node, src);
+            }
             facts.add(node, src, self.wanted);
             self.add_definition(node, src, file, v);
         });
@@ -636,22 +661,35 @@ impl<'a> Reader<'_, 'a> {
 
     fn add_definition(&mut self, node: Node, src: &'a str, file: usize, v: usize) {
         match node.kind() {
-            "function_item" | "function_signature_item" if !is_member(node) => {
-                if let Some(name) = name(node, "name", src).filter(|n| self.wanted.fns.contains(n))
-                {
+            "function_item" | "function_signature_item" => {
+                let name = name(node, "name", src).filter(|n| self.wanted.fns.contains(n));
+                let Some(name) = name else {
+                    return;
+                };
+                if let Some(owner) = owner(node) {
+                    self.add_member(node, owner, name, src, file, v);
+                } else {
                     let def = function(node, src, file);
                     self.fns.entry(name).or_default()[v].push(def);
                 }
             }
-            "enum_item" => {
-                let name = name(node, "name", src);
-                if let Some(name) = name.filter(|n| self.wanted.variants.contains_key(n)) {
+            kind @ ("struct_item" | "enum_item" | "union_item") => {
+                let Some(name) = name(node, "name", src) else {
+                    return;
+                };
+                if !self.wanted.fns.is_empty() {
+                    let def = type_home(node, src, file).map(|home| (home, ()));
+                    self.types.entry(name).or_default()[v].push(def);
+                }
+                if kind == "enum_item" && self.wanted.variants.contains_key(name) {
                     let def = enumeration(node, src, file);
                     self.enums.entry(name).or_default()[v].push(def);
                 }
             }
             // A definition in a macro's tokens: what it makes is unknown.
-            kind @ ("fn" | "enum") if node.parent().is_some_and(|p| p.kind() == "token_tree") => {
+            kind @ ("fn" | "enum" | "struct" | "type" | "trait")
+                if node.parent().is_some_and(|p| p.kind() == "token_tree") =>
+            {
                 let mut next = node.next_sibling();
                 while let Some(n) = next.filter(Node::is_extra) {
                     next = n.next_sibling();
@@ -659,13 +697,50 @@ impl<'a> Reader<'_, 'a> {
                 let Some(name) = next.and_then(|n| plain_text(n, src)) else {
                     return;
                 };
-                if kind == "fn" && self.wanted.fns.contains(name) {
-                    self.fns.entry(name).or_default()[v].push(None);
-                } else if kind == "enum" && self.wanted.variants.contains_key(name) {
+                if kind == "fn" {
+                    if self.wanted.fns.contains(name) {
+                        self.fns.entry(name).or_default()[v].push(None);
+                        self.trait_fns.insert(name);
+                    }
+                    return;
+                }
+                if !self.wanted.fns.is_empty() {
+                    self.types.entry(name).or_default()[v].push(None);
+                }
+                if kind == "enum" && self.wanted.variants.contains_key(name) {
                     self.enums.entry(name).or_default()[v].push(None);
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Adds the candidate function `item` of the `impl` or trait `owner`.
+    fn add_member(
+        &mut self,
+        item: Node,
+        owner: Node,
+        name: &'a str,
+        src: &'a str,
+        file: usize,
+        v: usize,
+    ) {
+        if owner.kind() == "trait_item" || owner.child_by_field_name("trait").is_some() {
+            self.trait_fns.insert(name);
+            return;
+        }
+        let mut of = owner.child_by_field_name("type");
+        if let Some(generic) = of.filter(|n| n.kind() == "generic_type") {
+            of = generic.child_by_field_name("type");
+        }
+        let (of, def) = match of.map(|n| (n, n.kind())) {
+            Some((n, "type_identifier")) => (plain_text(n, src), member(item, owner, src, file)),
+            // A type of another module: which one is unknown.
+            Some((n, "scoped_type_identifier")) => (self::name(n, "name", src), None),
+            _ => return,
+        };
+        if let Some(of) = of {
+            self.members.entry((of, name)).or_default()[v].push(def);
         }
     }
 }
@@ -678,6 +753,31 @@ fn function<'a>(item: Node, src: &'a str, file: usize) -> Def<'a, usize> {
     if item.kind() != "function_item" || !always_there(item, src, &[]) {
         return None;
     }
+    Some((Home { file, scope }, parameters(item)?))
+}
+
+/// The associated function `item` of the inherent `impl` around it.
+fn member<'a>(item: Node, owner: Node, src: &'a str, file: usize) -> Def<'a, usize> {
+    let (scope, false) = scope(owner, src)? else {
+        return None;
+    };
+    if !always_there(item, src, &[]) {
+        return None;
+    }
+    Some((Home { file, scope }, parameters(item)?))
+}
+
+/// The place of the struct, enum or union `item`.
+fn type_home<'a>(item: Node, src: &'a str, file: usize) -> Option<Home<'a>> {
+    let (scope, false) = scope(item, src)? else {
+        return None;
+    };
+    always_there(item, src, HARMLESS_ON_ENUMS).then_some(Home { file, scope })
+}
+
+/// The number of parameters of the function `item`; `None` with `self` or
+/// anything unclear.
+fn parameters(item: Node) -> Option<usize> {
     let mut count = 0;
     for param in children(item.child_by_field_name("parameters")?) {
         match param.kind() {
@@ -687,7 +787,7 @@ fn function<'a>(item: Node, src: &'a str, file: usize) -> Def<'a, usize> {
             _ => {}
         }
     }
-    Some((Home { file, scope }, count))
+    Some(count)
 }
 
 /// The enum `item` and its variants.
@@ -995,12 +1095,12 @@ fn is_item(node: Node) -> bool {
     parent.is_some_and(|n| matches!(n.kind(), "source_file" | "declaration_list"))
 }
 
-/// Whether `item` belongs to an `impl` or a trait: no bare name leads to it.
-fn is_member(item: Node) -> bool {
+/// The `impl` or trait that `item` belongs to: no bare name leads to it.
+fn owner(item: Node) -> Option<Node> {
     item.parent()
         .filter(|p| p.kind() == "declaration_list")
         .and_then(|p| p.parent())
-        .is_some_and(|p| matches!(p.kind(), "impl_item" | "trait_item"))
+        .filter(|p| matches!(p.kind(), "impl_item" | "trait_item"))
 }
 
 /// Whether the name `node` is part of a pattern, and so may be a new variable.
@@ -1037,34 +1137,38 @@ struct Known<'a, T> {
     is: [T; 4],
 }
 
+/// What each version defines, if that is exactly once and in the same place.
+fn only_one<'a, T>(versions: [Vec<Def<'a, T>>; 4]) -> Option<Known<'a, T>> {
+    let only = versions.map(|mut defs| match defs.len() {
+        1 => defs.pop().flatten(),
+        _ => None,
+    });
+    let [Some((home, base)), Some((o, ours)), Some((t, theirs)), Some((m, merged))] = only else {
+        return None;
+    };
+    [o, t, m]
+        .iter()
+        .all(|h| same_place(h, &home))
+        .then(|| Known {
+            place: Place(home),
+            is: [base, ours, theirs, merged],
+        })
+}
+
+fn same_place(a: &Home, b: &Home) -> bool {
+    a.file == b.file && a.scope == b.scope
+}
+
 /// The names that every version defines exactly once, in the same place.
 fn known<'a, T>(
     defs: Defs<'a, T>,
     opaque: &[&str],
     keyword: &str,
 ) -> BTreeMap<&'a str, Known<'a, T>> {
-    let mut out = BTreeMap::new();
-    for (name, versions) in defs {
-        let only = versions.map(|mut defs| match defs.len() {
-            1 => defs.pop().flatten(),
-            _ => None,
-        });
-        let [Some((home, base)), Some((o, ours)), Some((t, theirs)), Some((m, merged))] = only
-        else {
-            continue;
-        };
-        let same = [o, t, m]
-            .iter()
-            .all(|h| h.file == home.file && h.scope == home.scope);
-        if same && !may_define(opaque, keyword, name) {
-            let known = Known {
-                place: Place(home),
-                is: [base, ours, theirs, merged],
-            };
-            out.insert(name, known);
-        }
-    }
-    out
+    defs.into_iter()
+        .filter_map(|(name, versions)| Some((name, only_one(versions)?)))
+        .filter(|(name, _)| !may_define(opaque, keyword, name))
+        .collect()
 }
 
 /// What was read of the merge.
@@ -1084,6 +1188,9 @@ fn findings(files: &[RustFile], wanted: &Candidates, opaque: &[&str]) -> Option<
         wanted,
         fns: BTreeMap::new(),
         enums: BTreeMap::new(),
+        types: BTreeMap::new(),
+        members: BTreeMap::new(),
+        trait_fns: HashSet::new(),
     };
     let mut facts = Vec::new();
     for (file, f) in files.iter().enumerate() {
@@ -1102,6 +1209,7 @@ fn findings(files: &[RustFile], wanted: &Candidates, opaque: &[&str]) -> Option<
         redefined: redefined_macros(files, opaque),
     };
     let mut out = merge.wrong_calls(known(reader.fns, opaque, "fn"));
+    out.extend(merge.wrong_members(reader.types, reader.members, &reader.trait_fns));
     out.extend(merge.lost_variants(known(reader.enums, opaque, "enum"), wanted));
     Some(out)
 }
@@ -1123,13 +1231,7 @@ impl<'a> Merge<'_, '_, 'a> {
         let mut out = Vec::new();
         let (places, counts) = split(fns);
         let resolver = Resolver::new(self.files, &places);
-        for (name, [old, ours, theirs, new]) in counts {
-            let side = match () {
-                _ if new == old => continue,
-                _ if ours == new && theirs == old => MergeSide::Ours,
-                _ if theirs == new && ours == old => MergeSide::Theirs,
-                _ => continue,
-            };
+        for (name, counts) in counts {
             // The number of arguments of each call in a version of a file.
             let calls = |file: usize, v: usize| -> Vec<usize> {
                 self.uses(file, v)
@@ -1143,36 +1245,100 @@ impl<'a> Merge<'_, '_, 'a> {
                     .filter_map(|(_, u)| u.args)
                     .collect()
             };
-            let fit =
-                |v, n| (0..self.files.len()).all(|file| calls(file, v).iter().all(|c| *c == n));
-            let other = version(side.other());
-            if !fit(version(side), new) || !fit(BASE, old) || !fit(other, old) {
-                continue; // Broken before the merge, or misread here.
+            out.extend(self.misfits(name, name, counts, &calls));
+        }
+        out
+    }
+
+    /// Calls by path with the number of arguments an associated function took
+    /// before.
+    fn wrong_members(
+        &self,
+        types: Defs<'a, ()>,
+        members: Members<'a>,
+        trait_fns: &HashSet<&'a str>,
+    ) -> Vec<Found> {
+        let mut out = Vec::new();
+        let (mut places, _) = split(known(types, self.opaque, "struct"));
+        places.retain(|name, _| {
+            !["enum", "union"]
+                .iter()
+                .any(|keyword| may_define(self.opaque, keyword, name))
+        });
+        let resolver = Resolver::new(self.files, &places);
+        for ((of, name), versions) in members {
+            if trait_fns.contains(name) || may_define(self.opaque, "fn", name) {
+                continue;
             }
-            for (file, f) in self.files.iter().enumerate() {
-                let left = calls(file, MERGED).iter().filter(|c| **c == old).count();
-                let more = calls(file, other).len();
-                let added = left.min(more.saturating_sub(calls(file, BASE).len()));
-                if added == 0 {
-                    continue;
-                }
-                let finding = Finding {
-                    path: f.path.map(str::to_string),
-                    kind: FindingKind::ArityMismatch,
-                    symbol: name.to_string(),
-                    side: Some(side),
-                    message: format!(
-                        "{} changed `{name}` to take {}, but {} added {} with {} in a macro's \
-                         arguments",
-                        side.name(),
-                        plural(new, "argument"),
-                        side.other().name(),
-                        plural(added, "call"),
-                        plural(old, "argument"),
-                    ),
-                };
-                out.push((finding, name.to_string()));
+            let (Some(Place(home)), Some(function)) = (places.get(of), only_one(versions)) else {
+                continue;
+            };
+            if !same_place(home, &function.place.0) {
+                continue;
             }
+            let calls = |file: usize, v: usize| -> Vec<usize> {
+                self.uses(file, v)
+                    .filter(|(facts, u)| {
+                        u.path.split_last().is_some_and(|(last, path)| {
+                            *last == name
+                                && resolver.resolve(path, &u.at(file, v, &facts.type_names))
+                                    == Some(of)
+                        })
+                    })
+                    .filter_map(|(_, u)| u.args)
+                    .collect()
+            };
+            // [`super::arity`] reports a plain call as `f`.
+            out.extend(self.misfits(&format!("{of}::{name}"), name, function.is, &calls));
+        }
+        out
+    }
+
+    /// The findings, one for each file, for the function `symbol` that takes
+    /// `counts` arguments by version. `calls` has the number of arguments of
+    /// each call in a version of a file; another check may name it `also`.
+    fn misfits(
+        &self,
+        symbol: &str,
+        also: &str,
+        [old, ours, theirs, new]: [usize; 4],
+        calls: &dyn Fn(usize, usize) -> Vec<usize>,
+    ) -> Vec<Found> {
+        let mut out = Vec::new();
+        let side = match () {
+            _ if new == old => return out,
+            _ if ours == new && theirs == old => MergeSide::Ours,
+            _ if theirs == new && ours == old => MergeSide::Theirs,
+            _ => return out,
+        };
+        let fit = |v, n| (0..self.files.len()).all(|file| calls(file, v).iter().all(|c| *c == n));
+        let other = version(side.other());
+        if !fit(version(side), new) || !fit(BASE, old) || !fit(other, old) {
+            return out; // Broken before the merge, or misread here.
+        }
+        for (file, f) in self.files.iter().enumerate() {
+            let left = calls(file, MERGED).iter().filter(|c| **c == old).count();
+            let more = calls(file, other).len();
+            let added = left.min(more.saturating_sub(calls(file, BASE).len()));
+            if added == 0 {
+                continue;
+            }
+            let finding = Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::ArityMismatch,
+                symbol: symbol.to_string(),
+                side: Some(side),
+                message: format!(
+                    "{} changed `{symbol}` to take {}, but {} added {} with {} in a macro's \
+                     arguments",
+                    side.name(),
+                    plural(new, "argument"),
+                    side.other().name(),
+                    plural(added, "call"),
+                    plural(old, "argument"),
+                ),
+            };
+            out.push((finding, also.to_string()));
         }
         out
     }
@@ -1303,6 +1469,12 @@ mod tests {
                 true,
             ),
             ("raw name", "fn r#f(a: i32) {}", "fn f() {}", true),
+            (
+                "associated function",
+                "impl K { fn f(a: i32) {} }",
+                "impl K { fn f(a: i32, b: i32) {} }",
+                true,
+            ),
             (
                 "body",
                 "fn f(a: i32) { g(1) }",
