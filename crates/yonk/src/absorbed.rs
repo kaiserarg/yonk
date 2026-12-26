@@ -616,10 +616,28 @@ fn tokens(line: &str) -> Vec<&str> {
     tokens
 }
 
-/// The tokens of a line without the `,` and `;` it ends in: a formatter may add
-/// or drop those, and change the spaces between tokens.
+/// The [`tokens`] of `lines`, each with the number of its line, without what a
+/// formatter changes: there is no `,` or `;` before a closing bracket, and
+/// every `"` is a `'`.
+fn laid_out<'a>(lines: &[&'a str]) -> Vec<(&'a str, usize)> {
+    let mut out: Vec<(&str, usize)> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        for token in tokens(line) {
+            if matches!(token, ")" | "]" | "}") {
+                while matches!(out.last(), Some(("," | ";", _))) {
+                    out.pop();
+                }
+            }
+            out.push((if token == "\"" { "'" } else { token }, i));
+        }
+    }
+    out
+}
+
+/// The tokens of a line as in [`laid_out`], without the `,` and `;` it ends in:
+/// a formatter may add or drop those too.
 fn key(line: &str) -> Vec<&str> {
-    let mut key = tokens(line);
+    let mut key: Vec<&str> = laid_out(&[line]).into_iter().map(|(t, _)| t).collect();
     while key.len() > 1 && matches!(key.last(), Some(&("," | ";"))) {
         key.pop();
     }
@@ -643,24 +661,36 @@ fn count_keys<'a>(lines: &[&'a str]) -> BTreeMap<Vec<&'a str>, usize> {
     times
 }
 
-/// How often each of `keys` is in `text`, also inside a line or over several.
-fn count_inside<'k>(text: &str, keys: &[&'k [&'k str]]) -> BTreeMap<&'k [&'k str], usize> {
+/// Each place where one of `keys` is in `lines`, also inside a line or over
+/// several: the key, and its first and last line.
+fn inside<'k>(lines: &[&str], keys: &[&'k [&'k str]]) -> Vec<(&'k [&'k str], [usize; 2])> {
     let mut by_first: BTreeMap<&str, Vec<&'k [&'k str]>> = BTreeMap::new();
     for key in keys {
         if let Some(first) = key.first() {
             by_first.entry(first).or_default().push(key);
         }
     }
-    let tokens = tokens(text);
-    let mut times = BTreeMap::new();
+    let (tokens, at): (Vec<&str>, Vec<usize>) = laid_out(lines).into_iter().unzip();
+    let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         for key in by_first.get(token).into_iter().flatten() {
             if tokens[i..].starts_with(key) {
-                *times.entry(*key).or_insert(0) += 1;
+                found.push((*key, [at[i], at[i + key.len() - 1]]));
             }
         }
     }
-    times
+    found
+}
+
+/// Whether the lines `first` to `last` are all in the other version, with
+/// nothing between them.
+fn untouched(map: &[Option<usize>], [first, last]: [usize; 2]) -> bool {
+    map.get(first..=last).is_some_and(|to| {
+        to.iter().all(Option::is_some)
+            && to
+                .windows(2)
+                .all(|pair| pair[1] == pair[0].map(|line| line + 1))
+    })
 }
 
 /// Two lines that follow each other, blank lines aside, by their [`key`]s.
@@ -700,7 +730,9 @@ fn count_pairs<'a>(lines: &[&'a str]) -> BTreeMap<Pair<'a>, usize> {
 ///
 /// A line that was only laid out in another way is the same line ([`key`]), and
 /// an extra line also counts where it was a part of a longer one, such as a
-/// name in an import list.
+/// name in an import list, or went over several. No commit may change the lines
+/// of such a place, even if the tip has the same text as often: a name that left
+/// a list can have come back in a call.
 ///
 /// Every commit of the branch counts, also one on a side branch whose work a
 /// merge dropped ([`history`] leaves those out). So git's shortcuts for the
@@ -800,11 +832,38 @@ fn never_had(
             (id, Version { id, lines })
         })
         .collect();
+    let worded: Vec<&[&str]> = extra
+        .iter()
+        .map(Vec::as_slice)
+        .filter(|key| has_word(key))
+        .collect();
+    let places: BTreeMap<&str, _> = versions
+        .iter()
+        .map(|(&id, version)| (id, inside(&version.lines, &worded)))
+        .collect();
+    let count_places = |id: &str| {
+        let mut times = BTreeMap::new();
+        for (key, _) in places.get(id).into_iter().flatten() {
+            *times.entry(*key).or_insert(0) += 1;
+        }
+        times
+    };
+    let places_at_tip = count_places(tip.id);
+    for id in places.keys() {
+        let then = count_places(id);
+        if then.iter().any(|(k, n)| *n > times(&places_at_tip, k)) {
+            return Err(HAD.into());
+        }
+    }
     for (old, new) in steps {
         let (Some(old), Some(new)) = (versions.get(old), versions.get(new)) else {
             return Err("git's history of the other side can't be read".into());
         };
         let (map, runs) = line_map(top, old, new)?;
+        let mut had = places.get(old.id).into_iter().flatten();
+        if had.any(|(_, lines)| !untouched(&map, *lines)) {
+            return Err(HAD.into());
+        }
         let mut gone = old.lines.iter().zip(&map).filter(|(_, to)| to.is_none());
         if gone.any(|(line, _)| extra.contains(&key(line))) {
             return Err(HAD.into());
@@ -814,19 +873,6 @@ fn never_had(
             .flat_map(|(_, run)| new.lines.get(run.clone()).unwrap_or_default());
         if put_in.any(|line| removed.contains(&key(line))) {
             return Err(PUT_BACK.into());
-        }
-    }
-    let worded: Vec<&[&str]> = extra
-        .iter()
-        .map(Vec::as_slice)
-        .filter(|key| has_word(key))
-        .collect();
-    let inside_tip = bodies.get(tip.id).ok_or("its lines are lost")?;
-    let inside_tip = count_inside(inside_tip, &worded);
-    for body in bodies.values() {
-        let inside = count_inside(body, &worded);
-        if inside.iter().any(|(k, n)| *n > times(&inside_tip, k)) {
-            return Err(HAD.into());
         }
     }
     // git may see the lines around an extra line as the ones that moved.
@@ -2936,6 +2982,67 @@ export function ShareMenu({
                     ts("export {\n  a,\n  mail,\n}\n"),
                 ],
             ),
+            // The way Prettier wraps a call, and an object type.
+            (
+                "wrapped",
+                "a.ts",
+                [
+                    "a()",
+                    "a(),b(\n    x;\n    y;\n  )",
+                    "a(),c()",
+                    "a(),b(x; y),c()",
+                ]
+                .map(|lines| body(lines).replace(';', ",")),
+            ),
+            (
+                "wrapped-type",
+                "a.ts",
+                [
+                    ts(""),
+                    ts("type P = {\n  a: A;\n  b: B;\n}\n"),
+                    ts("c()\n"),
+                    ts("type P = { a: A; b: B }\nc()\n"),
+                ],
+            ),
+            (
+                "quotes",
+                "a.ts",
+                ["a()", "a(),b(\"x\")", "a(),c()", "a(),b('x'),c()"].map(body),
+            ),
+            // The tip has `mail` as often, but in a call: in other lines than
+            // the list, and in the same ones.
+            (
+                "used-instead",
+                "a.ts",
+                [
+                    ts("g()\n"),
+                    ts("export { a, mail }\ng()\n"),
+                    ts("export {\n  a,\n}\ng()\nuse(mail)\n"),
+                    ts("export {\n  a,\n  mail,\n}\ng()\nuse(mail)\n"),
+                ],
+            ),
+            (
+                "used-beside",
+                "a.ts",
+                [
+                    ts(""),
+                    ts("export { a, mail }\n"),
+                    ts("export {\n  a,\n}\nuse(mail)\n"),
+                    ts("export {\n  a,\n  mail,\n}\nuse(mail)\n"),
+                ],
+            ),
+            // The commit after it only puts a line into the call.
+            (
+                "parted",
+                "a.ts",
+                [
+                    "a()",
+                    "a(),b(\n    x;\n    y;\n  )",
+                    "a(),b(\n    x;\n    z;\n    y;\n  ),c(b(x; y))",
+                    "a(),b(\n    x;\n    z;\n    y;\n  ),b(x; y),c(b(x; y))",
+                ]
+                .map(|lines| body(lines).replace(';', ",")),
+            ),
             // git sees `b()` as the line that moved.
             (
                 "beside",
@@ -3131,6 +3238,10 @@ export function ShareMenu({
             ("  Mail \t bool", &["Mail", "bool"]),
             ("é ,", &["é"]),
             ("f( é );", &["f", "(", "é", ")"]),
+            ("f([a, b,],);", &["f", "(", "[", "a", ",", "b", "]", ")"]),
+            ("{ a; }", &["{", "a", "}"]),
+            ("), b", &[")", ",", "b"]),
+            ("\"a\"", &["'", "a", "'"]),
         ] {
             assert_eq!(key(line), want, "{line:?}");
         }
@@ -3138,10 +3249,31 @@ export function ShareMenu({
 
     #[test]
     fn keys_inside_a_text() {
-        let keys: [&[&str]; 3] = [&["é"], &["f", "(", "x"], &["x"]];
-        let got = count_inside("f(é, x)\nf(\n  x)\nf(", &keys);
-        assert_eq!(keys.map(|k| times(&got, &k)), [1, 1, 2]);
-        assert!(count_inside("", &keys).is_empty());
+        let keys: [&[&str]; 3] = [&["é"], &["f", "(", "x", ")"], &["x"]];
+        let got = inside(&["f(é, x)", "", "f(", "  x,", ")", "f("], &keys);
+        let want = [
+            (keys[0], [0, 0]),
+            (keys[2], [0, 0]),
+            (keys[1], [2, 4]),
+            (keys[2], [3, 3]),
+        ];
+        assert_eq!(got, want);
+        assert!(inside(&[], &keys).is_empty());
+    }
+
+    #[test]
+    fn untouched_lines() {
+        let map = [Some(0), Some(1), Some(3), None];
+        for (lines, want) in [
+            ([0, 0], true),
+            ([0, 1], true),
+            ([1, 2], false),
+            ([2, 3], false),
+            ([3, 3], false),
+            ([2, 4], false),
+        ] {
+            assert_eq!(untouched(&map, lines), want, "{lines:?}");
+        }
     }
 
     #[test]
