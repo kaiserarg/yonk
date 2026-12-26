@@ -2542,6 +2542,7 @@ fn whole_file_rules(
     let texts = [src.base, src.ours, src.theirs];
     let Some(text) = offered("line_endings", line_endings::merge(texts, opts, lang))
         .or_else(|| offered("same_edit", same_edit::merge(texts, opts, lang)))
+        .or_else(|| offered("moved", moved::merge(lang, src, parses, opts)))
         .or_else(|| {
             let left = r.outcome.text();
             let text = both_added_statements::merge(texts, parses, opts, lang, left);
@@ -12566,6 +12567,7 @@ function defineGetter(obj, name, getter) {
             ("moved_in_body", false),
             ("line_endings", true),
             ("same_edit", true),
+            ("moved", true),
             ("both_added_statements", true),
             ("renamed_beside", true),
         ] {
