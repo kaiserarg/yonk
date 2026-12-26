@@ -25,7 +25,8 @@
 //!   allowlist). So what another name, a field or a pointer may hold does not
 //!   matter. It calls only functions of other files, by a plain name or that of
 //!   a package, without a part in [`LEAVES`] (`must`, `throw`), and mentions no
-//!   name that one of the statements uses. In Python it comes from one
+//!   name that one of the statements uses, nor calls a `setLevel` where one
+//!   uses `level`. In Python it comes from one
 //!   module-level `from … import`; one defined here stays a conflict.
 //! - **What they read.** An `Is…`/`Has…` method of a condition, or a Python
 //!   property, that this file defines may only read: its body, and every
@@ -63,6 +64,11 @@ use crate::Language;
 /// Conflict marker length used for the internal diff3 merge (as in
 /// `beside_statement`). Inputs with such a line are refused.
 const MARKER: usize = 32;
+
+/// How deep a condition or value may nest (`a && b && c` is 2 deep), and how
+/// long a path in it may be. A deeper one stays a conflict: reading it by
+/// recursion must not overflow the stack.
+const MAX_DEPTH: usize = 64;
 
 /// Parts of names of functions that may end the program, leave the function,
 /// run other code or write output whose order shows.
@@ -528,6 +534,12 @@ impl<'a> Version<'a> {
                         return None;
                     }
                     unused(called)?;
+                    // `setLevel` may well set the `level` of another file.
+                    let parts = spellings(&spaced(self.src(called)?));
+                    let mut names = used.iter().flat_map(|w| [Some(*w), question(w)]).flatten();
+                    if names.any(|w| parts.contains(&squash(w))) {
+                        return None;
+                    }
                     work.push(node.child_by_field_name("arguments")?);
                     continue;
                 }
@@ -1109,7 +1121,15 @@ fn given(node: Node) -> Option<(Vec<Node>, Value)> {
         | "assignment"
         | "augmented_assignment"
         | "for_statement"
-        | "for_in_clause" => (vec![field("left")?], field("right")),
+        | "for_in_clause"
+        | "type_alias_statement" => (vec![field("left")?], field("right")),
+        // Of `match a, b:` the whole statement is the value.
+        "match_statement" => {
+            let mut cursor = node.walk();
+            let mut subjects = node.children_by_field_name("subject", &mut cursor);
+            let one = subjects.next().filter(|_| subjects.next().is_none());
+            (captures(node), one)
+        }
         "type_switch_statement" => (vec![field("alias")?], field("value")),
         "var_spec" => {
             let mut cursor = node.walk();
@@ -1183,6 +1203,14 @@ fn has_closure(code: Node) -> bool {
     false
 }
 
+/// The patterns of the `case`s of a Python `match`, which bind the plain names
+/// in them.
+fn captures(node: Node) -> Vec<Node> {
+    let cases = node.child_by_field_name("body").map(named_children);
+    let parts = cases.into_iter().flatten().flat_map(named_children);
+    parts.filter(|n| n.kind() == "case_pattern").collect()
+}
+
 /// The parts of `node` with the names it binds, writes or may change.
 fn bound<'t>(version: &Version, node: Node<'t>) -> Vec<Node<'t>> {
     let field = match node.kind() {
@@ -1193,7 +1221,9 @@ fn bound<'t>(version: &Version, node: Node<'t>) -> Vec<Node<'t>> {
         | "assignment"
         | "augmented_assignment"
         | "for_statement"
-        | "for_in_clause" => "left",
+        | "for_in_clause"
+        | "type_alias_statement" => "left",
+        "type_switch_statement" | "except_clause" => "alias",
         "var_spec"
         | "const_spec"
         | "type_spec"
@@ -1215,6 +1245,7 @@ fn bound<'t>(version: &Version, node: Node<'t>) -> Vec<Node<'t>> {
         | "as_pattern"
         | "global_statement"
         | "delete_statement" => return vec![node],
+        "match_statement" => return captures(node),
         // `&options` lets others write to it.
         "unary_expression" => {
             let address = version.src(node).is_some_and(|s| s.starts_with('&'));
@@ -1302,7 +1333,7 @@ impl<'a> Statement<'a> {
         }
         let (condition, body) = (field("condition")?, field("consequence")?);
         let mut reads = Vec::new();
-        condition_reads(version, condition, &mut reads)?;
+        condition_reads(version, condition, 0, &mut reads)?;
         let [only] = items(body)[..] else {
             return None;
         };
@@ -1370,7 +1401,7 @@ impl<'a> Statement<'a> {
             if option.kind() != "keyword_argument" {
                 return None;
             }
-            python_value(version, value, &mut used, &mut strings)?;
+            python_value(version, value, 0, &mut used, &mut strings)?;
         }
         (!options.is_empty()).then(|| Self {
             callee,
@@ -1441,6 +1472,23 @@ fn spellings(text: &str) -> HashSet<String> {
     out
 }
 
+/// `name` with a space before each word that a capital starts: `set Level`.
+fn spaced(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    let mut chars = name.chars().peekable();
+    let mut last = ' ';
+    while let Some(c) = chars.next() {
+        // `HTTPLevel` is `HTTP Level`.
+        let starts = !last.is_uppercase() || chars.peek().is_some_and(|n| n.is_lowercase());
+        if c.is_uppercase() && starts {
+            out.push(' ');
+        }
+        out.push(c);
+        last = c;
+    }
+    out
+}
+
 /// What a method that only asks something asks, by its name (`IsUnknown`).
 fn question(method: &str) -> Option<&str> {
     ["Is", "Has"].iter().find_map(|p| {
@@ -1459,8 +1507,12 @@ fn asks(method: &str) -> bool {
 fn condition_reads<'a>(
     version: &Version<'a>,
     node: Node<'a>,
+    depth: usize,
     out: &mut Vec<Vec<&'a str>>,
 ) -> Option<()> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
     match node.kind() {
         "true" | "false" | "nil" | "int_literal" | "interpreted_string_literal" => {}
         "identifier" | "selector_expression" => out.push(path(version, node)?),
@@ -1471,7 +1523,7 @@ fn condition_reads<'a>(
                 }
             }
             for child in named_children(node) {
-                condition_reads(version, child, out)?;
+                condition_reads(version, child, depth + 1, out)?;
             }
         }
         "call_expression" => {
@@ -1490,10 +1542,13 @@ fn condition_reads<'a>(
     Some(())
 }
 
-/// The names of `a.b.c`.
+/// The names of `a.b.c`; `None` for a path of anything else, or a very long one.
 fn path<'a>(version: &Version<'a>, mut node: Node<'a>) -> Option<Vec<&'a str>> {
     let mut out = Vec::new();
     while node.kind() == "selector_expression" {
+        if out.len() >= MAX_DEPTH {
+            return None;
+        }
         out.push(version.src(node.child_by_field_name("field")?)?);
         node = node.child_by_field_name("operand")?;
     }
@@ -1510,9 +1565,13 @@ fn path<'a>(version: &Version<'a>, mut node: Node<'a>) -> Option<Vec<&'a str>> {
 fn python_value<'a>(
     version: &Version<'a>,
     node: Node<'a>,
+    depth: usize,
     names: &mut HashSet<&'a str>,
     strings: &mut Vec<&'a str>,
 ) -> Option<()> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
     match node.kind() {
         "integer" | "float" | "true" | "false" | "none" => {}
         // Without a prefix: an f-string runs code.
@@ -1532,14 +1591,14 @@ fn python_value<'a>(
             if !matches!(object.kind(), "identifier" | "attribute") {
                 return None;
             }
-            python_value(version, object, names, strings)?;
+            python_value(version, object, depth + 1, names, strings)?;
         }
         "binary_operator" => {
             if node.child_by_field_name("operator")?.kind() != "|" {
                 return None;
             }
             for child in named_children(node) {
-                python_value(version, child, names, strings)?;
+                python_value(version, child, depth + 1, names, strings)?;
             }
         }
         "list" => {
@@ -1550,7 +1609,7 @@ fn python_value<'a>(
                 ) {
                     return None;
                 }
-                python_value(version, item, names, strings)?;
+                python_value(version, item, depth + 1, names, strings)?;
             }
         }
         _ => return None,

@@ -444,6 +444,17 @@ ADDED
 load()
 ";
 
+/// The function called is imported, so that only other edits matter.
+const PY_IMPORTED: &str = "from app.options import register
+
+LEVEL = 1
+
+# Mail
+register(\"mail.host\", default=\"localhost\")
+ADDED
+load()
+";
+
 const GO_LEVEL: &str = "	if level != 0 {
 		removed(\"depth\", \"some\")
 	}
@@ -995,4 +1006,131 @@ fn a_side_that_changes_what_a_read_variable_is_made_from_stays_a_conflict() {
         let x = fill(&x, &[("\tbegin()\n", "\tbegin()\n\tstate.Reset()\n")]);
         stays_files(definition, "a.go", [&base, &x, &y]);
     }
+}
+
+#[test]
+fn a_python_edit_that_binds_what_the_other_reads_stays_a_conflict() {
+    let file = PY_IMPORTED;
+    let edited = |line: &str, code: &str, y: &str| {
+        let [base, x, y] = both_defined(file, PY_A, y);
+        [base, fill(&x, &[(line, &[line, code].concat())]), y]
+    };
+    let quiet = "\nregister(\"alerts.limit\", default=OTHER)\n";
+    for code in [
+        "match x:\n    case LEVEL:\n        pass\n",
+        "match x:\n    case [LEVEL, *_]:\n        pass\n",
+        "match x:\n    case [1, *LEVEL]:\n        pass\n",
+        "match x:\n    case {\"level\": LEVEL}:\n        pass\n",
+        "match x:\n    case {\"level\": 1, **LEVEL}:\n        pass\n",
+        "match x:\n    case Limit(level=LEVEL):\n        pass\n",
+        "match x:\n    case (1 | 2) as LEVEL:\n        pass\n",
+        "match x:\n    case 1, LEVEL:\n        pass\n",
+        "match x:\n    case LEVEL if ready:\n        pass\n",
+        "type LEVEL = int\n",
+        "type LEVEL[T] = list[T]\n",
+        "try:\n    pass\nexcept ValueError as LEVEL:\n    pass\n",
+        "try:\n    pass\nexcept* ValueError as LEVEL:\n    pass\n",
+        "for LEVEL in x:\n    pass\n",
+        "with x as LEVEL:\n    pass\n",
+        "LEVEL += 1\n",
+    ] {
+        let [base, x, y] = edited("LEVEL = 1\n", code, PY_LEVEL);
+        stays_files(code, "a.py", [&base, &x, &y]);
+        // The same edit is clean when the other side reads another name.
+        let [base, x, y] = edited("LEVEL = 1\n", code, quiet);
+        line_conflicts(code, &base, &x, &y);
+        for (o, t) in [(&x, &y), (&y, &x)] {
+            let got = merge("a.py", &base, o, t);
+            assert_eq!(got.conflicts(), 0, "{code}: {}", got.text());
+            for part in [code, PY_A, quiet] {
+                assert!(got.text().contains(part), "{code}: {}", got.text());
+            }
+        }
+    }
+    // Another subject for a name that a `case` binds in every version.
+    let matched = "match x:\n    case LEVEL:\n        pass\n";
+    let file = fill(file, &[("LEVEL = 1\n", matched)]);
+    let [base, x, y] = both_defined(&file, PY_A, PY_LEVEL);
+    let x = fill(&x, &[("match x:", "match z:")]);
+    stays_files("subject", "a.py", [&base, &x, &y]);
+}
+
+#[test]
+fn a_go_type_switch_that_binds_what_the_other_reads_stays_a_conflict() {
+    let head = "options *Options, old bool) {\n";
+    let switch = "\tswitch options := v.(type) {\n\tcase int:\n\t\tnote(1)\n\t}\n";
+    let [base, x, y] = ["", GO_X, GO_Y].map(|l| with(GO, l));
+    let x = fill(&x, &[(head, &[head, switch].concat())]);
+    stays_files("type switch", "a.go", [&base, &x, &y]);
+}
+
+#[test]
+fn a_variable_that_a_case_binds_stands_for_the_subject() {
+    for bound in [
+        "match state:\n    case {\"level\": LEVEL}:\n        pass\n",
+        "match state, x:\n    case LEVEL, 1:\n        pass\n",
+        "type LEVEL = state\n",
+    ] {
+        let file = fill(PY_IMPORTED, &[("LEVEL = 1\n", &["begin()\n", bound].concat())]);
+        let [base, x, y] = both_defined(&file, PY_A, PY_LEVEL);
+        let edit = |line| fill(&x, &[("begin()\n", &["begin()\n", line].concat())]);
+        stays_files(bound, "a.py", [&base, &edit("state.clear()\n"), &y]);
+        // Another object may change.
+        let x = edit("other.clear()\n");
+        line_conflicts(bound, &base, &x, &y);
+        assert_eq!(merge("a.py", &base, &x, &y).conflicts(), 0, "{bound}");
+        assert_eq!(merge("a.py", &base, &y, &x).conflicts(), 0, "{bound}");
+    }
+}
+
+#[test]
+fn a_go_function_that_sets_the_name_the_other_reads_stays_a_conflict() {
+    for body in ["setLevel(value)", "set_level(value)", "notes.SetLevel(value)"] {
+        let file = fill(GO_PACKAGE, &[("\"app/core\"", "\"app/core\"\nimport \"app/notes\"")]);
+        stays_defined(body, "a.go", &defined(&file, body, ""), GO_X, GO_LEVEL);
+    }
+    // `IsFull` asks what `setFull` sets.
+    let full = "\tif options.IsFull() {\n\t\tremoved(\"room\", \"none\")\n\t}\n\n";
+    let file = defined(GO_PACKAGE, "setFull(value)", "");
+    stays_defined("asked", "a.go", &file, GO_LEVEL, full);
+}
+
+/// Too deep for the stack, were it read by recursion.
+#[test]
+fn a_very_deep_expression_stays_a_conflict() {
+    let n = 20_000;
+    let nested = ["(".repeat(n), "options.Target".to_owned(), ")".repeat(n)].concat();
+    for (why, condition) in [
+        ("parentheses", nested),
+        ("negations", "!".repeat(n) + "options.Target"),
+        ("&& chain", vec!["options.Target"; n].join(" && ")),
+        ("path", "options".to_owned() + &".next".repeat(n)),
+        ("path of a method", "options".to_owned() + &".next".repeat(n) + ".IsOpen()"),
+    ] {
+        let x = go_if(&condition, "removed(\"target\", \"old\")");
+        stays(why, "a.go", GO, &x, GO_Y);
+    }
+    for (why, value) in [
+        ("| chain", vec!["FLAG_LIVE"; n].join(" | ")),
+        ("path", "cfg".to_owned() + &".next".repeat(n)),
+        ("lists", "[".repeat(n) + &"]".repeat(n)),
+    ] {
+        let x = format!("\nregister(\"alerts.sources\", default={value})\n");
+        stays(why, "a.py", PY, &x, PY_Y);
+    }
+    // As the statement before the place, that both sides have.
+    let deep = vec!["options.Strict"; n].join(" && ");
+    let file = fill(GO[0], &[("options.Strict.IsFalse()", &deep)]);
+    let [base, x, y] = ["", GO_X, GO_Y].map(|l| [&file, l, GO[1]].concat());
+    stays_files("the run", "a.go", [&base, &x, &y]);
+}
+
+#[test]
+fn an_expression_of_a_usual_depth_is_clean() {
+    let chain = vec!["options.Target"; 20].join(" && ");
+    let x = go_if(&format!("(({chain}))"), "removed(\"target\", \"old\")");
+    keeps("go", "a.go", GO, &x, GO_Y);
+    let flags = vec!["cfg.flags.LIVE"; 20].join(" | ");
+    let x = format!("\nregister(\"alerts.sources\", default={flags})\n");
+    keeps("python", "a.py", PY, &x, PY_Y);
 }
