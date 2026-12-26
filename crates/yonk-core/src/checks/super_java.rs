@@ -1,7 +1,8 @@
 //! Part of check 4, [`FindingKind::ArityMismatch`]: one side changes how many
-//! arguments the constructors of a Java class take, the other adds a subclass
-//! that calls the old one. Git merges this cleanly, but the result does not
-//! compile (`constructor A in class A cannot be applied to given types`).
+//! arguments the constructors of a Java class take, the other adds a subclass,
+//! with a name or anonymous, that calls the old one. Git merges this cleanly,
+//! but the result does not compile (`constructor A in class A cannot be applied
+//! to given types`).
 //!
 //! # What counts
 //!
@@ -9,11 +10,12 @@
 //! same file and at the same type path, and one side alone changed the numbers
 //! of parameters its constructors have, which the merge kept. A class that
 //! writes no constructor has one without parameters. The calls are those of the
-//! classes that name it in `extends`:
+//! classes that name it in `extends`, and of its anonymous subclasses:
 //!
 //! - an explicit `super(..)` or `o.super(..)`;
 //! - the implicit `super()` of a constructor that starts with neither `super(..)`
-//!   nor `this(..)`, and of a class that writes no constructor.
+//!   nor `this(..)`, and of a class that writes no constructor;
+//! - `new A(..) {}`, whose arguments go to the constructor of `A`.
 //!
 //! A call is reported when the other side added it, a constructor that side had
 //! and the subclass may use took that many arguments, and none of the merged
@@ -22,9 +24,9 @@
 //! merge, or is misread here.
 //!
 //! `arity.rs` never looks at the implicit calls, so all of them are reported
-//! here. It does report the explicit ones in the file of the base class and in
-//! a file with a `package`, so here only those in another file without a
-//! `package` are.
+//! here. It does report the explicit ones and `new A(..) {}` in the file of the
+//! base class and in a file with a `package`, so here only those in another file
+//! without a `package` are.
 //!
 //! # What is left out
 //!
@@ -40,17 +42,18 @@
 //! `package` to know it by.
 //!
 //! Known misses: `extends p.A`, `extends Outer.A` and `extends @N A`; a base
-//! class imported with `.*`; an anonymous subclass, `new A(..) {}`; a
-//! constructor whose parameter types change while their number stays, or that
-//! only becomes less visible; and the explicit calls that are `arity.rs`'s to
-//! report but that it leaves out.
+//! class imported with `.*`; `new p.A(..) {}`, `o.new A(..) {}` and
+//! `new @N A(..) {}`; an anonymous subclass in a file whose methods are outside
+//! any class; a constructor whose parameter types change while their number
+//! stays, or that only becomes less visible; and the calls that are `arity.rs`'s
+//! to report but that it leaves out.
 //!
 //! # Cost
 //!
-//! A search for the word `extends` in the Java files one side changed, and for
-//! the names after it, followed by `(`, in those the other side changed. Only
-//! when the parameters there differ from base: one walk of that file's
-//! versions. Only when the number of them changed: one walk of every merged Java
+//! A search for the words `extends` and `new` in the Java files one side changed,
+//! and for the names after them, followed by `(`, in those the other side
+//! changed. Only when the parameters there differ from base: one walk of that
+//! file's versions. Only when the number of them changed: one walk of every merged Java
 //! file, and then, only if one has a call that no longer fits, of the other
 //! versions. No version is walked twice, nor one that equals another.
 
@@ -144,25 +147,24 @@ fn findings(
             continue; // Broken before the merge.
         }
         after.retain(|s| other.reaches(t, s).is_some());
-        // By file, and whether the calls are explicit.
-        let mut by_file: BTreeMap<(usize, bool), Vec<Site>> = BTreeMap::new();
+        let mut by_file: BTreeMap<(usize, Form), Vec<Site>> = BTreeMap::new();
         for s in sites {
             let count = |sites: &[Site]| sites.iter().filter(|o| o.is_like(&s)).count();
-            let explicit = matches!(s.call, Call::Explicit(_));
-            // `arity.rs` reports those.
+            let form = s.call.form();
+            // `arity.rs` reports those, unless they are implicit.
             let is_owned = s.file == t.file || merged.files.get(s.file)?.package.is_some();
-            if count(&after) > count(&before) && !(explicit && is_owned) {
-                by_file.entry((s.file, explicit)).or_default().push(s);
+            if count(&after) > count(&before) && !(is_owned && form != Form::Implicit) {
+                by_file.entry((s.file, form)).or_default().push(s);
             }
         }
-        for ((file, explicit), sites) in by_file {
+        for ((file, form), sites) in by_file {
             let f = files.get(file)?;
             out.push(Finding {
                 path: f.path.map(str::to_string),
                 kind: FindingKind::ArityMismatch,
                 symbol: t.name.clone(),
                 side: Some(t.side),
-                message: t.message(explicit, &sites, f.src[MERGED])?,
+                message: t.message(form, &sites, f.src[MERGED])?,
             });
         }
     }
@@ -187,8 +189,8 @@ fn looks_like_java(text: &str) -> bool {
 // ------------------------------------------------------------------- Gate
 
 /// The classes whose constructors one side may have changed, and that a file
-/// the other side changed extends: the file, the simple name, that side. Only
-/// from the text, so it may name too many.
+/// the other side changed extends or creates: the file, the simple name, that
+/// side. Only from the text, so it may name too many.
 fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> Vec<(usize, &'a str, MergeSide)> {
     let mut out = Vec::new();
     for side in [MergeSide::Ours, MergeSide::Theirs] {
@@ -196,7 +198,7 @@ fn candidates<'a>(files: &[&FileAnalysis<'a>]) -> Vec<(usize, &'a str, MergeSide
         let names: BTreeSet<&'a str> = files
             .iter()
             .filter(|f| f.src[y] != f.src[BASE])
-            .flat_map(|f| extended(f.src[y]))
+            .flat_map(|f| extended(f.src[y]).chain(created(f.src[y])))
             .collect();
         for (file, f) in files.iter().enumerate() {
             if f.src[x] == f.src[BASE] {
@@ -226,7 +228,18 @@ fn around<'a>(text: &'a str, word: &str) -> Vec<(&'a str, &'a str)> {
 
 /// The word after each `extends`.
 fn extended(src: &str) -> impl Iterator<Item = &str> {
-    around(src, "extends")
+    words_after(src, "extends")
+}
+
+/// The word after each `new`: a class, of which this may be a subclass, or
+/// anything else.
+fn created(src: &str) -> impl Iterator<Item = &str> {
+    words_after(src, "new")
+}
+
+/// The word after each whole word `word`.
+fn words_after<'a>(src: &'a str, word: &str) -> impl Iterator<Item = &'a str> {
+    around(src, word)
         .into_iter()
         .filter_map(|(_, after)| after.trim_start().split(|c| !is_word(c)).next())
         .filter(|name| !name.is_empty())
@@ -308,7 +321,7 @@ struct Target {
 
 impl Target {
     /// `None` if a call is not in `src`, the merged text of their file.
-    fn message(&self, explicit: bool, sites: &[Site], src: &str) -> Option<String> {
+    fn message(&self, form: Form, sites: &[Site], src: &str) -> Option<String> {
         let mut by_type: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
         for s in sites {
             let line = src.get(..s.at)?.matches('\n').count() + 1;
@@ -319,29 +332,40 @@ impl Target {
             .map(|(ty, lines)| {
                 let s = if lines.len() == 1 { "" } else { "s" };
                 let lines: Vec<String> = lines.iter().map(usize::to_string).collect();
+                // The path of an anonymous class ends in its empty name.
+                let ty = ty.trim_end_matches('.');
                 format!("`{ty}` (line{s} {})", lines.join(", "))
             })
             .collect();
         let (side, other) = (self.side.name(), self.side.other().name());
         let name = &self.name;
-        let (made, added) = if explicit {
-            let counts = sites.iter().map(|s| (s.call.arguments(), false)).collect();
-            (
-                format!(
-                    "changed the constructors of `{name}` to take {}",
-                    describe(&self.new)
-                ),
-                format!("`super(..)` with {}", describe(&counts)),
-            )
-        } else {
-            (
-                format!("left `{name}` without a constructor that takes no arguments"),
-                "an implicit `super()`".to_string(),
+        let changed = || {
+            format!(
+                "changed the constructors of `{name}` to take {}",
+                describe(&self.new)
             )
         };
+        let passed = || describe(&sites.iter().map(|s| (s.call.arguments(), false)).collect());
         let es = if places.len() == 1 { "" } else { "es" };
+        let (made, added, within) = match form {
+            Form::Implicit => (
+                format!("left `{name}` without a constructor that takes no arguments"),
+                "an implicit `super()`".to_string(),
+                format!("in the subclass{es}"),
+            ),
+            Form::Explicit => (
+                changed(),
+                format!("`super(..)` with {}", passed()),
+                format!("in the subclass{es}"),
+            ),
+            Form::Anonymous => (
+                changed(),
+                format!("`new {name}(..) {{}}` with {}", passed()),
+                "in".to_string(),
+            ),
+        };
         Some(format!(
-            "{side} {made}, but {other} added {added} in the subclass{es} {}",
+            "{side} {made}, but {other} added {added} {within} {}",
             places.join(", ")
         ))
     }
@@ -398,22 +422,40 @@ struct Constructor {
     access: Access,
 }
 
-/// How a constructor calls one of the superclass.
+/// How a subclass calls a constructor of its superclass.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Call {
     /// `super(..)` with that many arguments.
     Explicit(usize),
     /// None is written, which means `super()`.
     Implicit,
+    /// `new A(..) {}` with that many arguments.
+    Anonymous(usize),
 }
 
 impl Call {
     fn arguments(self) -> usize {
         match self {
-            Call::Explicit(n) => n,
+            Call::Explicit(n) | Call::Anonymous(n) => n,
             Call::Implicit => 0,
         }
     }
+
+    fn form(self) -> Form {
+        match self {
+            Call::Implicit => Form::Implicit,
+            Call::Explicit(_) => Form::Explicit,
+            Call::Anonymous(_) => Form::Anonymous,
+        }
+    }
+}
+
+/// A [`Call`] without its arguments. Each form has its own finding.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Form {
+    Implicit,
+    Explicit,
+    Anonymous,
 }
 
 /// A type one version of a file declares.
@@ -426,19 +468,21 @@ struct Type<'a> {
     is_class: bool,
     top_level: bool,
     outer: Option<usize>,
+    /// Of an anonymous class, from its `new` on.
     range: Range<usize>,
     /// Where its simple name reaches it.
     scope: Range<usize>,
     /// The simple names of its supertypes; `None` for a form not read.
     supers: Vec<Option<&'a str>>,
-    /// The simple name after a class's `extends`, if that is a plain one.
+    /// The simple name after a class's `extends` or an anonymous class's `new`,
+    /// if that is a plain one.
     superclass: Option<&'a str>,
     access: Access,
     /// Whether Lombok may generate a constructor.
     generates: bool,
     constructors: Vec<Constructor>,
     /// The calls of a superclass constructor and where they are: for an
-    /// implicit one, the constructor or class.
+    /// implicit one, the constructor or class; for an anonymous class, its `new`.
     calls: Vec<(Call, usize)>,
 }
 
@@ -530,8 +574,7 @@ impl<'a> JavaFile<'a> {
                 match written {
                     None => ty.calls.push((Call::Implicit, node.start_byte())),
                     Some(call) if call.child_by_field_name("constructor")?.kind() == "super" => {
-                        let arguments = children(call.child_by_field_name("arguments")?);
-                        let count = arguments.iter().filter(|c| c.is_named()).count();
+                        let count = arguments(call.child_by_field_name("arguments")?);
                         ty.calls.push((Call::Explicit(count), call.start_byte()));
                     }
                     Some(_) => {} // `this(..)`
@@ -590,11 +633,26 @@ fn declared<'a>(
         _ => text(node.child_by_field_name("name")?, src)?,
     };
     let is_class = node.kind() == "class_declaration";
-    let superclass = children(node)
+    let supers = supers(node, parent, src);
+    // Outside any type, `new A() {}` has no path to compare it by.
+    let is_anonymous = node.kind() == "class_body"
+        && parent.kind() == "object_creation_expression"
+        && outer.is_some();
+    let superclass = if is_anonymous {
+        supers.first().copied().flatten()
+    } else {
+        children(node)
+            .into_iter()
+            .find(|c| is_class && c.kind() == "superclass")
+            .and_then(|c| children(c).into_iter().find(Node::is_named))
+            .and_then(|c| simple_type(c, src))
+    };
+    let calls = parent
+        .child_by_field_name("arguments")
+        .filter(|_| is_anonymous)
+        .map(|list| (Call::Anonymous(arguments(list)), parent.start_byte()))
         .into_iter()
-        .find(|c| is_class && c.kind() == "superclass")
-        .and_then(|c| children(c).into_iter().find(Node::is_named))
-        .and_then(|c| simple_type(c, src));
+        .collect();
     let generates = modifiers(node).into_iter().any(|m| {
         m.child_by_field_name("name")
             .and_then(|n| text(n, src))
@@ -608,7 +666,8 @@ fn declared<'a>(
         is_class,
         top_level: parent.kind() == "program",
         outer,
-        range: node.byte_range(),
+        // The types an anonymous class declares are not in scope at its `new`.
+        range: if is_anonymous { parent } else { node }.start_byte()..node.end_byte(),
         scope: match parent.kind() {
             "program" | "class_body" | "interface_body" | "annotation_type_body" => {
                 parent.byte_range()
@@ -617,12 +676,12 @@ fn declared<'a>(
             // A local type, from its declaration on.
             _ => node.start_byte()..parent.end_byte(),
         },
-        supers: supers(node, parent, src),
+        supers,
         superclass,
         access: access(node, in_interface),
         generates,
         constructors: Vec::new(),
-        calls: Vec::new(),
+        calls,
     })
 }
 
@@ -659,6 +718,12 @@ fn parameters(list: Node) -> Option<(usize, bool)> {
         }
     }
     Some((fixed, varargs))
+}
+
+/// How many arguments a list has; comments, which the tree also names, are not
+/// among them.
+fn arguments(list: Node) -> usize {
+    children(list).iter().filter(|c| c.is_named()).count()
 }
 
 /// The supertypes that `node`, a type below `parent`, names. The body of an
@@ -780,7 +845,8 @@ impl<'f, 'a> Reader<'f, 'a> {
 /// A call of a superclass constructor.
 struct Site {
     file: usize,
-    /// The subclass: its index in the file, its path.
+    /// The subclass: its index in the file, its path, which for an anonymous one
+    /// is that of the type around it and a `.`.
     ty: usize,
     path: String,
     call: Call,
@@ -846,8 +912,8 @@ impl<'a> Version<'a> {
     /// is not certain.
     fn extends(&self, file: usize, t: usize, target: &Target) -> Option<bool> {
         let ty = self.files.get(file)?.types.get(t)?;
-        // As the `extends` clause sees it: what the subclass itself declares or
-        // inherits is not in scope there.
+        // As the `extends` clause or `new` sees it: what the subclass itself
+        // declares or inherits is not in scope there.
         let (to, found) = self.lookup(file, ty.superclass?, ty.range.start)?;
         let mut around = ty.outer;
         while let Some(o) = around {
@@ -953,6 +1019,13 @@ mod tests {
         assert_eq!(extended(text).collect::<Vec<_>>(), ["A", "D", "é"]);
     }
 
+    #[test]
+    fn created_names_are_seen_in_the_text() {
+        let text = "new A() {}; new\n B<>(1); renew C(); new_ D(); new p.E(); new int[1]; new";
+        let want = ["A", "B", "p", "int"];
+        assert_eq!(created(text).collect::<Vec<_>>(), want);
+    }
+
     /// The findings, and whether a dropped tree was parsed again.
     fn cost(files: &[[&str; 4]]) -> (usize, bool) {
         let files: Vec<FileAnalysis> = files
@@ -996,5 +1069,15 @@ mod tests {
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
         }
+    }
+
+    #[test]
+    fn trees_are_read_for_a_new_anonymous_subclass() {
+        const NONE: &str = "class A {\n    A() {}\n}\n";
+        const ONE: &str = "class A {\n    A(int n) {}\n}\n";
+        const NEW: &str = "class S {\n    Object o = new A() { };\n}\n";
+        let a = [NONE, ONE, NONE, ONE];
+        assert_eq!(cost(&[a, ["", "", NEW, NEW]]), (1, true));
+        assert_eq!(cost(&[a, [NEW, NEW, NEW, NEW]]), (0, false));
     }
 }
