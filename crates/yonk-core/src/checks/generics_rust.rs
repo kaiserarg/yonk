@@ -1,22 +1,27 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side changes how many
-//! generic parameters a Rust type takes, the other adds a use with the old
-//! number of arguments. Git merges this cleanly, but the result does not
+//! generic parameters a Rust type or trait takes, the other adds a use with the
+//! old number of arguments. Git merges this cleanly, but the result does not
 //! compile (`E0107`, wrong number of generic arguments). Or one side gives a
 //! type its first lifetime (`S` -> `S<'a>`), and the other adds a field of the
 //! bare type `S`, where a lifetime can't be left out (`E0106`).
 //!
 //! # What counts
 //!
-//! A struct, enum or union is followed when every version of the merge defines
-//! it once, in the same place, one side changed its parameters, and the merge
-//! kept that. A use is a path with written arguments (`S<i32>`, `S::<i32>`)
-//! that leads there. It may start with a module that the file imports once, by a
-//! plain `use` in the same inline module (`use crate::a; a::S<i32>`). A file is
-//! reported when the merged text has a use that doesn't fit the new parameters,
-//! and the other side added it and it did fit there. The side that changed the
-//! type must have no such use at all: otherwise it was broken before the merge,
-//! or misread here. A path that only may lead to the type doesn't count there:
-//! it may be of another type with the same name.
+//! A struct, enum, union or trait is followed when every version of the merge
+//! defines it once, in the same place, one side changed its parameters, and the
+//! merge kept that. A use is a path with written arguments (`S<i32>`,
+//! `S::<i32>`) that leads there. It may start with a module that the file
+//! imports once, by a plain `use` in the same inline module
+//! (`use crate::a; a::S<i32>`). A file is reported when the merged text has a
+//! use that doesn't fit the new parameters, and the other side added it and it
+//! did fit there. The side that changed the type must have no such use at all:
+//! otherwise it was broken before the merge, or misread here. A path that only
+//! may lead to the type doesn't count there: it may be of another type with the
+//! same name.
+//!
+//! A trait is used in an `impl T<u32> for S`, in a bound (`X: T<u32>`), and in
+//! any other path with arguments (`dyn T<u32>`, `<S as T<u32>>::f`). Below,
+//! "type" means a trait too, unless it says otherwise.
 //!
 //! The arguments of the standard macros that take plain values (`println!`,
 //! `assert!`, `vec!`, ..) are read too, from their tokens. There, `S<` only
@@ -26,11 +31,11 @@
 //! `|s: S<i32>| ..`), and `S::<i32>` counts before another `::`. Any other `<`
 //! is a comparison.
 //!
-//! When the type had no lifetime and now has one, a bare path to it (`S`,
-//! `crate::a::S`) is a use too, but only as the type of a field of a struct, a
-//! union or an enum variant, or inside that type: in the arguments of another
-//! type (`Vec<S>`), behind a reference or pointer, or in an array or a tuple.
-//! In a function's signature or body the lifetime may be left out.
+//! When a type that is no trait had no lifetime and now has one, a bare path to
+//! it (`S`, `crate::a::S`) is a use too, but only as the type of a field of a
+//! struct, a union or an enum variant, or inside that type: in the arguments of
+//! another type (`Vec<S>`), behind a reference or pointer, or in an array or a
+//! tuple. In a function's signature or body the lifetime may be left out.
 //!
 //! # What is left out
 //!
@@ -55,6 +60,12 @@
 //! around it, under `#[cfg]` or an attribute not known to leave it alone. So is
 //! a field of type `S<i32>` after `S<T>` became `S<'a, T>`.
 //!
+//! Of a trait, the misses are: a use that also names an associated type
+//! (`T<u32, Out = u8>`); a bare `T` after `T` became `T<A>` or `T<'a>`
+//! (`impl T for S`); a trait under an attribute not known to leave it alone
+//! (`#[async_trait]`); and a bare name that is also a type parameter or an
+//! associated type in that file.
+//!
 //! With macros, the misses are: the arguments of any other macro, and
 //! `macro_rules!` bodies; a standard macro whose name the merge's files
 //! redefine, or the file imports from another crate (`pretty_assertions`); a
@@ -67,12 +78,12 @@
 //!
 //! # Cost
 //!
-//! One text scan for type headers in the files a side changed. Only when a
-//! generic type of the base has other parameters on one side, or a type without
-//! parameters got a lifetime there, and the other side changed a file with its
-//! name: one walk of each version of the files with that name for the
-//! definitions, then of the merged ones for the uses, and then, only if one
-//! doesn't fit, of the other versions.
+//! One text scan for type and trait headers in the files a side changed. Only
+//! when a generic type or trait of the base has other parameters on one side,
+//! or a type (no trait) without parameters got a lifetime there, and the other
+//! side changed a file with its name: one walk of each version of the files
+//! with that name for the definitions, then of the merged ones for the uses,
+//! and then, only if one doesn't fit, of the other versions.
 
 use super::paths_rust::{
     children, field_text, name, scope, segments, text, At, Home, Names, Resolver, RustFile,
@@ -285,10 +296,26 @@ impl Params {
 
 // ---------------------------------------------------------------- Text
 
-/// The types of the base whose parameters only one side may have changed, and
-/// that side, by a look at the text alone. One without parameters only counts
-/// when it may have got a lifetime.
+/// What looks like a definition, by name: the parameters of each one, or `None`
+/// for a list that does not end.
+type Headers<'a> = HashMap<&'a str, Vec<Option<Params>>>;
+
+/// The types and traits of the base whose parameters only one side may have
+/// changed, and that side, by a look at the text alone. A type without
+/// parameters only counts when it may have got a lifetime, such a trait never.
 fn candidates<'a>(src: &[&'a str; 4]) -> Vec<(&'a str, MergeSide)> {
+    let mut out = changed_headers(src, headers, true);
+    out.extend(changed_headers(src, trait_headers, false));
+    out
+}
+
+/// [`candidates`] among the definitions that `headers` reads. `lifetimes`:
+/// whether one without parameters counts when it may have got a lifetime.
+fn changed_headers<'a>(
+    src: &[&'a str; 4],
+    headers: fn(&'a str) -> Headers<'a>,
+    lifetimes: bool,
+) -> Vec<(&'a str, MergeSide)> {
     let [base, ours, theirs, _] = *src;
     if ours == base && theirs == base {
         return Vec::new();
@@ -300,7 +327,7 @@ fn candidates<'a>(src: &[&'a str; 4]) -> Vec<(&'a str, MergeSide)> {
     let [in_ours, in_theirs] = [ours, theirs].map(|s| (s != base).then(|| headers(s)));
     old.iter()
         .filter_map(|(name, params)| {
-            let changed = |side: &Option<HashMap<&str, Vec<Option<Params>>>>| {
+            let changed = |side: &Option<Headers>| {
                 side.as_ref()
                     .and_then(|all| all.get(name))
                     .is_some_and(|new| new != params)
@@ -316,16 +343,25 @@ fn candidates<'a>(src: &[&'a str; 4]) -> Vec<(&'a str, MergeSide)> {
                     .and_then(|all| all.get(name))
                     .is_some_and(|new| new.iter().flatten().any(|p| p.lifetimes > 0))
             };
-            (generic() || has_lifetime()).then_some((*name, side))
+            (generic() || (lifetimes && has_lifetime())).then_some((*name, side))
         })
         .collect()
 }
 
-/// The parameters of everything that looks like a type definition, by name;
-/// `None` for a list that does not end.
-fn headers(src: &str) -> HashMap<&str, Vec<Option<Params>>> {
-    let mut out: HashMap<&str, Vec<Option<Params>>> = HashMap::new();
-    for word in ["struct", "enum", "union"] {
+/// Everything that looks like the definition of a struct, enum or union.
+fn headers(src: &str) -> Headers<'_> {
+    headers_of(src, &["struct", "enum", "union"])
+}
+
+/// Everything that looks like the definition of a trait.
+fn trait_headers(src: &str) -> Headers<'_> {
+    headers_of(src, &["trait"])
+}
+
+/// Everything that looks like a definition with one of the keywords `words`.
+fn headers_of<'a>(src: &'a str, words: &[&str]) -> Headers<'a> {
+    let mut out = Headers::new();
+    for word in words {
         for (i, _) in src.match_indices(word) {
             let (before, rest) = src.split_at(i);
             if before.chars().next_back().is_some_and(is_word) {
@@ -402,19 +438,21 @@ fn is_word(c: char) -> bool {
 
 // ---------------------------------------------------------------- Types
 
-/// A type whose parameters one side changed. Its place is the same in every
-/// version.
+/// A type or trait whose parameters one side changed. Its place is the same in
+/// every version.
 struct Target<'a> {
     home: Home<'a>,
+    is_trait: bool,
     side: MergeSide,
     old: Params,
     new: Params,
 }
 
 impl Target<'_> {
-    /// Whether a bare use in a field, fine before, now lacks a lifetime.
+    /// Whether a bare use in a field, fine before, now lacks a lifetime. A bare
+    /// trait is no field's type.
     fn gained_lifetime(&self) -> bool {
-        self.old.lifetimes == 0 && self.new.lifetimes > 0
+        !self.is_trait && self.old.lifetimes == 0 && self.new.lifetimes > 0
     }
 }
 
@@ -424,11 +462,24 @@ impl<'a> Versions<'a> for Target<'a> {
     }
 }
 
-/// One definition: its file, the inline modules around it, and its parameters.
-type Definition<'a> = (usize, Vec<&'a str>, Params);
+/// One definition.
+struct Definition<'a> {
+    file: usize,
+    /// The inline modules around it.
+    scope: Vec<&'a str>,
+    is_trait: bool,
+    params: Params,
+}
 
-/// The types out of `names` whose parameters only one side changed; `None` when
-/// a file can't be parsed again.
+impl Definition<'_> {
+    /// Whether `other` is the same item, whatever its parameters are.
+    fn same_place(&self, other: &Self) -> bool {
+        (self.file, &self.scope, self.is_trait) == (other.file, &other.scope, other.is_trait)
+    }
+}
+
+/// The types and traits out of `names` whose parameters only one side changed;
+/// `None` when a file can't be parsed again.
 fn targets<'a>(
     files: &[RustFile<'_, 'a>],
     names: &BTreeSet<&str>,
@@ -450,8 +501,12 @@ fn targets<'a>(
                     return;
                 }
                 if let Some(name) = name(node, "name", src).filter(|n| names.contains(n)) {
-                    let definition =
-                        definition(node, src).map(|(scope, params)| (file, scope, params));
+                    let definition = definition(node, src).map(|(scope, params)| Definition {
+                        file,
+                        scope,
+                        is_trait: node.kind() == "trait_item",
+                        params,
+                    });
                     found.entry(name).or_default()[v].push(definition);
                 }
             });
@@ -464,22 +519,21 @@ fn targets<'a>(
         else {
             continue;
         };
-        let place = |d: &Definition<'a>| (d.0, d.1.clone());
-        if [ours, theirs, merged]
-            .iter()
-            .any(|d| place(d) != place(base))
-        {
+        if [ours, theirs, merged].iter().any(|d| !d.same_place(base)) {
             continue;
         }
-        let (old, new) = (base.2, merged.2);
-        let side = match (ours.2 == old, theirs.2 == old) {
-            (false, true) if ours.2 == new => MergeSide::Ours,
-            (true, false) if theirs.2 == new => MergeSide::Theirs,
+        let (old, new) = (base.params, merged.params);
+        let side = match (ours.params == old, theirs.params == old) {
+            (false, true) if ours.params == new => MergeSide::Ours,
+            (true, false) if theirs.params == new => MergeSide::Theirs,
             _ => continue,
         };
-        let (file, scope) = place(base);
         let target = Target {
-            home: Home { file, scope },
+            home: Home {
+                file: base.file,
+                scope: base.scope.clone(),
+            },
+            is_trait: base.is_trait,
             side,
             old,
             new,
@@ -489,11 +543,13 @@ fn targets<'a>(
     Some(out)
 }
 
-/// The inline modules around the type `item` and its parameters, if both are
-/// clear.
+/// The inline modules around the type or trait `item` and its parameters, if
+/// both are clear.
 fn definition<'a>(item: Node, src: &'a str) -> Option<(Vec<&'a str>, Params)> {
-    if !matches!(item.kind(), "struct_item" | "enum_item" | "union_item")
-        || !always_there(item, src)
+    if !matches!(
+        item.kind(),
+        "struct_item" | "enum_item" | "union_item" | "trait_item"
+    ) || !always_there(item, src)
     {
         return None;
     }
@@ -766,7 +822,7 @@ fn uses<'a>(
             imports.add(node, src);
             match node.kind() {
                 // Every type with a target's name is the target ([`targets`]).
-                "struct_item" | "union_item" | "enum_item"
+                "struct_item" | "union_item" | "enum_item" | "trait_item"
                     if name(node, "name", src).is_some_and(|n| targets.contains_key(n)) => {}
                 "enum_item" => enums.extend(name(node, "name", src)),
                 "generic_type" | "generic_type_with_turbofish" => generic.push(node),
@@ -910,8 +966,8 @@ fn bare_types(field_type: Node) -> Vec<Node> {
     out
 }
 
-/// The arguments of a generic type; `None` for any that a struct, enum or
-/// union can't have.
+/// The arguments of a generic type; `None` for any that is no argument for a
+/// parameter: `Out = u32` names a trait's associated type.
 fn arguments(node: Node, src: &str) -> Option<Args> {
     let list = node.child_by_field_name("type_arguments")?;
     let (mut lifetimes, mut others) = (0, 0);
@@ -975,7 +1031,7 @@ struct Frame {
     /// Whether the argument being read is a lifetime; `None` before its first
     /// token.
     argument: Option<bool>,
-    /// It has something that no struct, enum or union takes.
+    /// It has something that is no argument for a parameter (`Out = u32`).
     odd: bool,
 }
 
@@ -1253,6 +1309,17 @@ mod tests {
     }
 
     #[test]
+    fn trait_headers_are_read_from_the_text() {
+        let src = "pub unsafe trait T<A: Fn(u8) -> u8, B = u32>: X<A> {}";
+        let want = HashMap::from([("T", vec![Some(params(0, 1, 2, 0))])]);
+        assert_eq!(trait_headers(src), want);
+        assert_eq!(headers(src), HashMap::new());
+        for src in ["my_trait T<A>", "struct T<A>(A);", "traits T<A>"] {
+            assert_eq!(trait_headers(src), HashMap::new(), "{src}");
+        }
+    }
+
+    #[test]
     fn a_change_is_put_into_words() {
         let types = |n| params(0, n, n, 0);
         for (old, new, want) in [
@@ -1396,6 +1463,35 @@ mod tests {
         for (name, files) in [
             ("no use of the name", [changed, ["", "", OTHER, OTHER]]),
             ("an old use", [changed, [FIELD; 4]]),
+        ] {
+            assert_eq!(cost(&files), (0, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn trees_are_read_only_after_a_trait_changed_its_parameters() {
+        const PLAIN: &str = "pub trait T {}\n";
+        const ONE: &str = "pub trait T<A> {}\n";
+        const TWO: &str = "pub trait T<A, B> {}\n";
+        const RENAMED: &str = "pub trait T<X> {}\n";
+        const BODY: &str = "pub trait T<A> {\n    fn f(&self) {}\n}\n";
+        const LIFETIME: &str = "pub trait T<'a> {}\n";
+        const USE: &str = "pub struct S;\nimpl crate::a::T<u32> for S {}\n";
+        const FIELD: &str = "pub struct S(Box<dyn crate::a::T>);\n";
+        const OTHER: &str = "pub struct S;\n";
+        let used = ["", "", USE, USE];
+        let changed = [ONE, TWO, ONE, TWO];
+        assert_eq!(cost(&[changed, used]), (1, true));
+        let field = ["", "", FIELD, FIELD];
+        for (name, files) in [
+            ("a body edit", [[ONE, BODY, ONE, BODY], used]),
+            ("a renamed parameter", [[ONE, RENAMED, ONE, RENAMED], used]),
+            (
+                "a first lifetime",
+                [[PLAIN, LIFETIME, PLAIN, LIFETIME], field],
+            ),
+            ("a first type", [[PLAIN, ONE, PLAIN, ONE], field]),
+            ("no use of the name", [changed, ["", "", OTHER, OTHER]]),
         ] {
             assert_eq!(cost(&files), (0, false), "{name}");
         }
