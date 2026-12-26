@@ -38,8 +38,9 @@
 //! - The path may lead elsewhere: another file fits it, changed or not, its top
 //!   module is one of the standard library ([`STANDARD`]), or the `__init__.py`
 //!   of a package on the way mentions the next part.
-//! - A merged file that mentions the name may set it (`x.load = f`, `setattr`,
-//!   `create=True`), or some file mentions `sys.modules`.
+//! - A merged file that mentions the name may set it (`x.load = f`,
+//!   `type(x).run = f`, `setattr`, `__setattr__`, `create=True`), or some file
+//!   mentions `sys.modules`.
 //! - The call may not run, or may fail on purpose: below an `if`, a `lambda`, a
 //!   `try` with an `except` or a `with` that expects an error, or in a test that
 //!   is or may be skipped ([`runs`]).
@@ -617,6 +618,7 @@ fn surely_lacks(f: &FileAnalysis, x: usize, name: &str) -> bool {
 fn binds_openly(src: &str) -> bool {
     !has_star_import(src)
         && !src.contains("sys.modules")
+        && !src.contains("__setattr__")
         && !DYNAMIC.iter().any(|word| mentions(src, word))
 }
 
@@ -775,7 +777,11 @@ fn sets(f: &FileAnalysis, names: &[&str]) -> bool {
         .split("create")
         .skip(1)
         .any(|rest| rest.trim_start().starts_with('='));
-    if creates || mentions(src, "__dict__") || mentions(src, "raising") {
+    if creates
+        || src.contains("__setattr__")
+        || mentions(src, "__dict__")
+        || mentions(src, "raising")
+    {
         return true;
     }
     if !names.iter().any(|name| has_attribute(src, name)) && !mentions(src, "setattr") {
@@ -790,6 +796,12 @@ fn sets(f: &FileAnalysis, names: &[&str]) -> bool {
             found |=
                 leaf.kind() == "attribute" && names.contains(&field_text(leaf, "attribute", src));
         });
+        // The grammar reads `type(x).name = 1` as an alias, like `type X = int`,
+        // and `type(x).name: int = 1` as one with a bound.
+        if node.kind() == "type_alias_statement" {
+            let target = field_text(node, "left", src);
+            found |= names.iter().any(|name| has_attribute(target, name));
+        }
         if node.kind() == "identifier" && text(node, src) == "setattr" {
             found |= !node
                 .parent()

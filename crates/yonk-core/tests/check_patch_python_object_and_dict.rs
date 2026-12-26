@@ -380,6 +380,18 @@ fn a_class_that_may_have_the_member_is_silent() {
         ("imported", format!("{k}\n    from z import run\n")),
         ("set below", format!("{k}\n\nK.run = z\n")),
         ("set on cls", with(&k, "other(self):\n        return 1", "other(cls):\n        cls.run = 1")),
+        (
+            "set on type(self)",
+            format!("{k}\n    def __init__(self):\n        type(self).run = 1\n\n\nK()\n"),
+        ),
+        ("set on type(K())", format!("{k}\n\ntype(K()).run = 1\n")),
+        ("set on type(z)", format!("{k}\n\nz = K()\ntype(z).run = 1\n")),
+        ("set on (type(z))", format!("{k}\n\nz = K()\n(type(z)).run = 1\n")),
+        ("set with others", format!("{k}\n\nz = K()\ntype(z).run, z.b = 1, 2\n")),
+        ("set in a chain", format!("{k}\n\nz = K()\ntype(z).run = z.b = 2\n")),
+        ("set with a type", format!("{k}\n\nz = K()\ntype(z).run: int = 2\n")),
+        ("set by a call", format!("{k}\n\nz = K()\ntype(z).run = z.b(1)\n")),
+        ("set by __setattr__", format!("{k}\n\nz = K()\ntype.__setattr__(type(z), n, 1)\n")),
         ("replaced", format!("{k}\n\nK = z(K)\n")),
         ("passed on", format!("{k}\n\nz(K)\n")),
         ("other class", format!("{k}\n\nif z:\n    class K:\n        pass\n")),
@@ -451,6 +463,11 @@ fn a_name_that_something_may_set_is_silent() {
         "p = patch(\"a.K\")\n",
         "p = patch.object(a, \"K\")\n",
         "from a import K as J\n\nJ.run = z\n",
+        "from a import K\n\nz = K()\ntype(z).run = 1\n",
+        "from a import z\n\ntype(z).run = 1\n",
+        "def f(z):\n    type(z).run = z.b\n",
+        "import a\n\ntype(a.z).K = 1\n",
+        "def f(z, n):\n    type.__setattr__(type(z), n, z.run)\n",
     ] {
         assert_silent(text, &beside(method(METHOD), text));
     }
