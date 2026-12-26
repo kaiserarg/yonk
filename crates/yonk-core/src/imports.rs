@@ -668,11 +668,17 @@ fn used(syn: Syntax, lines: &[&str], name: &str) -> bool {
 
 /// One name of an `import { ... }` or `from m import ...` list. Only TS/JS
 /// names can be `typed`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Not `PartialEq`: [`Binding::same`] ignores `explicit`, which
+/// [`NamedList::locals`] compares.
+#[derive(Debug, Clone, Copy)]
 struct Binding<'a> {
     imported: &'a str,
     local: &'a str,
     typed: bool,
+    /// Written `X as X`: in Python an explicit re-export of `X`. Never set in
+    /// TS/JS, where it means plain `X`.
+    explicit: bool,
 }
 
 impl<'a> Binding<'a> {
@@ -694,12 +700,18 @@ impl<'a> Binding<'a> {
                 imported,
                 local,
                 typed,
+                explicit: imported == local && words.contains(&"as"),
             })
+    }
+
+    /// Whether both bind the same name to the same thing at run time.
+    fn same(&self, other: &Self) -> bool {
+        (self.imported, self.local, self.typed) == (other.imported, other.local, other.typed)
     }
 
     fn render(&self) -> String {
         let typed = if self.typed { "type " } else { "" };
-        if self.imported == self.local {
+        if self.imported == self.local && !self.explicit {
             format!("{typed}{}", self.imported)
         } else {
             format!("{typed}{} as {}", self.imported, self.local)
@@ -734,7 +746,11 @@ impl<'a> NamedList<'a> {
         if head.contains(['"', '\'']) || inner.contains("//") {
             return None;
         }
-        Self::with_items(head, ("{", "}"), inner, tail)
+        let mut list = Self::with_items(head, ("{", "}"), inner, tail)?;
+        for i in &mut list.items {
+            i.explicit = false;
+        }
+        Some(list)
     }
 
     fn parse_python(text: &'a str) -> Option<Self> {
@@ -789,13 +805,14 @@ impl<'a> NamedList<'a> {
         })
     }
 
-    /// The local names and `type` markers `imported` has here, sorted.
-    fn locals(&self, imported: &str) -> Vec<(&'a str, bool)> {
+    /// The local names `imported` has here, each with its `typed` and
+    /// `explicit` markers, sorted.
+    fn locals(&self, imported: &str) -> Vec<(&'a str, bool, bool)> {
         let mut v: Vec<_> = self
             .items
             .iter()
             .filter(|i| i.imported == imported)
-            .map(|i| (i.local, i.typed))
+            .map(|i| (i.local, i.typed, i.explicit))
             .collect();
         v.sort_unstable();
         v
@@ -872,7 +889,8 @@ impl<'a> Layout<'a> {
 /// The names of one `import { ... } from "m"` or `from m import ...` statement
 /// that both sides edited, or both added, merged as a set: each imported name
 /// goes with the side that changed how it is bound (added, dropped, aliased,
-/// made a `type`).
+/// made a `type`). Python's `X as X` differs from `X` here, so the alias is kept
+/// and a change to it is a change to `X`, but it does not rebind `X`.
 struct NameMerge<'a> {
     text: String,
     base: Vec<Binding<'a>>,
@@ -936,15 +954,24 @@ impl<'a> NameMerge<'a> {
         let mut result: Vec<Binding> = o
             .items
             .iter()
-            .filter(|i| keep.contains(i.imported) || t.items.contains(i))
-            .copied()
+            .filter_map(|i| {
+                if keep.contains(i.imported) {
+                    Some(*i)
+                } else {
+                    // Theirs may write the same binding with or without `as`.
+                    t.items.iter().find(|x| x.same(i)).copied()
+                }
+            })
             .collect();
         let mut at = 0;
         for i in &t.items {
-            if let Some(p) = result.iter().position(|r| r == i) {
+            if let Some(p) = result.iter().position(|r| r.same(i)) {
                 at = p + 1;
             } else if from_theirs.contains(i.imported) {
-                while result.get(at).is_some_and(|r| !t.items.contains(r)) {
+                while result
+                    .get(at)
+                    .is_some_and(|r| !t.items.iter().any(|x| x.same(r)))
+                {
                     at += 1;
                 }
                 result.insert(at, *i);
@@ -1000,8 +1027,12 @@ impl<'a> NameMerge<'a> {
             // no later check can notice, so edited entities count as new.
             let rebound = side
                 .iter()
-                .filter(|i| !self.result.contains(i))
-                .chain(self.result.iter().filter(|i| !side.contains(i)))
+                .filter(|i| !self.result.iter().any(|x| x.same(i)))
+                .chain(
+                    self.result
+                        .iter()
+                        .filter(|i| !side.iter().any(|x| x.same(i))),
+                )
                 .any(|i| {
                     let still_bound = code.bound.contains(i.local)
                         && self.result.iter().any(|r| r.local == i.local);

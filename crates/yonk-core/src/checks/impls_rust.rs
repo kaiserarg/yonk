@@ -6,7 +6,9 @@
 //! removes (`E0185`) or adds (`E0186`), and an `impl` written for the old form;
 //! and for a method whose `&self` one side turns into `&mut self` or
 //! `self: Box<Self>`, or whose return type or a parameter's type it changes (all
-//! `E0053`), and an `impl` with the old one.
+//! `E0053`), and an `impl` with the old one. Last, one side adds a supertrait
+//! (`trait T: Debug`) and the other an `impl T for S` for a new type `S` that
+//! doesn't implement it (`E0277`).
 //!
 //! # What counts
 //!
@@ -34,6 +36,15 @@
 //! `Result`, `Box` and references to these are known; any other type may be the
 //! same as any type.
 //!
+//! A supertrait is *new* when only one side and the merged text have it in
+//! `trait T: ..`. It counts when it is one that `#[derive]` can give, by a path
+//! that surely leads to the one of `std`, or a trait that the merge's files
+//! declare once. An `impl T for S` of the merged text is reported when the
+//! other side has it too, `S` is a struct, enum or union without parameters
+//! that the other side added to the same module of the same file, and nothing
+//! in the merge's files may implement the supertrait for `S`. All that an impl
+//! lacks is one finding.
+//!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out:
 //!
@@ -56,13 +67,39 @@
 //!   and globs other than `use super::*` are not followed;
 //! - negative impls, and every file of a merge that uses specialization.
 //!
+//! For supertraits, also:
+//!
+//! - auto traits, `Sized` and lifetimes;
+//! - a trait, a supertrait, an `S` or an impl under a `#[cfg]`, its own or that
+//!   of a module around it, the `mod x;` line of its file included;
+//! - a trait that had a supertrait besides auto traits, `Sized`, `Debug`,
+//!   `Default` and `Hash`, which may imply the new one, or that has a `where`
+//!   clause on `Self`;
+//! - an `S` with a derive or attribute that this module doesn't know, and one
+//!   that a macro, a type alias, a `use .. as` or an attribute names: they may
+//!   implement anything for it. So may an impl for `S` of a trait of unknown
+//!   name, or one with an unknown attribute;
+//! - a supertrait from the merge's files with any generic impl, or that a macro
+//!   names, and any supertrait that a `use` gives another name;
+//! - every impl of the trait, when the side that added the supertrait already
+//!   has one for a type that lacks it, and an `S` that lacks an old supertrait.
+//!
 //! Still missed: a method with other generics; any other typed `self`
 //! (`self: Rc<Self>`, `self: Arc<Self>`, `self: Pin<&mut Self>`, `self: &Self`)
 //! against another form; the return type of an `async fn`; parameter types in a generic
 //! trait or without a name; a return or parameter type not listed above or with
 //! a name bound again; methods under attributes this module doesn't know
 //! (`#[instrument]`); a `crate::` path in a file outside a `src` directory,
-//! whose crate root is unknown; and impls in files outside the merge.
+//! whose crate root is unknown; and impls in files outside the merge. Of
+//! supertraits: an `S` that is older than the merge, generic, or declared in
+//! another module than the impl; a generic impl; a bound in `where Self: ..` or
+//! with arguments (`PartialEq<u32>`, `Into<u32>`); other traits of `std`
+//! (`Display`) and those of other crates; and traits with other old supertraits.
+//!
+//! A supertrait that base already declares may have a blanket impl
+//! (`impl<X> B for X`) in a file that neither side changed. This module doesn't
+//! see that file, so an `impl T for S` that the blanket impl makes right is
+//! reported wrongly.
 //!
 //! # Cost
 //!
@@ -72,12 +109,19 @@
 //! first. The merged files of the trait and the impl are walked once more, for
 //! names bound again, only when a return or parameter type or a
 //! `self: Box<Self>` is about to be reported.
+//!
+//! Supertraits are compared in the first walk. Only when one is new on one side:
+//! two more walks of the merged files for the impls and what may implement
+//! something, and one of the trait's file for each bound. Only when an impl
+//! surely lacks one: walks of the other versions.
 
 use super::paths_rust::{
     children, field_text, may_define, name, scope, segments, text, At, Home, Names, Resolver,
     RustFile, Target, Versions,
 };
-use super::{walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS};
+use super::{
+    mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use tree_sitter::Node;
@@ -170,6 +214,10 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     if read.is_none() {
         return;
     }
+    let Some(lacking) = merge.supertraits(opaque) else {
+        return;
+    };
+    broken.extend(lacking);
     for v in [BASE, OURS, THEIRS] {
         if broken.is_empty() {
             return;
@@ -199,6 +247,7 @@ enum Part {
     Missing,
     Shape,
     Signature,
+    Supertrait,
 }
 
 /// A finding on the trait `name`, until an earlier version drops it.
@@ -258,6 +307,21 @@ fn sig_message(
         ),
     };
     Some(format!("`{name}::{method}` {what} (line {})", m.line))
+}
+
+fn super_message(name: &str, side: MergeSide, missing: &[&str], header: &str) -> String {
+    let names: Vec<String> = missing.iter().map(|n| format!("`{n}`")).collect();
+    let (what, them) = match missing {
+        [_] => ("a supertrait", "it"),
+        _ => ("supertraits", "them"),
+    };
+    format!(
+        "`{name}` requires {} as {what} since {}, but `{header}` from {} is for a type that \
+         doesn't implement {them}",
+        names.join(", "),
+        side.name(),
+        side.other().name(),
+    )
 }
 
 fn one_line(text: &str) -> String {
@@ -612,6 +676,9 @@ struct Def<'a> {
     required: BTreeSet<Item<'a>>,
     /// Its methods, those with a default included.
     methods: Methods<'a, Method<'a>>,
+    /// Its supertraits as written, lifetimes included; `None` when there may be
+    /// more (`where Self: ..`) or the trait is under a `#[cfg]`.
+    bounds: Option<Vec<&'a str>>,
 }
 
 impl<'a> Def<'a> {
@@ -625,7 +692,7 @@ impl<'a> Def<'a> {
 }
 
 /// A trait that requires more, or has a method of another shape, `self`, return
-/// type or parameter type, on one side.
+/// type or parameter type, or a new supertrait, on one side.
 struct Trait<'a> {
     defs: [Def<'a>; 4],
     /// The items only ours, and only theirs, made required and the merge
@@ -637,6 +704,8 @@ struct Trait<'a> {
     /// What only ours, and only theirs, changed in the signature of a method
     /// that kept its shape, and the merge has too.
     resigned: [BTreeSet<(Sig, &'a str)>; 2],
+    /// The supertraits only ours, and only theirs, added and the merge has too.
+    supers: [Vec<&'a str>; 2],
 }
 
 impl<'a> Versions<'a> for Trait<'a> {
@@ -647,7 +716,7 @@ impl<'a> Versions<'a> for Trait<'a> {
 
 /// The traits that every version defines once, in the same file, and that
 /// require a new item, or have a method of another shape, `self`, return type or
-/// parameter type, on one side.
+/// parameter type, or a new supertrait, on one side.
 fn changed_traits<'a>(
     files: &[RustFile<'_, 'a>],
     opaque: &[&str],
@@ -714,9 +783,12 @@ fn changed_traits<'a>(
             let methods = merged.methods.keys();
             methods.filter_map(changed).flatten().collect()
         });
+        let supers = [(&ours, &theirs), (&theirs, &ours)]
+            .map(|(side, other)| new_supers(&base, side, other, &merged).unwrap_or_default());
         if added.iter().all(BTreeSet::is_empty)
             && reshaped.iter().all(BTreeMap::is_empty)
             && resigned.iter().all(BTreeSet::is_empty)
+            && supers.iter().all(Vec::is_empty)
         {
             continue;
         }
@@ -731,6 +803,7 @@ fn changed_traits<'a>(
                 added,
                 reshaped,
                 resigned,
+                supers,
             },
         );
     }
@@ -797,6 +870,7 @@ fn definition<'a>(node: Node, src: &'a str, file: usize) -> Option<Def<'a>> {
         home: Home { file, scope },
         required,
         methods,
+        bounds: bounds(node, src),
     })
 }
 
@@ -897,6 +971,16 @@ impl<'a> Merge<'_, '_, 'a> {
         v: usize,
         mut bad: impl FnMut(usize, &'a str, Node<'_>, &Fault<'a>),
     ) -> Option<()> {
+        self.impls(v, |file, name, node| {
+            if let Some(fault) = self.fault(node, v, file, name).filter(|f| !f.is_empty()) {
+                bad(file, name, node, &fault);
+            }
+        })
+    }
+
+    /// Call `visit` with the file, the trait and the node of each impl in version
+    /// `v` of one of the traits. `None` when a file can't be parsed again.
+    fn impls(&self, v: usize, mut visit: impl FnMut(usize, &'a str, Node<'_>)) -> Option<()> {
         for (file, f) in self.0.files.iter().enumerate() {
             let src = f.src[v];
             if !src.contains("impl") {
@@ -910,25 +994,16 @@ impl<'a> Merge<'_, '_, 'a> {
                 _ => names.add(node, src),
             });
             for node in impls {
-                if let Some((name, fault)) = self.fault(node, v, file, &names) {
-                    if !fault.is_empty() {
-                        bad(file, name, node, &fault);
-                    }
+                if let Some(name) = self.implemented(node, v, file, &names) {
+                    visit(file, name, node);
                 }
             }
         }
         Some(())
     }
 
-    /// The trait an impl is of and how it doesn't fit it; `None` for an impl to
-    /// leave out.
-    fn fault(
-        &self,
-        node: Node,
-        v: usize,
-        file: usize,
-        names: &Names<'a>,
-    ) -> Option<(&'a str, Fault<'a>)> {
+    /// The trait an impl is of; `None` for an impl to leave out.
+    fn implemented(&self, node: Node, v: usize, file: usize, names: &Names<'a>) -> Option<&'a str> {
         let src = self.0.files[file].src[v];
         let mut path = node.child_by_field_name("trait")?;
         if path.kind() == "generic_type" {
@@ -943,9 +1018,14 @@ impl<'a> Merge<'_, '_, 'a> {
             nested,
         };
         let name = self.0.resolve(&segments(text(path, src)?), &at)?;
-        if children(node).iter().any(|n| n.kind() == "!") || !readable(node, src) {
-            return None;
-        }
+        let negative = children(node).iter().any(|n| n.kind() == "!");
+        (!negative && readable(node, src)).then_some(name)
+    }
+
+    /// How an impl of the trait `name` doesn't fit it; `None` when a macro call
+    /// may define more.
+    fn fault(&self, node: Node, v: usize, file: usize, name: &str) -> Option<Fault<'a>> {
+        let src = self.0.files[file].src[v];
         let provided = provided(node.child_by_field_name("body")?, src)?;
         let def = &self.0.items.get(name)?.defs[v];
         let mut fault = Fault {
@@ -975,7 +1055,7 @@ impl<'a> Merge<'_, '_, 'a> {
                 });
             }
         }
-        Some((name, fault))
+        Some(fault)
     }
 }
 
@@ -1015,4 +1095,599 @@ fn provided<'a>(body: Node, src: &'a str) -> Option<Provided<'a>> {
         clear = true;
     }
     Some(Provided { items, methods })
+}
+
+// ---------------------------------------------------------------- Supertraits
+
+/// The traits that can be derived, and their modules in `std` and `core`.
+const DERIVABLE: [(&str, &str); 9] = [
+    ("clone", "Clone"),
+    ("cmp", "Eq"),
+    ("cmp", "Ord"),
+    ("cmp", "PartialEq"),
+    ("cmp", "PartialOrd"),
+    ("default", "Default"),
+    ("fmt", "Debug"),
+    ("hash", "Hash"),
+    ("marker", "Copy"),
+];
+/// Traits that types have without an impl.
+const AUTO: [&str; 4] = ["Send", "Sized", "Sync", "Unpin"];
+/// Derivable traits that imply no other derivable one, nor one of the merge.
+const LONE: [&str; 3] = ["Debug", "Default", "Hash"];
+/// Other traits of `std` often written by hand. A trait of any other name may be
+/// the supertrait under an alias.
+const OTHER_TRAITS: [&str; 6] = ["Display", "Drop", "Error", "From", "Iterator", "TryFrom"];
+/// Macros of `std` that implement nothing when called in a function.
+const VALUE_MACROS: [&str; 19] = [
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "eprintln",
+    "format",
+    "matches",
+    "panic",
+    "print",
+    "println",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
+
+fn is_derivable(name: &str) -> bool {
+    DERIVABLE.iter().any(|(_, t)| *t == name)
+}
+
+fn is_lifetime(bound: &str) -> bool {
+    bound.starts_with('\'')
+}
+
+/// The last name of a path.
+fn last(path: &str) -> &str {
+    segments(path).pop().unwrap_or_default()
+}
+
+/// The supertraits of a `trait_item`; see [`Def::bounds`].
+fn bounds<'a>(node: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    let on_self = |n: &Node| {
+        n.kind() == "where_clause" && !text(*n, src).is_some_and(|t| !t.contains("Self"))
+    };
+    if children(node).iter().any(on_self) {
+        return None;
+    }
+    let Some(list) = node.child_by_field_name("bounds") else {
+        return Some(Vec::new());
+    };
+    if under_cfg(node, src) {
+        return None;
+    }
+    let bounds = children(list).into_iter().filter(Node::is_named);
+    bounds.map(|n| text(n, src)).collect()
+}
+
+/// The supertraits that only `side` added and the merged text has too. `None`
+/// when the supertraits of a version are unclear, or an old one may imply more.
+fn new_supers<'a>(base: &Def, side: &Def, other: &Def, merged: &Def<'a>) -> Option<Vec<&'a str>> {
+    let [base, side, other] = [base, side, other].map(|d| d.bounds.as_ref());
+    let (base, side, other) = (base?, side?, other?);
+    let old = || base.iter().chain(other);
+    if !old().all(|b| is_lifetime(b) || AUTO.contains(&last(b)) || LONE.contains(&last(b))) {
+        return None;
+    }
+    let is_new = |b: &&'a str| {
+        // No lifetime, `?Sized`, `for<'a> ..` or arguments.
+        let path = b.chars().all(|c| c.is_alphanumeric() || "_:#".contains(c));
+        path && !AUTO.contains(&last(b))
+            && side.iter().any(|s| last(s) == last(b))
+            && !old().any(|o| last(o) == last(b))
+    };
+    Some(
+        merged
+            .bounds
+            .as_ref()?
+            .iter()
+            .copied()
+            .filter(is_new)
+            .collect(),
+    )
+}
+
+/// Whether `node` or a module around it in its file is under a `#[cfg]`.
+fn under_cfg(node: Node, src: &str) -> bool {
+    let is_cfg = |a: Node| matches!(attribute(a, src), Some("cfg" | "cfg_attr"));
+    let mut item = Some(node);
+    while let Some(n) = item {
+        if (n == node || n.kind() == "mod_item") && attributes(n).into_iter().any(is_cfg) {
+            return true;
+        }
+        // Inner attributes come first: don't read every item of the file.
+        let mut cursor = n.walk();
+        let mut head = n.children(&mut cursor).take_while(|c| {
+            c.is_extra() || matches!(c.kind(), "{" | "shebang" | "inner_attribute_item")
+        });
+        if n != node && head.any(|c| is_cfg_inner(c, src)) {
+            return true;
+        }
+        item = n.parent();
+    }
+    false
+}
+
+fn is_cfg_inner(n: Node, src: &str) -> bool {
+    n.kind() == "inner_attribute_item" && attribute(n, src) == Some("cfg")
+}
+
+/// The `attribute_item`s directly above `item`.
+fn attributes(item: Node) -> Vec<Node> {
+    let mut out = Vec::new();
+    let mut above = item.prev_sibling();
+    while let Some(a) = above.filter(|a| a.is_extra() || a.kind() == "attribute_item") {
+        if !a.is_extra() {
+            out.push(a);
+        }
+        above = a.prev_sibling();
+    }
+    out
+}
+
+/// A supertrait that is known well enough to tell who lacks it.
+struct Super<'a> {
+    name: &'a str,
+    /// Declared in the merge's files; otherwise one of [`DERIVABLE`].
+    local: bool,
+}
+
+/// An `impl I for S` without parameters.
+struct Candidate<'a> {
+    file: usize,
+    trait_name: &'a str,
+    /// `S`, a plain name.
+    ty: &'a str,
+    /// The inline modules around it.
+    scope: Vec<&'a str>,
+    header: String,
+}
+
+/// Read an impl of `trait_name`; `None` for one that is generic, in a function,
+/// under a `#[cfg]`, or for more than a plain name.
+fn candidate<'a>(
+    node: Node,
+    src: &'a str,
+    file: usize,
+    trait_name: &'a str,
+) -> Option<Candidate<'a>> {
+    let (scope, nested) = scope(node, src)?;
+    let ty = node.child_by_field_name("type")?;
+    let plain = ty.kind() == "type_identifier"
+        && node.child_by_field_name("type_parameters").is_none()
+        && !children(node).iter().any(|n| n.kind() == "where_clause");
+    if nested || !plain || under_cfg(node, src) {
+        return None;
+    }
+    Some(Candidate {
+        file,
+        trait_name,
+        ty: name(node, "type", src)?,
+        scope,
+        header: header(node, src)?,
+    })
+}
+
+impl<'a> Merge<'_, '_, 'a> {
+    /// The impls of the merged text whose type lacks a supertrait that the other
+    /// side added. `None` when a file can't be parsed again.
+    fn supertraits(&self, opaque: &[&str]) -> Option<Vec<Report<'a>>> {
+        let traits = self.0.items;
+        let mut out = Vec::new();
+        let has_new = |t: &Trait| t.supers.iter().any(|s| !s.is_empty());
+        if !traits.values().any(has_new) {
+            return Some(out);
+        }
+        let candidates = self.candidates(MERGED)?;
+        if candidates.is_empty() {
+            return Some(out);
+        }
+        let merged = Facts::read(self.0.files, MERGED)?;
+        for (i, side) in [MergeSide::Ours, MergeSide::Theirs].into_iter().enumerate() {
+            let mut lacking: Vec<(&Candidate, Vec<Super>)> = Vec::new();
+            for (name, t) in traits.iter().filter(|(_, t)| !t.supers[i].is_empty()) {
+                let of = || candidates.iter().filter(|c| c.trait_name == *name);
+                let home = &t.defs[MERGED].home;
+                if of().next().is_none() || merged.cfg_file(&self.0.files[home.file]) {
+                    continue;
+                }
+                let known = |b: &&'a str| self.known_super(b, home, &merged, opaque);
+                let new: Vec<Super> = t.supers[i].iter().filter_map(known).collect();
+                let old = t.defs[side.other().version()].bounds.iter().flatten();
+                let old: Option<Vec<Super>> = old
+                    .filter(|b| !is_lifetime(b) && !AUTO.contains(&last(b)))
+                    .map(|b| known(b).filter(|s| !s.local))
+                    .collect();
+                let Some(old) = old else { continue };
+                for c in of() {
+                    let lacks = |s: &Super| merged.lacks(c.ty, s, opaque);
+                    let beside = merged.types.get(c.ty).is_some_and(|t| {
+                        t.iter()
+                            .all(|t| t.home.file == c.file && t.home.scope == c.scope)
+                    });
+                    if !beside || merged.cfg_file(&self.0.files[c.file]) || old.iter().any(lacks) {
+                        continue;
+                    }
+                    let missing: Vec<Super> = new
+                        .iter()
+                        .filter(|s| lacks(s))
+                        .map(|s| Super { ..*s })
+                        .collect();
+                    if !missing.is_empty() {
+                        lacking.push((c, missing));
+                    }
+                }
+            }
+            if lacking.is_empty() {
+                continue;
+            }
+            let theirs = self.candidates(side.other().version())?;
+            let before = self.candidates(side.version())?;
+            let [base, changed] = [BASE, side.version()].map(|v| Facts::read(self.0.files, v));
+            let (base, changed) = (base?, changed?);
+            for (c, missing) in lacking {
+                // An older type may have its impls in a file outside the merge.
+                let is_new = !base.defines(c.ty) && !changed.defines(c.ty);
+                let from_other = theirs.iter().any(|t| {
+                    (t.trait_name, t.file, t.ty) == (c.trait_name, c.file, c.ty)
+                        && t.scope == c.scope
+                });
+                let was_broken = before.iter().any(|b| {
+                    b.trait_name == c.trait_name
+                        && missing.iter().any(|s| changed.lacks(b.ty, s, opaque))
+                });
+                if !is_new || !from_other || was_broken {
+                    continue;
+                }
+                let names: Vec<&str> = missing.iter().map(|s| s.name).collect();
+                out.push(Report {
+                    name: c.trait_name,
+                    part: Part::Supertrait,
+                    finding: Finding {
+                        path: self.0.files[c.file].path.map(str::to_string),
+                        kind: FindingKind::MissingField,
+                        symbol: c.trait_name.to_string(),
+                        side: Some(side),
+                        message: super_message(c.trait_name, side, &names, &c.header),
+                    },
+                });
+            }
+        }
+        Some(out)
+    }
+
+    /// The impls in version `v` of the traits with a new supertrait.
+    fn candidates(&self, v: usize) -> Option<Vec<Candidate<'a>>> {
+        let mut out = Vec::new();
+        self.impls(v, |file, name, node| {
+            let of = self.0.items.get(name);
+            if of.is_some_and(|t| t.supers.iter().any(|s| !s.is_empty())) {
+                out.extend(candidate(node, self.0.files[file].src[v], file, name));
+            }
+        })?;
+        Some(out)
+    }
+
+    /// What the supertrait `bound` of a trait at `home` in the merged text is.
+    fn known_super(
+        &self,
+        bound: &'a str,
+        home: &Home<'a>,
+        merged: &Facts<'a>,
+        opaque: &[&str],
+    ) -> Option<Super<'a>> {
+        let file = &self.0.files[home.file];
+        if is_std(bound, file)? {
+            let name = last(bound);
+            return Some(Super { name, local: false });
+        }
+        let src = file.src[MERGED];
+        let mut names = Names::new(Target::Trait);
+        walk(&*file.trees[MERGED].get()?, |node| names.add(node, src));
+        let at = At {
+            v: MERGED,
+            file: home.file,
+            names: &names,
+            scope: home.scope.clone(),
+            nested: false,
+        };
+        let name = Resolver::new(self.0.files, &merged.traits).resolve(&segments(bound), &at)?;
+        let local = merged.traits.get(name)?;
+        let clear = local.clear
+            && !merged.cfg_file(&self.0.files[local.home.file])
+            && !may_define(opaque, "trait", name);
+        clear.then_some(Super { name, local: true })
+    }
+}
+
+/// Whether the path `bound` surely leads to one of [`DERIVABLE`] in the merged
+/// text of `file`. `None` when the file can't be parsed again.
+fn is_std(bound: &str, file: &RustFile) -> Option<bool> {
+    let is_root = |s: &str| matches!(s, "std" | "core");
+    let mut path = segments(bound);
+    if path.first() == Some(&"") {
+        path.remove(0);
+        if !path.first().is_some_and(|s| is_root(s)) {
+            return Some(false);
+        }
+    }
+    let (first, needs_use) = match path.as_slice() {
+        [root, module, name] if is_root(root) && DERIVABLE.contains(&(*module, *name)) => {
+            (*root, false)
+        }
+        [module, name] if DERIVABLE.contains(&(*module, *name)) => (*module, true),
+        // The others are in the prelude.
+        [name] if is_derivable(name) => (*name, matches!(*name, "Debug" | "Hash")),
+        _ => return Some(false),
+    };
+    let src = file.src[MERGED];
+    let mut other = false;
+    let mut imported = false;
+    walk(&*file.trees[MERGED].get()?, |node| match node.kind() {
+        "struct_item"
+        | "enum_item"
+        | "union_item"
+        | "trait_item"
+        | "type_item"
+        | "mod_item"
+        | "extern_crate_declaration" => {
+            let is_first = |field| name(node, field, src) == Some(first);
+            other |= is_first("name") || is_first("alias");
+        }
+        "use_declaration" => {
+            let arg = field_text(node, "argument", src).unwrap_or_default();
+            let path = arg.trim_start_matches("::");
+            let of_std = path.starts_with("std::") || path.starts_with("core::");
+            if of_std && is_root(first) {
+                return;
+            }
+            if mentions(arg, first) {
+                let plain = !arg.contains('/') && !arg.split_whitespace().any(|w| w == "as");
+                other |= !of_std || !plain;
+                imported |= binds(arg, first);
+            }
+            if !of_std && arg.contains('*') && !is_root(first) {
+                // The names of this file, which the walk sees.
+                let inline = scope(node, src).is_some_and(|(mods, _)| !mods.is_empty());
+                other |= !(arg == "super::*" && inline);
+            }
+        }
+        _ => {}
+    });
+    Some(!other && (imported || !needs_use))
+}
+
+/// Whether a `use` of `arg`, without `as`, binds `name`: as the end of a path,
+/// or by `name::{self, ..}`.
+fn binds(arg: &str, name: &str) -> bool {
+    let arg: String = arg.split_whitespace().collect();
+    let mut ends = arg.split([',', '{', '}']).map(|path| last(path) == name);
+    ends.any(|end| end) || mentions(&arg.replace("::{self", "@"), &format!("{name}@"))
+}
+
+/// What one version of the merge's files says about who implements what.
+#[derive(Default)]
+struct Facts<'a> {
+    traits: BTreeMap<&'a str, Declared<'a>>,
+    /// Every struct, enum, union and type alias by name.
+    types: BTreeMap<&'a str, Vec<Type<'a>>>,
+    impls: Vec<Impl<'a>>,
+    /// Macros, and calls of them, that may write an impl.
+    macros: Vec<&'a str>,
+    /// Type aliases, `use .. as` and attributes: a type named in one may get
+    /// impls that don't name it.
+    aliases: Vec<&'a str>,
+    /// The names that a `use` gives another name.
+    renamed: BTreeSet<&'a str>,
+    /// The modules whose `mod x;` is under a `#[cfg]`.
+    cfg_mods: BTreeSet<&'a str>,
+    /// An `include!` may hold anything.
+    includes: bool,
+}
+
+/// A trait of the merge's files.
+struct Declared<'a> {
+    home: Home<'a>,
+    /// Declared once, outside of functions, and without parameters, a `#[cfg]`
+    /// or an attribute that may write impls.
+    clear: bool,
+}
+
+impl<'a> Versions<'a> for Declared<'a> {
+    /// Only one version is read.
+    fn home(&self, _: usize) -> &Home<'a> {
+        &self.home
+    }
+}
+
+struct Type<'a> {
+    home: Home<'a>,
+    /// What it derives, by last name; `None` for a type that may have other
+    /// impls, or is generic, no struct, enum or union, or under a `#[cfg]`.
+    derives: Option<Vec<&'a str>>,
+}
+
+struct Impl<'a> {
+    /// The last name of its trait; `None` for an inherent impl.
+    of: Option<&'a str>,
+    /// Its trait and type as written.
+    trait_text: &'a str,
+    ty: &'a str,
+    generic: bool,
+    readable: bool,
+}
+
+impl<'a> Facts<'a> {
+    /// `None` when a file can't be parsed again.
+    fn read(files: &[RustFile<'_, 'a>], v: usize) -> Option<Self> {
+        let mut out = Facts::default();
+        for (file, f) in files.iter().enumerate() {
+            let src = f.src[v];
+            walk(&*f.trees[v].get()?, |node| out.add(node, src, file));
+        }
+        Some(out)
+    }
+
+    fn add(&mut self, node: Node, src: &'a str, file: usize) {
+        let whole = || text(node, src).unwrap_or_default();
+        match node.kind() {
+            "trait_item" => {
+                let Some(name) = name(node, "name", src) else {
+                    return;
+                };
+                let (scope, nested) = scope(node, src).unwrap_or((Vec::new(), true));
+                let clear = !nested
+                    && node.child_by_field_name("type_parameters").is_none()
+                    && readable(node, src)
+                    && !under_cfg(node, src);
+                self.traits
+                    .entry(name)
+                    .and_modify(|d| d.clear = false)
+                    .or_insert(Declared {
+                        home: Home { file, scope },
+                        clear,
+                    });
+            }
+            "struct_item" | "enum_item" | "union_item" | "type_item" | "associated_type" => {
+                if node.kind() == "type_item" {
+                    self.aliases.push(whole());
+                }
+                let Some(name) = name(node, "name", src) else {
+                    return;
+                };
+                let (scope, nested) = scope(node, src).unwrap_or((Vec::new(), true));
+                let derives = if nested { None } else { derives(node, src) };
+                self.types.entry(name).or_default().push(Type {
+                    home: Home { file, scope },
+                    derives,
+                });
+            }
+            "impl_item" => {
+                let trait_text = field_text(node, "trait", src);
+                self.impls.push(Impl {
+                    of: trait_text.map(|t| last(t.split('<').next().unwrap_or_default())),
+                    trait_text: trait_text.unwrap_or_default(),
+                    ty: field_text(node, "type", src).unwrap_or_default(),
+                    generic: node.child_by_field_name("type_parameters").is_some(),
+                    readable: readable(node, src),
+                });
+            }
+            "macro_definition" => self.macros.push(whole()),
+            "macro_invocation" => {
+                let called = field_text(node, "macro", src).map(last);
+                self.includes |= called == Some("include");
+                let in_block = || {
+                    std::iter::successors(node.parent(), Node::parent).any(|n| n.kind() == "block")
+                };
+                if !(called.is_some_and(|m| VALUE_MACROS.contains(&m)) && in_block()) {
+                    self.macros.push(whole());
+                }
+            }
+            "use_as_clause" => {
+                self.aliases.push(whole());
+                if name(node, "alias", src) != Some("_") {
+                    self.renamed.extend(field_text(node, "path", src).map(last));
+                }
+            }
+            "attribute_item" | "inner_attribute_item" => {
+                if attribute(node, src) != Some("derive") {
+                    self.aliases.push(whole());
+                }
+            }
+            "mod_item" if node.child_by_field_name("body").is_none() && under_cfg(node, src) => {
+                self.cfg_mods.extend(name(node, "name", src));
+            }
+            _ => {}
+        }
+    }
+
+    fn defines(&self, ty: &str) -> bool {
+        self.types.contains_key(ty) || self.traits.contains_key(ty)
+    }
+
+    /// Whether a module that `file` is or lies in may be under a `#[cfg]` where
+    /// it is declared.
+    fn cfg_file(&self, file: &RustFile) -> bool {
+        let mut parts = file.path.unwrap_or_default().split(['/', '\\', '.']);
+        parts.any(|p| self.cfg_mods.contains(p))
+    }
+
+    /// Whether the type `ty` surely doesn't implement `s`.
+    fn lacks(&self, ty: &str, s: &Super, opaque: &[&str]) -> bool {
+        let Some([def]) = self.types.get(ty).map(Vec::as_slice) else {
+            return false;
+        };
+        let Some(derives) = &def.derives else {
+            return false;
+        };
+        if derives.contains(&s.name)
+            || self.includes
+            || self.traits.contains_key(ty)
+            || self.renamed.contains(s.name)
+        {
+            return false;
+        }
+        let may_write = |t: &&str| mentions(t, ty) || (s.local && mentions(t, s.name));
+        if self.macros.iter().any(may_write)
+            || opaque.iter().any(may_write)
+            || self.aliases.iter().any(|t| mentions(t, ty))
+        {
+            return false;
+        }
+        !self.impls.iter().any(|i| {
+            let for_ty = mentions(i.ty, ty);
+            let covers = i.of == Some(s.name)
+                && (for_ty
+                    || mentions(i.trait_text, ty)
+                    || (s.local && i.generic)
+                    // A macro, or `<A as B>::C`.
+                    || i.ty.contains('!')
+                    || i.ty.split_whitespace().any(|w| w == "as"));
+            let known = i.of.map_or(true, |t| {
+                is_derivable(t) || OTHER_TRAITS.contains(&t) || self.traits.contains_key(t)
+            });
+            covers || (for_ty && !(known && i.readable))
+        })
+    }
+}
+
+/// See [`Type::derives`].
+fn derives<'a>(node: Node, src: &'a str) -> Option<Vec<&'a str>> {
+    let plain = matches!(node.kind(), "struct_item" | "enum_item" | "union_item")
+        && node.child_by_field_name("type_parameters").is_none();
+    if !plain || under_cfg(node, src) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for a in attributes(node) {
+        match attribute(a, src)? {
+            "derive" => {
+                let list = field_text(a.named_child(0)?, "arguments", src)?;
+                let list = list.strip_prefix('(')?.strip_suffix(')')?;
+                for path in list.split(',').filter(|p| !p.trim().is_empty()) {
+                    let name = last(path);
+                    if !is_derivable(name) && !matches!(name, "Serialize" | "Deserialize") {
+                        return None;
+                    }
+                    out.push(name);
+                }
+            }
+            "repr" | "non_exhaustive" | "serde" => {}
+            _ if harmless(a, src) => {}
+            _ => return None,
+        }
+    }
+    Some(out)
 }

@@ -11,8 +11,11 @@
 //! `Enum`. The member is in it in base and on the side that adds the lookup,
 //! and neither on the removing side nor in the merge. The lookup is in the
 //! enum's file, the *home*, or in another Python file of the merge with one
-//! top-level `from M import E`, where only the home can be `M`. Its key is one
-//! plain string, or for a value also a decimal number. It is reported when the
+//! top-level `from M import E`, where only the home can be `M`. Or it goes
+//! through the module, `a.E["A"]` or `a.E("a")`, in a file with one top-level
+//! `import a` in the directory of the home `a.py`; that message names the line,
+//! as the file may not name the enum anywhere else. The key is one plain
+//! string, or for a value also a decimal number. The lookup is reported when the
 //! removing side has no such lookup, and the other side and the merge have more
 //! of them than base. There is one finding per member and file.
 //!
@@ -34,6 +37,9 @@
 //!   alias or a test `in E` or `in [m.name for m in E]`, names the enum in a
 //!   string (`patch("b.E")`), or passes it to a function that is not known to
 //!   only read it;
+//! - a file with `import a` that may bind `a` in another way, sets an attribute
+//!   of it, passes it on (`f(a)`, `m = a`) or names it in a string
+//!   (`patch("u.a")`);
 //! - a lookup in a `try`, a lambda, an annotation, a `with` that expects an
 //!   exception, or a test that is skipped or expected to fail;
 //! - a merge that mentions `setattr`, `__members__` or the like, or that has a
@@ -41,13 +47,15 @@
 //!
 //! # Limits
 //!
-//! Not seen: a lookup through the module (`a.E["A"]`), through an import with an
-//! alias or inside a function, or through a file that exports the enum again;
-//! `from a import E` in another directory than `a.py`; a member that only got
-//! another value; and files the merge did not change. A lookup is reported even
-//! if a caller of its function catches the error, or if the code first looks for
-//! the key in a variable that holds the names or values. If two enums lose
-//! members of one name, a file that looks up both gets one finding.
+//! Not seen: a lookup through an import with an alias (`import a as m`) or
+//! inside a function, `if` or `try`, or through a file that exports the enum
+//! again; one through a module of a package (`import p.a`, `from p import a`,
+//! or `import a` for `a/__init__.py`), or in a file that has both `import a` and
+//! `from a import E`; an import in another directory than `a.py`; a member that
+//! only got another value; and files the merge did not change. A lookup is
+//! reported even if a caller of its function catches the error, or if the code
+//! first looks for the key in a variable that holds the names or values. If two
+//! enums lose members of one name, a file that looks up both gets one finding.
 //!
 //! # Cost
 //!
@@ -266,10 +274,14 @@ fn check_class<'a>(
                 symbol: member.to_string(),
                 side: Some(side),
                 message: format!(
-                    "{} removed `{member}` from enum `{class}`, but {} added `{}`.",
+                    "{} removed `{member}` from enum `{class}`, but {} added `{}`{}.",
                     side.name(),
                     side.other().name(),
                     shortened(&lookup.text),
+                    lookup
+                        .line
+                        .map(|line| format!(" (line {line})"))
+                        .unwrap_or_default(),
                 ),
             });
         }
@@ -595,11 +607,13 @@ enum Key<'a> {
     Value(Value<'a>),
 }
 
-/// `E["A"]` or `E("a")`.
+/// `E["A"]` or `E("a")`, or one of them through the module, `a.E["A"]`.
 struct Lookup<'a> {
     key: Key<'a>,
     /// Its text, without the space around the key.
     text: String,
+    /// The line it starts on, only for one through the module.
+    line: Option<usize>,
 }
 
 /// The lookups with a literal key in the enum `class` of `home`, in version `v`
@@ -641,7 +655,7 @@ fn lookups<'a>(
     match (defs, imports.as_slice()) {
         (1, []) if is_home => {}
         // A name of its own, or `m.E`.
-        (_, []) if !is_home => return Some(Vec::new()),
+        (_, []) if !is_home => return module_lookups(files, f, home, v, class, &tree),
         (0, [module]) if !is_home => {
             if !reaches(files, f, home, v, *module)? {
                 return Some(Vec::new());
@@ -652,15 +666,109 @@ fn lookups<'a>(
     if unsure {
         return None;
     }
-    let skipped = mentions(src, "pytestmark") && (src.contains("xfail") || src.contains("skip"));
-    if skipped {
+    if is_skipped(src) {
         found.clear();
     }
     Some(found)
 }
 
-/// The lookup in the enum that the identifier `node` names, if it is one that
-/// should work.
+/// Whether all tests of a file may be skipped or expected to fail.
+fn is_skipped(src: &str) -> bool {
+    mentions(src, "pytestmark") && (src.contains("xfail") || src.contains("skip"))
+}
+
+/// The [`lookups`] through the module, `a.E["A"]`, in a file that imports no
+/// name `class`. `None` when `a` may mean something else, or the file does
+/// something unclear with the module or the enum.
+fn module_lookups<'a>(
+    files: &[FileAnalysis<'a>],
+    f: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    class: &str,
+    tree: &Tree,
+) -> Option<Vec<Lookup<'a>>> {
+    let src = f.src[v];
+    let file = home
+        .path
+        .map(|p| p.rsplit_once('/').map_or(p, |(_, file)| file));
+    let Some(module) = file.and_then(|file| file.strip_suffix(".py")) else {
+        return Some(Vec::new());
+    };
+    let import = children(tree.root_node())
+        .into_iter()
+        .filter(|statement| statement.kind() == "import_statement")
+        .flat_map(children)
+        .find(|name| {
+            name.kind() == "dotted_name"
+                && name.named_child_count() == 1
+                && src.get(name.byte_range()) == Some(module)
+        });
+    let Some(import) = import else {
+        return Some(Vec::new());
+    };
+    if !reaches(files, f, home, v, import)? {
+        return Some(Vec::new());
+    }
+    let quoted = format!("{module}.{class}");
+    let mut unsure = false;
+    let mut found = Vec::new();
+    walk(tree, |node| match node.kind() {
+        "string_content" => {
+            let names_module = src
+                .get(node.byte_range())
+                .and_then(|text| text.strip_suffix(module))
+                .is_some_and(|before| before.ends_with('.'));
+            unsure |= names_module || names_class(node, class, src);
+        }
+        // Another import of the module is unsure too.
+        "identifier" if src.get(node.byte_range()) == Some(module) => {
+            unsure |= node.parent() != Some(import) && !only_reads_module(node);
+        }
+        "attribute"
+            if field(node, "attribute", src) == Some(class)
+                && node
+                    .child_by_field_name("object")
+                    .is_some_and(|o| o.kind() == "identifier")
+                && field(node, "object", src) == Some(module) =>
+        {
+            match role(node, src) {
+                Role::Read => found.extend(lookup(node, &quoted, src).map(|found| Lookup {
+                    line: Some(node.start_position().row + 1),
+                    ..found
+                })),
+                _ => unsure = true,
+            }
+        }
+        _ => {}
+    });
+    if unsure {
+        return None;
+    }
+    if is_skipped(src) {
+        found.clear();
+    }
+    Some(found)
+}
+
+/// Whether an identifier spelled like an imported module leaves the name and
+/// the module as they are, and passes the module to nothing.
+fn only_reads_module(node: Node) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    match parent.kind() {
+        "attribute" => is("attribute") || !is_written(parent),
+        "keyword_argument" => is("name"),
+        // `from a import B` and `case a.E.B:`
+        "dotted_name" => !binds(node),
+        _ => false,
+    }
+}
+
+/// The lookup in the enum that `node`, an identifier or `a.E`, names, if it is
+/// one that should work. The text of the lookup calls the enum `class`.
 fn lookup<'a>(node: Node, class: &str, src: &'a str) -> Option<Lookup<'a>> {
     let parent = node.parent()?;
     let is = |field: &str| parent.child_by_field_name(field) == Some(node);
@@ -706,6 +814,7 @@ fn lookup<'a>(node: Node, class: &str, src: &'a str) -> Option<Lookup<'a>> {
     Some(Lookup {
         key,
         text: format!("{class}{open}{literal}{close}"),
+        line: None,
     })
 }
 

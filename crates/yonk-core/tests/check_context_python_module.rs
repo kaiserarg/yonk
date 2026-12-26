@@ -383,7 +383,6 @@ fn a_package_that_may_bind_the_function_is_silent() {
             "import pkg.a as m\n",
             "m",
         ),
-        ("member of the package", "b.py", "from pkg import a\n", "a"),
         ("relative", "pkg/b.py", "from . import a\n", "a"),
         ("depends on the directory", "pkg/b.py", "import a\n", "a"),
     ] {
