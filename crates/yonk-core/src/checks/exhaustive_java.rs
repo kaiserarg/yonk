@@ -31,10 +31,9 @@
 //! type is not written (`var`, any other call, a lambda parameter) or that is
 //! bound more than once in the method; a call of an overloaded method, also when
 //! a supertype has the other one or is not seen, or on a name that may be a
-//! variable; an enum name that may mean another type
-//! (declared twice, a type parameter, imported from elsewhere, or in a type
-//! with a supertype not seen, whose member types are in scope); a file with a
-//! syntax error.
+//! variable; an enum name that may mean another type (declared twice, a type
+//! parameter, imported from elsewhere, or in a type with a supertype not seen,
+//! whose member types are in scope); a file with a syntax error.
 //!
 //! A type in another file is found as in the `results_java` module.
 //!
