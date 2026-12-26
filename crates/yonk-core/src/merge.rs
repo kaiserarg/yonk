@@ -4853,8 +4853,14 @@ fn unit_rules(
     })
     .or_else(|| {
         offered(
-            "object_keys",
-            object_keys::named_additions(texts, kind, opts, lang, files),
+            "keyed_list_items",
+            keyed_list_items::merge(texts, kind, lang),
+        )
+    })
+    .or_else(|| {
+        offered(
+            "trailing_comment",
+            trailing_comment::merge(texts, kind, lang, files),
         )
     })
 }
@@ -5628,6 +5634,7 @@ mod go_renamed_members; // bead yonk-9wcb3
 mod go_struct_fields; // bead yonk-jdlih
 mod groups;
 mod import_edits; // bead yonk-cw5k9.2
+mod keyed_list_items; // bead yonk-cw5k9.39
 mod line_endings; // bead yonk-cw5k9.2
 mod list_append; // bead yonk-slg.24
 mod list_removals; // bead yonk-cw5k9.2
@@ -5651,6 +5658,7 @@ mod slid_insert; // bead yonk-hcqwp
 mod sorted_mods; // bead yonk-u9f45
 mod split_end;
 mod statements; // bead yonk-he0h
+mod trailing_comment; // bead yonk-cw5k9.37
 mod unbound;
 mod version; // bead yonk-slg.64
 pub(crate) mod version_parts; // bead yonk-d95h
@@ -12520,7 +12528,8 @@ function defineGetter(obj, name, getter) {
             ("beside_statement", false),
             ("list_removals", false),
             ("insert_before_reworded", false),
-            ("object_keys", false),
+            ("keyed_list_items", false),
+            ("trailing_comment", false),
             ("line_endings", true),
             ("same_edit", true),
         ] {

@@ -6,8 +6,8 @@
 //! block as `yonk setup`) and the git hooks that run `yonk check` on every
 //! merge before it is committed (`--no-merge-check` skips them). With `--agent` it also detects the coding-agent
 //! harnesses the repository is set up for (Claude Code, Codex, Cursor,
-//! OpenCode, Grok Build) from their config files, and installs what Yonk ships
-//! for each under `integrations/`: the pre-edit radar hook, the skill or
+//! OpenCode, Grok Build, Gemini CLI) from their config files, and installs
+//! what Yonk ships for each under `integrations/`: the pre-edit radar hook, the skill or
 //! instruction file, and the MCP server entry. For Claude Code it also adds
 //! the post-edit auto-claim hook (`yonk claim --auto --from-hook`, from
 //! `integrations/claude-code/hooks/autoclaim.json`), which claims the
@@ -24,8 +24,9 @@
 //! the `SessionStart` hook that runs `yonk orient` (from
 //! `integrations/{claude-code,codex}/hooks/orient.json`) for Claude Code and
 //! Codex, and Cursor's `sessionStart` hook (`yonk orient --from-hook cursor`,
-//! which answers in the JSON Cursor expects); the other harnesses report that
-//! step as skipped. Undo removes it with or without the flag. `--sync-claims` (opt-in, implies `--agent`) makes
+//! which answers in the JSON Cursor expects) and Gemini CLI's `SessionStart`
+//! hook (`yonk orient --from-hook gemini`, likewise); the other harnesses
+//! report that step as skipped. Undo removes it with or without the flag. `--sync-claims` (opt-in, implies `--agent`) makes
 //! Claude Code's auto-claim hook `yonk claim --auto --from-hook --sync`, which
 //! also shares the claims with other machines through `origin`; a default hook
 //! already there is changed in place, one the user wrote is left alone and
@@ -41,11 +42,12 @@
 //!   session-start hook depends on Cursor showing the context; Grok Build's
 //!   field names come from its source, not its docs
 //!   (`integrations/grok-build/README.md`); the receipt says so for both. For
-//!   OpenCode the hook step is reported as skipped, with the reason, instead
-//!   of a guessed config. User-global files
+//!   OpenCode and Gemini CLI the pre-edit hook step is reported as skipped,
+//!   with the reason, instead of a config that does nothing. User-global files
 //!   (`~/.codex/config.toml`) are never written; the receipt gives the command.
 //! - Config files the user owns (`.claude/settings.json`, `.mcp.json`,
-//!   `.codex/hooks.json`, `.cursor/mcp.json`, `opencode.json`, `AGENTS.md`)
+//!   `.codex/hooks.json`, `.cursor/mcp.json`, `opencode.json`,
+//!   `.gemini/settings.json`, `AGENTS.md`, `GEMINI.md`)
 //!   are edited in place:
 //!   only Yonk's entry is added or removed. A file that does not parse is left
 //!   alone and the step is skipped, never overwritten.
@@ -62,8 +64,8 @@
 //! `assets`), not `include_str!`-ed from `integrations/`, so the published
 //! crate builds on its own. The skill's command table is filled in from the
 //! CLI at install time, so adding a subcommand needs no edit here. The Codex,
-//! Cursor and OpenCode instruction files load in every session, so they carry
-//! no table: they stay under 1,000 bytes (`INSTRUCTIONS_BUDGET`), name the
+//! Cursor, OpenCode and Gemini CLI instruction files load in every session, so
+//! they carry no table: they stay under 1,000 bytes (`INSTRUCTIONS_BUDGET`), name the
 //! few commands an agent reaches for and point at `yonk capabilities --json`.
 
 use std::ffi::OsString;
@@ -80,8 +82,8 @@ use crate::setup;
 #[derive(Args, Debug, Default)]
 pub struct InitArgs {
     /// Also detect coding-agent harnesses (Claude Code, Codex, Cursor, OpenCode,
-    /// Grok Build) and install Yonk's hook, skill, instructions and MCP server
-    /// for each.
+    /// Grok Build, Gemini CLI) and install Yonk's hook, skill, instructions and
+    /// MCP server for each.
     #[arg(long)]
     pub agent: bool,
     /// Set up these harnesses instead of the detected ones (repeatable;
@@ -105,8 +107,8 @@ pub struct InitArgs {
     #[arg(long, conflicts_with = "undo")]
     pub no_merge_check: bool,
     /// Also install the session-start hook that runs `yonk orient` (Claude
-    /// Code, Codex and Cursor), so each session opens with a short brief of
-    /// where the worktree stands (implies --agent). Opt-in because it adds
+    /// Code, Codex, Cursor and Gemini CLI), so each session opens with a short
+    /// brief of where the worktree stands (implies --agent). Opt-in because it adds
     /// context to every session; --undo removes it either way.
     #[arg(long)]
     pub orient_hook: bool,
@@ -127,15 +129,17 @@ pub enum Harness {
     Cursor,
     Opencode,
     GrokBuild,
+    GeminiCli,
 }
 
 impl Harness {
-    const ALL: [Harness; 5] = [
+    const ALL: [Harness; 6] = [
         Harness::ClaudeCode,
         Harness::Codex,
         Harness::Cursor,
         Harness::Opencode,
         Harness::GrokBuild,
+        Harness::GeminiCli,
     ];
 
     fn name(self) -> &'static str {
@@ -145,6 +149,7 @@ impl Harness {
             Harness::Cursor => "cursor",
             Harness::Opencode => "opencode",
             Harness::GrokBuild => "grok-build",
+            Harness::GeminiCli => "gemini-cli",
         }
     }
 
@@ -157,6 +162,7 @@ impl Harness {
             Harness::Cursor => &[".cursor", ".cursorrules"],
             Harness::Opencode => &["opencode.json", "opencode.jsonc", ".opencode"],
             Harness::GrokBuild => &[".grok"],
+            Harness::GeminiCli => &[".gemini", "GEMINI.md"],
         }
     }
 }
@@ -492,8 +498,14 @@ fn execute(args: &InitArgs, ctx: &Ctx) -> Result<Value> {
             Harness::Cursor => cursor(&mut run)?,
             Harness::Opencode => opencode(&mut run)?,
             Harness::GrokBuild => grok_build(&mut run)?,
+            Harness::GeminiCli => gemini_cli(&mut run)?,
         }
-        if run.orient && !matches!(h, Harness::ClaudeCode | Harness::Codex | Harness::Cursor) {
+        if run.orient
+            && !matches!(
+                h,
+                Harness::ClaudeCode | Harness::Codex | Harness::Cursor | Harness::GeminiCli
+            )
+        {
             run.skip("orient-hook", ORIENT_HOOK_UNSUPPORTED);
         }
         if run.sync_claims && h != Harness::ClaudeCode {
@@ -522,7 +534,7 @@ fn execute(args: &InitArgs, ctx: &Ctx) -> Result<Value> {
     if agent && !args.undo && chosen.is_empty() {
         notes.push(
             "no coding-agent harness detected; only the merge driver was set up. \
-             Pass --harness <name> (claude-code, codex, cursor, opencode, grok-build)."
+             Pass --harness <name> (claude-code, codex, cursor, opencode, grok-build, gemini-cli)."
                 .to_owned(),
         );
     }
@@ -794,8 +806,8 @@ const ORIENT_MARK: &str = "yonk orient";
 /// `integrations/{claude-code,codex}/hooks/orient.json`: fails open (no
 /// output, exit 0) without `yonk` or outside a repository.
 const ORIENT_COMMAND: &str = "yonk orient --budget 300 2>/dev/null || true";
-/// Why `--orient-hook` skips the harnesses other than Claude Code, Codex and
-/// Cursor.
+/// Why `--orient-hook` skips the harnesses other than Claude Code, Codex,
+/// Cursor and Gemini CLI.
 const ORIENT_HOOK_UNSUPPORTED: &str = "no session-start hook config is shipped for this \
      harness (OpenCode has plugins, not hooks); its instruction file tells the agent to \
      run `yonk orient` itself";
@@ -1728,8 +1740,115 @@ fn grok_build(run: &mut Run) -> Result<()> {
     Ok(())
 }
 
+// --- Gemini CLI -------------------------------------------------------------
+
+// Gemini CLI reads MCP servers and hooks from the project's
+// `.gemini/settings.json` (hooks in Claude Code's matcher-group layout) and
+// loads `GEMINI.md` in every session. Two differences from Claude Code:
+// `timeout` is in milliseconds, and lifecycle events compare `matcher` as an
+// exact string, so `startup|resume|clear` would never fire. Without a matcher
+// the hook runs for every session start.
+const GEMINI_INSTRUCTIONS: &str = "GEMINI.md";
+const GEMINI_SETTINGS: &str = ".gemini/settings.json";
+/// `integrations/gemini-cli/GEMINI.snippet.md`, checked by
+/// `gemini_files_match_integrations`: edit both together.
+const GEMINI_SNIPPET: &str = "\
+<!-- yonk: begin (from integrations/gemini-cli/GEMINI.snippet.md) -->
+## Parallel agents: Yonk
+
+[Yonk](https://github.com/kaiserarg/yonk) merges this repository function by
+function, so agents editing different functions of one file do not conflict,
+and it flags what a clean merge can still break. Git hooks check each merge.
+No pre-edit hook covers Gemini CLI yet, so before you edit a function run
+`yonk radar <path>::<name>` to see whether another agent is changing it.
+
+**At the start of a session**, run `yonk orient` to see where things stand,
+unless a session-start hook already put that brief in your context.
+
+Reach for these:
+
+- `yonk conflicts`, then `yonk resolve`: after a merge stops on conflicts.
+- `yonk show <path>::<name>`: one function's source.
+- `yonk edit replace <path>::<name>`: write code by function.
+- `yonk run -- <test command>`: run tests, print only the failures.
+
+For everything else: `yonk capabilities --json`.
+<!-- yonk: end -->
+";
+/// Fails open like [`ORIENT_COMMAND`]. No `--budget`: the response is one line
+/// of JSON, so it cannot be cut.
+const GEMINI_ORIENT_COMMAND: &str = "yonk orient --from-hook gemini 2>/dev/null || true";
+const GEMINI_ORIENT_NOTE: &str = "Gemini CLI ignores project settings, hooks included, in a \
+     folder you have not trusted, and warns before it runs a new or changed project hook: \
+     trust the folder to get the session-start brief";
+/// Why the pre-edit and heads-up hooks are not installed.
+const GEMINI_HOOK_SKIPPED: &str = "the radar, drift radar and heads-up hooks do not read \
+     Gemini CLI's edit tools (write_file, replace) yet; GEMINI.md tells Gemini CLI to run \
+     `yonk radar` itself";
+
+/// The `SessionStart` group `--orient-hook` adds.
+fn gemini_orient_hook_group() -> Value {
+    json!({
+        "hooks": [
+            {
+                "name": "yonk-orient",
+                "type": "command",
+                "command": GEMINI_ORIENT_COMMAND,
+                "timeout": 10000
+            }
+        ]
+    })
+}
+
+/// Adds the MCP server and, with `orient`, the session-start hook, each
+/// unless already there.
+fn add_gemini_settings(
+    m: &mut Map<String, Value>,
+    orient: bool,
+) -> std::result::Result<bool, String> {
+    let mut changed = add_entry(m, "mcpServers", "yonk", yonk_mcp_server())?;
+    if orient {
+        changed |= add_hook(m, "SessionStart", ORIENT_MARK, gemini_orient_hook_group())?;
+    }
+    Ok(changed)
+}
+
+/// Removes the session-start hook (whether or not `--orient-hook` added it)
+/// and the MCP server.
+fn remove_gemini_settings(m: &mut Map<String, Value>) -> std::result::Result<bool, String> {
+    let orient = remove_hook(m, "SessionStart", ORIENT_MARK);
+    let server = remove_entry(m, "mcpServers", "yonk");
+    Ok(orient || server)
+}
+
+fn gemini_cli(run: &mut Run) -> Result<()> {
+    if run.undo {
+        run.edit_text("instructions", GEMINI_INSTRUCTIONS, |old| {
+            let old = old?;
+            let rest = remove_snippet(old);
+            (!rest.trim().is_empty() || rest == old).then_some(rest)
+        })?;
+        return run.edit_json("mcp", GEMINI_SETTINGS, Map::new(), remove_gemini_settings);
+    }
+    run.edit_text("instructions", GEMINI_INSTRUCTIONS, |old| {
+        Some(install_snippet(old.unwrap_or(""), GEMINI_SNIPPET))
+    })?;
+    // One edit for the server and the hook: they share the file, and a dry run
+    // must report the same steps as the real run.
+    let orient = run.orient;
+    run.edit_json("mcp", GEMINI_SETTINGS, Map::new(), |m| {
+        add_gemini_settings(m, orient)
+    })?;
+    run.skip("hook", GEMINI_HOOK_SKIPPED);
+    if orient {
+        run.notes.push(GEMINI_ORIENT_NOTE.to_owned());
+    }
+    Ok(())
+}
+
 /// The most bytes an always-loaded instruction file (Codex's `AGENTS.md`
-/// snippet, Cursor's rule, OpenCode's instructions) may take: the
+/// snippet, Cursor's rule, OpenCode's instructions, Gemini CLI's `GEMINI.md`
+/// snippet) may take: the
 /// per-session cap (`bench::footprint::CAP_BYTES`, 4,000) less the
 /// MCP `tools/list` budget (3,000, `mcp::tests::tools_list_fits_the_footprint_budget`),
 /// since those harnesses load both in every session (footprint epic yonk-dff.29).
@@ -1737,7 +1856,7 @@ fn grok_build(run: &mut Run) -> Result<()> {
 const INSTRUCTIONS_BUDGET: usize = 1_000;
 
 /// The most bytes any always-loaded snippet may have, installed or
-/// copy-paste (`integrations/agents-md`, `integrations/gemini-cli`): about
+/// copy-paste (`integrations/agents-md`): about
 /// 300 tokens (yonk-dff.29.2). Test-only, like [`INSTRUCTIONS_BUDGET`], so
 /// it is not dead code under `-D dead-code` on the MSRV.
 #[cfg(test)]
@@ -2028,6 +2147,18 @@ mod tests {
                 &[GROK_HOOK_SCRIPT, GROK_HOOKS],
                 &["instructions", "mcp"],
             ),
+            (
+                "gemini-cli",
+                &[(".gemini/settings.json", "{\"theme\": \"x\"}\n")],
+                &[GEMINI_INSTRUCTIONS, GEMINI_SETTINGS],
+                &["hook"],
+            ),
+            (
+                "gemini-cli",
+                &[("GEMINI.md", "# notes\n")],
+                &[GEMINI_INSTRUCTIONS, GEMINI_SETTINGS],
+                &["hook"],
+            ),
         ];
         for (name, markers, files, skips) in cases {
             let (_tmp, ctx) = sandbox();
@@ -2132,11 +2263,12 @@ mod tests {
             "{\"instructions\": [\"docs/x.md\"]}\n",
         );
         write(&ctx, ".grok/x", "");
+        write(&ctx, GEMINI_SETTINGS, "{\"theme\": \"dark\"}\n");
         write(&ctx, ".gitattributes", "*.png binary\n");
         let before = snapshot(&ctx);
 
         let r = init(&ctx, &agent());
-        assert_eq!(r["harnesses"].as_array().unwrap().len(), 5, "{r:#}");
+        assert_eq!(r["harnesses"].as_array().unwrap().len(), 6, "{r:#}");
         // User content kept, Yonk's added.
         let agents = read(&ctx, "AGENTS.md").unwrap();
         assert!(agents.starts_with("# Agents\n\nBe careful.\n\n<!-- yonk: begin"));
@@ -2160,6 +2292,11 @@ mod tests {
             json!(["docs/x.md", ".opencode/yonk.md"])
         );
         assert_eq!(oc["mcp"]["yonk"]["command"], json!(["yonk", "mcp"]));
+        assert_eq!(
+            json_of(&ctx, GEMINI_SETTINGS),
+            json!({ "theme": "dark", "mcpServers": { "yonk": yonk_mcp_server() } })
+        );
+        assert_eq!(read(&ctx, GEMINI_INSTRUCTIONS).unwrap(), GEMINI_SNIPPET);
         assert_idempotent(&ctx, &agent());
 
         let undo_cmd = r["undo"].as_str().unwrap();
@@ -2933,6 +3070,11 @@ mod tests {
                 "{\n  \"theme\": \"dark\",\n  \"mcp\": {\n    \"zeta\": {\n      \"type\": \"local\"\n    }\n  },\n  \"instructions\": [\n    \"docs/x.md\"\n  ],\n  \"agent\": {}\n}\n",
                 &["\"theme\"", "\"mcp\"", "\"zeta\"", "\"yonk\"", "\"instructions\"", "\"agent\""][..],
             ),
+            (
+                GEMINI_SETTINGS,
+                "{\n  \"theme\": \"dark\",\n  \"mcpServers\": {\n    \"zeta\": {\n      \"command\": \"z\"\n    }\n  },\n  \"after\": 1\n}\n",
+                &["\"theme\"", "\"mcpServers\"", "\"zeta\"", "\"yonk\"", "\"after\""][..],
+            ),
         ];
         let install = InitArgs {
             agent: true,
@@ -3443,8 +3585,9 @@ mod tests {
         ),
     ];
 
-    /// Copy-paste snippets for always-loaded files (`AGENTS.md`, `GEMINI.md`)
-    /// that `yonk init` does not install: lean too, no command table.
+    /// Snippets for always-loaded files (`AGENTS.md`, `GEMINI.md`) with no copy
+    /// in `assets/`: lean too, no command table. The first is copy-paste only;
+    /// `yonk init` installs the second from [`GEMINI_SNIPPET`].
     const COPY_PASTE: &[&str] = &[
         "integrations/agents-md/AGENTS.snippet.md",
         "integrations/gemini-cli/GEMINI.snippet.md",
@@ -3880,7 +4023,12 @@ mod tests {
             crate::bench::footprint::CAP_BYTES,
             "the instructions budget is the cap less the tools/list budget"
         );
-        for h in [Harness::Codex, Harness::Cursor, Harness::Opencode] {
+        for h in [
+            Harness::Codex,
+            Harness::Cursor,
+            Harness::Opencode,
+            Harness::GeminiCli,
+        ] {
             let (_tmp, ctx) = sandbox();
             let args = InitArgs {
                 harnesses: vec![h],
@@ -4390,11 +4538,9 @@ mod tests {
             .find(|a| a.get_long() == Some("orient-hook"))
             .unwrap();
         let help = arg.get_help().unwrap().to_string();
-        for name in ["Claude Code", "Codex", "Cursor"] {
+        for name in ["Claude Code", "Codex", "Cursor", "Gemini CLI"] {
             assert!(help.contains(name), "{name}: {help}");
         }
-        // `yonk init` has no Gemini harness.
-        assert!(!help.contains("Gemini"), "{help}");
     }
 
     /// The installed command is one this CLI accepts.
@@ -4406,6 +4552,169 @@ mod tests {
             panic!("not `yonk orient`: {command}");
         };
         assert_eq!(args.from_hook, Some(crate::orient::Hook::Cursor));
+    }
+
+    /// The embedded snippet and MCP server are the shipped
+    /// `integrations/gemini-cli/` files.
+    #[test]
+    fn gemini_files_match_integrations() {
+        assert_eq!(
+            GEMINI_SNIPPET,
+            include_str!("../../../integrations/gemini-cli/GEMINI.snippet.md")
+        );
+        let settings: Value = serde_json::from_str(include_str!(
+            "../../../integrations/gemini-cli/settings.json"
+        ))
+        .unwrap();
+        assert_eq!(settings["mcpServers"]["yonk"], yonk_mcp_server());
+        // The README shows the hook for a manual install.
+        let readme = include_str!("../../../integrations/gemini-cli/README.md");
+        let shown = readme
+            .split("```json\n")
+            .skip(1)
+            .filter_map(|b| serde_json::from_str::<Value>(b.split("```").next()?).ok())
+            .find(|v| v["hooks"].get("SessionStart").is_some())
+            .expect("README.md shows the session-start hook");
+        assert_eq!(
+            shown,
+            json!({ "hooks": { "SessionStart": [gemini_orient_hook_group()] } })
+        );
+    }
+
+    /// Gemini CLI's `SessionStart` hook is opt-in, lands after the user's own,
+    /// survives a rerun without the flag, and undo restores both files.
+    #[test]
+    fn gemini_orient_hook_installs_and_undo_removes_it() {
+        let (_tmp, ctx) = sandbox();
+        let theirs = json!({
+            "theme": "dark",
+            "hooks": {
+                "SessionStart": [
+                    { "matcher": "startup", "hooks": [{ "type": "command", "command": "date" }] }
+                ],
+                "BeforeTool": [{ "hooks": [{ "type": "command", "command": "lint" }] }]
+            }
+        });
+        let original = pretty(&theirs).unwrap();
+        write(&ctx, GEMINI_SETTINGS, &original);
+        write(&ctx, GEMINI_INSTRUCTIONS, "# Mine\n");
+        let plain = InitArgs {
+            harnesses: vec![Harness::GeminiCli],
+            ..InitArgs::default()
+        };
+        let has_note = |r: &Value| {
+            let notes = r["notes"].as_array().unwrap();
+            notes.contains(&json!(GEMINI_ORIENT_NOTE))
+        };
+        let r = init(&ctx, &plain);
+        assert!(!has_note(&r), "{r:#}");
+        assert_eq!(json_of(&ctx, GEMINI_SETTINGS)["hooks"], theirs["hooks"]);
+
+        let args = orient_args(&[Harness::GeminiCli]);
+        let r = init(&ctx, &args);
+        assert!(has_note(&r), "{r:#}");
+        assert_eq!(skipped_whats(&r, "gemini-cli"), ["hook"], "{r:#}");
+        let now = json_of(&ctx, GEMINI_SETTINGS);
+        assert_eq!(
+            now["hooks"]["SessionStart"],
+            json!([
+                theirs["hooks"]["SessionStart"][0],
+                gemini_orient_hook_group()
+            ])
+        );
+        assert_eq!(now["hooks"]["BeforeTool"], theirs["hooks"]["BeforeTool"]);
+        assert_eq!(now["mcpServers"]["yonk"], yonk_mcp_server());
+        assert_idempotent(&ctx, &args);
+        assert_idempotent(&ctx, &plain);
+
+        init(&ctx, &undo_all());
+        assert_eq!(read(&ctx, GEMINI_SETTINGS).unwrap(), original);
+        assert_eq!(read(&ctx, GEMINI_INSTRUCTIONS).unwrap(), "# Mine\n");
+    }
+
+    /// Into a fresh repository: a dry run matches the real one, the group has
+    /// no `matcher` (Gemini compares it as an exact string) and a timeout in
+    /// milliseconds, and undo deletes the files `init` created.
+    #[test]
+    fn gemini_orient_hook_fresh_file_and_dry_run() {
+        let (_tmp, ctx) = sandbox();
+        let args = orient_args(&[Harness::GeminiCli]);
+        let before = snapshot(&ctx);
+        let dry = init(
+            &ctx,
+            &InitArgs {
+                dry_run: true,
+                ..orient_args(&[Harness::GeminiCli])
+            },
+        );
+        assert_eq!(snapshot(&ctx), before, "dry run wrote files");
+        let real = init(&ctx, &args);
+        assert_eq!(actions(&dry), actions(&real));
+        for key in ["skipped", "notes"] {
+            assert_eq!(dry[key], real[key], "{key}");
+        }
+        let settings = json_of(&ctx, GEMINI_SETTINGS);
+        let group = &settings["hooks"]["SessionStart"][0];
+        assert!(group.get("matcher").is_none(), "{settings:#}");
+        assert_eq!(group["hooks"][0]["timeout"], 10_000);
+        init(&ctx, &undo_all());
+        assert_eq!(snapshot(&ctx), before, "undo leaves no files");
+        assert!(!ctx.cwd.join(".gemini").exists());
+
+        init(
+            &ctx,
+            &InitArgs {
+                harnesses: vec![Harness::GeminiCli],
+                ..InitArgs::default()
+            },
+        );
+        let settings = json_of(&ctx, GEMINI_SETTINGS);
+        assert!(settings.get("hooks").is_none(), "{settings:#}");
+    }
+
+    /// Hand-written Yonk entries are kept, not doubled; settings Yonk cannot
+    /// edit stay as they were, byte for byte, and are reported.
+    #[test]
+    fn gemini_settings_respect_what_is_there() {
+        let args = orient_args(&[Harness::GeminiCli]);
+        let (_tmp, ctx) = sandbox();
+        let by_hand = json!({
+            "mcpServers": { "yonk": { "command": "/opt/yonk", "args": ["mcp"] } },
+            "hooks": { "SessionStart": [
+                { "hooks": [{ "type": "command", "command": "yonk orient --from-hook gemini" }] }
+            ] }
+        })
+        .to_string();
+        write(&ctx, GEMINI_SETTINGS, &by_hand);
+        init(&ctx, &args);
+        assert_eq!(read(&ctx, GEMINI_SETTINGS).unwrap(), by_hand);
+
+        for bad in [
+            "{ // comment\n \"theme\": \"x\" }\n",
+            "[1, 2]\n",
+            "{\"mcpServers\": 3}\n",
+            "{\"hooks\": []}\n",
+            "{\"hooks\": {\"SessionStart\": {}}}\n",
+        ] {
+            let (_tmp, ctx) = sandbox();
+            write(&ctx, GEMINI_SETTINGS, bad);
+            let r = init(&ctx, &args);
+            assert_eq!(read(&ctx, GEMINI_SETTINGS).unwrap(), bad);
+            assert_eq!(skipped_whats(&r, "gemini-cli"), ["mcp", "hook"], "{r:#}");
+            init(&ctx, &undo_all());
+            assert_eq!(read(&ctx, GEMINI_SETTINGS).unwrap(), bad);
+        }
+    }
+
+    /// The installed command is one this CLI accepts.
+    #[test]
+    fn gemini_orient_hook_command_parses() {
+        let (command, _) = GEMINI_ORIENT_COMMAND.split_once("2>").unwrap();
+        let cli = <crate::Cli as clap::Parser>::try_parse_from(command.split_whitespace()).unwrap();
+        let crate::Cmd::Orient(args) = cli.command else {
+            panic!("not `yonk orient`: {command}");
+        };
+        assert_eq!(args.from_hook, Some(crate::orient::Hook::Gemini));
     }
 
     /// An orient hook already in the personal settings file counts; a dry
@@ -4762,9 +5071,14 @@ mod tests {
             (&["hooks", "sessionStart"], true),
         ];
         const SERVERS: &[(&[&str], bool)] = &[(&["mcpServers"], false)];
+        const GEMINI: &[(&[&str], bool)] = &[
+            (&["hooks"], false),
+            (&["hooks", "SessionStart"], true),
+            (&["mcpServers"], false),
+        ];
         const OPENCODE: &[(&[&str], bool)] = &[(&["instructions"], true), (&["mcp"], false)];
 
-        static KINDS: [Kind; 6] = [
+        static KINDS: [Kind; 7] = [
             Kind {
                 file: CLAUDE_SETTINGS,
                 add: |m| {
@@ -4823,6 +5137,12 @@ mod tests {
                     Ok(a || b)
                 },
                 containers: OPENCODE,
+            },
+            Kind {
+                file: GEMINI_SETTINGS,
+                add: |m| add_gemini_settings(m, true),
+                remove: remove_gemini_settings,
+                containers: GEMINI,
             },
         ];
 
@@ -5026,6 +5346,13 @@ mod tests {
                     vec![("hooks", hooks_section(true))],
                     Some(("version", json!(1))),
                 ),
+                "hooks" if kind.file == GEMINI_SETTINGS => (
+                    vec![
+                        ("hooks", hooks_section(false)),
+                        ("mcpServers", servers_section()),
+                    ],
+                    None,
+                ),
                 "hooks" => (vec![("hooks", hooks_section(false))], None),
                 "mcpServers" => (vec![("mcpServers", servers_section())], None),
                 _ => (
@@ -5180,7 +5507,7 @@ mod tests {
                 skipped: Vec::new(),
                 notes: Vec::new(),
             };
-            for step in [claude_code, codex, cursor, opencode] {
+            for step in [claude_code, codex, cursor, opencode, gemini_cli] {
                 step(&mut run).unwrap();
             }
         }
@@ -5276,7 +5603,7 @@ mod tests {
             let agents_md = markdown().prop_filter("has a block", |t| snippet_span(t).is_none());
             TestRunner::new(config())
                 .run(&(every(content), agents_md), |(files, agents_md)| {
-                    for dir in [".claude", ".codex", ".cursor", ".opencode"] {
+                    for dir in [".claude", ".codex", ".cursor", ".opencode", ".gemini"] {
                         let _ = std::fs::remove_dir_all(root.join(dir));
                     }
                     for (kind, bytes) in KINDS.iter().zip(&files) {

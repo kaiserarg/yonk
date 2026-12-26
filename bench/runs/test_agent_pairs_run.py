@@ -1,5 +1,5 @@
 """The committed agent-PR pairs runs are what docs/BENCHMARK.md publishes
-(beads yonk-9pd6z and yonk-rk03r). Offline: python3 -m unittest discover -s bench/runs"""
+(beads yonk-9pd6z, yonk-rk03r, yonk-5yb3j and yonk-l9lm5). Offline: python3 -m unittest discover -s bench/runs"""
 
 import glob
 import json
@@ -136,27 +136,16 @@ class FirstRunTest(RunChecks, unittest.TestCase):
             self.assertTrue(any(m.startswith(merge) and "yonk" in x["left"] for (m, _), x in self.files.items()), merge)
 
 
-class LeftOutReposTest(RunChecks, unittest.TestCase):
-    SUFFIX, BEAD, LOSSES = "-agent-prs-pairs-5-repos", "yonk-rk03r", "yonk-rk03r"
+class AddedRunChecks(RunChecks):
+    """What also holds for a run of the repos an earlier one left out: REPOS,
+    each whole, with every removal of Yonk's read by hand."""
 
-    def test_every_left_out_repo_is_run_or_named_as_missing(self):
-        with open(self.corpus, "rb") as f:
-            ran = {m["repo"].removesuffix(pairs.SUFFIX) for m in tomllib.load(f)["merge"]}
-        missing = left_out(read(self.corpus))
-        self.assertEqual(ran & missing, set())
-        self.assertEqual(ran | missing, FIVE)
-
-    def test_the_rerun_left_out_the_same_five(self):
-        self.assertEqual(left_out(read(run_dir("-agent-prs-all"), "corpus.toml")), FIVE)
-
-    def test_each_missing_repo_has_a_reason(self):
-        for repo in left_out(read(self.corpus)):
-            self.assertRegex(self.doc, rf"(?m)^- {re.escape(repo)}: \w+")
+    REPOS = frozenset()
 
     def test_each_repo_has_every_entry_of_the_corpus(self):
         with tempfile.TemporaryDirectory() as t:
             whole = pairs.write_corpus(pairs.CORPUS, os.path.join(t, "c.toml"),
-                                       sorted(FIVE - left_out(read(self.corpus))))
+                                       sorted(self.REPOS))
         with open(self.corpus, "rb") as f:
             self.assertEqual(tomllib.load(f)["merge"], whole)
 
@@ -180,23 +169,6 @@ class LeftOutReposTest(RunChecks, unittest.TestCase):
 
     def test_the_section_states_the_skipped_count(self):
         self.assertIn(f"{self.combined['totals']['skipped']} skipped", " ".join(self.doc.split()))
-
-    def test_the_totals_without_and_with_these_repos_are_published(self):
-        rerun = run_dir("-agent-prs-all")
-        table = pairs.together([rerun, self.run_dir]).split("\n")
-        published = {re.sub(r"[*,]", "", l) for l in self.doc.split("\n")}
-        for line in table:
-            self.assertIn(line, published)
-        # The same sums from the combined JSON files, which aggregate.py makes on its own.
-        totals = [json.loads(read(d + ".json"))["tools"]["totals"] for d in (rerun, self.run_dir)]
-        for line in table[-3:]:
-            _, _, tool, conflicts, removed, _, added, *_ = (c.strip() for c in line.split("|"))
-            want = [sum(t[tool][k] for t in totals) for k in ("git_conflicts", "conflicts_removed", "conflicts_added")]
-            self.assertEqual([int(conflicts), int(removed), int(added)], want, tool)
-
-    def test_a_repo_in_both_runs_is_refused(self):
-        with self.assertRaises(SystemExit):
-            pairs.together([self.run_dir, self.run_dir])
 
     def test_every_yonk_removal_was_read_by_hand(self):
         read_ = {(c["merge"], c["path"]) for c in self.checks if c["tool"] == "yonk"}
@@ -223,6 +195,171 @@ class LeftOutReposTest(RunChecks, unittest.TestCase):
             rows = [l for l in self.doc.split("\n") if l.startswith("|") and c["merge"][:12] in l
                     and f"`{c['path']}`" in l and NAMES[c["tool"]] in l and c["verdict"].replace("_", " ") in l]
             self.assertEqual(len(rows), 1, c)
+
+
+class LeftOutReposTest(AddedRunChecks, unittest.TestCase):
+    SUFFIX, BEAD, LOSSES = "-agent-prs-pairs-5-repos", "yonk-rk03r", "yonk-rk03r"
+    REPOS = {"home-assistant/core", "microsoft/vscode", "supabase/supabase"}
+
+    def test_every_left_out_repo_is_run_or_named_as_missing(self):
+        with open(self.corpus, "rb") as f:
+            ran = {m["repo"].removesuffix(pairs.SUFFIX) for m in tomllib.load(f)["merge"]}
+        missing = left_out(read(self.corpus))
+        self.assertEqual(ran & missing, set())
+        self.assertEqual(ran | missing, FIVE)
+
+    def test_the_rerun_left_out_the_same_five(self):
+        self.assertEqual(left_out(read(run_dir("-agent-prs-all"), "corpus.toml")), FIVE)
+
+    def test_litellm_and_grafana_are_kept_out_of_these_totals(self):
+        # Each has a run in a directory of its own, checked by the classes below.
+        self.assertEqual(left_out(read(self.corpus)), {"BerriAI/litellm", "grafana/grafana"})
+        for name in ("BerriAI-litellm*", "grafana-grafana*"):
+            self.assertEqual(glob.glob(os.path.join(self.run_dir, name)), [])
+
+    def test_the_repos_added_table_is_the_run(self):
+        """Each row is a repo's landed merges and pairs added up, from the bench files."""
+        entries, counts = {}, {}
+        with open(self.corpus, "rb") as f:
+            for m in tomllib.load(f)["merge"]:
+                repo = m["repo"].removesuffix(pairs.SUFFIX)
+                entries[repo] = entries.get(repo, 0) + 1
+        for x in self.files.values():
+            if x["git"]:
+                row = counts.setdefault(x["repo"].removesuffix(pairs.SUFFIX), [0, 0, 0, 0])
+                row[0] += 1
+                for i, t in enumerate(pairs.TOOLS, 1):
+                    row[i] += t not in x["left"]
+        (table,) = re.findall(r"(?ms)^### The repos added\n+(.*?)\n\n", self.doc)
+        want = {f"| {r} | {n} | {' | '.join(map(str, counts[r]))} |" for r, n in entries.items()}
+        self.assertEqual(set(table.split("\n")[2:]), want)
+        # aggregate.py makes the per-repo sums on its own.
+        for repo in entries:
+            halves = [r for r in self.combined["repos"] if r["name"].removesuffix(pairs.SUFFIX) == repo]
+            self.assertEqual(sum(r["git_conflicts"] for r in halves), counts[repo][0], repo)
+            self.assertEqual(sum(r["removed"] for r in halves), counts[repo][1], repo)
+
+    def test_each_missing_repo_has_a_reason(self):
+        for repo in left_out(read(self.corpus)):
+            self.assertRegex(self.doc, rf"(?m)^- {re.escape(repo)}: \w+")
+
+    def test_the_totals_without_and_with_these_repos_are_published(self):
+        rerun = run_dir("-agent-prs-all")
+        table = pairs.together([rerun, self.run_dir]).split("\n")
+        published = {re.sub(r"[*,]", "", l) for l in self.doc.split("\n")}
+        for line in table:
+            self.assertIn(line, published)
+        # The same sums from the combined JSON files, which aggregate.py makes on its own.
+        totals = [json.loads(read(d + ".json"))["tools"]["totals"] for d in (rerun, self.run_dir)]
+        for line in table[-3:]:
+            _, _, tool, conflicts, removed, _, added, *_ = (c.strip() for c in line.split("|"))
+            want = [sum(t[tool][k] for t in totals) for k in ("git_conflicts", "conflicts_removed", "conflicts_added")]
+            self.assertEqual([int(conflicts), int(removed), int(added)], want, tool)
+
+    def test_a_repo_in_both_runs_is_refused(self):
+        with self.assertRaises(SystemExit):
+            pairs.together([self.run_dir, self.run_dir])
+
+
+class GrafanaRunTest(AddedRunChecks, unittest.TestCase):
+    """grafana/grafana, in a directory of its own inside the 5-repo run, whose totals stay as published."""
+
+    SUFFIX, BEAD, LOSSES = "-agent-prs-pairs-5-repos/grafana", "yonk-5yb3j", "yonk-5yb3j"
+    REPOS = {"grafana/grafana"}
+
+    def test_the_totals_with_the_other_repos_are_published(self):
+        published = {re.sub(r"[*,]", "", l) for l in self.doc.split("\n")}
+        runs = [run_dir("-agent-prs-all"), run_dir("-agent-prs-pairs-5-repos"), self.run_dir]
+        for line in pairs.together(runs).split("\n"):
+            self.assertIn(line, published)
+
+    def test_the_build_and_tools_are_those_of_the_5_repo_run(self):
+        five = run_dir("-agent-prs-pairs-5-repos")
+        self.assertEqual(read(self.run_dir, "tools.json"), read(five, "tools.json"))
+        builds = [re.findall(r"\b[0-9a-f]{40}\b", json.loads(read(d + ".json"))["notes"][0]) for d in (five, self.run_dir)]
+        self.assertEqual(len(builds[0]), 1)
+        self.assertEqual(builds[0], builds[1])
+
+    def test_the_newer_run_agrees_on_grafana(self):
+        """The 19-repo run merged the same files on a newer Yonk build; the section compares the two."""
+        replay = json.loads(read(run_dir("-agent-prs-19-repos"), "replay.json"))
+        newer = {(x["merge"], x["path"]): x for x in replay["files"]
+                 if x["repo"].removesuffix(pairs.SUFFIX) == "grafana/grafana"}
+        self.assertEqual(set(newer), {k for k, x in self.files.items() if x["git"]})
+        old = {t: set(pairs.removals(self.files, t)) for t in pairs.TOOLS}
+        new = {t: {k for k, x in newer.items() if t not in x["left"]} for t in pairs.TOOLS}
+        for tool in ("weave", "mergiraf"):
+            self.assertEqual(new[tool], old[tool], tool)
+        self.assertLessEqual(old["yonk"], new["yonk"])
+        for c in self.checks:
+            got = newer[c["merge"], c["path"]]["sha256"].get(c["tool"])
+            self.assertEqual(got, c["result_sha256"], (c["tool"], c["merge"], c["path"]))
+        doc = " ".join(self.doc.split())
+        self.assertIn(f"Yonk removes {len(new['yonk'])} there, not {len(old['yonk'])}", doc)
+        for merge, path in new["yonk"] - old["yonk"]:
+            self.assertRegex(doc, rf"`[^`]*{re.escape(os.path.basename(path))}` in `{merge[:12]}`")
+
+
+class LitellmRunTest(AddedRunChecks, unittest.TestCase):
+    """BerriAI/litellm, in a directory of its own inside the 5-repo run, as grafana is."""
+
+    SUFFIX, BEAD, LOSSES = "-agent-prs-pairs-5-repos/litellm", "yonk-l9lm5", "yonk-l9lm5"
+    REPOS = {"BerriAI/litellm"}
+
+    def test_every_removal_of_every_tool_was_read_by_hand(self):
+        for tool in pairs.TOOLS:
+            read_ = {(c["merge"], c["path"]) for c in self.checks if c["tool"] == tool}
+            self.assertEqual(read_, set(pairs.removals(self.files, tool)), tool)
+
+    def test_the_bench_ran_alone_with_one_job(self):
+        for m in glob.glob(os.path.join(self.run_dir, "*.meta.json")):
+            self.assertEqual(json.loads(read(m))["jobs"], 1, m)
+        self.assertIn("`--jobs 1`", self.doc)
+
+    def test_the_totals_with_the_other_repos_are_published(self):
+        published = {re.sub(r"[*,]", "", l) for l in self.doc.split("\n")}
+        five = run_dir("-agent-prs-pairs-5-repos")
+        table = pairs.together([run_dir("-agent-prs-all"), five, os.path.join(five, "grafana"), self.run_dir]).split("\n")
+        for line in table:
+            self.assertIn(line, published)
+        # Every repo and every conflicted file of the corpus.
+        for line in table[-3:]:
+            self.assertEqual([c.strip() for c in line.split("|")][1::2][:2], ["19", "493"])
+
+    def test_the_build_and_tools_are_those_of_the_5_repo_run(self):
+        five = run_dir("-agent-prs-pairs-5-repos")
+        self.assertEqual(read(self.run_dir, "tools.json"), read(five, "tools.json"))
+        builds = [re.findall(r"\b[0-9a-f]{40}\b", json.loads(read(d + ".json"))["notes"][0]) for d in (five, self.run_dir)]
+        self.assertEqual(len(builds[0]), 1)
+        self.assertEqual(builds[0], builds[1])
+
+    def test_no_section_says_litellm_is_missing(self):
+        bench, losses = read(ROOT, "docs", "BENCHMARK.md"), read(ROOT, "docs", "bench", "AGENT_PRS.md")
+        (heading,) = [l for l in bench.split("\n") if l.startswith("## ") and self.BEAD in l]
+        anchor = "#" + re.sub(r"[^a-z0-9 -]", "", heading[3:].lower()).replace(" ", "-")
+        for bead in ("yonk-2f8rn", "yonk-5yb3j", "yonk-rk03r", "yonk-ccmsd.13", "yonk-9pd6z"):
+            self.assertIn(anchor, section(bench, f"(bead {bead})"), bead)
+        self.assertIn(anchor, losses)
+        for text in (bench, losses):
+            flat = " ".join(text.split())
+            for old in ("litellm is still missing", "its full bench is still missing", "yonk-l9lm5 adds it"):
+                self.assertNotIn(old, flat)
+
+    def test_the_newer_run_agrees_on_litellm(self):
+        """The 19-repo run merged the same files on a newer Yonk build; the section compares the two."""
+        replay = json.loads(read(run_dir("-agent-prs-19-repos"), "replay.json"))
+        newer = {(x["merge"], x["path"]): x for x in replay["files"]
+                 if x["repo"].removesuffix(pairs.SUFFIX) == "BerriAI/litellm"}
+        self.assertEqual(len(newer), 32)
+        self.assertEqual(set(newer), {k for k, x in self.files.items() if x["git"]})
+        more = {t: {k for k, x in newer.items() if t not in x["left"]} - set(pairs.removals(self.files, t)) for t in pairs.TOOLS}
+        self.assertEqual((more["yonk"], more["weave"]), (set(), set()))
+        # Mergiraf's 10-second limit stopped it on one large file here.
+        ((merge, path),) = more["mergiraf"]
+        self.assertIn(f"`{os.path.basename(path)}` in `{merge[:12]}`", " ".join(self.doc.split()))
+        for c in self.checks:
+            got = newer[c["merge"], c["path"]]["sha256"].get(c["tool"])
+            self.assertEqual(got, c["result_sha256"], (c["tool"], c["merge"], c["path"]))
 
 
 if __name__ == "__main__":
