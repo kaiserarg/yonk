@@ -231,6 +231,8 @@ fn reports_each_operator_that_a_method_lacks() {
         "return 1 not in {K}.size",
         "return {K}.size[0]",
         "return {K}.size[1:]",
+        "{K}.size[0] = 1",
+        "return 1 | {K}.size",
         "x += {K}.size",
         "return g({K}.size + 1)",
         "return not {K}.size > 1",
