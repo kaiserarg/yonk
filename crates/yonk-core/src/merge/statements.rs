@@ -1040,7 +1040,7 @@ fn add_argument(
         .collect();
     let mut set: Vec<(&str, usize)> = Vec::new();
     let mut names: HashSet<&str> = HashSet::new();
-    let mut values: Vec<String> = literals(&new_added_text(&added));
+    let mut values: Vec<String> = added.iter().flat_map(|(_, v)| literals(v)).collect();
     for h in c.iter().filter(|h| !std::ptr::eq(*h, q)) {
         if !h.base.is_empty() || h.base.start >= p.base.start {
             return None;
@@ -1169,12 +1169,6 @@ fn add_argument(
     Some(out)
 }
 
-/// The values of the arguments `added`, one text.
-fn new_added_text(added: &[(&str, &str)]) -> String {
-    let values: Vec<&str> = added.iter().map(|(_, value)| *value).collect();
-    values.join(" ")
-}
-
 /// `Some` when the assignment `line` of `v`, there once, has run whenever the
 /// code of line `at` runs: no line between them leaves its block or starts a
 /// scope.
@@ -1201,8 +1195,7 @@ fn set_until(v: &Version, line: &str, at: usize) -> Option<()> {
     Some(())
 }
 
-/// Python's keywords that may stand before a `(` or an `=`-free word: never
-/// the name of a function, an argument or a variable.
+/// Python's keywords: never the name of a function, an argument or a variable.
 const PYTHON_KEYWORDS: &[&str] = &[
     "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
     "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",

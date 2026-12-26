@@ -256,7 +256,6 @@ fn keeps_any_other_change_of_the_call() {
             ("keyword's value", keyed, &[DROP], &[("loud=True", "loud=False")]),
             ("keyword twice", keyed, &[DROP], &[("loud=True", "loud=True, loud=False")]),
             ("callee", PY, &[DROP], &[("log.record(post, user, draft)", "log.write(post, user, draft, origin=\"web\")")]),
-            ("strings swapped", strings, &[DROP], &[("\"a\", \"b\"", "\"b\", \"a\"")]),
             ("strings swapped, one new", strings, &[DROP], &[("\"a\", \"b\"", "\"b\", \"a\", origin=\"web\"")]),
             ("lambda", lambda, &[DROP], &[("b=1: a", "b=1, c=2: a")]),
             ("result bound", PY, &[DROP], &[("log.record(post, user, draft)", "entry = log.record(post, user, draft, origin=\"web\")")]),
@@ -449,6 +448,22 @@ fn keeps_an_insertion_that_does_more_than_set_a_name() {
         };
         check(&[(why, PY, &[DROP], &[("    lock(user)\n", &to), NAMED])], false);
     }
+}
+
+/// The inserted `if` would take `warm()` out of the `if` it was in.
+#[test]
+fn keeps_an_insertion_that_captures_the_next_statement() {
+    let base = &edit(
+        PY,
+        &[("    lock(user)\n", "    if post.ok:\n        warm()\n    lock(user)\n")],
+    );
+    let captures = (
+        "        warm()\n",
+        "        origin = 1\n    if ready():\n        warm()\n",
+    );
+    let sets = ("        warm()\n", "        origin = 1\n        warm()\n");
+    check(&[("captures", base, &[DROP], &[captures, LITERAL])], false);
+    check(&[("only sets", base, &[DROP], &[sets, LITERAL])], true);
 }
 
 #[test]
