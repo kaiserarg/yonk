@@ -1,6 +1,7 @@
 //! A second try for TSX and JSX files that tree-sitter rejects only because
-//! of a bare `&` in JSX text (`<p>Models & prices</p>`), which TypeScript and
-//! Babel accept (bead yonk-cw5k9.52).
+//! of a bare `&` in JSX text (`<p>Models & prices</p>`, bead yonk-cw5k9.52) or
+//! in a quoted JSX attribute (`href="/x?a=1&b=2"`, bead yonk-cw5k9.57), which
+//! TypeScript and Babel accept.
 //!
 //! The file is parsed once more from a copy of the same length in which those
 //! `&` are a plain letter. The copy never leaves this module: only the tree's
@@ -10,9 +11,10 @@ use super::{bounded_parse, with_parser, Grammar};
 use crate::Language;
 use tree_sitter::{Node, Tree};
 
-/// The tree of `src` without errors, if a bare `&` in JSX text is all that is
-/// wrong with it. `failed` is the tree with errors from the first parse. At
-/// most one more parse, and none if no such `&` is at an error.
+/// The tree of `src` without errors, if a bare `&` in JSX text or in a quoted
+/// JSX attribute is all that is wrong with it. `failed` is the tree with errors
+/// from the first parse. At most one more parse, and none if no such `&` is at
+/// an error.
 pub(super) fn reparse(lang: Language, grammar: Grammar, failed: &Tree, src: &str) -> Option<Tree> {
     if !matches!(lang, Language::Tsx | Language::JavaScript) {
         return None;
@@ -30,37 +32,70 @@ pub(super) fn reparse(lang: Language, grammar: Grammar, failed: &Tree, src: &str
         .ok()?
         .ok()?;
     let root = tree.root_node();
-    let in_text = |&i: &usize| {
+    let allowed = |&i: &usize| {
         root.descendant_for_byte_range(i, i + 1)
-            .is_some_and(|n| n.kind() == "jsx_text")
+            .is_some_and(in_text_or_attribute)
     };
-    (!root.has_error() && masked.iter().all(in_text)).then_some(tree)
+    (!root.has_error() && masked.iter().all(allowed)).then_some(tree)
 }
 
-/// Offsets of the bare `&` that may be JSX text at an error, in order.
+/// Whether `node` is JSX text or (part of) the quoted value of a JSX
+/// attribute. A string in code, as in `x={"a&b"}`, is neither.
+fn in_text_or_attribute(node: Node) -> bool {
+    let string = match node.kind() {
+        "jsx_text" => return true,
+        "string" => Some(node),
+        "string_fragment" => node.parent().filter(|n| n.kind() == "string"),
+        _ => None,
+    };
+    string
+        .and_then(|n| n.parent())
+        .is_some_and(|n| n.kind() == "jsx_attribute")
+}
+
+/// Offsets of the bare `&` at an error that may be JSX text or in a quoted JSX
+/// attribute, in order.
 ///
 /// After one, tree-sitter often reads the rest of the text as code, so the
 /// tree alone doesn't show every `&` of that text (`a & b & c`). JSX text ends
 /// only at `<` or `{`, though, so all of the stretch around an `&` at an error
-/// is taken. A wrong guess is harmless: [`reparse`] then rejects its tree.
+/// is taken, and likewise all of an attribute's value. A wrong guess is
+/// harmless: [`reparse`] then rejects its tree.
 fn bare_ampersands(root: Node, src: &[u8]) -> Vec<usize> {
     let mut found = Vec::new();
-    // End of the last stretch looked at: each is scanned once.
-    let mut done = 0;
+    // Ends of the last text and the last attribute value looked at: each is
+    // scanned once.
+    let (mut text_done, mut attr_done) = (0, 0);
+    // Whether the last stretch, up to `text_done`, was taken as text.
+    let mut in_text = false;
     for at in ampersands_at_errors(root, src) {
-        if at < done {
+        // Text first: `<p>x="a & b" c & d</p>` has no attribute.
+        if at >= text_done {
+            if let Some((start, end)) = text_around(src, at, text_done) {
+                text_done = end;
+                // Text follows a tag or `{...}`, and is followed by one.
+                let opens = start.checked_sub(1).and_then(|i| src.get(i));
+                in_text =
+                    matches!(opens, Some(b'>' | b'}')) && matches!(src.get(end), Some(b'<' | b'{'));
+                if in_text {
+                    found.extend((start..end).filter(|&i| is_bare(src, i)));
+                }
+            }
+        }
+        if in_text || at < attr_done {
             continue;
         }
-        let Some((start, end)) = text_around(src, at, done) else {
-            continue;
-        };
-        done = end;
-        // Text follows a tag or `{...}`, and is followed by one.
-        let opens = start.checked_sub(1).and_then(|i| src.get(i));
-        if matches!(opens, Some(b'>' | b'}')) && matches!(src.get(end), Some(b'<' | b'{')) {
-            found.extend((start..end).filter(|&i| is_bare(src, i)));
+        match attribute_value_around(src, at, attr_done) {
+            Some((start, end)) => {
+                attr_done = end + 1;
+                found.extend((start..end).filter(|&i| is_bare(src, i)));
+            }
+            None => attr_done = at,
         }
     }
+    // A value with `<` or `>` in it may overlap a stretch of text.
+    found.sort_unstable();
+    found.dedup();
     found
 }
 
@@ -104,6 +139,27 @@ fn text_around(src: &[u8], at: usize, from: usize) -> Option<(usize, usize)> {
     let after = src.get(at..)?;
     let end = after.iter().position(ends).map_or(src.len(), |i| at + i);
     Some((start, end))
+}
+
+/// The value of the quoted attribute around `at`, without its quotes, if one
+/// seems to start at or after `from`: a quote right after `name=`. It ends at
+/// the next such quote, as JSX strings have no escapes and may span lines.
+fn attribute_value_around(src: &[u8], at: usize, from: usize) -> Option<(usize, usize)> {
+    let before = src.get(from..at)?;
+    // Only the last quote of each kind can still be open at `at`.
+    let opener = |quote: u8| {
+        let i = from + before.iter().rposition(|&b| b == quote)?;
+        let name = src.get(i.checked_sub(2)?)?;
+        let named = name.is_ascii_alphanumeric() || matches!(name, b'_' | b'$' | b'-');
+        (named && src.get(i - 1) == Some(&b'=')).then_some((i, quote))
+    };
+    let mut openers = [opener(b'"'), opener(b'\'')];
+    openers.sort_unstable();
+    // The nearest one that is closed.
+    openers.into_iter().rev().flatten().find_map(|(i, quote)| {
+        let len = src.get(at..)?.iter().position(|&b| b == quote)?;
+        Some((i + 1, at + len))
+    })
 }
 
 /// Whether `src[at]` is an `&` that starts no character reference, as the
@@ -253,6 +309,61 @@ mod tests {
         }
     }
 
+    /// `§` stands for each bare `&`.
+    #[test]
+    fn a_bare_ampersand_in_an_attribute_takes_one_more_parse_and_keeps_the_text() {
+        let mut elements: Vec<String> = Vec::new();
+        for value in [
+            "/x?a=1§b=2§c=3",
+            "R§D",
+            "§#b",
+            "a &amp; b§c",
+            "a§nbsp b",
+            "é§漢§b",
+            "a§b\n c§d",
+            "a>b§c<d§e",
+            "a{b§c}d§e",
+        ] {
+            elements.push(format!("<a href=\"{value}\">x</a>"));
+            elements.push(format!("<a href='{value}' />"));
+        }
+        for element in [
+            r#"<a href="?a§b" title='c§d'>x</a>"#,
+            r#"<a title="it's a§b">x</a>"#,
+            r#"<a title='say="a§b"'>x</a>"#,
+            r#"<a x={1} href="?a§b" y={2}>x</a>"#,
+            r#"<a x={y & z} data-href="?a§b" y={y && z}>x</a>"#,
+            r#"<a href="?a§b">c § d</a>"#,
+            r#"<a href="?a§b">c <b title="e§f">§ g</b> § h</a>"#,
+            // Text that looks like an attribute.
+            r#"<p>x="a § b" c § d</p>"#,
+        ] {
+            elements.push(element.to_string());
+        }
+        for element in elements {
+            let template = format!(
+                "const n = a & b && c;\n{}\n{}run((s) => s.replace(/&/g, \"&b\")); // &\n",
+                component("A", &element),
+                component("B", &element)
+            );
+            let src = template.replace('§', "&");
+            for lang in LANGS {
+                let (got, parses) = parse(lang, &src);
+                let got = got.unwrap_or_else(|e| panic!("{lang:?} {element}: {e}"));
+                assert_eq!(parses, 2, "{lang:?} {element}");
+                let text: String = got.iter().map(|(_, text)| text.as_str()).collect();
+                assert_eq!(text, src, "{lang:?} {element}");
+                let shape = |entities: Vec<(String, String)>| {
+                    let own = |(name, text): (String, String)| (name, text.len());
+                    entities.into_iter().map(own).collect::<Vec<_>>()
+                };
+                let (want, once) = parse(lang, &template.replace('§', "x"));
+                assert_eq!(once, 1, "{lang:?} {element}");
+                assert_eq!(shape(got), shape(want.unwrap()), "{lang:?} {element}");
+            }
+        }
+    }
+
     #[test]
     fn a_broken_file_stays_broken() {
         for (src, most) in [
@@ -269,6 +380,15 @@ mod tests {
             (component("A", "a & b") + "const y = a b;\n", 2),
             ("const x = <p>a &".to_string(), 2),
             ("&".to_string(), 1),
+            // The same for one in an attribute.
+            (component("A", r#"<a href="?a&b">x"#), 2),
+            (component("A", r#"<a href={"?a&b" &}>x</a>"#), 2),
+            (component("A", r#"<a href="?a&b" b={a & }/>"#), 2),
+            (
+                component("A", r#"<a href="?a&b" />"#) + "const y = a b;\n",
+                2,
+            ),
+            (component("A", "<a href=\"?a&b />"), 2),
         ] {
             for lang in LANGS {
                 let grammar = super::super::grammar_for(lang).unwrap();
