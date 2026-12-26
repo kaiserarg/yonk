@@ -148,6 +148,126 @@ fn a_new_class_with_its_own_attribute_of_that_name_merges() {
     clean(texts);
 }
 
+/// Conflicts when theirs adds `extra` at the end of the file and makes `edits`.
+fn conflict_with(edits: &[(&str, &str)], extra: &str) {
+    let edits = [&[SIGNATURE, AFTER], edits].concat();
+    let mut texts = sides(BASE, &[RENAME], &edits);
+    // Without `extra` the edits are no trouble.
+    clean(texts.clone());
+    texts[2].push_str(extra);
+    conflict(texts);
+}
+
+const CLOSE: &str = "    def close(self):\n        \"\"\"Poll no more.\"\"\"\n";
+
+/// The `self` of the wrapper is the `Poller`.
+#[test]
+fn a_decorator_class_that_sets_the_new_name_conflicts() {
+    let decorated = ["    @counted()\n", CLOSE].concat();
+    conflict_with(
+        &[(CLOSE, &decorated)],
+        "\n\nclass counted:\n    def __call__(self, method):\n        def wrapper(self, *args):\n            self.link = len(args)\n            return method(self, *args)\n        return wrapper\n",
+    );
+    conflict_with(
+        &[(CLOSE, &decorated)],
+        "\n\nclass counted:\n    def __call__(self, method):\n        return lambda self: method(self, self.link)\n",
+    );
+}
+
+#[test]
+fn a_static_method_that_sets_the_new_name_conflicts() {
+    let put = [CLOSE, "        TAG.put(self)\n"].concat();
+    for body in [
+        "    @staticmethod\n    def put(self):\n        self.link = 1\n",
+        "    def set(self):\n        self.link = 1\n\n    put = staticmethod(set)\n",
+        "    def set(self):\n        self.link = 1\n\n    def put(self, item, set=set):\n        set(item)\n",
+        "    def __set(self):\n        self.link = 1\n\n    put = staticmethod(_Tag__set)\n",
+        "    @keep\n    def put(self):\n        self.link = 1\n",
+        "    def put(other, self):\n        self.link = 1\n",
+        "    def put(self, item):\n        self = item\n        self.link = 1\n",
+        "    def put(self, items):\n        for self in items:\n            self.link = 1\n",
+    ] {
+        conflict_with(&[(CLOSE, &put)], &["\n\nclass Tag:\n", body].concat());
+    }
+}
+
+/// `Writer`, or a class that extends it, as a value: `Writer.run(self)` sets
+/// the `link` of the `Poller`.
+#[test]
+fn a_method_called_on_another_object_conflicts() {
+    let run = "\n    def run(self):\n        self.link = 1\n";
+    let writer = [OTHER_CLASS, run].concat();
+    for (body, extra) in [
+        ("Writer.run(self)", ""),
+        ("WRITER.run(self)", "\n\nWRITER = Writer\n"),
+        ("Fast.run(self)", "\n\nclass Fast(Writer):\n    pass\n"),
+        (
+            "Faster.run(self)",
+            "\n\nclass Faster(Fast):\n    pass\n\n\nclass Fast(Writer):\n    pass\n",
+        ),
+        ("KEPT[0].run(self)", "\n\n@keep\nclass Fast(Writer):\n    pass\n"),
+        ("WRITER.run.__func__(self)", "\n\nWRITER = Writer(1)\n"),
+        (
+            "WRITER.run(self)",
+            "\n\ndef f(x: Writer):\n    pass\n\n\nWRITER = signature(f).parameters[\"x\"].annotation\n",
+        ),
+    ] {
+        let call = [CLOSE, "        ", body, "\n"].concat();
+        let mut texts = sides(BASE, &[RENAME], &[SIGNATURE, AFTER, (CLOSE, &call)]);
+        texts[2].push_str(&writer);
+        texts[2].push_str(extra);
+        conflict(texts);
+    }
+}
+
+#[test]
+fn a_method_borrowed_from_another_class_conflicts() {
+    let run = "\n    def run(self):\n        self.link = 1\n";
+    let mut texts = with_method("\n    run = Writer.run\n");
+    for text in &mut texts {
+        *text = [OTHER_CLASS.trim_start(), run, "\n\n", text].concat();
+    }
+    conflict(texts);
+}
+
+/// The other way round: a method of `Poller` in base sets the `link` of the
+/// `Writer` theirs adds.
+#[test]
+fn a_method_of_the_renamed_class_lent_to_another_conflicts() {
+    let texts = |method: &str| {
+        let base = [BASE, method].concat();
+        let mut texts = sides(&base, &[RENAME], &[SIGNATURE, AFTER]);
+        texts[2].push_str(OTHER_CLASS);
+        texts[2].push_str("\n    def pass_to(self, poller):\n        poller.put(self)\n");
+        texts
+    };
+    clean(texts("\n    def put(self, item):\n        self._link = item\n        return True\n"));
+    conflict(texts(
+        "\n    @staticmethod\n    def put(self):\n        self._link = 1\n        return True\n",
+    ));
+}
+
+/// `Writer` is made or extended and named in annotations, and its method has
+/// the `@override` of `typing`.
+#[test]
+fn a_class_with_the_new_name_that_lends_nothing_merges() {
+    let run = "\n    @override\n    def run(self):\n        return self.link\n";
+    let own = |import: &str, extra: &str| {
+        let mut texts = sides(BASE, &[RENAME], &[SIGNATURE, AFTER]);
+        texts[2].push_str(&[OTHER_CLASS, run, extra].concat());
+        texts.map(|t| [import, "\n\n\n", &t].concat())
+    };
+    let typing = "from typing import Any, override";
+    let make = "\n\ndef make(link) -> Writer:\n    \"\"\"Make a Writer.\"\"\"\n    return Writer(link)\n";
+    let extend = "\n\nclass Fast(Writer):\n    pass\n\n\ndef first(all: list[Writer]) -> Fast:\n    return all[0]\n";
+    for extra in ["", make, extend] {
+        clean(own(typing, extra));
+    }
+    // Any other decorator may keep the function.
+    conflict(own("from hooks import override", ""));
+    conflict(own("from typing import override\n\noverride = keep", ""));
+}
+
 #[test]
 fn files_without_a_final_newline_merge() {
     let texts = sides(BASE, &[RENAME], &[SIGNATURE, AFTER]);

@@ -35,12 +35,23 @@
 //!   of that name;
 //! - every other use of the new name stands where only a variable can
 //!   ([`VARIABLE`]) or in an import;
+//! - every `self.link` and `self._link` stands in a plain method of a class
+//!   ([`method_class`]), where `self` is an object of that class: not in a
+//!   nested function, a lambda, a `@staticmethod` or a decorated method;
+//! - a class that uses the new name (`Writer`), or a class of the file that
+//!   extends it, can't lend a method to the renamed one (`Writer.run(self)`,
+//!   `run = Writer.run`, `W = Writer`): the file names it only in its
+//!   definition, as a base, in an annotation, in text or to call it
+//!   ([`no_lender`]);
 //! - what the other side added beside the renamed statement is plain
 //!   assignments that share no name with it;
 //! - no old name is left in the merged text: not in new code of the other
 //!   side either.
 //!
-//! Not checked: whether another file uses the private name.
+//! Not checked, as another file decides it: whether that file uses the private
+//! name, and whether a base class imported from it has an attribute with the
+//! new name, also when it gets the value without a keyword
+//! (`super().__init__(link)`).
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -90,6 +101,29 @@ const DYNAMIC: &[&str] = &[
     "Protocol",
     "runtime_checkable",
     "cls",
+    // These give a class, or a method without its object.
+    "classmethod",
+    "__new__",
+    "__init_subclass__",
+    "__set_name__",
+    "__get__",
+    "__func__",
+    "__base__",
+    "__bases__",
+    "__mro__",
+    "mro",
+    "getmro",
+];
+
+/// Ways to get a class from an annotation that names it. They matter when a
+/// class that uses the new name could lend its methods.
+const ANNOTATIONS: &[&str] = &[
+    "annotation",
+    "signature",
+    "Signature",
+    "getfullargspec",
+    "fields",
+    "__dataclass_fields__",
 ];
 
 /// The named nodes the value of an added assignment may be made of. None can
@@ -289,18 +323,22 @@ impl<'a> Rename<'a> {
         let mut found: Option<Node> = None;
         for (at, word) in words(src).filter(|(_, w)| *w == self.old) {
             let node = root.descendant_for_byte_range(at, at + word.len())?;
-            let (class, in_function) = around(node);
-            let class = class.filter(|c| in_function && top_level(*c))?;
-            if !of_self(node, src) || found.is_some_and(|f| f.id() != class.id()) {
+            let class = method_class(node, src)?;
+            if found.is_some_and(|f| f.id() != class.id()) {
                 return None;
             }
             found = Some(class);
         }
         let class = found?;
+        let mut users = Vec::new();
         for (at, word) in words(src).filter(|(_, w)| *w == self.new) {
             let node = root.descendant_for_byte_range(at, at + word.len())?;
             self.free(node, class, src)?;
+            if of_self(node, src) {
+                users.push(method_class(node, src)?);
+            }
         }
+        no_lender(users, root, src)?;
         let name = |c: Node| src.get(c.child_by_field_name("name")?.byte_range());
         let own = name(class)?;
         for (at, word) in words(src) {
@@ -331,7 +369,6 @@ impl<'a> Rename<'a> {
     /// Whether `node`, where the new name is in `src`, leaves the attribute of
     /// `class` free.
     fn free(&self, node: Node, class: Node, src: &str) -> Option<()> {
-        let (nearest, in_function) = around(node);
         let inside = class.start_byte() <= node.start_byte() && node.end_byte() <= class.end_byte();
         let ok = match node.kind() {
             "comment" => true,
@@ -355,13 +392,13 @@ impl<'a> Rename<'a> {
                     // of any object.
                     false
                 } else if parent.kind() == "attribute" && is("attribute") {
-                    !inside && of_self(node, src) && nearest.is_some_and(top_level)
+                    !inside && method_class(node, src).is_some()
                 } else if inside {
                     let defines =
                         matches!(parent.kind(), "function_definition" | "class_definition");
                     let to_base =
                         parent.kind() == "keyword_argument" && is("name") && to_super(parent, src)?;
-                    in_function && !(defines && is("name")) && !to_base
+                    in_function(node) && !(defines && is("name")) && !to_base
                 } else {
                     true
                 }
@@ -490,19 +527,150 @@ fn to_super(keyword: Node, src: &str) -> Option<bool> {
     Some(words(src.get(function.byte_range())?).any(|(_, w)| w == "super"))
 }
 
-/// The nearest class around `node`, and whether a function stands between.
-fn around(node: Node) -> (Option<Node>, bool) {
-    let mut in_function = false;
+/// Whether a function stands between `node` and the nearest class around it.
+fn in_function(node: Node) -> bool {
     let mut next = node.parent();
     while let Some(n) = next {
         match n.kind() {
-            "class_definition" => return (Some(n), in_function),
-            "function_definition" => in_function = true,
+            "class_definition" => return false,
+            "function_definition" => return true,
             _ => {}
         }
         next = n.parent();
     }
-    (None, in_function)
+    false
+}
+
+/// The class whose object `self` is, for `node`, the `name` of a `self.name`:
+/// it stands in the body of a method that is a statement of a top-level class,
+/// takes `self` first, never binds it again and can't be called with another
+/// object, as nothing but the class has the bare function.
+fn method_class<'t>(node: Node<'t>, src: &str) -> Option<Node<'t>> {
+    of_self(node, src).then_some(())?;
+    let mut method = node.parent()?;
+    while method.kind() != "function_definition" {
+        if matches!(method.kind(), "lambda" | "class_definition") {
+            return None;
+        }
+        method = method.parent()?;
+    }
+    let body = method.child_by_field_name("body")?;
+    (body.start_byte() <= node.start_byte()).then_some(())?;
+    let mut statement = method;
+    let outer = method.parent()?;
+    if outer.kind() == "decorated_definition" {
+        for decorator in named_children(outer) {
+            (decorator.id() == method.id() || is_override(decorator, src)).then_some(())?;
+        }
+        statement = outer;
+    }
+    let class = statement
+        .parent()
+        .filter(|b| b.kind() == "block")?
+        .parent()?;
+    (class.kind() == "class_definition" && top_level(class)).then_some(())?;
+
+    let first = named_children(method.child_by_field_name("parameters")?)
+        .into_iter()
+        .next()?;
+    for n in descendants(method) {
+        if n.kind() == "identifier" && src.get(n.byte_range())? == "self" {
+            let parent = n.parent()?;
+            let reads = match parent.kind() {
+                "attribute" => parent.child_by_field_name("object")?.id() == n.id(),
+                "argument_list" | "return_statement" => true,
+                _ => n.id() == first.id(),
+            };
+            reads.then_some(())?;
+        }
+    }
+    (src.get(first.byte_range())? == "self").then_some(())?;
+
+    // `go = staticmethod(run)` in the class body, or `def go(self, f=run)`. A
+    // private name (`__run`) has a second spelling there.
+    let name = src.get(method.child_by_field_name("name")?.byte_range())?;
+    (!name.starts_with("__") || name.ends_with("__")).then_some(())?;
+    for (at, _) in words(src.get(class.byte_range())?).filter(|(_, w)| *w == name) {
+        let at = class.start_byte() + at;
+        let n = class.descendant_for_byte_range(at, at + name.len())?;
+        let parent = n.parent()?;
+        let field = match parent.kind() {
+            "attribute" => parent.child_by_field_name("attribute"),
+            "function_definition" => parent.child_by_field_name("name"),
+            _ => None,
+        };
+        (is_text(n) || field.is_some_and(|f| f.id() == n.id())).then_some(())?;
+    }
+    Some(class)
+}
+
+/// Whether `decorator` is `typing`'s `@override`, which gives the function
+/// back and keeps no other copy.
+fn is_override(decorator: Node, src: &str) -> bool {
+    const NAME: &str = "override";
+    let is_name = |n: &Node| n.kind() == "identifier" && src.get(n.byte_range()) == Some(NAME);
+    if decorator.kind() != "decorator" || !named_children(decorator).iter().all(is_name) {
+        return false;
+    }
+    let mut root = decorator;
+    while let Some(parent) = root.parent() {
+        root = parent;
+    }
+    words(src).filter(|(_, w)| *w == NAME).all(|(at, _)| {
+        let Some(node) = root.descendant_for_byte_range(at, at + NAME.len()) else {
+            return false;
+        };
+        let parent = node.parent();
+        let import = parent.and_then(|p| p.parent());
+        is_text(node)
+            || parent.is_some_and(|p| p.kind() == "decorator")
+            || import.is_some_and(|i| {
+                i.kind() == "import_from_statement"
+                    && i.child_by_field_name("module_name")
+                        .and_then(|m| src.get(m.byte_range()))
+                        .is_some_and(|m| matches!(m, "typing" | "typing_extensions"))
+            })
+    })
+}
+
+/// Checks that none of `users`, the classes that use the new name, nor a class
+/// that extends one, can lend a method to another object: `src` never has the
+/// class itself as a value.
+fn no_lender(users: Vec<Node>, root: Node, src: &str) -> Option<()> {
+    if users.is_empty() {
+        return Some(());
+    }
+    let mut names = HashSet::new();
+    for user in users {
+        names.insert(src.get(user.child_by_field_name("name")?.byte_range())?);
+    }
+    let all = classes(root);
+    loop {
+        let before = names.len();
+        for class in &all {
+            if !bases(*class, src).is_disjoint(&names) {
+                // A decorator or a function around it would have the class.
+                top_level(*class).then_some(())?;
+                names.insert(src.get(class.child_by_field_name("name")?.byte_range())?);
+            }
+        }
+        if names.len() == before {
+            break;
+        }
+    }
+    for (at, word) in words(src) {
+        (!ANNOTATIONS.contains(&word)).then_some(())?;
+        if names.contains(word) {
+            let node = root.descendant_for_byte_range(at, at + word.len())?;
+            let ok = is_text(node)
+                || is_top_level_name(node)
+                || is_base(node)
+                || in_annotation(node)
+                || is_callee(node);
+            ok.then_some(())?;
+        }
+    }
+    Some(())
 }
 
 /// Whether `class` is a statement of the file, without decorators.
