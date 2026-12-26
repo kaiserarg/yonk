@@ -4863,6 +4863,12 @@ fn unit_rules(
             trailing_comment::merge(texts, kind, lang, files),
         )
     })
+    .or_else(|| {
+        offered(
+            "name_list_items",
+            name_list_items::merge(texts, kind, lang, files),
+        )
+    })
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
@@ -5646,6 +5652,7 @@ mod local_cases_rust; // bead yonk-dmeoz
 mod local_literal; // bead yonk-a1pyn
 mod localized; // bead yonk-pbxqb
 mod moved;
+mod name_list_items; // bead yonk-cw5k9.41
 mod narrow; // bead yonk-h5zr
 mod object_keys; // bead yonk-slg.23
 mod realigned_literal; // bead yonk-cw5k9.2
@@ -12530,6 +12537,7 @@ function defineGetter(obj, name, getter) {
             ("insert_before_reworded", false),
             ("keyed_list_items", false),
             ("trailing_comment", false),
+            ("name_list_items", false),
             ("line_endings", true),
             ("same_edit", true),
         ] {
