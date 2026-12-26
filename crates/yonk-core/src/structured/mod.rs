@@ -51,7 +51,7 @@
 //! - **`go.mod`** ([`go_mod`]): a 3-way merge of `require`, `replace`,
 //!   `exclude` and `retract` entries keyed by module path, in our layout.
 //!   The same module set to two different versions is a conflict.
-//! - **`go.sum`** ([`go_sum`]): a 3-way set merge of `module version hash`
+//! - **`go.sum`**, **`go.work.sum`** ([`go_sum`]): a 3-way set merge of `module version hash`
 //!   lines, written in Go's own order. The same module version with two
 //!   different hashes is a conflict.
 //! - **TOML lockfiles** ([`toml_lock`]: `Cargo.lock`, `uv.lock`,
@@ -256,6 +256,7 @@ pub const ATTR_PATTERNS: &[&str] = &[
     "*.yml",
     "*.yaml",
     "*.mdx",
+    "go.work.sum",
 ];
 
 /// `.gitattributes` patterns for the files [`format_for`] recognises by
@@ -291,7 +292,7 @@ pub enum Format {
     JsonConfig,
     /// `pnpm-lock.yaml`.
     PnpmLock,
-    /// `go.sum`.
+    /// `go.sum` and `go.work.sum`.
     GoSum,
     /// `go.mod`.
     GoMod,
@@ -415,7 +416,7 @@ pub fn format_for(path: &Path) -> Option<Format> {
         "package.json" => Some(Format::Json),
         "package-lock.json" | "npm-shrinkwrap.json" => Some(Format::NpmLock),
         "pnpm-lock.yaml" => Some(Format::PnpmLock),
-        "go.sum" => Some(Format::GoSum),
+        "go.sum" | "go.work.sum" => Some(Format::GoSum),
         "go.mod" => Some(Format::GoMod),
         "Cargo.lock" => Some(Format::TomlLock(toml_lock::Flavor::Cargo)),
         "uv.lock" => Some(Format::TomlLock(toml_lock::Flavor::Uv)),
@@ -1374,6 +1375,11 @@ mod tests {
             ("tsconfig.jsonc", None),
             ("go.sum", Some(Format::GoSum)),
             ("e2e/go.sum", Some(Format::GoSum)),
+            ("go.work.sum", Some(Format::GoSum)),
+            ("a/go.work.sum", Some(Format::GoSum)),
+            ("go.work", None),
+            ("go.work.sum.bak", None),
+            ("mygo.work.sum", None),
             ("go.mod", Some(Format::GoMod)),
             ("tools/go.mod", Some(Format::GoMod)),
             (
@@ -1532,7 +1538,8 @@ mod tests {
                 ".env.example",
                 "*.yml",
                 "*.yaml",
-                "*.mdx"
+                "*.mdx",
+                "go.work.sum"
             ]
         );
         let by_path = [
