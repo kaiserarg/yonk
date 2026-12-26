@@ -15,6 +15,10 @@ be anywhere from about 4% to 62% (95% interval). The 3 of 200 is the firmer numb
 
 This is a fair test only until checks are built from its misses, or its false alarms are
 repaired. After that it shows, like the other two, that the listed cases were fixed.
+**That has now happened:** the sample was used to fix a check, the false alarm about
+[two Go `var` blocks](#duplicate-definition-two-var----blocks-in-one-go-package) (bead
+`yonk-1lp83.409`), so it is no longer a fair score. The result above and the tables below
+show the run before that fix.
 
 Run with yonk 0.0.1, commit `2f5a90bf4e018ad05d7191e4a5245ffadae8ba27`.
 
@@ -280,6 +284,12 @@ var (
 	y = 1
 )
 ```
+
+**Fixed** (bead `yonk-1lp83.409`): only the names inside the blocks are compared now. All 9
+breaks and 200 ordinary merges were run again with yonk just before and just after the fix,
+without an error. The only difference is that these 2 findings are gone: no new finding, and
+every break has the findings it had. This merge still fails on the three `name` findings
+above, so 3 of the 200 merges still fail wrongly.
 
 ## Files
 
