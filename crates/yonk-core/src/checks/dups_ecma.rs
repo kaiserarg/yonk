@@ -27,10 +27,25 @@
 //! `declare`d name, which may merge with it; equal functions in JavaScript,
 //! though an inner block of strict code rejects them; and top-level
 //! definitions, which [`super::duplicate_definitions`] compares.
+//!
+//! # An import beside a declaration
+//!
+//! Also reported: a name that one side binds with a named import (`import
+//! { run }`, `import { a as run }`) and the other side declares as a top-level
+//! function, class, `const` or `let` (bead yonk-1lp83.371). The imported file
+//! is not read, and TypeScript allows an imported type beside a value of its
+//! name. So there the importing side must use the name as a value, and no
+//! code of that side may bind it again in an inner scope.
+//!
+//! Still missed: default and namespace imports; a `var`, an `enum` and
+//! `declare`d names; destructured names and second declarators (`const a = 1,
+//! run = 2`); a TypeScript import its side never uses as a value, uses in a
+//! place [`used_as_value`] doesn't know, or whose name that side also declares
+//! in an inner scope; and a name base binds already.
 
 use super::{
-    enum_member_name, node_field, plain_string, strip_dup_suffix, uses_ts, walk, FileAnalysis,
-    Finding, FindingKind, BASE, MERGED, OURS, THEIRS,
+    enum_member_name, mentions, node_field, plain_string, simple_name, strip_dup_suffix, uses_ts,
+    walk, FileAnalysis, Finding, FindingKind, MergeSide, BASE, MERGED, OURS, THEIRS,
 };
 use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
@@ -100,6 +115,7 @@ pub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Findin
         if f.src[MERGED] == f.src[OURS] || f.src[MERGED] == f.src[THEIRS] {
             continue;
         }
+        import_clashes(f, out);
         let repeats = |v: usize| f.tree(v).map(|t| repeated(&t, f.src[v], |_, _| false));
         let merged = f.tree(MERGED);
         let Some(mut found) =
@@ -771,6 +787,335 @@ fn declared<'t, 'a>(statement: Node<'t>, src: &'a str, out: &mut Vec<(&'a str, F
                 out.extend(name.map(|n| (n, form)));
             }
             _ => {}
+        }
+    }
+}
+
+/// How the top level of one version binds one name.
+#[derive(Default)]
+struct Top<'a> {
+    /// Per import of the name: whether it is a named one that is not
+    /// type-only.
+    imports: Vec<bool>,
+    /// The keyword of each declaration, `None` if it is `declare`d.
+    forms: Vec<Option<&'a str>>,
+}
+
+/// Report the names one side imports and the other side declares at the top
+/// level. Reads no syntax tree unless a side added a definition whose name
+/// the other side's changed imports mention.
+fn import_clashes(f: &FileAnalysis, out: &mut Vec<Finding>) {
+    if ![BASE, OURS, THEIRS, MERGED].iter().all(|&v| f.tree_ok(v)) {
+        return;
+    }
+    let before = f.import_texts(BASE);
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (x, y) = (side.version(), side.other().version());
+        let imports = f.import_texts(x);
+        if imports == before {
+            continue;
+        }
+        let mut names: Vec<&str> = f.defs[y]
+            .keys()
+            .map(String::as_str)
+            .filter(|&n| {
+                simple_name(n) == Some(n)
+                    && !f.defs[BASE].contains_key(n)
+                    && !f.defs[x].contains_key(n)
+                    && f.defs[MERGED].contains_key(n)
+                    && imports.iter().any(|text| mentions(text, n))
+            })
+            .collect();
+        names.sort_unstable();
+        for name in names {
+            let Some(form) = import_clash(f, x, y, name) else {
+                continue;
+            };
+            let effect = if f.lang == Language::JavaScript {
+                "is a syntax error"
+            } else {
+                "doesn't compile"
+            };
+            out.push(Finding {
+                path: f.path.map(str::to_string),
+                kind: FindingKind::DuplicateDefinition,
+                symbol: name.to_string(),
+                side: None,
+                message: format!(
+                    "{} added an import of `{name}` and {} added `{form} {name}`; the merged file declares `{name}` twice, which {effect}",
+                    side.name(),
+                    side.other().name()
+                ),
+            });
+        }
+    }
+}
+
+/// The keyword with which version `y` declares `name`, if version `x` imports
+/// it, the merged file has both and base has neither. `None` when in doubt.
+fn import_clash<'a>(f: &FileAnalysis<'a>, x: usize, y: usize, name: &str) -> Option<&'a str> {
+    // One tree at a time: each may have to be parsed again.
+    let top = |v: usize| top_level(&*f.tree(v)?, f.src[v], name);
+    {
+        let tree = f.tree(x)?;
+        let importing = top_level(&tree, f.src[x], name)?;
+        if importing.imports != [true] || !importing.forms.is_empty() {
+            return None;
+        }
+        if f.lang != Language::JavaScript && !used_as_value(&tree, f.src[x], name) {
+            return None;
+        }
+    }
+    let declaring = top(y)?;
+    let [Some(form)] = declaring.forms[..] else {
+        return None;
+    };
+    if !declaring.imports.is_empty() {
+        return None;
+    }
+    let merged = top(MERGED)?;
+    if merged.imports != [true] || merged.forms != [Some(form)] {
+        return None;
+    }
+    let base = top(BASE)?;
+    (base.imports.is_empty() && base.forms.is_empty()).then_some(form)
+}
+
+/// How the top-level statements of `tree` bind `name`. `None` when one can't
+/// be read, or binds it in a way that is not compared: Flow's `import typeof`,
+/// a `var` or an `enum`.
+fn top_level<'a>(tree: &Tree, src: &'a str, name: &str) -> Option<Top<'a>> {
+    let mut top = Top::default();
+    let mut found = Vec::new();
+    let root = tree.root_node();
+    let mut c = root.walk();
+    for statement in root.named_children(&mut c) {
+        if statement.kind() == "import_statement" {
+            import_bindings(statement, src, name, &mut top.imports)?;
+            continue;
+        }
+        found.clear();
+        declared(statement, src, &mut found);
+        for (_, form) in found.iter().filter(|(n, _)| *n == name) {
+            top.forms.push(match form {
+                Form::Lexical(keyword) => Some(*keyword),
+                Form::Function(_) => Some("function"),
+                Form::Ambient => None,
+            });
+        }
+        let mut inner = Some(statement);
+        while let Some(node) = inner {
+            inner = match node.kind() {
+                "export_statement" => node.child_by_field_name("declaration"),
+                "ambient_declaration" => node.named_child(0),
+                "enum_declaration" if node_field(node, "name", src) == Some(name) => return None,
+                "variable_declaration" => {
+                    let mut c = node.walk();
+                    let binds = node
+                        .named_children(&mut c)
+                        .filter_map(|d| node_field(d, "name", src))
+                        .any(|pattern| mentions(pattern, name));
+                    if binds {
+                        return None;
+                    }
+                    None
+                }
+                _ => None,
+            };
+        }
+    }
+    Some(top)
+}
+
+/// Add to `out` one entry per binding of `name` in the import `statement`:
+/// true for a named import that is not type-only.
+fn import_bindings(statement: Node, src: &str, name: &str, out: &mut Vec<bool>) -> Option<()> {
+    if has_child(statement, "typeof") {
+        return None;
+    }
+    // The keyword, not the text: `import type from` binds a value.
+    let type_only = has_child(statement, "type");
+    let is_name = |n: Node| src.get(n.byte_range()) == Some(name);
+    let mut c = statement.walk();
+    for clause in statement.named_children(&mut c) {
+        // `import x = require("y")` or `import a, * as b, { c } from "y"`.
+        if !matches!(clause.kind(), "import_require_clause" | "import_clause") {
+            continue;
+        }
+        let mut c = clause.walk();
+        for part in clause.named_children(&mut c) {
+            let mut c = part.walk();
+            match part.kind() {
+                "identifier" if is_name(part) => out.push(false),
+                "namespace_import" if part.named_children(&mut c).any(is_name) => out.push(false),
+                "named_imports" => {
+                    for spec in part.named_children(&mut c) {
+                        if spec.kind() != "import_specifier" {
+                            continue; // A comment.
+                        }
+                        if has_child(spec, "typeof") {
+                            return None;
+                        }
+                        let local = spec
+                            .child_by_field_name("alias")
+                            .or_else(|| spec.child_by_field_name("name"))?;
+                        if is_name(local) {
+                            out.push(!type_only && !has_child(spec, "type"));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(())
+}
+
+fn has_child(node: Node, kind: &str) -> bool {
+    let mut c = node.walk();
+    let found = node.children(&mut c).any(|n| n.kind() == kind);
+    found
+}
+
+/// Whether `tree` uses the import `name` as a value, which an imported type
+/// can't be. False as soon as one identifier of that name is in a place not
+/// known here: it may declare the name in an inner scope, and then the uses
+/// may not be the import's.
+fn used_as_value(tree: &Tree, src: &str, name: &str) -> bool {
+    let (mut used, mut unknown) = (false, false);
+    walk(tree, |node| {
+        let identifier = matches!(
+            node.kind(),
+            "identifier"
+                | "type_identifier"
+                | "shorthand_property_identifier"
+                | "shorthand_property_identifier_pattern"
+        );
+        if unknown || !identifier || src.get(node.byte_range()) != Some(name) {
+            return;
+        }
+        match value_use(node, name) {
+            Some(value) => used |= value,
+            None => unknown = true,
+        }
+    });
+    used && !unknown
+}
+
+/// Whether the identifier `node` is a use of a value; `None` if it is in a
+/// place not known here. The places are those of `classify` in
+/// `type_only_ecma.rs`.
+fn value_use(node: Node, name: &str) -> Option<bool> {
+    let parent = node.parent()?;
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    if node.kind() == "type_identifier" {
+        let class = matches!(
+            parent.kind(),
+            "class" | "class_declaration" | "abstract_class_declaration"
+        );
+        return (!(class && is("name"))).then_some(false);
+    }
+    let value = match parent.kind() {
+        "import_specifier"
+        | "export_specifier"
+        | "export_statement"
+        | "nested_type_identifier"
+        | "type_query"
+        | "jsx_closing_element" => return Some(false),
+        "new_expression" => is("constructor"),
+        "call_expression" => is("function"),
+        "member_expression" => is("object"),
+        "subscript_expression" => is("object") || is("index"),
+        "binary_expression" => is("left") || is("right"),
+        "extends_clause"
+        | "variable_declarator"
+        | "public_field_definition"
+        | "required_parameter"
+        | "pair" => is("value"),
+        "assignment_expression" => is("right"),
+        "arrow_function" => is("body"),
+        "ternary_expression"
+        | "unary_expression"
+        | "arguments"
+        | "array"
+        | "return_statement"
+        | "spread_element"
+        | "template_substitution"
+        | "jsx_expression"
+        | "parenthesized_expression"
+        | "non_null_expression"
+        | "as_expression"
+        | "satisfies_expression"
+        | "await_expression"
+        | "decorator" => true,
+        "object" => node.kind() == "shorthand_property_identifier",
+        // A lowercase tag is an HTML element, not the import.
+        "jsx_opening_element" | "jsx_self_closing_element" if is("name") => {
+            return Some(name.starts_with(char::is_uppercase));
+        }
+        _ => false,
+    };
+    if !value {
+        return None;
+    }
+    let mut above = Some(parent);
+    while let Some(node) = above {
+        if matches!(
+            node.kind(),
+            // A bare name in an enum may be a member of it, and `typeof K.x`
+            // in a type has a `member_expression` in it.
+            "enum_body" | "type_query" | "ambient_declaration" | "object_type" | "interface_body"
+        ) {
+            return Some(false);
+        }
+        above = node.parent();
+    }
+    Some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze_file, reparsed, FileVersions};
+    use super::*;
+
+    /// How many findings [`import_clashes`] has, and the most source bytes
+    /// parsed again at once with every syntax tree dropped: 0 means it read no
+    /// tree.
+    fn clashes_dropped([base, ours, theirs, merged]: [&str; 4]) -> (usize, usize) {
+        let versions = FileVersions {
+            path: "b.ts",
+            base,
+            ours,
+            theirs,
+            merged,
+        };
+        let file = analyze_file(&versions, false).expect("parses");
+        let mut out = Vec::new();
+        let bytes = reparsed::peak_of(|| import_clashes(&file, &mut out));
+        (out.len(), bytes)
+    }
+
+    #[test]
+    fn reads_no_tree_unless_one_side_imports_what_the_other_declares() {
+        let (old, new) = ("export const a = 1;\n", "export const a = 2;\n");
+        let run = "import { run } from './a';\nrun();\n";
+        let other = "import { other } from './a';\nother();\n";
+        let function = "function run() {}\n";
+        for (name, import, body, added, want) in [
+            ("a clash", run, old, function, 1),
+            ("body edits only", "", new, "run();\n", 0),
+            ("no new declaration", run, old, "go();\n", 0),
+            ("a declaration, no import", "", new, function, 0),
+            ("an unrelated import", other, old, function, 0),
+        ] {
+            let ours = [import, body].concat();
+            let theirs = [old, added].concat();
+            let merged = [import, body, added].concat();
+            for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                let (found, bytes) = clashes_dropped([old, o, t, &merged]);
+                assert_eq!(found, want, "{name}");
+                assert_eq!(bytes > 0, want > 0, "{name}: {bytes} bytes");
+            }
         }
     }
 }
