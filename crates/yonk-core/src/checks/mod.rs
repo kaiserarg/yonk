@@ -3186,6 +3186,47 @@ fn may_repeat(lang: Language, name: &str) -> bool {
     lang.may_repeat(name)
 }
 
+/// Whether `name` is the opening or closing line of a Go declaration group
+/// (`var (`, `var )`), which the parser keeps as entities for the merge. They
+/// declare nothing: only the names inside the group do ([`go_declared`]).
+fn is_group_bracket(lang: Language, name: &str) -> bool {
+    lang == Language::Go
+        && matches!(
+            name,
+            "const (" | "const )" | "var (" | "var )" | "type (" | "type )"
+        )
+}
+
+/// How often version `v` of a Go file declares each package-level name.
+/// Unlike [`FileAnalysis::defs`] it has every name of a spec (`a, b = 1, 2`),
+/// but no methods. `None` when the version has no syntax tree.
+fn go_declared<'a>(f: &FileAnalysis<'a>, v: usize) -> Option<HashMap<&'a str, usize>> {
+    let tree = f.tree(v)?;
+    let src = f.src[v];
+    let mut names: HashMap<&'a str, usize> = HashMap::new();
+    let mut stack = vec![tree.root_node()];
+    while let Some(node) = stack.pop() {
+        let mut c = node.walk();
+        match node.kind() {
+            "source_file" | "const_declaration" | "var_declaration" | "var_spec_list"
+            | "type_declaration" => stack.extend(node.named_children(&mut c)),
+            "function_declaration" | "const_spec" | "var_spec" | "type_spec" | "type_alias" => {
+                // The commas between names have the field `name` too.
+                let declared = node
+                    .children_by_field_name("name", &mut c)
+                    .filter(|n| matches!(n.kind(), "identifier" | "type_identifier"))
+                    .filter_map(|n| src.get(n.byte_range()))
+                    .filter(|name| !may_repeat(f.lang, name));
+                for name in declared {
+                    *names.entry(name).or_insert(0) += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(names)
+}
+
 /// The texts of every definition named `name` in version `v`, sorted, with
 /// trailing whitespace trimmed.
 fn def_texts<'a>(f: &FileAnalysis<'a>, v: usize, name: &str) -> Vec<&'a str> {
@@ -3204,8 +3245,11 @@ fn count(map: &HashMap<String, usize>, name: &str) -> usize {
     map.get(name).copied().unwrap_or(0)
 }
 
-/// Check 2, within one file: a name both sides added, differently.
+/// Check 2, within one file: a name both sides added, differently. Where both
+/// sides added a Go declaration group, the names in the groups are compared,
+/// never the groups' own lines.
 fn duplicate_definitions(f: &FileAnalysis, out: &mut Vec<Finding>) {
+    let mut grouped = false;
     for (name, &merged) in &f.defs[MERGED] {
         let base = count(&f.defs[BASE], name);
         let ours = count(&f.defs[OURS], name);
@@ -3214,6 +3258,10 @@ fn duplicate_definitions(f: &FileAnalysis, out: &mut Vec<Finding>) {
             continue;
         }
         let duplicated = merged > ours.max(theirs);
+        if is_group_bracket(f.lang, name) {
+            grouped |= duplicated;
+            continue;
+        }
         if !duplicated && def_texts(f, OURS, name) == def_texts(f, THEIRS, name) {
             continue; // Both sides added the very same definition.
         }
@@ -3225,7 +3273,7 @@ fn duplicate_definitions(f: &FileAnalysis, out: &mut Vec<Finding>) {
         let (kind, message) = if duplicated {
             (
                 FindingKind::DuplicateDefinition,
-                format!("both sides added `{name}`; the merged file defines it {merged} times"),
+                duplicate_message(name, merged),
             )
         } else {
             (
@@ -3244,13 +3292,56 @@ fn duplicate_definitions(f: &FileAnalysis, out: &mut Vec<Finding>) {
             message,
         });
     }
+    if grouped {
+        duplicates_in_groups(f, out);
+    }
+}
+
+fn duplicate_message(name: &str, merged: usize) -> String {
+    format!("both sides added `{name}`; the merged file defines it {merged} times")
+}
+
+/// The duplicates [`duplicate_definitions`] can't see in a Go file where both
+/// sides added a declaration group: a spec's entity has its first name only.
+fn duplicates_in_groups(f: &FileAnalysis, out: &mut Vec<Finding>) {
+    let (Some(base), Some(ours), Some(theirs), Some(merged)) = (
+        go_declared(f, BASE),
+        go_declared(f, OURS),
+        go_declared(f, THEIRS),
+        go_declared(f, MERGED),
+    ) else {
+        return;
+    };
+    let duplicated = |b: usize, o: usize, t: usize, m: usize| o > b && t > b && m > o.max(t);
+    let of = |names: &HashMap<&str, usize>, name: &str| names.get(name).copied().unwrap_or(0);
+    let mut found: Vec<(&str, usize)> = merged
+        .iter()
+        .map(|(&name, &m)| (name, m))
+        .filter(|&(name, m)| duplicated(of(&base, name), of(&ours, name), of(&theirs, name), m))
+        .filter(|&(name, _)| {
+            let [b, o, t, m] = [BASE, OURS, THEIRS, MERGED].map(|v| count(&f.defs[v], name));
+            !duplicated(b, o, t, m) // Else it is reported already.
+        })
+        .collect();
+    found.sort_unstable();
+    out.extend(found.into_iter().map(|(name, m)| Finding {
+        path: f.path.map(str::to_string),
+        kind: FindingKind::DuplicateDefinition,
+        symbol: name.to_string(),
+        side: None,
+        message: duplicate_message(name, m),
+    }));
 }
 
 /// Check 2, across files: in Go every file of a directory is one package, so
-/// a name added by ours in one file and by theirs in another collides.
+/// a name added by ours in one file and by theirs in another collides. Where
+/// each side added a declaration group of one kind, every name the groups'
+/// files add is compared, never the groups' own lines.
 fn go_cross_file_duplicates(files: &[FileAnalysis], out: &mut Vec<Finding>) {
     // (directory, name) -> path of the file that added it, per side.
     let mut added: [BTreeMap<(&str, &str), &str>; 2] = Default::default();
+    // (directory, group line) -> the files where that side added such a group.
+    let mut opened: [BTreeMap<(&str, &str), Vec<&FileAnalysis>>; 2] = Default::default();
     for f in files.iter().filter(|f| f.lang == Language::Go) {
         let Some(path) = f.path else { continue };
         // External test packages (`package p_test`) share the directory but
@@ -3265,7 +3356,36 @@ fn go_cross_file_duplicates(files: &[FileAnalysis], out: &mut Vec<Finding>) {
                     && count(&f.defs[MERGED], name) > 0
                     && !may_repeat(f.lang, name)
                 {
-                    added[i].insert((dir, name.as_str()), path);
+                    if is_group_bracket(f.lang, name) {
+                        opened[i].entry((dir, name)).or_default().push(f);
+                    } else {
+                        added[i].insert((dir, name.as_str()), path);
+                    }
+                }
+            }
+        }
+    }
+    // An entity has its spec's first name only, so read all names from the
+    // trees, but only where both sides added a group.
+    for (i, v) in [OURS, THEIRS].into_iter().enumerate() {
+        // By path: a file is here once per group line, but is read once.
+        let group_files: BTreeMap<&str, &FileAnalysis> = opened[i]
+            .iter()
+            .filter(|(key, _)| opened[1 - i].contains_key(*key))
+            .flat_map(|(_, group_files)| group_files)
+            .filter_map(|&f| Some((f.path?, f)))
+            .collect();
+        for (path, f) in group_files {
+            let (Some(base), Some(side), Some(merged)) = (
+                go_declared(f, BASE),
+                go_declared(f, v),
+                go_declared(f, MERGED),
+            ) else {
+                continue;
+            };
+            for (name, n) in side {
+                if n > base.get(name).copied().unwrap_or(0) && merged.contains_key(name) {
+                    added[i].entry((go_dir(path), name)).or_insert(path);
                 }
             }
         }
