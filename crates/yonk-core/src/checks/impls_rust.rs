@@ -8,7 +8,9 @@
 //! `self: Box<Self>`, or whose return type or a parameter's type it changes (all
 //! `E0053`), and an `impl` with the old one. Last, one side adds a supertrait
 //! (`trait T: Debug`) and the other an `impl T for S` for a new type `S` that
-//! doesn't implement it (`E0277`).
+//! doesn't implement it (`E0277`). And the reverse of an added item: one side
+//! removes the only `impl T for S`, the other adds code that needs it (`E0599`
+//! or `E0277`); see [below](#a-removed-impl).
 //!
 //! # What counts
 //!
@@ -101,6 +103,55 @@
 //! see that file, so an `impl T for S` that the blanket impl makes right is
 //! reported wrongly.
 //!
+//! # A removed impl
+//!
+//! An `impl T for S` is *removed* when base and the other side have it as the
+//! only one, and one side and the merged text surely have none. Every version
+//! declares the trait `T` and the struct, enum or union `S` once, without
+//! parameters. A use of the impl is
+//!
+//! - `s.go()`, when `T` declares `go` with a `self` and is in scope by its own
+//!   name, and `s` is a parameter written as `s: S`, `s: &S` or `s: &mut S`;
+//! - `w(S)`, or `w(S(..))` for a tuple struct, when `w` is a function of the
+//!   merge's files and its parameter there is written as `impl T`;
+//! - `Box::new(S)`, or `Box::new(S(..))`, as the last expression or in a
+//!   `return` of a function that returns `Box<dyn T>`.
+//!
+//! A file is reported once for each impl when the other side added such a use
+//! to it and the merged text has one. The side that removed the impl must have
+//! none in any file, by the last names alone: otherwise it was broken before the
+//! merge, or misread here. Left out:
+//!
+//! - an impl, `S` or `T` under a `#[cfg]` or an attribute that this module
+//!   doesn't know, or in a file whose `mod x;` line has a `#[cfg]`;
+//! - an `S` that may have the trait in another way: by any of what is said of
+//!   supertraits above (a macro, an alias, a generic impl, an impl elsewhere);
+//! - an `S` that may fall under an `impl<X: Marker> T for X` outside the merge:
+//!   a side gave it a derive or a trait, or added a generic impl of any trait or
+//!   a macro that may write one;
+//! - a `go` that `S` itself or another trait of the merge has, or that a macro
+//!   in one of them may add, one of the usual methods of `std`
+//!   ([`STD_METHODS`]), and every method when `S` implements a trait from
+//!   outside the merge that can't be derived (`Deref`, but also `Display`);
+//! - a parameter `s` that the function may bind again, and a `w` that it names
+//!   other than in a call, which may be a local;
+//! - a `w` that is defined twice, or that has an unknown attribute or one on a
+//!   parameter; an `S` in a file with a function or constant of that name; and a
+//!   `Box` that the file may bind to something else;
+//! - a use under an attribute this module doesn't know, `#[cfg(test)]` on the
+//!   module around it included; `#[test]` is known.
+//!
+//! Still missed: parameters written as `<X: T>` or `&impl T`; a method call on a
+//! local, a field or any longer expression; `S { .. }` literals and an enum's
+//! variants; `let b: Box<dyn T>` and a `Box::new` in any other place; uses in the
+//! arguments of a macro; a `T` that is imported through a glob or `as _`; and a
+//! `w` in a file outside the merge.
+//!
+//! What sits in a file outside the merge can't be seen, so a use is reported
+//! wrongly when such a file gives `S` its own `go`, another trait with a `go`
+//! that takes `self` or an `impl Deref`, or has the `mod x;` line with a
+//! `#[cfg]`.
+//!
 //! # Cost
 //!
 //! One walk of each version whose text has the word `trait`. Impls are only
@@ -114,6 +165,11 @@
 //! two more walks of the merged files for the impls and what may implement
 //! something, and one of the trait's file for each bound. Only when an impl
 //! surely lacks one: walks of the other versions.
+//!
+//! For removed impls, a count of the `impl .. for ..` in the texts of the files
+//! that a side changed. Only when it has fewer of one, and the other side changed
+//! a file that names the type: a walk of base and that side. Only when it surely
+//! lost the impl: walks of every version for the impls and their uses.
 
 use super::paths_rust::{
     children, field_text, may_define, name, scope, segments, text, At, Home, Names, Resolver,
@@ -136,6 +192,8 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
     else {
         return;
     };
+    // `None`: a file can't be parsed again, so it may hold anything.
+    let _ = removed_impls(&files, opaque, out);
     let Some(traits) = changed_traits(&files, opaque) else {
         return; // A file can't be parsed again: it may define anything.
     };
@@ -1690,4 +1748,836 @@ fn derives<'a>(node: Node, src: &'a str) -> Option<Vec<&'a str>> {
         }
     }
     Some(out)
+}
+
+// ---------------------------------------------------------------- Removed impls
+
+/// Methods that a type may have from a trait of `std` in the prelude, or one
+/// often imported, whatever the merge says.
+const STD_METHODS: [&str; 23] = [
+    "borrow",
+    "borrow_mut",
+    "clamp",
+    "clone",
+    "clone_from",
+    "clone_into",
+    "cmp",
+    "eq",
+    "fmt",
+    "ge",
+    "gt",
+    "hash",
+    "into",
+    "le",
+    "lt",
+    "max",
+    "min",
+    "ne",
+    "partial_cmp",
+    "to_owned",
+    "to_string",
+    "try_into",
+    "type_id",
+];
+
+/// An `impl t for s` that one side removed.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Pair<'a> {
+    t: &'a str,
+    s: &'a str,
+}
+
+impl<'a> Pair<'a> {
+    fn as_super(self) -> Super<'a> {
+        Super {
+            name: self.t,
+            local: true,
+        }
+    }
+}
+
+/// Code that needs an `impl t for s`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Need<'a> {
+    /// `s.go()`, with the name of the method.
+    Method(&'a str),
+    /// `w(S)`, with the name of the function.
+    Bound(&'a str),
+    /// `Box::new(S)` as a `Box<dyn T>`.
+    Dyn,
+}
+
+/// How often each file has each need.
+type Needs<'a> = BTreeMap<usize, BTreeMap<Need<'a>, usize>>;
+
+fn count(needs: &Needs, file: usize, need: &Need) -> usize {
+    let of_file = needs.get(&file);
+    of_file.and_then(|n| n.get(need)).copied().unwrap_or(0)
+}
+
+/// Report the uses that one side added of an impl that the other removed.
+/// `None` when a file can't be parsed again: it may hold anything.
+fn removed_impls(files: &[RustFile], opaque: &[&str], out: &mut Vec<Finding>) -> Option<()> {
+    for side in [MergeSide::Ours, MergeSide::Theirs] {
+        let (x, y) = (side.version(), side.other().version());
+        let mut pairs = lost_pairs(files, x);
+        pairs.retain(|p| {
+            let mut changed = files.iter().filter(|f| f.src[y] != f.src[BASE]);
+            changed.any(|f| mentions(f.src[y], p.s))
+        });
+        if pairs.is_empty() {
+            continue;
+        }
+        let (base, changed) = (Facts::read(files, BASE)?, Facts::read(files, x)?);
+        pairs.retain(|p| {
+            [&base, &changed].iter().all(|f| f.declares(*p))
+                && changed.lacks(p.s, &p.as_super(), opaque)
+                && !may_define(opaque, "trait", p.t)
+                && !changed.may_newly_implement(*p, &base)
+        });
+        if pairs.is_empty() {
+            continue;
+        }
+        let (other, merged) = (Facts::read(files, y)?, Facts::read(files, MERGED)?);
+        for p in pairs {
+            let clear = [&other, &merged].iter().all(|f| f.declares(p))
+                && merged.lacks(p.s, &p.as_super(), opaque)
+                && !merged.may_newly_implement(p, &base)
+                && !merged.conditional_homes(p, files);
+            if !clear || !sole_impl(files, &base, BASE, p)? || !sole_impl(files, &other, y, p)? {
+                continue;
+            }
+            let found = needs(files, &merged, MERGED, p, true)?;
+            if found.is_empty() {
+                continue;
+            }
+            let now = needs(files, &other, y, p, true)?;
+            let old = needs(files, &base, BASE, p, true)?;
+            let mut new = Vec::new();
+            for (file, uses) in &found {
+                let f = files.get(*file)?;
+                let added = |n: &&Need| {
+                    count(&now, *file, n) > count(&old, *file, n)
+                        && (**n != Need::Dyn || !rebound(f, &Ty::Named("Box", Vec::new())))
+                };
+                if let Some(need) = uses.keys().find(added) {
+                    new.push(Finding {
+                        path: f.path.map(str::to_string),
+                        kind: FindingKind::MissingField,
+                        symbol: p.t.to_string(),
+                        side: Some(side),
+                        message: removed_message(p, side, need),
+                    });
+                }
+            }
+            // Broken before the merge, or misread here.
+            if !new.is_empty() && needs(files, &changed, x, p, false)?.is_empty() {
+                out.extend(new);
+            }
+        }
+    }
+    Some(())
+}
+
+fn removed_message(Pair { t, s }: Pair, side: MergeSide, need: &Need) -> String {
+    let what = match need {
+        Need::Method(method) => format!("a call of `{method}` on a value of type `{s}`"),
+        Need::Bound(function) => format!("a call of `{function}` with a value of type `{s}`"),
+        Need::Dyn => format!("a `Box::new` of a value of type `{s}` as a `Box<dyn {t}>`"),
+    };
+    format!(
+        "{} removed `impl {t} for {s}`, but {} added {what}, which needs it",
+        side.name(),
+        side.other().name(),
+    )
+}
+
+/// The impls that version `v` has fewer of than base, by the texts alone.
+fn lost_pairs<'a>(files: &[RustFile<'_, 'a>], v: usize) -> Vec<Pair<'a>> {
+    let mut counts: BTreeMap<Pair, (usize, usize)> = BTreeMap::new();
+    for f in files.iter().filter(|f| f.src[v] != f.src[BASE]) {
+        impl_heads(f.src[BASE], |p| counts.entry(p).or_default().0 += 1);
+        impl_heads(f.src[v], |p| counts.entry(p).or_default().1 += 1);
+    }
+    let lost = counts.into_iter().filter(|(_, (was, is))| is < was);
+    lost.map(|(p, _)| p).collect()
+}
+
+/// Call `visit` with each `impl T for S` in a text, by the last names.
+fn impl_heads<'a>(src: &'a str, mut visit: impl FnMut(Pair<'a>)) {
+    /// Words to read of one; nothing without type parameters has more.
+    const WORDS: usize = 16;
+    let is_name = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_');
+    for (i, word) in src.match_indices("impl") {
+        let line = src[..i].rsplit('\n').next().unwrap_or_default();
+        if line.contains("//") {
+            continue;
+        }
+        let mut words = src[i + word.len()..].split_whitespace().take(WORDS);
+        let mut t = "";
+        while let Some(word) = words.next().filter(|w| !w.contains(['{', ';'])) {
+            if word == "for" {
+                let ty = words.next().unwrap_or_default();
+                let ty = ty.split(['{', ';']).next().unwrap_or_default();
+                let p = Pair { t, s: last(ty) };
+                if is_name(p.t) && is_name(p.s) {
+                    visit(p);
+                }
+                break;
+            }
+            t = last(word);
+        }
+    }
+}
+
+impl<'a> Facts<'a> {
+    /// Whether both names of `p` are declared once and in a way we can use.
+    fn declares(&self, p: Pair) -> bool {
+        let plain = |types: &Vec<Type>| matches!(&types[..], [ty] if ty.derives.is_some());
+        self.traits.get(p.t).is_some_and(|t| t.clear) && self.types.get(p.s).is_some_and(plain)
+    }
+
+    /// Whether the trait or the type may be compiled only sometimes.
+    fn conditional_homes(&self, p: Pair, files: &[RustFile]) -> bool {
+        let of_trait = self.traits.get(p.t).map(|t| &t.home);
+        let of_type = self.types.get(p.s).and_then(|t| t.first());
+        let homes = [of_trait, of_type.map(|t| &t.home)];
+        let sure = |home: &Home| files.get(home.file).is_some_and(|f| !self.cfg_file(f));
+        !homes.into_iter().all(|home| home.is_some_and(sure))
+    }
+
+    /// Whether the type may fall under an `impl<X: Marker> T for X` that we
+    /// can't see, by something that `base` doesn't have.
+    fn may_newly_implement(&self, p: Pair, base: &Self) -> bool {
+        let derives = |f: &Self| -> BTreeSet<&'a str> {
+            let types = f.types.get(p.s).into_iter().flatten();
+            types
+                .flat_map(|t| t.derives.iter().flatten().copied())
+                .collect()
+        };
+        let is_old = |i: &Impl| {
+            let mut old = base.impls.iter();
+            old.any(|b| (b.trait_text, b.ty) == (i.trait_text, i.ty))
+        };
+        !derives(self).is_subset(&derives(base))
+            || self.macros.iter().any(|m| !base.macros.contains(m))
+            || self
+                .impls
+                .iter()
+                .any(|i| i.of.is_some() && (i.generic || mentions(i.ty, p.s)) && !is_old(i))
+    }
+
+    /// Whether the type has a trait that may give it any method: one that is
+    /// not in the merge's files, `Deref` included.
+    fn has_foreign_trait(&self, s: &str) -> bool {
+        let foreign = |t: &str| !is_derivable(t) && !self.traits.contains_key(t);
+        let mut impls = self.impls.iter();
+        impls.any(|i| mentions(i.ty, s) && i.of.is_some_and(foreign))
+    }
+}
+
+/// What the paths of one version of a file lead to.
+struct Paths<'n, 'a> {
+    v: usize,
+    file: usize,
+    src: &'a str,
+    names: &'n Names<'a>,
+}
+
+impl<'a> Paths<'_, 'a> {
+    /// Whether the path `written` at `node` surely leads to the item `name`.
+    fn lead<D: Versions<'a>>(
+        &self,
+        to: &Resolver<'_, '_, 'a, D>,
+        node: Node,
+        written: &'a str,
+        name: &str,
+    ) -> bool {
+        let Some((scope, nested)) = scope(node, self.src) else {
+            return false;
+        };
+        let at = At {
+            v: self.v,
+            file: self.file,
+            names: self.names,
+            scope,
+            nested,
+        };
+        last(written) == name && to.resolve(&segments(written), &at) == Some(name)
+    }
+}
+
+/// The names of a file for paths to a trait or a function, and for paths to the
+/// type `s`, whose own item is left out: nothing would resolve to it.
+fn names_for<'a>(tree: &tree_sitter::Tree, src: &'a str, s: &str) -> (Names<'a>, Names<'a>) {
+    let (mut of_trait, mut of_type) = (Names::new(Target::Trait), Names::new(Target::Enum));
+    walk(tree, |node| {
+        of_trait.add(node, src);
+        let own = matches!(node.kind(), "struct_item" | "union_item")
+            && name(node, "name", src) == Some(s);
+        if !own {
+            of_type.add(node, src);
+        }
+    });
+    (of_trait, of_type)
+}
+
+/// The type of `p` as the only item of a [`Resolver`].
+fn only_type<'a>(facts: &Facts<'a>, p: Pair<'a>) -> BTreeMap<&'a str, Declared<'a>> {
+    let types = facts.types.get(p.s).into_iter().flatten();
+    let declared = |t: &Type<'a>| Declared {
+        home: Home {
+            file: t.home.file,
+            scope: t.home.scope.clone(),
+        },
+        clear: true,
+    };
+    types.map(|t| (p.s, declared(t))).collect()
+}
+
+/// Whether version `v` has one impl of the pair, which is always compiled and
+/// surely of this trait for this type. `None` when a file can't be parsed again.
+fn sole_impl<'a>(
+    files: &[RustFile<'_, 'a>],
+    facts: &Facts<'a>,
+    v: usize,
+    p: Pair<'a>,
+) -> Option<bool> {
+    let types = only_type(facts, p);
+    let to_type = Resolver::new(files, &types);
+    let to_trait = Resolver::new(files, &facts.traits);
+    let (mut all, mut sure) = (0, 0);
+    for (file, f) in files.iter().enumerate() {
+        let src = f.src[v];
+        if !mentions(src, p.t) || !mentions(src, p.s) {
+            continue;
+        }
+        let tree = f.trees[v].get()?;
+        let mut impls = Vec::new();
+        walk(&tree, |node| {
+            if node.kind() == "impl_item"
+                && field_text(node, "trait", src).map(last) == Some(p.t)
+                && field_text(node, "type", src).map(last) == Some(p.s)
+            {
+                impls.push(node);
+            }
+        });
+        if impls.is_empty() {
+            continue;
+        }
+        all += impls.len();
+        let (of_trait, of_type) = names_for(&tree, src, p.s);
+        let paths = |names| Paths {
+            v,
+            file,
+            src,
+            names,
+        };
+        let is_sure = |node: &&Node| {
+            let written = |field| field_text(**node, field, src).unwrap_or_default();
+            candidate(**node, src, file, p.t).is_some()
+                && readable(**node, src)
+                && !children(**node).iter().any(|n| n.kind() == "!")
+                && !facts.cfg_file(f)
+                && paths(&of_trait).lead(&to_trait, **node, written("trait"), p.t)
+                && paths(&of_type).lead(&to_type, **node, written("type"), p.s)
+        };
+        sure += impls.iter().filter(is_sure).count();
+    }
+    Some(all == 1 && sure == 1)
+}
+
+/// What one version of the merge's files says of a pair's trait, its type and
+/// the functions that take the trait.
+#[derive(Default)]
+struct Code<'a> {
+    /// The methods of the trait.
+    methods: BTreeSet<&'a str>,
+    /// The functions that the type itself or another trait has.
+    hidden: BTreeSet<&'a str>,
+    /// The type may have any method besides these.
+    any_method: bool,
+    /// The type is a unit struct, or a tuple struct.
+    unit: bool,
+    tuple: bool,
+    /// The functions outside of impls and traits by name; clear when it is the
+    /// only one and always compiled.
+    functions: BTreeMap<&'a str, Declared<'a>>,
+    /// Whether each parameter of these is `impl T`.
+    takes: BTreeMap<&'a str, Vec<Vec<bool>>>,
+}
+
+impl<'a> Code<'a> {
+    /// See [`needs`] for `sure`.
+    fn read(
+        files: &[RustFile<'_, 'a>],
+        facts: &Facts<'a>,
+        v: usize,
+        p: Pair<'a>,
+        sure: bool,
+    ) -> Option<Self> {
+        let mut out = Code {
+            any_method: facts.has_foreign_trait(p.s),
+            ..Code::default()
+        };
+        let to_trait = Resolver::new(files, &facts.traits);
+        for (file, f) in files.iter().enumerate() {
+            let src = f.src[v];
+            let tree = f.trees[v].get()?;
+            let mut names = Names::new(Target::Trait);
+            let mut functions = Vec::new();
+            walk(&tree, |node| {
+                names.add(node, src);
+                match node.kind() {
+                    "trait_item" => {
+                        out.add_members(node, src, name(node, "name", src) == Some(p.t))
+                    }
+                    "impl_item" if node.child_by_field_name("trait").is_none() => {
+                        if field_text(node, "type", src).is_some_and(|ty| mentions(ty, p.s)) {
+                            out.add_members(node, src, false);
+                        }
+                    }
+                    "struct_item" if name(node, "name", src) == Some(p.s) => {
+                        let body = node.child_by_field_name("body").map(|b| b.kind());
+                        out.unit |= body.is_none();
+                        out.tuple |= body == Some("ordered_field_declaration_list");
+                    }
+                    "function_item" | "function_signature_item" if !is_member(node) => {
+                        functions.push(node);
+                    }
+                    _ => {}
+                }
+            });
+            let paths = Paths {
+                v,
+                file,
+                src,
+                names: &names,
+            };
+            for node in functions {
+                let Some(own) = name(node, "name", src) else {
+                    continue;
+                };
+                let is_trait = |ty: Node| {
+                    let written = text(ty, src).unwrap_or_default();
+                    is_path(ty)
+                        && if sure {
+                            paths.lead(&to_trait, node, written, p.t)
+                        } else {
+                            last(written) == p.t
+                        }
+                };
+                let takes = |n: &Node| {
+                    let ty = n.child_by_field_name("type");
+                    let ty = ty.filter(|ty| ty.kind() == "abstract_type");
+                    ty.and_then(|ty| ty.child_by_field_name("trait"))
+                        .is_some_and(is_trait)
+                };
+                let list = node.child_by_field_name("parameters").map(children);
+                let mut list = list.unwrap_or_default();
+                list.retain(Node::is_named);
+                let (scope, nested) = scope(node, src).unwrap_or((Vec::new(), true));
+                let clear = !nested
+                    && node.kind() == "function_item"
+                    && list.iter().all(|n| n.kind() == "parameter")
+                    && !facts.cfg_file(f)
+                    && !conditional(node, src);
+                let takes = list.iter().map(takes).collect();
+                out.takes.entry(own).or_default().push(takes);
+                let home = Home { file, scope };
+                out.functions
+                    .entry(own)
+                    .and_modify(|d| d.clear = false)
+                    .or_insert(Declared { home, clear });
+            }
+        }
+        Some(out)
+    }
+
+    /// Add what a trait or an impl defines.
+    fn add_members(&mut self, item: Node, src: &'a str, wanted: bool) {
+        let body = item.child_by_field_name("body").map(children);
+        for n in body.unwrap_or_default() {
+            match n.kind() {
+                "function_item" | "function_signature_item" => {
+                    let Some(name) = name(n, "name", src) else {
+                        continue;
+                    };
+                    if !wanted {
+                        self.hidden.insert(name);
+                    } else if shape(n).is_some_and(|s| s.has_self) {
+                        self.methods.insert(name);
+                    }
+                }
+                "{" | "}" | "attribute_item" | "type_item" | "associated_type" | "const_item" => {}
+                _ => self.any_method = true,
+            }
+        }
+    }
+
+    /// Whether a call of `method` on the type can only be the trait's.
+    fn only_of_trait(&self, method: &str) -> bool {
+        !self.any_method && !self.hidden.contains(method) && !STD_METHODS.contains(&method)
+    }
+}
+
+/// Every use of the pair's impl in version `v`. When `sure`, only those that
+/// can't compile without it; otherwise also what looks like one by the last
+/// names alone. `None` when a file can't be parsed again.
+fn needs<'a>(
+    files: &[RustFile<'_, 'a>],
+    facts: &Facts<'a>,
+    v: usize,
+    p: Pair<'a>,
+    sure: bool,
+) -> Option<Needs<'a>> {
+    let mut out = Needs::new();
+    let code = Code::read(files, facts, v, p, sure)?;
+    let types = only_type(facts, p);
+    let to_type = Resolver::new(files, &types);
+    let to_trait = Resolver::new(files, &facts.traits);
+    let to_function = Resolver::new(files, &code.functions);
+    for (file, f) in files.iter().enumerate() {
+        let src = f.src[v];
+        if !mentions(src, p.s) || (sure && facts.cfg_file(f)) {
+            continue;
+        }
+        let tree = f.trees[v].get()?;
+        let mut calls = Vec::new();
+        // Functions and constants, which a value may be instead.
+        let mut values = BTreeSet::new();
+        walk(&tree, |node| match node.kind() {
+            "call_expression" => calls.push(node),
+            "function_item"
+            | "function_signature_item"
+            | "const_item"
+            | "static_item"
+            | "const_parameter" => {
+                let kind = node.kind();
+                values.extend(name(node, "name", src).map(|n| (n, kind.starts_with("function"))));
+            }
+            _ => {}
+        });
+        if calls.is_empty() {
+            continue;
+        }
+        let (of_trait, of_type) = names_for(&tree, src, p.s);
+        let paths = |names| Paths {
+            v,
+            file,
+            src,
+            names,
+        };
+        let is_type = |node: Node| {
+            let written = text(node, src).unwrap_or_default();
+            if sure {
+                paths(&of_type).lead(&to_type, node, written, p.s)
+            } else {
+                last(written) == p.s
+            }
+        };
+        let is_trait = |node: Node| {
+            let written = text(node, src).unwrap_or_default();
+            if sure {
+                paths(&of_trait).lead(&to_trait, node, written, p.t)
+            } else {
+                last(written) == p.t
+            }
+        };
+        let named = |n: &str, is_function| values.contains(&(n, is_function));
+        let hidden_value = sure && (named(p.s, true) || named(p.s, false));
+        // `S` or `S(..)`.
+        let is_value = |node: Node| {
+            let path = match node.kind() {
+                "call_expression" if code.tuple => node.child_by_field_name("function"),
+                _ if code.unit => Some(node),
+                _ => None,
+            };
+            let path = path.filter(|n| matches!(n.kind(), "identifier" | "scoped_identifier"));
+            !hidden_value && path.is_some_and(is_type)
+        };
+        let need = |call: Node| -> Option<Need<'a>> {
+            let callee = call.child_by_field_name("function")?;
+            let function = function_around(call)?;
+            if callee.kind() == "field_expression" {
+                let method = name(callee, "field", src)?;
+                let receiver = callee.child_by_field_name("value")?;
+                let receiver = Some(receiver).filter(|r| r.kind() == "identifier")?;
+                let receiver = plain_text(receiver, src)?;
+                let ty = parameter_type(function, receiver, src)?;
+                let clear = !sure
+                    || code.only_of_trait(method)
+                        && paths(&of_trait).lead(&to_trait, call, p.t, p.t)
+                        && !rebinds(function.child_by_field_name("body")?, receiver, src);
+                let found = code.methods.contains(method) && is_type(ty) && clear;
+                return found.then_some(Need::Method(method));
+            }
+            if !matches!(callee.kind(), "identifier" | "scoped_identifier") {
+                return None;
+            }
+            let written = text(callee, src)?;
+            let mut args = children(call.child_by_field_name("arguments")?);
+            args.retain(Node::is_named);
+            if is_box_new(written) {
+                let [value] = args[..] else { return None };
+                let returned = boxed_trait(function.child_by_field_name("return_type")?, src)?;
+                let found = is_value(value) && is_trait(returned) && is_result(call, function);
+                return found.then_some(Need::Dyn);
+            }
+            let (own, takes) = code.takes.get_key_value(last(written))?;
+            let fits = |takes: &Vec<bool>| {
+                let mut both = takes.iter().zip(&args);
+                takes.len() == args.len() && both.any(|(takes, arg)| *takes && is_value(*arg))
+            };
+            let clear = !sure
+                || code.functions.get(own).is_some_and(|d| d.clear)
+                    && paths(&of_trait).lead(&to_function, call, written, own)
+                    && !named(own, false)
+                    && (callee.kind() != "identifier" || only_called(function, own, src));
+            (takes.iter().any(fits) && clear).then_some(Need::Bound(own))
+        };
+        let mut found: BTreeMap<Need, usize> = BTreeMap::new();
+        for call in calls {
+            if let Some(need) = need(call).filter(|_| !sure || !conditional(call, src)) {
+                *found.entry(need).or_insert(0) += 1;
+            }
+        }
+        if !found.is_empty() {
+            out.insert(file, found);
+        }
+    }
+    Some(out)
+}
+
+/// Whether a function is an item of an impl or a trait.
+fn is_member(function: Node) -> bool {
+    let list = function.parent();
+    list.and_then(|n| n.parent())
+        .is_some_and(|n| matches!(n.kind(), "impl_item" | "trait_item"))
+}
+
+/// Whether a type is only a path, without generic arguments.
+fn is_path(ty: Node) -> bool {
+    matches!(ty.kind(), "type_identifier" | "scoped_type_identifier")
+}
+
+/// The text of an identifier without its `r#`.
+fn plain_text<'a>(n: Node, src: &'a str) -> Option<&'a str> {
+    segments(text(n, src)?).pop()
+}
+
+/// The nearest function around `node`.
+fn function_around(node: Node) -> Option<Node> {
+    std::iter::successors(node.parent(), Node::parent).find(|n| n.kind() == "function_item")
+}
+
+/// `S` in `s: S`, `s: &S` or `s: &mut S`, for the only parameter `s`.
+fn parameter_type<'t>(function: Node<'t>, s: &str, src: &str) -> Option<Node<'t>> {
+    let mut list = children(function.child_by_field_name("parameters")?);
+    list.retain(|n| {
+        let pattern = n.child_by_field_name("pattern");
+        n.kind() == "parameter"
+            && pattern.is_some_and(|p| p.kind() == "identifier" && plain_text(p, src) == Some(s))
+    });
+    let [parameter] = list[..] else {
+        return None;
+    };
+    // `#[cfg(..)] s: S`.
+    if parameter
+        .prev_sibling()
+        .is_some_and(|n| n.kind() == "attribute_item")
+    {
+        return None;
+    }
+    let mut ty = parameter.child_by_field_name("type")?;
+    if ty.kind() == "reference_type" {
+        ty = ty.child_by_field_name("type")?;
+    }
+    is_path(ty).then_some(ty)
+}
+
+/// Whether something in `body` may bind `s` again: it is anywhere but where
+/// only a value can be.
+fn rebinds(body: Node, s: &str, src: &str) -> bool {
+    let mut todo = vec![body];
+    while let Some(n) = todo.pop() {
+        let is_name = matches!(n.kind(), "identifier" | "shorthand_field_identifier");
+        if is_name && plain_text(n, src) == Some(s) && !is_expression(n, src) {
+            return true;
+        }
+        todo.extend(children(n));
+    }
+    false
+}
+
+/// Whether an identifier is surely no pattern.
+fn is_expression(identifier: Node, src: &str) -> bool {
+    let Some(parent) = identifier.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "arguments"
+        | "await_expression"
+        | "binary_expression"
+        | "block"
+        | "field_expression"
+        | "match_expression"
+        | "parenthesized_expression"
+        | "reference_expression"
+        | "return_expression"
+        | "try_expression"
+        | "unary_expression" => true,
+        "let_declaration" => parent.child_by_field_name("value") == Some(identifier),
+        "token_tree" => std::iter::successors(Some(parent), Node::parent)
+            .find(|n| n.kind() == "macro_invocation")
+            .and_then(|m| field_text(m, "macro", src))
+            .is_some_and(|m| VALUE_MACROS.contains(&last(m))),
+        _ => false,
+    }
+}
+
+/// Whether `function` has the name `w` only where it is called.
+fn only_called(function: Node, w: &str, src: &str) -> bool {
+    let mut todo = vec![function];
+    while let Some(n) = todo.pop() {
+        let is_name = matches!(n.kind(), "identifier" | "shorthand_field_identifier");
+        if is_name && plain_text(n, src) == Some(w) {
+            let call = n.parent().filter(|c| c.kind() == "call_expression");
+            if call.and_then(|c| c.child_by_field_name("function")) != Some(n) {
+                return false;
+            }
+        }
+        todo.extend(children(n));
+    }
+    true
+}
+
+/// Whether a path is `Box::new`.
+fn is_box_new(path: &str) -> bool {
+    matches!(segments(path)[..], ["Box", "new"])
+}
+
+/// `T` in the type `Box<dyn T>`.
+fn boxed_trait<'t>(ty: Node<'t>, src: &str) -> Option<Node<'t>> {
+    if ty.kind() != "generic_type" || field_text(ty, "type", src) != Some("Box") {
+        return None;
+    }
+    let mut args = children(ty.child_by_field_name("type_arguments")?);
+    args.retain(Node::is_named);
+    let [arg] = args[..] else {
+        return None;
+    };
+    let of = Some(arg).filter(|a| a.kind() == "dynamic_type")?;
+    of.child_by_field_name("trait").filter(|t| is_path(*t))
+}
+
+/// Whether `function` surely gives back the value of `call`: it is its last
+/// expression, or in a `return` of its own.
+fn is_result(call: Node, function: Node) -> bool {
+    let Some(parent) = call.parent() else {
+        return false;
+    };
+    if parent.kind() == "return_expression" {
+        return std::iter::successors(Some(parent), Node::parent)
+            .take_while(|n| *n != function)
+            .all(|n| !matches!(n.kind(), "closure_expression" | "async_block" | "gen_block"));
+    }
+    function.child_by_field_name("body") == Some(parent)
+        && children(parent).into_iter().rfind(Node::is_named) == Some(call)
+}
+
+/// Whether an attribute on `node` or on something around it may take it out or
+/// change it.
+fn conditional(node: Node, src: &str) -> bool {
+    let changes = |a: &Node| !harmless(*a, src) && attribute(*a, src) != Some("test");
+    let is_attribute = |n: &Node| n.kind() == "attribute_item";
+    under_cfg(node, src)
+        || std::iter::successors(Some(node), Node::parent).any(|n| {
+            // A match arm and a field of a literal hold their own.
+            let mut cursor = n.walk();
+            let mut own = n
+                .children(&mut cursor)
+                .take_while(|c| c.is_extra() || is_attribute(c))
+                .filter(is_attribute);
+            attributes(n).iter().any(changes)
+                || (n.kind() != "source_file" && own.any(|a| changes(&a)))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{analyze_file, reparsed, FileVersions};
+    use super::*;
+
+    const A: &str = "pub trait T {\n    fn go(&self) {}\n}\n\npub struct S;\n\nimpl T for S {}\n";
+    const USE: &str = "use crate::a::{S, T};\n\npub fn y(s: S) {\n    s.go()\n}\n";
+
+    /// The most bytes parsed again and the number of findings, when ours changes
+    /// `src/a.rs` from [`A`] to `ours` and theirs adds `user` as `src/b.rs`.
+    fn cost(ours: &str, user: &str) -> (usize, usize) {
+        let version = |path, base, ours, theirs, merged| FileVersions {
+            path,
+            base,
+            ours,
+            theirs,
+            merged,
+        };
+        let files = [
+            version("src/a.rs", A, ours, A, ours),
+            version("src/b.rs", "", "", user, user),
+        ]
+        .map(|f| analyze_file(&f, false).unwrap());
+        let files: Vec<RustFile> = files.iter().map(|f| RustFile::new(f).unwrap()).collect();
+        let mut out = Vec::new();
+        let peak = reparsed::peak_of(|| {
+            removed_impls(&files, &[], &mut out).unwrap();
+        });
+        (peak, out.len())
+    }
+
+    #[test]
+    fn nothing_is_parsed_unless_an_impl_is_gone_and_its_type_is_named() {
+        let removed = A.replace("impl T for S {}\n", "");
+        for (name, ours, user) in [
+            ("unchanged", A.to_string(), USE),
+            ("unrelated edit", format!("{A}\nfn f() {{}}\n"), USE),
+            (
+                "added impl",
+                format!("{A}\nstruct R;\n\nimpl T for R {{}}\n"),
+                USE,
+            ),
+            (
+                "body",
+                A.replace("S {}", "S {\n    fn go(&self) {}\n}"),
+                USE,
+            ),
+            ("type not named", removed.clone(), "fn y() {}\n"),
+        ] {
+            assert_eq!(cost(&ours, user), (0, 0), "{name}");
+        }
+        let (peak, found) = cost(&removed, USE);
+        assert!(peak > 0);
+        assert_eq!(found, 1);
+    }
+
+    #[test]
+    fn the_impls_of_a_text() {
+        for (text, want) in [
+            ("impl T for S {}", vec![("T", "S")]),
+            ("unsafe impl a::T<u8> for b::r#S{}", vec![]),
+            ("unsafe impl a::T for b::r#S{}", vec![("T", "S")]),
+            ("impl T\n    for S\n{\n}", vec![("T", "S")]),
+            ("impl<X> T for S<X> {}", vec![]),
+            ("impl S { fn f() { for x in y {} } }", vec![]),
+            ("// impl T for S", vec![]),
+            ("impl T for", vec![]),
+            ("impl for S", vec![]),
+            ("é impl T for É {}", vec![("T", "É")]),
+            ("simple", vec![]),
+        ] {
+            let mut found = Vec::new();
+            impl_heads(text, |p| found.push((p.t, p.s)));
+            assert_eq!(found, want, "{text}");
+        }
+    }
 }
