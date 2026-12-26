@@ -19,7 +19,11 @@
 //! - an assignment `x = C{}` to a variable that the function around it declares
 //!   as `var x I`, also as one of several names or with a value. It must come
 //!   after the declaration and inside its block, which includes nested blocks
-//!   and closures.
+//!   and closures;
+//! - an argument of `append(x, C{})` after the first, and a send `ch <- C{}`, to
+//!   a variable declared in the same way as `[]I`, `chan I` or `chan<- I`, or to
+//!   a parameter of that type of the function around it;
+//! - a conversion `I(C{})`.
 //!
 //! The type and the interface must both be declared, in full, by the merge's
 //! files of one package (a directory and a package name).
@@ -34,17 +38,21 @@
 //! The check can't see the files of the package that the merge left alone, and
 //! one of them may define the method. So the type must be new: base declares
 //! no `T` in the merge's files, and an unchanged file can't have a method of a
-//! type that base lacks. A use that one side adds of a type from base is
-//! therefore silent, with one exception.
+//! type that base lacks.
 //!
-//! That is an assignment `x = C{}`, if the check is given the repository:
-//! [`super::check_merge_in`], which the CLI uses, gives it, and
-//! [`super::check_merge`] has none, so it stays silent. All versions must then
-//! declare `C` once, in full, in the merge's files, and neither base nor the
-//! side that changed the interface may have a use of `C` as `I` that the check
-//! sees. The unchanged Go files of the directory are read last. Nothing is
-//! reported if they can't be listed or read, or if one has `//go:generate`, an
-//! alias of `C`, or both `C` and the name of a gained method.
+//! A use that one side adds of a type from base is judged only if the check is
+//! given the repository: [`super::check_merge_in`], which the CLI uses, gives
+//! it, and [`super::check_merge`] has none, so it stays silent. Every use above
+//! but the package-level assertion counts. All versions must then declare `C`
+//! once, in full, in the merge's files, and neither base nor the side that
+//! changed the interface may have a use of `C` as `I` that the check sees. The
+//! unchanged Go files of the directory are read last. Nothing is reported if
+//! they can't be listed or read, or if one has `//go:generate`, an alias of `C`,
+//! or both `C` and the name of a gained method.
+//!
+//! A package may declare its own `append`. So an `append` counts only for a type
+//! of base, where the unchanged files are read, and only if no file of the
+//! package seems to declare the name.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: embedded fields and interfaces, type parameters, aliases of the type,
@@ -54,10 +62,11 @@
 //! left out in a file that uses cgo and in a directory that the `go` command
 //! ignores. An argument or a value in a literal is left out when the function
 //! or method around it declares one of the names, or has type parameters, and
-//! when the called function or the struct is generic. An assignment is left out
-//! for the same names and type parameters, and when anything else in the
-//! function, also in an inner scope, declares `x` too. A type and an interface
-//! give one finding: for the assertion if there is one, else for the first use.
+//! when the called function or the struct is generic. An assignment, an
+//! `append` and a send are left out for the same names and type parameters, and
+//! when anything else in the function, also in an inner scope, declares `x`
+//! too. A type and an interface give one finding: for the assertion if there is
+//! one, else for the first use.
 //!
 //! # An interface of another package
 //!
@@ -93,10 +102,19 @@
 //!
 //! In either package: a return inside a closure, generic functions and methods
 //! of generic types, the value of a variable in a function (`var x I = C{}`),
-//! several names in one `var` with values, and `return x`. Also dot imports, and
-//! every use of a type that base has: without a repository all of them, with
-//! one all but the assignments above. Of those, still a type with a method for
-//! the old interface in an unchanged file.
+//! several names in one `var` with values, and `return x`. Also dot imports.
+//!
+//! Of the uses of a type that base has: all of them without a repository. With
+//! one, the assertion `var _ I = C{}`, every use as an interface of another
+//! package, a type with a method for the old interface in an unchanged file, a
+//! function or struct that an unchanged file declares, and a use that is new
+//! only because the lines around the value changed (`return C{}` on its own line,
+//! in a function whose result was `any`).
+//!
+//! Of `append` and the sends: an `x` that is a field, a package-level variable, a
+//! parameter of a closure, a variadic parameter, a named result or set by `:=`,
+//! and a slice written in place (`append([]I{}, C{})`). Also an `append` of a
+//! type that base lacks.
 //!
 //! Of the assignments: to a variable `a.I`, a package-level variable, a
 //! parameter or a field, several at once (`x, y = C{}, D{}`), and to an `x` whose
@@ -114,9 +132,9 @@
 //! `*a.S` (a local variable, a field, the result of a call), a method whose
 //! parameter is an interface of a third package, functions and structs of other
 //! packages, literals with interfaces of other packages, the arguments for
-//! `...I`, conversions (`I(C{})`), map keys, literals of a named map or slice
-//! type, and nested literals that leave out their type
-//! (`map[string][]I{"c": {C{}}}`).
+//! `...I`, conversions to an interface of another package (`a.I(C{})`), map
+//! keys, literals of a named map or slice type, and nested literals that leave
+//! out their type (`map[string][]I{"c": {C{}}}`).
 //!
 //! Of the signatures: a change between two named types or in a function,
 //! channel, array, struct or generic type, and a gained method that the type
@@ -132,10 +150,11 @@
 //! For the other uses as an interface of the same package, the entities and
 //! texts are enough to see that one side changed the methods of an interface
 //! and the other added a type in its directory and something that may use it
-//! ([`grown_interfaces`]). With a repository, a new line that assigns a value of
-//! a type of base also counts. Only then are the declarations of the directory
+//! ([`grown_interfaces`]). With a repository, a new line with a value of a type
+//! of base also counts, unless it only sets a variable in a file without `var`
+//! (`x := C{}` never counts). Only then are the declarations of the directory
 //! read for it, with the bodies of its functions. The repository is asked only
-//! about an assignment that would otherwise be reported.
+//! about a use that would otherwise be reported.
 //!
 //! In the same way, a variable with a name, one of several results and an
 //! argument of a method are read only if one side changed the methods of an
@@ -350,7 +369,7 @@ type Names<'f> = BTreeSet<(&'f str, &'f str)>;
 /// The interfaces of base whose methods one side may have added to or changed
 /// while the other side added a type to the directory and changed a file there
 /// that has a `return` or a value of the type; if `with_base`, also while the
-/// other side added an assignment of a type of base there. Reads no tree, so
+/// other side added a use of a type of base there. Reads no tree, so
 /// what it finds is only worth a closer look.
 fn grown_interfaces<'f>(files: &[&'f FileAnalysis], with_base: bool) -> Names<'f> {
     let dirs = |v: usize| {
@@ -375,8 +394,7 @@ fn grown_interfaces<'f>(files: &[&'f FileAnalysis], with_base: bool) -> Names<'f
                     let has_value = || has_value(files, user, (dir, name), "");
                     is_new(name) && (returning.contains(dir) || has_value())
                 });
-                adds_type
-                    || with_base && adds_assignment(f, user, |ty| base.contains_key(&(dir, ty)))
+                adds_type || with_base && adds_use(f, user, |ty| base.get(&(dir, ty)).copied())
             })
             .map(|(dir, _)| dir)
             .collect();
@@ -452,24 +470,64 @@ fn has_value(files: &[&FileAnalysis], v: usize, (dir, name): (&str, &str), word:
         .any(|(_, f)| forms.iter().any(|form| f.src[v].contains(form)))
 }
 
-/// Whether version `v` of `f` has a `var`, and a line that base lacks with an
-/// assignment like `x = T{}`, `x = &T{}` or `x = (*T)(nil)` of a type `T` that
-/// `is_type` accepts.
-fn adds_assignment(f: &FileAnalysis, v: usize, is_type: impl Fn(&str) -> bool) -> bool {
-    let assigns = |line: &&str| {
-        line.match_indices('=').any(|(i, _)| {
-            let value = line[i + 1..].trim_start();
-            let value = value.trim_start_matches(['&', '(', '*', ' ']);
-            let (name, rest) = first_name(value);
-            !line[..i].ends_with(':') && rest.starts_with(['{', ')', ' ']) && is_type(name)
-        })
-    };
-    let mut added = f.src[v].lines().filter(assigns).peekable();
-    if added.peek().is_none() || !f.src[v].contains("var") {
+/// Whether version `v` of `f` has a line more often than base that may use a
+/// value of a type of base as an interface. `type_text` gives the text of such a
+/// type.
+fn adds_use<'t>(f: &FileAnalysis, v: usize, type_text: impl Fn(&str) -> Option<&'t str>) -> bool {
+    let has_var = f.src[v].contains("var");
+    let may_use =
+        |line: &&str| has_var && assigns(line, &type_text) || passes_value(line, &type_text);
+    let mut added: HashMap<&str, usize> = HashMap::new();
+    for line in f.src[v].lines().filter(may_use) {
+        *added.entry(line).or_default() += 1;
+    }
+    if added.is_empty() {
         return false;
     }
-    let old: HashSet<&str> = f.src[BASE].lines().collect();
-    added.any(|line| !old.contains(line))
+    for line in f.src[BASE].lines() {
+        if let Some(n) = added.get_mut(line) {
+            *n = n.saturating_sub(1);
+        }
+    }
+    added.values().any(|&n| n > 0)
+}
+
+/// Whether `line` has an assignment like `x = T{}`, `x = &T{}` or
+/// `x = (*T)(nil)` of a type `T` that `type_text` knows.
+fn assigns<'t>(line: &str, type_text: impl Fn(&str) -> Option<&'t str>) -> bool {
+    line.match_indices('=').any(|(i, _)| {
+        let value = line[i + 1..].trim_start();
+        let value = value.trim_start_matches(['&', '(', '*', ' ']);
+        let (name, rest) = first_name(value);
+        !line[..i].ends_with(':') && rest.starts_with(['{', ')', ' ']) && type_text(name).is_some()
+    })
+}
+
+/// Whether `line` has a value like `T{}`, `&T{}` or `(*T)(nil)` of a type `T`
+/// that `type_text` knows, other than right after a `=`, or a literal like
+/// `[]I{` of an interface.
+fn passes_value<'t>(line: &str, type_text: impl Fn(&str) -> Option<&'t str>) -> bool {
+    let is_set = |before: &str| before.trim_end_matches(['&', ' ', '\t']).ends_with('=');
+    let literal = |i: usize| {
+        let (before, name) = last_name(&line[..i]);
+        type_text(name).is_some_and(|text| match before.ends_with(']') {
+            true => text.contains("interface"),
+            false => !before.ends_with('.') && !is_set(before),
+        })
+    };
+    let nil = |i: usize| {
+        let (before, name) = last_name(&line[..i]);
+        let before = before.strip_suffix("(*");
+        before.is_some_and(|before| !is_set(before)) && type_text(name).is_some()
+    };
+    line.match_indices('{').any(|(i, _)| literal(i))
+        || line.match_indices(")(nil)").any(|(i, _)| nil(i))
+}
+
+/// The name that `text` ends with, which may be empty, after the rest.
+fn last_name(text: &str) -> (&str, &str) {
+    let rest = text.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+    (rest, &text[rest.len()..])
 }
 
 /// The name that `text` starts with, which may be empty, and the rest.
@@ -486,6 +544,34 @@ fn may_alias(text: &str, ty: &str) -> bool {
         let (name, rest) = first_name(of);
         let rest = rest.trim_start_matches([' ', '\t', '\r', ')']);
         name == ty && (rest.is_empty() || rest.starts_with(['\n', ';', '/']))
+    })
+}
+
+/// Whether the text of a Go file may declare `append` for its package or, as the
+/// name of an import, for itself.
+fn declares_append(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        let (word, rest) = first_name(line);
+        let (is_func, mut names) = match word {
+            "func" => (true, rest.trim_start()),
+            "var" | "const" | "type" | "import" => {
+                (false, rest.trim_start_matches(['(', ' ', '\t']))
+            }
+            // Perhaps in a group.
+            _ => (false, line),
+        };
+        loop {
+            let (name, rest) = first_name(names);
+            if name == "append" {
+                return is_func || !rest.starts_with(['(', '.', ')']);
+            }
+            // `var x, append = f()`
+            let Some(more) = rest.trim_start().strip_prefix(',') else {
+                return false;
+            };
+            names = more.trim_start();
+        }
     })
 }
 
@@ -667,12 +753,10 @@ impl<'m, 'a> Merge<'m, 'a> {
         uses: &[&Foreign<'a>],
     ) -> Option<Finding> {
         let &Foreign { ty, iface, .. } = *uses.first()?;
-        let mut uses = uses.to_vec();
         let of_base = pkgs[BASE].types.contains_key(ty);
         let broken = match of_base {
             true => {
-                uses.retain(|u| u.assigned);
-                let side = assigning_side(pkgs, ty, iface)?;
+                let side = using_side(pkgs, ty, iface)?;
                 let mut broken = broken_by(side, pkgs, pkgs, ty, iface)?;
                 for pkg in pkgs {
                     broken.declared.push(pkg.concrete(ty)?);
@@ -688,22 +772,35 @@ impl<'m, 'a> Merge<'m, 'a> {
         let (_, kept) = author.interface(iface)?;
         // Other files can't see what a test file declares.
         let only_tests = broken.declared.iter().any(|&i| self.is_test(i));
+        let mut uses = uses.to_vec();
         uses.retain(|u| {
             let via_test = u.via.is_some_and(|i| self.is_test(i));
             !(only_tests || via_test) || self.is_test(u.file)
         });
-        let before = author.uses.iter().filter(|u| !of_base || u.assigned);
-        let finding = self.used(&uses, before.collect(), author, kept, &broken)?;
-        (!of_base || self.all_known(key.0, ty, &broken.missing)).then_some(finding)
+        // Only for a type of base are the unchanged files read, which may
+        // declare an `append` too.
+        let appends = |u: &&Foreign<'a>| u.how == How::Appended;
+        let mut texts = pkgs[MERGED].files.iter().flat_map(|&i| self.files[i].src);
+        if uses.iter().any(appends) && (!of_base || texts.any(declares_append)) {
+            uses.retain(|u| !appends(u));
+        }
+        let before = author.uses.iter().collect();
+        let finding = self.used(&uses, before, author, kept, &broken)?;
+        let appended = uses.iter().any(appends);
+        (!of_base || self.all_known(key.0, ty, &broken.missing, appended)).then_some(finding)
     }
 
     /// Whether the files of `dir` that the merge left alone can all be read, and
-    /// none of them may give type `ty` one of `methods`.
-    fn all_known(&self, dir: &str, ty: &str, methods: &[&str]) -> bool {
+    /// none of them may give type `ty` one of `methods` or, if `appended`,
+    /// declare `append`.
+    fn all_known(&self, dir: &str, ty: &str, methods: &[&str], appended: bool) -> bool {
         let Some((repo, mut paths)) = self.repo.and_then(|r| Some((r, r.files_in(dir)?))) else {
             return false;
         };
-        paths.retain(|p| p.ends_with(".go"));
+        // `yonk check` of a merge commit lists our whole tree, also the files
+        // that the merge changed, whose versions are all known here.
+        let in_merge = |p: &str| self.files.iter().any(|f| f.path == Some(p));
+        paths.retain(|p| p.ends_with(".go") && !in_merge(p));
         if paths.is_empty() {
             return true;
         }
@@ -712,14 +809,17 @@ impl<'m, 'a> Merge<'m, 'a> {
             && texts.iter().all(|text| {
                 text.as_deref().is_some_and(|text| {
                     let defines = mentions(text, ty) && methods.iter().any(|m| mentions(text, m));
-                    !defines && !text.contains("//go:generate") && !may_alias(text, ty)
+                    !defines
+                        && !text.contains("//go:generate")
+                        && !may_alias(text, ty)
+                        && !(appended && declares_append(text))
                 })
             })
     }
 
     /// The finding for the first of `uses`, all of one type as one interface,
     /// that is in every build and compiled in `author`, the version that added
-    /// the type or its assignment. That one has the uses `before`, and `kept` are
+    /// the type or its use. That one has the uses `before`, and `kept` are
     /// the methods the interface has there.
     fn used(
         &self,
@@ -752,12 +852,17 @@ impl<'m, 'a> Merge<'m, 'a> {
         };
         let (ty, line) = (first.ty, first.line);
         let side = broken.grower.other().name();
-        let message = match broken.of_base {
-            true => format!(
+        let message = match (broken.of_base, first.how) {
+            (true, How::Assigned) => format!(
                 "`{iface}` {grew}, but {side} assigns `{ty}` to a variable of it (line {line}) \
                  and `{ty}` {but}"
             ),
-            false => format!(
+            (true, _) => {
+                format!(
+                    "`{iface}` {grew}, but {side} uses `{ty}` as it (line {line}) and `{ty}` {but}"
+                )
+            }
+            (false, _) => format!(
                 "`{iface}` {grew}, but `{ty}` from {side} is used as it (line {line}) and {but}"
             ),
         };
@@ -927,9 +1032,9 @@ fn broken<'m>(
     broken_by(side, types, ifaces, ty, iface)
 }
 
-/// The side that assigns `ty`, a type of base, to a variable of type `iface`,
-/// if neither base nor the other side has any use of the one as the other.
-fn assigning_side(pkgs: Versions, ty: &str, iface: &str) -> Option<MergeSide> {
+/// The side that uses `ty`, a type of base, as `iface`, if neither base nor the
+/// other side does.
+fn using_side(pkgs: Versions, ty: &str, iface: &str) -> Option<MergeSide> {
     let uses = |p: &Pkg| {
         let mut uses = p.uses.iter();
         p.asserts.contains_key(&(ty, iface)) || uses.any(|u| (u.ty, u.iface) == (ty, iface))
@@ -1325,6 +1430,10 @@ enum Slot<'a> {
     Element(&'a str),
     /// `x = C{}` after `var x I`: the type.
     Assigned(&'a str),
+    /// `append(x, C{})` after `var x []I`: the type.
+    Appended(&'a str),
+    /// `x <- C{}` after `var x chan I`: the type.
+    Sent(&'a str),
     /// `Use(C{})`: the function, which argument, and how many there are.
     Argument(&'a str, usize, usize),
     /// `S{f: C{}}`: the struct and the field.
@@ -1350,8 +1459,17 @@ struct Foreign<'a> {
     /// The file of the function, method or struct that says that an `I` is needed, if
     /// that is not the use itself.
     via: Option<usize>,
-    /// It is an assignment to a variable of a function.
-    assigned: bool,
+    how: How,
+}
+
+/// The kinds of use that are not all judged or described alike.
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    /// An assignment to a variable of a function.
+    Assigned,
+    /// An argument of `append`.
+    Appended,
+    Other,
 }
 
 struct Import<'a> {
@@ -1459,7 +1577,11 @@ fn collect<'a>(
                 pkg.uses.push(Foreign {
                     iface,
                     via,
-                    assigned: matches!(slot, Slot::Assigned(_)),
+                    how: match slot {
+                        Slot::Assigned(_) => How::Assigned,
+                        Slot::Appended(_) => How::Appended,
+                        _ => How::Other,
+                    },
                     ..value
                 });
             }
@@ -1543,7 +1665,15 @@ impl<'a> Pkg<'a> {
             _ => None,
         };
         match slot {
-            Slot::Element(ty) | Slot::Assigned(ty) => Some((ty, None)),
+            Slot::Element(ty) | Slot::Assigned(ty) | Slot::Appended(ty) | Slot::Sent(ty) => {
+                Some((ty, None))
+            }
+            // `I(C{})`
+            Slot::Argument(name, 0, 1)
+                if !self.funcs.contains_key(name) && self.interface(name).is_some() =>
+            {
+                Some((name, None))
+            }
             Slot::Argument(name, index, count) => {
                 let [f] = self.funcs.get(name)?.as_slice() else {
                     return None;
@@ -1701,7 +1831,7 @@ fn foreign<'a>(
         qualifier,
         iface,
         via: None,
-        assigned: false,
+        how: How::Other,
     })
 }
 
@@ -1894,9 +2024,9 @@ fn method_call<'a>(
     Some(args.collect())
 }
 
-/// Each argument, each value in a literal and each assigned value like `C{}` in
-/// a function, method or `var` declaration, and where it goes; the interface is
-/// not known yet.
+/// Each argument, each value in a literal and each value that is assigned or sent
+/// like `C{}` in a function, method or `var` declaration, and where it goes; the
+/// interface is not known yet.
 fn values<'a>(file: usize, decl: Node, src: &'a str) -> Vec<(Slot<'a>, Foreign<'a>)> {
     let field = |name| decl.child_by_field_name(name);
     let receiver = field("receiver").and_then(|r| text(r, src));
@@ -1914,13 +2044,20 @@ fn values<'a>(file: usize, decl: Node, src: &'a str) -> Vec<(Slot<'a>, Foreign<'
     // used.
     let mut locals: BTreeMap<&str, usize> = BTreeMap::new();
     let mut variables: BTreeMap<&str, Variable> = BTreeMap::new();
-    let mut assigned = Vec::new();
+    variables.extend(parameters(decl, src).unwrap_or_default());
+    // The values that go to a variable, each after what that must hold and its
+    // name.
+    let mut stored: Vec<(Holds, &str, Node)> = Vec::new();
     let mut stack = vec![decl];
     while let Some(node) = stack.pop() {
         match node.kind() {
-            "call_expression" => found.extend(arguments(node, src).unwrap_or_default()),
+            "call_expression" => {
+                found.extend(arguments(node, src).unwrap_or_default());
+                stored.extend(appended(node, src).unwrap_or_default());
+            }
             "composite_literal" => found.extend(elements(node, src).unwrap_or_default()),
-            "assignment_statement" => assigned.extend(assignment(node, src)),
+            "assignment_statement" => stored.extend(assignment(node, src)),
+            "send_statement" => stored.extend(sent(node, src)),
             "var_declaration" if node != decl => variables.extend(local_variables(node, src)),
             _ => {
                 for name in declared_names(node, src) {
@@ -1930,15 +2067,24 @@ fn values<'a>(file: usize, decl: Node, src: &'a str) -> Vec<(Slot<'a>, Foreign<'
         }
         stack.extend(children(node));
     }
-    found.extend(assigned.into_iter().filter_map(|(name, value)| {
-        let x = variables.get(name)?;
+    let own_append = locals.contains_key("append");
+    found.extend(stored.into_iter().filter_map(|(holds, name, value)| {
+        let x = variables.get(name).filter(|x| x.holds == holds)?;
         let in_scope = x.scope.start <= value.start_byte() && value.end_byte() <= x.scope.end;
-        (in_scope && locals.get(name) == Some(&1)).then_some((Slot::Assigned(x.ty), value))
+        let slot = match holds {
+            Holds::Itself => Slot::Assigned(x.ty),
+            Holds::Slice if own_append => return None,
+            Holds::Slice => Slot::Appended(x.ty),
+            Holds::Chan => Slot::Sent(x.ty),
+        };
+        (in_scope && locals.get(name) == Some(&1)).then_some((slot, value))
     }));
     let known = found.into_iter().filter_map(|(slot, value)| {
         let used = foreign(file, value, ("", ""), src)?;
         let (Slot::Element(name)
         | Slot::Assigned(name)
+        | Slot::Appended(name)
+        | Slot::Sent(name)
         | Slot::Argument(name, ..)
         | Slot::Field(name, _)
         | Slot::Position(name, ..)) = slot;
@@ -1948,28 +2094,71 @@ fn values<'a>(file: usize, decl: Node, src: &'a str) -> Vec<(Slot<'a>, Foreign<'
     known.collect()
 }
 
-/// A variable that a function declares with `var x I`.
+/// A variable that a function declares with `var x I`, or a parameter `x []I`.
 struct Variable<'a> {
+    holds: Holds,
     /// `I`.
     ty: &'a str,
-    /// The bytes from the end of the declaration to the end of its block.
+    /// The bytes from the end of the declaration to the end of its block, or
+    /// the body of the function.
     scope: Range<usize>,
 }
 
-/// The variables that a `var` declaration in a function gives a type that is a
-/// plain name, by their names.
+/// How the type of a variable is made of the named one.
+#[derive(Clone, Copy, PartialEq)]
+enum Holds {
+    /// `I`
+    Itself,
+    /// `[]I`
+    Slice,
+    /// `chan I` or `chan<- I`
+    Chan,
+}
+
+/// What a variable of type `I`, `[]I`, `chan I` or `chan<- I` holds, and `I`.
+fn held<'a>(ty: Node, src: &'a str) -> Option<(Holds, &'a str)> {
+    let (holds, name) = match ty.kind() {
+        "type_identifier" => (Holds::Itself, ty),
+        "slice_type" => (Holds::Slice, ty.child_by_field_name("element")?),
+        // Nothing can be sent to a `<-chan I`.
+        "channel_type" if !text(ty, src)?.starts_with("<-") => {
+            (Holds::Chan, ty.child_by_field_name("value")?)
+        }
+        _ => return None,
+    };
+    Some((holds, text(of_kind(name, "type_identifier")?, src)?))
+}
+
+/// The parameters of a function or method that are slices or channels of a plain
+/// name, by their names.
+fn parameters<'a>(decl: Node, src: &'a str) -> Option<Vec<(&'a str, Variable<'a>)>> {
+    let scope = decl.child_by_field_name("body")?.byte_range();
+    let params = go_param_list(decl.child_by_field_name("parameters")?);
+    let params = params.iter().filter(|p| p.role == ParamRole::Required);
+    let known = params.filter_map(|p| {
+        let (holds, ty) = held(p.node.child_by_field_name("type")?, src)?;
+        let scope = scope.clone();
+        let variable = Variable { holds, ty, scope };
+        (holds != Holds::Itself).then_some((text(p.name?, src)?, variable))
+    });
+    Some(known.collect())
+}
+
+/// The variables that a `var` declaration in a function gives a type that
+/// [`held`] can read, by their names.
 fn local_variables<'a>(decl: Node, src: &'a str) -> Vec<(&'a str, Variable<'a>)> {
     let Some(block) = decl.parent() else {
         return Vec::new();
     };
     let mut found = Vec::new();
     for spec in decl_specs(decl, "var_spec_list") {
-        let Some(ty) = plain_type(spec, src) else {
+        let ty = spec.child_by_field_name("type");
+        let Some((holds, ty)) = ty.and_then(|ty| held(ty, src)) else {
             continue;
         };
         found.extend(declared_names(spec, src).into_iter().map(|name| {
             let scope = decl.end_byte()..block.end_byte();
-            (name, Variable { ty, scope })
+            (name, Variable { holds, ty, scope })
         }));
     }
     found
@@ -1977,12 +2166,33 @@ fn local_variables<'a>(decl: Node, src: &'a str) -> Vec<(&'a str, Variable<'a>)>
 
 /// `x` and the value of an assignment like `x = C{}`. Anything can be assigned
 /// to `_`, whatever its declaration says.
-fn assignment<'t, 'a>(node: Node<'t>, src: &'a str) -> Option<(&'a str, Node<'t>)> {
+fn assignment<'t, 'a>(node: Node<'t>, src: &'a str) -> Option<(Holds, &'a str, Node<'t>)> {
     let field = |name| node.child_by_field_name(name);
     let name = text(of_kind(only(field("left")?)?, "identifier")?, src)?;
     let value = only(field("right")?)?;
     asserted(value, src)?;
-    (text(field("operator")?, src)? == "=" && name != "_").then_some((name, value))
+    let sets = text(field("operator")?, src)? == "=" && name != "_";
+    sets.then_some((Holds::Itself, name, value))
+}
+
+/// `x` and the value of a send like `x <- C{}`.
+fn sent<'t, 'a>(node: Node<'t>, src: &'a str) -> Option<(Holds, &'a str, Node<'t>)> {
+    let to = of_kind(node.child_by_field_name("channel")?, "identifier")?;
+    let value = node.child_by_field_name("value")?;
+    asserted(value, src)?;
+    Some((Holds::Chan, text(to, src)?, value))
+}
+
+/// `x` and each value like `C{}` that a call `append(x, C{})` adds to it.
+fn appended<'t, 'a>(call: Node<'t>, src: &'a str) -> Option<Vec<(Holds, &'a str, Node<'t>)>> {
+    let function = of_kind(call.child_by_field_name("function")?, "identifier")?;
+    if text(function, src)? != "append" || call.child_by_field_name("type_arguments").is_some() {
+        return None;
+    }
+    let mut args = children(call.child_by_field_name("arguments")?).into_iter();
+    let to = text(of_kind(args.next()?, "identifier")?, src)?;
+    let values = args.filter(|&arg| asserted(arg, src).is_some());
+    Some(values.map(|value| (Holds::Slice, to, value)).collect())
 }
 
 /// The arguments of a call like `Use(x, y)`.
@@ -2382,12 +2592,10 @@ mod tests {
     fn an_unclear_assignment_of_a_type_of_base_is_not_reported() {
         let inner = "func Z() int {\n\tvar x I\n\t{\n\t\tvar x any\n\t\tx = C{}\n\t\t_ = x\n\t}\n\
                      \t_ = x\n\treturn 0\n}\n";
-        let returned = "func Z() int { return 0 }\n\nfunc Y() I { return C{} }\n";
         let embeds = ("C struct{}", "C struct{ D }");
         let same = ("", "");
         for (name, path, edit, z) in [
             ("`x` declared again", "b/b.go", same, inner),
-            ("another use", "b/b.go", same, returned),
             ("embedded type", "b/b.go", embeds, Z),
             (
                 "build constraint",
@@ -2432,6 +2640,9 @@ mod tests {
         // No `var` in the merged files, so that only the new line can be a
         // reason to read them.
         let commented = base.replace("func Z", "// Z is 0.\nfunc Z");
+        let y = |body: &str| format!("{base}\nfunc Y() {{ {body} }}\n");
+        let (defined, listed) = (y("c := C{}; _ = c"), y("_ = []I{C{}}"));
+        let of_itself = y("c := []C{}; _ = c");
         for (name, h, b, reads) in [
             ("both", [H, H_GROWN, H], [base, base, used], true),
             (
@@ -2445,6 +2656,24 @@ mod tests {
                 [H, H_GROWN, H],
                 [base, base, &commented],
                 false,
+            ),
+            (
+                "a value of the type",
+                [H, H_GROWN, H],
+                [base, base, &defined],
+                false,
+            ),
+            (
+                "a slice of the type",
+                [H, H_GROWN, H],
+                [base, base, &of_itself],
+                false,
+            ),
+            (
+                "a slice of the interface",
+                [H, H_GROWN, H],
+                [base, base, &listed],
+                true,
             ),
         ] {
             let files = [("b/h.go", h), ("b/b.go", b)];
@@ -2464,6 +2693,32 @@ mod tests {
                 let (found, _) = found_in(&files, side, Some(&Repo(Some(&[]))));
                 assert_eq!(found, [""; 0], "{name}");
             }
+        }
+    }
+
+    #[test]
+    fn a_declaration_of_append_is_found() {
+        for text in [
+            "func append(x []I, v any) []I { return x }",
+            "func append[T any](x []T, v any) []T { return x }",
+            "var append = f",
+            "var x, append = f()",
+            "var (\n\tappend func()\n)",
+            "import append \"m/x\"",
+            "\tappend=f",
+        ] {
+            assert!(declares_append(text), "{text}");
+        }
+        for text in [
+            "var x = append(y, 1)",
+            "\treturn append(x, 1)",
+            "\tappend(x, 1)",
+            "func (s S) append(x int) {}",
+            "func appendAll() {}",
+            "// Values to append are é.",
+            "",
+        ] {
+            assert!(!declares_append(text), "{text}");
         }
     }
 
