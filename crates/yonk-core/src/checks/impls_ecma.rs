@@ -23,6 +23,18 @@
 //! hides every such finding, since it may be the old name of a subclass that
 //! was broken before the merge.
 //!
+//! It also reports `interface L extends K` and `class L implements K` that one
+//! side added after the other turned the interface `K` into a type alias for a
+//! union of object types, which TypeScript refuses (`TS2312`, `TS2422`; bead
+//! yonk-1lp83.326). The merge must hold both files. Files are only parsed for
+//! this when a side turned an `interface K` into a `type K` and the other
+//! changed a file with an `extends` or `implements`. Still missed: a union with
+//! an alternative that is not an object literal type (a named type, an
+//! intersection), an alias of such an alias, a generic alias, a re-export,
+//! `ns.K`, a `declare` interface or class, a class expression, and a use in a
+//! `.d.ts` file. A declaration that is gone from its file hides the finding
+//! when it had the problem before the merge or that can't be told.
+//!
 //! The class, the interface and all their bases must be top-level declarations
 //! in files of the merge. An imported name is followed one step, through a
 //! relative import to the one file of the merge it names, when that file
@@ -87,17 +99,24 @@ pub(super) fn run(
         .iter()
         .filter(|f| matches!(f.lang, Language::TypeScript | Language::Tsx))
         .collect();
-    let any = |word: &str| files.iter().any(|f| f.src[MERGED].contains(word));
     // The merge took one side whole. A single file often equals one side: the
     // interface's file when only the other side touched the class.
     let same = |v: usize| files.iter().all(|f| f.src[v] == f.src[MERGED]);
+    let one_side = || [BASE, OURS, THEIRS].into_iter().any(same);
+    let homes = union_homes(&files);
+    if !homes.is_empty() && !one_side() {
+        if let Some(found) = union_bases(&files, &homes, opaque) {
+            out.extend(not_shadowed(all, repo, found));
+        }
+    }
+    let any = |word: &str| files.iter().any(|f| f.src[MERGED].contains(word));
     let ifaces = any("implements") && any("interface");
     let abstracts =
         any("abstract") && any("extends") && files.iter().any(|f| adds_abstract(&f.src));
-    if !(ifaces || abstracts) || [BASE, OURS, THEIRS].into_iter().any(same) {
+    if !(ifaces || abstracts) || one_side() {
         return;
     }
-    let Some(merged) = World::new(&files, MERGED) else {
+    let Some(merged) = World::new(&files, MERGED, &[]) else {
         return;
     };
     let mut candidates = candidates(&merged, abstracts);
@@ -106,7 +125,7 @@ pub(super) fn run(
         return;
     }
     let [Some(base), Some(ours), Some(theirs)] =
-        [BASE, OURS, THEIRS].map(|v| World::new(&files, v))
+        [BASE, OURS, THEIRS].map(|v| World::new(&files, v, &[]))
     else {
         return;
     };
@@ -173,6 +192,165 @@ pub(super) fn run(
     out.extend(not_shadowed(all, repo, found));
 }
 
+/// The files in which a side may have turned an interface into a union type,
+/// if the other side changed a file that may use it as a base.
+fn union_homes(files: &[&FileAnalysis]) -> Vec<usize> {
+    let mut out = Vec::new();
+    for (side, other) in [(OURS, THEIRS), (THEIRS, OURS)] {
+        let homes = files.iter().enumerate();
+        let homes = homes.filter(|(_, f)| turns_into_union(f.src[BASE], f.src[side]));
+        let before = out.len();
+        out.extend(homes.map(|(file, _)| file));
+        let uses = |f: &&FileAnalysis| {
+            f.src[other] != f.src[BASE]
+                && ["extends", "implements"]
+                    .iter()
+                    .any(|word| f.src[MERGED].contains(word))
+        };
+        if out.len() > before && !files.iter().any(uses) {
+            out.truncate(before);
+        }
+    }
+    out
+}
+
+/// Whether `after` has fewer `interface K` and more `type K` than `base` for
+/// some name `K`, and a `|`.
+fn turns_into_union(base: &str, after: &str) -> bool {
+    if base == after || !base.contains("interface") || !after.contains('|') {
+        return false;
+    }
+    let types = declared(after, "type");
+    if types.is_empty() {
+        return false;
+    }
+    let count = |of: &HashMap<&str, usize>, name: &str| of.get(name).copied().unwrap_or(0);
+    let old_types = declared(base, "type");
+    let ifaces = declared(after, "interface");
+    declared(base, "interface")
+        .into_iter()
+        .any(|(name, n)| count(&ifaces, name) < n && count(&types, name) > count(&old_types, name))
+}
+
+/// How often each name follows the word `keyword` in `text`.
+fn declared<'s>(text: &'s str, keyword: &str) -> HashMap<&'s str, usize> {
+    let mut out = HashMap::new();
+    let mut parts = text.split(keyword);
+    let mut before = parts.next().unwrap_or_default();
+    for part in parts {
+        let after = part.trim_start();
+        if after.len() < part.len() && !before.ends_with(is_word) {
+            let name = after.split(|c| !is_word(c)).next().unwrap_or_default();
+            *out.entry(name).or_default() += 1;
+        }
+        before = part;
+    }
+    out.remove("");
+    out
+}
+
+/// An interface or class `user` of the merge that names `target`, a union
+/// type, as a base.
+struct UnionUse<'s> {
+    user: Id<'s>,
+    target: Id<'s>,
+    /// The name of `target` in the file of `user`.
+    name: &'s str,
+    interface: bool,
+}
+
+/// A finding for each interface or class that one side made extend or
+/// implement an interface which the other side turned into a union type, with
+/// the paths that would win over the import behind it. `homes` are the files
+/// of [`union_homes`]. `None` when a version can't be parsed again.
+fn union_bases(
+    files: &[&FileAnalysis],
+    homes: &[usize],
+    opaque: &[&str],
+) -> Option<Vec<(Finding, BTreeSet<String>)>> {
+    let merged = World::new(files, MERGED, homes)?;
+    let mut uses = merged.union_uses();
+    uses.retain(|u| {
+        let candidate = Candidate {
+            class: u.user,
+            iface: u.target,
+            extends: false,
+            lacks: Vec::new(),
+        };
+        !opaque.iter().any(|text| may_declare(text, &candidate))
+    });
+    if uses.is_empty() {
+        return Some(Vec::new());
+    }
+    let base = World::new(files, BASE, homes)?;
+    let ours = World::new(files, OURS, homes)?;
+    let theirs = World::new(files, THEIRS, homes)?;
+    let is_interface = |v: &World, id: Id| v.declaration(id).is_some_and(|d| d.interface);
+    let mut found = Vec::new();
+    for UnionUse {
+        user,
+        target,
+        name,
+        interface,
+    } in uses
+    {
+        for side in [MergeSide::Ours, MergeSide::Theirs] {
+            let (turned, other) = match side {
+                MergeSide::Ours => (&ours, &theirs),
+                MergeSide::Theirs => (&theirs, &ours),
+            };
+            let uses_it = |v: &World| {
+                let decl = v.declaration(user).filter(|d| !d.unsure)?;
+                v.names(user.0, decl, target)
+            };
+            if !turned.is_union(target)
+                || !is_interface(&base, target)
+                || !is_interface(other, target)
+                || uses_it(other) != Some(true)
+                || [&base, turned]
+                    .iter()
+                    .any(|v| v.may_name(user, target) != Some(false))
+                || turned.gone_may_name(&merged, target)
+            {
+                continue;
+            }
+            let path = |id: Id| files.get(id.0).and_then(|f| f.path);
+            let home = path(target)
+                .filter(|_| target.0 != user.0)
+                .map(|f| format!(" ({f})"))
+                .unwrap_or_default();
+            let (noun, how) = if interface {
+                ("interface", "extend")
+            } else {
+                ("class", "implement")
+            };
+            let finding = Finding {
+                path: path(user).map(str::to_string),
+                kind: FindingKind::MissingField,
+                symbol: target.1.to_string(),
+                side: Some(side),
+                message: format!(
+                    "{} turned interface `{}`{home} into a union type, but {} made {noun} `{}` \
+                     {how} it, which TypeScript refuses in the merge",
+                    side.name(),
+                    target.1,
+                    side.other().name(),
+                    user.1,
+                ),
+            };
+            let import = merged.files.get(user.0).and_then(|f| f.imports.get(name));
+            let shadows = match import {
+                Some(Some(Import::Named(source, _))) => {
+                    before_index(path(user), source, path(target))
+                }
+                _ => Vec::new(),
+            };
+            found.push((finding, shadows.into_iter().collect()));
+        }
+    }
+    Some(found)
+}
+
 /// Whether a side has more copies than base of a line that may declare an
 /// abstract member, or an abstract class with a base. Copies count: the same
 /// `abstract run(): void;` may already be in another class.
@@ -212,14 +390,17 @@ fn may_declare(text: &str, candidate: &Candidate) -> bool {
     if has("interface") && has("declare") && (has("module") || has("global")) {
         return true;
     }
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     [candidate.class.1, candidate.iface.1].iter().any(|name| {
         ["interface", "class"].iter().any(|keyword| {
             text.split(&format!("{keyword} {name}"))
                 .skip(1)
-                .any(|rest| !rest.starts_with(word))
+                .any(|rest| !rest.starts_with(is_word))
         })
     })
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
 }
 
 fn requires(of: &BTreeMap<&str, bool>, member: &str) -> bool {
@@ -332,6 +513,40 @@ fn silenced(statement: Node, class: Node, src: &str) -> bool {
     })
 }
 
+/// Whether a type parameter of `node` has one of the `names`, which then do
+/// not mean what they mean outside.
+fn has_parameter(node: Node, names: &[&str], src: &str) -> bool {
+    let parameters = node.child_by_field_name("type_parameters");
+    parameters.map_or_else(Vec::new, children).iter().any(|p| {
+        let name = p.child_by_field_name("name");
+        name.and_then(|n| src.get(n.byte_range()))
+            .map_or(true, |name| names.contains(&name))
+    })
+}
+
+/// Whether the type `value` is a union of nothing but object literal types
+/// with members, at least two of them different.
+fn object_union(value: Node, src: &str) -> bool {
+    let mut texts = HashSet::new();
+    // Unions nest as deeply as they are long, so don't recurse.
+    let mut stack = vec![value];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "union_type" | "parenthesized_type" => stack.extend(children(node)),
+            "object_type" if !children(node).is_empty() => {
+                let Some(text) = src.get(node.byte_range()) else {
+                    return false;
+                };
+                // `{ a: 1; }` is `{a: 1}`.
+                let skip = |c: &char| !c.is_whitespace() && !matches!(c, ';' | ',');
+                texts.insert(text.chars().filter(skip).collect::<String>());
+            }
+            _ => return false,
+        }
+    }
+    texts.len() > 1
+}
+
 fn is_comment(node: Node) -> bool {
     matches!(node.kind(), "comment" | "html_comment")
 }
@@ -411,9 +626,23 @@ struct Decl<'s> {
     /// Whether it is a class that must have every member itself (not an
     /// abstract one) and whose type errors are not turned off.
     checked: bool,
+    /// Whether its type errors may be turned off, or a base it lists is one of
+    /// its type parameters.
+    unsure: bool,
 }
 
-impl Decl<'_> {
+impl<'s> Decl<'s> {
+    /// The names of the types that an interface extends, or that a class
+    /// implements: `None` in the list for `ns.I`. `None` when one is
+    /// unreadable.
+    fn supertypes(&self) -> Option<Vec<Option<&'s str>>> {
+        if !self.interface {
+            return Some(self.implements.iter().map(|l| l.name).collect());
+        }
+        let bases = self.bases.as_ref()?.iter();
+        Some(bases.map(|b| b.space.is_none().then_some(b.name)).collect())
+    }
+
     /// Whether it is a class that extends something, perhaps unreadable.
     fn has_base(&self) -> bool {
         !self.interface && self.bases.as_ref().map_or(true, |bases| !bases.is_empty())
@@ -442,8 +671,9 @@ struct Decls<'s> {
     by_name: HashMap<&'s str, Option<Decl<'s>>>,
     /// The classes with an `implements` or `extends` clause, in source order.
     classes: Vec<&'s str>,
-    /// Its type aliases, which may name any interface.
-    aliases: HashSet<&'s str>,
+    /// Its type aliases, which may name any interface, each with whether it is
+    /// a plain top-level one for an [`object_union`].
+    aliases: HashMap<&'s str, bool>,
     /// What each imported name stands for. `None`: unknown (`import type * as
     /// ns`, `import ns = require()`), or bound more than once.
     imports: HashMap<&'s str, Option<Import<'s>>>,
@@ -464,7 +694,7 @@ impl<'s> Decls<'s> {
             src,
             by_name: HashMap::new(),
             classes: Vec::new(),
-            aliases: HashSet::new(),
+            aliases: HashMap::new(),
             imports: HashMap::new(),
             exports: HashMap::new(),
             augmented: HashSet::new(),
@@ -489,7 +719,7 @@ impl<'s> Decls<'s> {
                 module_end = module_end.max(node.end_byte());
             }
             if node.kind() == "type_alias_declaration" {
-                decls.aliases.extend(decls.name(node));
+                decls.add_alias(node);
             }
             if !matches!(
                 node.kind(),
@@ -519,6 +749,25 @@ impl<'s> Decls<'s> {
             decls.by_name.insert(name, decl);
         });
         decls
+    }
+
+    fn add_alias(&mut self, node: Node) {
+        let Some(name) = self.name(node) else {
+            return;
+        };
+        let mut statement = node.parent();
+        if let Some(export) = statement.filter(|p| p.kind() == "export_statement") {
+            statement = export.parent();
+        }
+        let union = statement.is_some_and(|p| p.kind() == "program")
+            && node.child_by_field_name("type_parameters").is_none()
+            && node
+                .child_by_field_name("value")
+                .is_some_and(|value| object_union(value, self.src));
+        self.aliases
+            .entry(name)
+            .and_modify(|known| *known = false)
+            .or_insert(union);
     }
 
     fn add_import(&mut self, statement: Node) {
@@ -629,6 +878,7 @@ impl<'s> Decls<'s> {
     fn read(&self, statement: Node, node: Node) -> Decl<'s> {
         if node.kind() == "interface_declaration" {
             let bases = child(node, "extends_type_clause").map_or_else(Vec::new, children);
+            let names: Vec<&str> = bases.iter().filter_map(|b| self.type_name(*b)).collect();
             return Decl {
                 interface: true,
                 is_abstract: false,
@@ -639,6 +889,8 @@ impl<'s> Decls<'s> {
                     .collect(),
                 implements: Vec::new(),
                 checked: false,
+                unsure: silenced(statement, node, self.src)
+                    || has_parameter(node, &names, self.src),
             };
         }
         let heritage = child(node, "class_heritage");
@@ -651,15 +903,19 @@ impl<'s> Decls<'s> {
             None => Some(Vec::new()),
         };
         let listed = clause("implements_clause").map_or_else(Vec::new, children);
+        let implements: Vec<Listed> = listed.into_iter().filter_map(|n| self.listed(n)).collect();
+        let names: Vec<&str> = implements.iter().filter_map(|l| l.name).collect();
+        let silenced = silenced(statement, node, self.src);
         Decl {
             interface: false,
             is_abstract: node.kind() == "abstract_class_declaration",
             members: self.class_members(node),
             bases,
-            implements: listed.into_iter().filter_map(|n| self.listed(n)).collect(),
+            unsure: silenced || has_parameter(node, &names, self.src),
+            implements,
             checked: node.kind() == "class_declaration"
                 && !self.src.contains("@ts-nocheck")
-                && !silenced(statement, node, self.src),
+                && !silenced,
         }
     }
 
@@ -790,14 +1046,16 @@ struct World<'s> {
 
 impl<'s> World<'s> {
     /// Version `v` of `files`, holding one syntax tree at a time. `None` when
-    /// one can't be parsed again.
-    fn new(files: &[&FileAnalysis<'s>], v: usize) -> Option<Self> {
+    /// one can't be parsed again. The files `homes` are read for their type
+    /// aliases, even without another declaration.
+    fn new(files: &[&FileAnalysis<'s>], v: usize, homes: &[usize]) -> Option<Self> {
         let files: Vec<Decls> = files
             .iter()
-            .map(|f| {
+            .enumerate()
+            .map(|(at, f)| {
                 let src = *f.src.get(v)?;
                 // Without a declaration, nothing in it is ever looked up.
-                if !src.contains("interface") && !src.contains("class") {
+                if !src.contains("interface") && !src.contains("class") && !homes.contains(&at) {
                     return Some(Decls::empty(f.path, src));
                 }
                 Some(Decls::new(f.path, &*f.tree(v)?, src))
@@ -855,6 +1113,14 @@ impl<'s> World<'s> {
     /// exports as `exported`. `None` unless one file of the merge is that
     /// module and declares it itself.
     fn exported(&self, importer: &Decls<'s>, source: &str, exported: &str) -> Option<Id<'s>> {
+        let id = self.home(importer, source, exported)?;
+        self.files.get(id.0)?.declares(id.1).then_some(id)
+    }
+
+    /// The file of the merge that is the module `source`, imported by
+    /// `importer`, and the local name of what it exports as `exported`. `None`
+    /// unless there is one such file.
+    fn home(&self, importer: &Decls<'s>, source: &str, exported: &str) -> Option<Id<'s>> {
         // Any path `source` names contains this: skip the others cheaply.
         let last = source.rsplit('/').next().unwrap_or_default();
         let part = last.split('.').next().unwrap_or_default();
@@ -867,8 +1133,119 @@ impl<'s> World<'s> {
         if homes.next().is_some() {
             return None;
         }
-        let local = (*decls.exports.get(exported)?)?;
-        decls.declares(local).then_some((home, local))
+        Some((home, (*decls.exports.get(exported)?)?))
+    }
+
+    /// Whether `id` is a type alias for an [`object_union`] and nothing else.
+    fn is_union(&self, id: Id) -> bool {
+        self.files.get(id.0).is_some_and(|f| {
+            f.aliases.get(id.1) == Some(&true)
+                && !f.by_name.contains_key(id.1)
+                && !f.imports.contains_key(id.1)
+        }) && !self.augmented.contains(id.1)
+    }
+
+    /// The union type ([`World::is_union`]) that `name` means in `file`, found
+    /// like a declaration by [`World::resolve`].
+    fn resolve_union(&self, file: usize, name: &'s str) -> Option<Id<'s>> {
+        let importer = self.files.get(file)?;
+        let id = match importer.imports.get(name) {
+            None => (file, name),
+            Some(import) => {
+                if importer.by_name.contains_key(name) || importer.aliases.contains_key(name) {
+                    return None;
+                }
+                match (*import)? {
+                    Import::Named(source, exported) => self.home(importer, source, exported)?,
+                    Import::Space(_) => return None,
+                }
+            }
+        };
+        self.is_union(id).then_some(id)
+    }
+
+    /// Each interface or class here with each union type that it lists as a
+    /// base, by file and name. Without those whose errors nobody sees.
+    fn union_uses(&self) -> Vec<UnionUse<'s>> {
+        let mut out = Vec::new();
+        for (file, decls) in self.files.iter().enumerate() {
+            let declarations = [".d.ts", ".d.mts", ".d.cts"];
+            if decls.src.contains("@ts-nocheck")
+                || decls
+                    .path
+                    .is_some_and(|p| declarations.iter().any(|end| p.ends_with(end)))
+            {
+                continue;
+            }
+            let mut names: Vec<&str> = decls.by_name.keys().copied().collect();
+            names.sort_unstable();
+            for user in names {
+                let Some(decl) = self.declaration((file, user)).filter(|d| !d.unsure) else {
+                    continue;
+                };
+                let mut seen = HashSet::new();
+                for name in decl.supertypes().into_iter().flatten().flatten() {
+                    let Some(target) = self.resolve_union(file, name) else {
+                        continue;
+                    };
+                    if seen.insert(target) {
+                        out.push(UnionUse {
+                            user: (file, user),
+                            target,
+                            name,
+                            interface: decl.interface,
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether `decl`, declared in `file`, lists `target`, an interface or a
+    /// union type. `None` when an unknown type it lists may be `target`.
+    fn names(&self, file: usize, decl: &Decl<'s>, target: Id<'s>) -> Option<bool> {
+        let decls = self.files.get(file)?;
+        let mut maybe = false;
+        for name in decl.supertypes()? {
+            let Some(name) = name else {
+                maybe = true; // `ns.K`
+                continue;
+            };
+            let id = self.resolve(file, name);
+            match id.or_else(|| self.resolve_union(file, name)) {
+                Some(id) if id == target => return Some(true),
+                Some(_) => {}
+                None => {
+                    maybe |= name == target.1
+                        || decls.imports.contains_key(name)
+                        || decls.aliases.contains_key(name);
+                }
+            }
+        }
+        (!maybe).then_some(false)
+    }
+
+    /// Whether `user` is here and lists `target` (see [`World::names`]).
+    fn may_name(&self, user: Id<'s>, target: Id<'s>) -> Option<bool> {
+        match self.files.get(user.0)?.by_name.get(user.1) {
+            None => Some(false),
+            Some(decl) => self.names(user.0, decl.as_ref()?, target),
+        }
+    }
+
+    /// Whether a declaration here whose name is gone from its file in `merged`
+    /// lists `target` or is unknown. The other side may have renamed or moved
+    /// it, so the merge would not have caused the problem.
+    fn gone_may_name(&self, merged: &World, target: Id<'s>) -> bool {
+        let files = self.files.iter().zip(&merged.files).enumerate();
+        files.into_iter().any(|(file, (decls, after))| {
+            let mut names = decls.by_name.keys();
+            names.any(|name| {
+                !after.by_name.contains_key(name)
+                    && self.may_name((file, *name), target) != Some(false)
+            })
+        })
     }
 
     /// The files that would win over an index file which the imports behind
@@ -924,9 +1301,9 @@ impl<'s> World<'s> {
                 // elsewhere, but one of this file is not imported.
                 None => {
                     maybe |= (listed.foreign && iface.0 != file)
-                        || listed
-                            .name
-                            .is_some_and(|name| name == iface.1 || decls.aliases.contains(name));
+                        || listed.name.is_some_and(|name| {
+                            name == iface.1 || decls.aliases.contains_key(name)
+                        });
                 }
             }
         }
@@ -1175,6 +1552,34 @@ mod tests {
         }
         for user in users {
             let (found, parses) = check(user, base, &added);
+            assert_eq!(found, 1, "{user}");
+            assert!(parses > 0, "the count above would miss a parse");
+        }
+    }
+
+    #[test]
+    fn it_parses_nothing_unless_an_interface_became_a_union() {
+        let users = [
+            "import { K } from \"./a\";\n\nexport interface L extends K {}\n",
+            "import { K } from \"./a\";\n\nexport class L implements K {\n  a = 1;\n}\n",
+        ];
+        let base = "export interface K {\n  a: number;\n}\n";
+        let union = "export type K = { a: number } | { b: number };\n";
+        // An interface in the merge starts the older check for a class.
+        for (name, theirs) in [
+            ("a member", base.replace("number", "number | string")),
+            ("another alias", format!("{base}type J = 1 | 2;\n")),
+        ] {
+            assert_eq!(check(users[0], base, &theirs), (0, 0), "{name}");
+        }
+        let plain = "export type K = { a: number };\n";
+        for user in users {
+            assert_eq!(check(user, base, plain), (0, 0), "no union: {user}");
+        }
+        let unrelated = "export const z = 0;\n";
+        assert_eq!(check(unrelated, base, union), (0, 0), "no heritage");
+        for user in users {
+            let (found, parses) = check(user, base, union);
             assert_eq!(found, 1, "{user}");
             assert!(parses > 0, "the count above would miss a parse");
         }
