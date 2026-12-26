@@ -1,11 +1,14 @@
-//! A new use of a Cargo feature that the other side renamed or removed in the
-//! `Cargo.toml` at the root (bead yonk-1lp83.227).
+//! A new use of a Cargo feature that the other side renamed or removed: in the
+//! `Cargo.toml` at the root (bead yonk-1lp83.227), or in the one of a `path`
+//! dependency (bead yonk-1lp83.381).
 //!
 //! One side renames the feature `fast` to `speed`, the other adds the workflow
 //! step `cargo build --features fast`. The files merge on their own, and the
 //! step stops with "the package 'm' does not contain this feature: fast". Or
 //! the other side adds `full = ["fast"]` to the same manifest, which cargo then
-//! refuses to parse at all.
+//! refuses to parse at all. Or it adds `liby = { path = "../y", features =
+//! ["fast"] }` to another crate, and cargo finds no version of `liby` with that
+//! feature.
 //!
 //! A feature is lost if base and the adding side have it, and the removing side
 //! and the merge don't. Each finding is a [`FindingKind::BrokenReference`] that
@@ -16,26 +19,41 @@
 //! - in a file in `.github/workflows/`, one per feature and workflow, for the
 //!   first step of the merge with the feature in a `--features` or `-F` that
 //!   the adding side added. The step counts if its `cargo` certainly runs at
-//!   the root, on this commit's manifest (see [`cargo_uses`]).
+//!   the root, on this commit's manifest (see [`cargo_uses`]);
+//! - in any `Cargo.toml`, one per feature and manifest, for the first
+//!   dependency that the adding side gave the feature, if its `path` is the
+//!   directory of the manifest that lost it (see [`dependency_uses`]).
 //!
-//! The manifest is read only when both sides changed it, or one did and a
-//! changed workflow has `cargo` with `--features` or `-F` (see [`manifest`]).
-//! Only its changed versions are read, and `merged` only when a side lost a
+//! For the first two, the root manifest is read only when both sides changed
+//! it, or one did and a changed workflow has `cargo` with `--features` or `-F`
+//! (see [`manifest`]). Only its changed versions are read, and `merged` only when a side lost a
 //! feature the other kept. A workflow is read only when its adding side has
 //! more lines with that feature than base.
+//!
+//! For dependencies, manifests are read only when one side changed a
+//! `Cargo.toml` with features, and the other one with `path` and `features` in
+//! it (see [`removers`]). The merge of the first, and the second, are read only
+//! when a feature was lost.
 //!
 //! # What is missed
 //!
 //! Whatever can't be told with certainty gives no finding:
 //!
-//! - A `Cargo.toml` that isn't at the root, or one with a multi-line string or
-//!   anything else the scanner doesn't read.
+//! - A `Cargo.toml` with a multi-line string or anything else the scanner
+//!   doesn't read. For workflows and feature lists, one that isn't at the root.
+//! - A dependency with `workspace = true`, `git` or `base`, or without a `path`;
+//!   the ones in `[workspace.dependencies]`, `[dev_dependencies]` and
+//!   `[build_dependencies]`; and a `path` out of the repository.
+//! - A dependency on a crate that was moved or renamed.
+//! - Manifests the merge didn't change: they are not read, so it isn't noticed
+//!   either that one of them used the lost feature before the merge.
 //! - In a workspace manifest: feature lists, and a command without a
 //!   `-p` that is exactly the name of the root package.
 //! - A name that is also an optional dependency, and `dep:x`, `x/y` and
 //!   `x?/y`. The feature `default`.
 //! - A feature that the removing side still has in a feature list, or in its
-//!   version of a workflow in the merge: that side was broken already.
+//!   version of a workflow or dependency in the merge: that side was broken
+//!   already.
 //! - `required-features` of a target, and `cfg(feature = "x")` in code.
 //! - Workflows the merge didn't change: they are not read, so it isn't noticed
 //!   either that one of them was broken before the merge.
@@ -67,15 +85,25 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MANIFEST: &str = "Cargo.toml";
 
-/// Push a finding onto `out` for each feature that one side removed from the
-/// root manifest while the other side added a use of it.
+/// Push a finding onto `out` for each feature that one side removed from a
+/// manifest while the other side added a use of it.
 pub(super) fn run(files: &[FileVersions], _repo: Option<&dyn RepoFiles>, out: &mut Vec<Finding>) {
     // `None`: nothing to look at, or a manifest can't be read with certainty.
     out.extend(check(files).unwrap_or_default());
+    out.extend(dependency_uses(files));
 }
 
 fn changed(f: &FileVersions) -> bool {
     f.ours != f.base || f.theirs != f.base
+}
+
+/// The versions of a file, at the indices [`BASE`] to [`MERGED`].
+fn texts<'a>(f: &FileVersions<'a>) -> [&'a str; 4] {
+    [f.base, f.ours, f.theirs, f.merged]
+}
+
+fn text<'a>(f: &FileVersions<'a>, v: usize) -> &'a str {
+    texts(f).get(v).copied().unwrap_or("")
 }
 
 /// The root manifest, if one side may have lost a feature that the other may
@@ -102,21 +130,21 @@ fn manifest<'f, 'a>(files: &'f [FileVersions<'a>]) -> Option<&'f FileVersions<'a
 struct Lost<'m> {
     /// The side that lost it.
     side: MergeSide,
+    /// The path of the manifest.
+    manifest: &'m str,
     name: &'m str,
     removing: &'m Manifest,
     adding: &'m Manifest,
 }
 
-fn check(files: &[FileVersions]) -> Option<Vec<Finding>> {
-    let file = manifest(files)?;
-    let base = &Manifest::parse(file.base)?;
-    let read = |text: &str| match text == file.base {
-        true => Some(None),
-        false => Manifest::parse(text).map(Some),
-    };
-    let (ours, theirs) = (read(file.ours)?, read(file.theirs)?);
-    let ours = ours.as_ref().unwrap_or(base);
-    let theirs = theirs.as_ref().unwrap_or(base);
+/// The features of the manifest at `manifest` that one side lost and the other
+/// kept.
+fn lost_features<'m>(
+    manifest: &'m str,
+    base: &'m Manifest,
+    ours: &'m Manifest,
+    theirs: &'m Manifest,
+) -> Vec<Lost<'m>> {
     let mut lost = Vec::new();
     for (side, removing, adding) in [
         (MergeSide::Ours, ours, theirs),
@@ -135,12 +163,27 @@ fn check(files: &[FileVersions]) -> Option<Vec<Finding>> {
                 })
                 .map(|name| Lost {
                     side,
+                    manifest,
                     name,
                     removing,
                     adding,
                 }),
         );
     }
+    lost
+}
+
+fn check(files: &[FileVersions]) -> Option<Vec<Finding>> {
+    let file = manifest(files)?;
+    let base = &Manifest::parse(file.base)?;
+    let read = |text: &str| match text == file.base {
+        true => Some(None),
+        false => Manifest::parse(text).map(Some),
+    };
+    let (ours, theirs) = (read(file.ours)?, read(file.theirs)?);
+    let ours = ours.as_ref().unwrap_or(base);
+    let theirs = theirs.as_ref().unwrap_or(base);
+    let mut lost = lost_features(MANIFEST, base, ours, theirs);
     if lost.is_empty() {
         return None;
     }
@@ -192,9 +235,10 @@ impl Lost<'_> {
     /// `added` is what the other side added.
     fn finding(&self, path: &str, added: &str, base: &Manifest, merged: &Manifest) -> Finding {
         let (remover, adder, name) = (self.side.name(), self.side.other().name(), self.name);
+        let manifest = self.manifest;
         let change = match self.new_name(base, merged) {
-            Some(new) => format!("{remover} renamed the feature `{name}` to `{new}` in {MANIFEST}"),
-            None => format!("{remover} removed the feature `{name}` from {MANIFEST}"),
+            Some(new) => format!("{remover} renamed the feature `{name}` to `{new}` in {manifest}"),
+            None => format!("{remover} removed the feature `{name}` from {manifest}"),
         };
         Finding {
             path: Some(path.to_string()),
@@ -223,6 +267,222 @@ impl Lost<'_> {
 }
 
 // ---------------------------------------------------------------------------
+// Dependencies with a `path`.
+
+/// A manifest of the merge; each distinct version is read at most once.
+struct ManifestFile<'f, 'a> {
+    file: &'f FileVersions<'a>,
+    parsed: [OnceCell<Option<Manifest>>; 4],
+}
+
+impl ManifestFile<'_, '_> {
+    /// Version `v`, or `None` if it can't be read with certainty.
+    fn get(&self, v: usize) -> Option<&Manifest> {
+        let own = text(self.file, v);
+        let same = texts(self.file).iter().position(|t| *t == own)?;
+        let read = || Manifest::parse(own);
+        self.parsed.get(same)?.get_or_init(read).as_ref()
+    }
+
+    /// Whether the removing side has the lost feature in a dependency already,
+    /// or may have: its version can't be read.
+    fn was_broken(&self, lost: &Lost, package: &str) -> bool {
+        let v = lost.side.version();
+        if !text(self.file, v).contains(lost.name) {
+            return false;
+        }
+        let Some(manifest) = self.get(v) else {
+            return true;
+        };
+        manifest.deps.iter().any(|(key, dep)| {
+            let unclear = dep.unclear && dep.has(lost.name) && dep.package(key) == Some(package);
+            unclear || dep.uses(key, self.file.path, lost, package)
+        })
+    }
+
+    /// The first dependency of the merge that only the adding side gave the
+    /// lost feature.
+    fn added_use(&self, lost: &Lost, package: &str) -> Option<&str> {
+        let adder = lost.side.other().version();
+        if text(self.file, adder) == self.file.base || !self.file.merged.contains(lost.name) {
+            return None;
+        }
+        let merged = self.get(MERGED)?;
+        merged.name.as_ref()?;
+        let (base, removing) = (self.get(BASE)?, self.get(lost.side.version())?);
+        let adding = self.get(adder)?;
+        let used = |m: &Manifest, key: &Vec<String>| {
+            let dep = m.deps.get(key);
+            dep.is_some_and(|d| d.uses(key, self.file.path, lost, package))
+        };
+        let mut keys = merged.deps.keys();
+        let key = keys.find(|key| {
+            used(merged, key) && used(adding, key) && !used(base, key) && !used(removing, key)
+        })?;
+        key.last().map(String::as_str)
+    }
+}
+
+/// A `Cargo.toml` that the merge changed.
+fn is_changed_manifest(f: &FileVersions) -> bool {
+    let is_manifest = f
+        .path
+        .strip_suffix(MANIFEST)
+        .is_some_and(|dir| dir.is_empty() || dir.ends_with('/'));
+    is_manifest && changed(f) && texts(f).iter().all(|t| t.len() <= MAX_FILE_BYTES)
+}
+
+/// Whether the file is a manifest that may have lost a feature on `side` only.
+fn may_lose(f: &FileVersions, side: MergeSide) -> bool {
+    text(f, side.version()) != f.base
+        && f.ours != f.theirs
+        && f.base.contains("features")
+        && texts(f).iter().all(|t| !t.is_empty())
+        && is_changed_manifest(f)
+}
+
+/// The sides that may have lost a feature that the other side may have added
+/// to a dependency. Nothing is parsed if there are none.
+fn removers(files: &[FileVersions]) -> Vec<MergeSide> {
+    let may_use = |text: &str| text.contains("path") && text.contains("features");
+    let may_add = |f: &FileVersions, side: MergeSide| {
+        let adding = text(f, side.version());
+        adding != f.base && is_changed_manifest(f) && may_use(adding) && may_use(f.merged)
+    };
+    let mut sides = vec![MergeSide::Ours, MergeSide::Theirs];
+    sides.retain(|side| {
+        files.iter().any(|f| may_lose(f, *side)) && files.iter().any(|f| may_add(f, side.other()))
+    });
+    sides
+}
+
+/// The findings for dependencies with a `path` to a crate that lost a feature.
+fn dependency_uses(files: &[FileVersions]) -> Vec<Finding> {
+    let removers = removers(files);
+    if removers.is_empty() {
+        return Vec::new();
+    }
+    let manifests: Vec<ManifestFile> = files
+        .iter()
+        .filter(|f| is_changed_manifest(f))
+        .map(|file| ManifestFile {
+            file,
+            parsed: Default::default(),
+        })
+        .collect();
+    let targets = manifests
+        .iter()
+        .filter(|m| removers.iter().any(|side| may_lose(m.file, *side)));
+    targets
+        .filter_map(|target| uses_of(target, &manifests))
+        .flatten()
+        .collect()
+}
+
+/// The findings for the features that `target` lost. `None` if there are none,
+/// or it can't be read with certainty.
+fn uses_of(target: &ManifestFile, manifests: &[ManifestFile]) -> Option<Vec<Finding>> {
+    let base = target.get(BASE)?;
+    let ours = target.get(MergeSide::Ours.version())?;
+    let theirs = target.get(MergeSide::Theirs.version())?;
+    let mut lost = lost_features(target.file.path, base, ours, theirs);
+    if lost.is_empty() {
+        return None;
+    }
+    let merged = target.get(MERGED)?;
+    let package = base.name.as_deref()?;
+    if [ours, theirs, merged].iter().any(|m| m.name != base.name) {
+        return None;
+    }
+    lost.retain(|l| {
+        !merged.features.contains_key(l.name)
+            && !merged.optional.contains(l.name)
+            && !manifests.iter().any(|m| m.was_broken(l, package))
+    });
+    let mut found = Vec::new();
+    for l in &lost {
+        for user in manifests {
+            if let Some(key) = user.added_use(l, package) {
+                let path = user.file.path;
+                let use_ = format!("it to the dependency `{key}` in {path}");
+                found.push(l.finding(path, &use_, base, merged));
+            }
+        }
+    }
+    Some(found)
+}
+
+/// The manifest in the directory `dep_path`, as seen from the manifest `user`.
+/// `None` for a path that is not certainly in the repository.
+fn target_path(user: &str, dep_path: &str) -> Option<String> {
+    if dep_path.is_empty() || dep_path.starts_with('/') || dep_path.contains(['\\', ':']) {
+        return None;
+    }
+    let dir = user.strip_suffix(MANIFEST)?;
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for part in dep_path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    parts.push(MANIFEST);
+    Some(parts.join("/"))
+}
+
+/// What a manifest says of one dependency.
+#[derive(Default)]
+struct Dep {
+    path: Option<String>,
+    package: Option<String>,
+    features: Option<Vec<String>>,
+    /// Which crate it is, or a field above, can't be told with certainty.
+    unclear: bool,
+}
+
+impl Dep {
+    /// Keeps one field, or a key `within` it.
+    fn set(&mut self, field: &str, within: &[&str], value: &str) {
+        let clear = match field {
+            "path" => put(&mut self.path, string(value)),
+            "package" => put(&mut self.package, string(value)),
+            "features" => put(&mut self.features, strings(value)),
+            "workspace" | "git" | "base" => false,
+            _ => return,
+        };
+        self.unclear |= !clear || !within.is_empty();
+    }
+
+    fn has(&self, feature: &str) -> bool {
+        let mut features = self.features.iter().flatten();
+        features.any(|f| f == feature)
+    }
+
+    /// The name of the package; `key` is the one in [`Manifest::deps`].
+    fn package<'d>(&'d self, key: &'d [String]) -> Option<&'d str> {
+        self.package.as_ref().or(key.last()).map(String::as_str)
+    }
+
+    /// Whether the dependency, in the manifest `user`, certainly turns on the
+    /// lost feature of `package`.
+    fn uses(&self, key: &[String], user: &str, lost: &Lost, package: &str) -> bool {
+        let target = || target_path(user, self.path.as_deref()?);
+        !self.unclear
+            && self.has(lost.name)
+            && self.package(key) == Some(package)
+            && target().as_deref() == Some(lost.manifest)
+    }
+}
+
+/// Fills `slot`; `false` if there is no value, or there was one already.
+fn put<T>(slot: &mut Option<T>, value: Option<T>) -> bool {
+    value.is_some_and(|value| slot.replace(value).is_none())
+}
+
+// ---------------------------------------------------------------------------
 // The manifest. The scanner is the one of `cargo_deps`.
 
 /// What one version of the `Cargo.toml` says.
@@ -236,6 +496,9 @@ struct Manifest {
     features: BTreeMap<String, Vec<String>>,
     /// The keys of the optional dependencies, each a feature of its own.
     optional: BTreeSet<String>,
+    /// The dependencies with a field of [`Dep`], by the path of their table and
+    /// their key.
+    deps: BTreeMap<Vec<String>, Dep>,
 }
 
 impl Manifest {
@@ -304,6 +567,19 @@ impl Manifest {
         {
             if value != "false" {
                 self.optional.insert(key.to_string());
+            }
+        }
+        // Cargo may ignore the spellings with `_`.
+        if let ["dependencies" | "dev-dependencies" | "build-dependencies", _, field, within @ ..] =
+            dependency
+        {
+            if matches!(
+                *field,
+                "path" | "package" | "features" | "workspace" | "git" | "base"
+            ) {
+                let key = path.get(..path.len() - within.len() - 1)?;
+                let dep = self.deps.entry(key.to_vec()).or_default();
+                dep.set(field, within, value);
             }
         }
         match keys.as_slice() {
@@ -513,12 +789,11 @@ impl<'a> Workflow<'a> {
     }
 
     fn versions(&self) -> [&'a str; 4] {
-        let f = self.file;
-        [f.base, f.ours, f.theirs, f.merged]
+        texts(self.file)
     }
 
     fn version(&self, v: usize) -> &'a str {
-        self.versions().get(v).copied().unwrap_or("")
+        text(self.file, v)
     }
 
     fn is_small(&self) -> bool {
@@ -1151,6 +1426,61 @@ mod tests {
             ("no features", [none, step], false),
         ] {
             assert_eq!(manifest(&files).is_some(), want, "{name}");
+        }
+    }
+
+    const USED: &str = "liby = { path = \"../y\", features = [\"fast\"] }";
+
+    #[test]
+    fn manifests_are_read_only_for_a_loss_and_a_use() {
+        let (fast, quick) = ("[features]\nfast = []", "[features]\nquick = []");
+        let target = file("y/Cargo.toml", [fast, quick, fast, quick]);
+        let user = |text| file("a/Cargo.toml", ["x", "x", text, text]);
+        assert_eq!(removers(&[target, user(USED)]), [MergeSide::Ours]);
+        for (name, files) in [
+            ("target alone", vec![target]),
+            ("user alone", vec![user(USED)]),
+            (
+                "both sides agree",
+                vec![
+                    file("y/Cargo.toml", [fast, quick, quick, quick]),
+                    user(USED),
+                ],
+            ),
+            (
+                "one side does both",
+                vec![target, file("a/Cargo.toml", ["x", USED, "x", USED])],
+            ),
+            ("no path", vec![target, user("liby = { features = [] }")]),
+            ("no features", vec![target, user("liby = { path = \"y\" }")]),
+            (
+                "another file",
+                vec![target, file("a/xCargo.toml", ["x", "x", USED, USED])],
+            ),
+        ] {
+            assert_eq!(removers(&files), [], "{name}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_joined_to_the_directory_of_the_manifest() {
+        for (user, path, want) in [
+            ("a/Cargo.toml", "../y", Some("y/Cargo.toml")),
+            ("a/Cargo.toml", "./../y/", Some("y/Cargo.toml")),
+            ("a/b/Cargo.toml", "../../y", Some("y/Cargo.toml")),
+            ("a/Cargo.toml", "y", Some("a/y/Cargo.toml")),
+            ("a/Cargo.toml", "..", Some("Cargo.toml")),
+            ("a/Cargo.toml", ".", Some("a/Cargo.toml")),
+            ("Cargo.toml", "y//z", Some("y/z/Cargo.toml")),
+            ("Cargo.toml", ".", Some("Cargo.toml")),
+            ("Cargo.toml", "../y", None),
+            ("a/Cargo.toml", "../../a/y", None),
+            ("a/Cargo.toml", "", None),
+            ("a/Cargo.toml", "/y", None),
+            ("a/Cargo.toml", "..\\y", None),
+            ("a/Cargo.toml", "C:/y", None),
+        ] {
+            assert_eq!(target_path(user, path).as_deref(), want, "{user} {path}");
         }
     }
 }
