@@ -134,6 +134,8 @@ fn other_forms_are_reported() {
         let files = [(path, A.1), caller("u.py", CALL)];
         reported(path, &files, &[("u.py", "run", true, &want)]);
     }
+    let new_file = [A, ("u.py", ["", "", CALL, CALL])];
+    reported("new file", &new_file, &[("u.py", "run", true, &want)]);
 }
 
 #[test]
@@ -186,6 +188,8 @@ fn a_rebound_module_name_is_quiet() {
         ("alias assigned", "import a as m\n\nm = x\nm.run(1)\n"),
         ("def", "import a\n\ndef a():\n    pass\n\na.run(1)\n"),
         ("del", "import a\n\ndel a\na.run(1)\n"),
+        ("match", "import a\n\nmatch x:\n    case a:\n        a.run(1)\n"),
+        ("class attribute", "import a\n\nclass K:\n    a = g()\n    a.run(1)\n"),
         ("passed on", "import a\n\nfake(a)\na.run(1)\n"),
         ("second import", "import a\nimport a\n\na.run(1)\n"),
         ("from import", "import a\nfrom c import a\n\na.run(1)\n"),
@@ -208,10 +212,10 @@ fn an_unsure_import_is_quiet() {
     quiet("two files", &[A, same("a/__init__.py"), caller("u.py", CALL)]);
     quiet("another a.py", &[A, same("pkg/a.py"), caller("pkg/u.py", CALL)]);
     quiet("not on the path", &[("pkg/a.py", A.1), caller("pkg/u.py", CALL)]);
-    quiet(
-        "standard library",
-        &[("json.py", A.1), caller("u.py", "import json\n\njson.run(1)\n")],
-    );
+    for module in ["json", "shlex", "zoneinfo"] {
+        let (path, text) = (format!("{module}.py"), format!("import {module}\n\n{module}.run(1)\n"));
+        quiet(module, &[(&path, A.1), caller("u.py", &text)]);
+    }
     quiet(
         "submodule of the name",
         &[("a/__init__.py", A.1), ("a/run.py", [U; 4]), caller("u.py", CALL)],
@@ -239,6 +243,7 @@ fn a_patched_function_is_quiet() {
         ("setattr", "import a\n\nsetattr(a.K, 'run', f)\na.run(1)\n"),
         ("patch", "import a\n\n@patch(\"a.run\")\ndef f(m):\n    a.run(1)\n"),
         ("sys.modules", "import a, sys\n\nsys.modules['a'] = f\na.run(1)\n"),
+        ("globals", "import a\n\nglobals()['a'] = f\na.run(1)\n"),
         ("expects the error", "import a\n\nE = TypeError\na.run(1)\n"),
     ]);
     for text in ["import a\n\na.run = f\n", "import a\n\nsetattr(a, 'run', f)\n"] {
@@ -256,6 +261,8 @@ fn a_call_that_was_already_broken_is_quiet() {
     );
     let by_name = "from a import run\n\nrun(1)\n";
     quiet("by name before", &[A, ("u.py", [by_name, by_name, CALL, CALL])]);
+    let renamed = "from a import run as r\n\nr(1)\n";
+    quiet("under an alias before", &[A, ("u.py", [renamed, renamed, CALL, CALL])]);
     let tried = "import a\n\ntry:\n    a.run(1)\nexcept E:\n    pass\n";
     quiet("in a try before", &[A, ("u.py", [tried, tried, CALL, CALL])]);
     let wrong = "import a\n\na.run(1)\na.run(1, 2, 3)\n";

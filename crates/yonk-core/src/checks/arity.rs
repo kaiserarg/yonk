@@ -243,7 +243,7 @@
 //!   `x.run` or mentions both `run` and `setattr`;
 //! - the import is not a single statement of the module itself, or `a` may be
 //!   another file of the merge or a module of the standard library
-//!   ([`PY_COMMON_STDLIB`]);
+//!   ([`PY_STDLIB`]);
 //! - the calling file uses `a` as anything but `a.x`, as a parameter, a local
 //!   or a second binding does, has a star import, or mentions `TypeError` or
 //!   what may replace `a.run` ([`PY_REPLACES`], `patch`);
@@ -3929,24 +3929,43 @@ const PY_REPLACES: &[&str] = &[
     "exec",
 ];
 
-/// Common standard library modules: `import json` may well not mean a
-/// `json.py` of the merge.
+/// Standard library modules: `import json` may well not mean a `json.py` of
+/// the merge.
 #[rustfmt::skip]
-const PY_COMMON_STDLIB: &[&str] = &[
-    "abc", "argparse", "array", "ast", "asyncio", "base64", "bisect", "calendar",
-    "cmd", "code", "codecs", "collections", "concurrent", "configparser",
-    "contextlib", "copy", "csv", "ctypes", "curses", "dataclasses", "datetime",
-    "decimal", "difflib", "dis", "email", "enum", "errno", "functools", "gc",
-    "getpass", "glob", "gzip", "hashlib", "heapq", "hmac", "html", "http",
-    "importlib", "inspect", "io", "itertools", "json", "keyword", "locale",
-    "logging", "math", "multiprocessing", "numbers", "operator", "os", "parser",
-    "pathlib", "pickle", "pipes", "platform", "pprint", "profile", "queue",
-    "random", "re", "resource", "sched", "secrets", "select", "selectors",
-    "shelve", "shutil", "signal", "site", "socket", "sqlite3", "ssl", "stat",
-    "statistics", "string", "struct", "subprocess", "symbol", "sys", "tarfile",
-    "tempfile", "test", "textwrap", "threading", "time", "timeit", "token",
-    "tokenize", "trace", "traceback", "types", "typing", "unittest", "urllib",
-    "uuid", "warnings", "weakref", "xml", "zipfile", "zlib",
+const PY_STDLIB: &[&str] = &[
+    "abc", "aifc", "annotationlib", "antigravity", "argparse", "array", "ast",
+    "asynchat", "asyncio", "asyncore", "atexit", "audioop", "base64", "bdb",
+    "binascii", "binhex", "bisect", "builtins", "bz2", "calendar", "cgi", "cgitb",
+    "chunk", "cmath", "cmd", "code", "codecs", "codeop", "collections", "colorsys",
+    "compileall", "compression", "concurrent", "configparser", "contextlib",
+    "contextvars", "copy", "copyreg", "crypt", "csv", "ctypes", "curses",
+    "dataclasses", "datetime", "dbm", "decimal", "difflib", "dis", "distutils",
+    "doctest", "dummy_threading", "email", "encodings", "ensurepip", "enum",
+    "errno", "faulthandler", "fcntl", "filecmp", "fileinput", "fnmatch",
+    "formatter", "fractions", "ftplib", "functools", "gc", "genericpath", "getopt",
+    "getpass", "gettext", "glob", "graphlib", "grp", "gzip", "hashlib", "heapq",
+    "hmac", "html", "http", "idlelib", "imaplib", "imghdr", "imp", "importlib",
+    "inspect", "io", "ipaddress", "itertools", "json", "keyword", "lib2to3",
+    "linecache", "locale", "logging", "lzma", "macpath", "mailbox", "mailcap",
+    "marshal", "math", "mimetypes", "mmap", "modulefinder", "msilib", "msvcrt",
+    "multiprocessing", "netrc", "nis", "nntplib", "nt", "ntpath", "nturl2path",
+    "numbers", "opcode", "operator", "optparse", "os", "ossaudiodev", "parser",
+    "pathlib", "pdb", "pickle", "pickletools", "pip", "pipes", "pkg_resources",
+    "pkgutil", "platform", "plistlib", "poplib", "posix", "posixpath", "pprint",
+    "profile", "pstats", "pty", "pwd", "py_compile", "pyclbr", "pydoc",
+    "pydoc_data", "pyexpat", "queue", "quopri", "random", "re", "readline",
+    "reprlib", "resource", "rlcompleter", "runpy", "sched", "secrets", "select",
+    "selectors", "setuptools", "shelve", "shlex", "shutil", "signal", "site",
+    "smtpd", "smtplib", "sndhdr", "socket", "socketserver", "spwd", "sqlite3",
+    "sre_compile", "sre_constants", "sre_parse", "ssl", "stat", "statistics",
+    "string", "stringprep", "struct", "subprocess", "sunau", "symbol", "symtable",
+    "sys", "sysconfig", "syslog", "tabnanny", "tarfile", "telnetlib", "tempfile",
+    "termios", "test", "textwrap", "this", "threading", "time", "timeit", "tkinter",
+    "token", "tokenize", "tomllib", "trace", "traceback", "tracemalloc", "tty",
+    "turtle", "turtledemo", "types", "typing", "unicodedata", "unittest", "urllib",
+    "uu", "uuid", "venv", "warnings", "wave", "weakref", "webbrowser", "wheel",
+    "winreg", "winsound", "wsgiref", "xdrlib", "xml", "xmlrpc", "zipapp", "zipfile",
+    "zipimport", "zlib", "zoneinfo",
 ];
 
 /// A top-level function whose parameters only `side` changed, as the merge
@@ -4321,7 +4340,7 @@ fn py_module_calls<'a>(
     });
     let replaces = |src: &str| PY_REPLACES.iter().any(|word| mentions(src, word));
     if another
-        || PY_COMMON_STDLIB.contains(&import.module)
+        || PY_STDLIB.contains(&import.module)
         || replaces(src)
         || replaces(home.src[v])
         || mentions(src, "patch")
