@@ -1,0 +1,1 @@
+{"hook_event_name":"PreToolUse","cwd":"$CWD","tool_name":"Read","tool_input":{"file_path":"$CWD/src/cart.ts"}}

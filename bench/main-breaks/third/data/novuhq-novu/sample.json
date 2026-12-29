@@ -1,0 +1,261 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "novuhq/novu",
+ "pool": 4070,
+ "merges": [
+  {
+   "merge": "df1c0355cb270726f6ad2efd433fec4945ea1131",
+   "pr": 8197,
+   "kind": "squash",
+   "base": "b1f172e13b848fa13b79436444717f9985fabcb0",
+   "head": "a38ab5868bdad3866e651f2d1d49972480d06d84",
+   "merge_base": "916acef894af37f537b31f44ebab2b7a8599c3c1",
+   "title": "fix(api-service): build (#8197)",
+   "same_tree": true
+  },
+  {
+   "merge": "cdfc46423732c43c514788c25238600a90c84aa5",
+   "pr": 7730,
+   "kind": "squash",
+   "base": "9ba3375f5a880288d5b6ecea54adbfa646b94324",
+   "head": "cda92d215666bfe0c62c59028722b161fd7a6e83",
+   "merge_base": "406c09d0fa02eb0b2cde18c0ce102b4f0e64d78b",
+   "title": "feat(dashboard): Subscriber UI/UX improvements (#7730)",
+   "same_tree": true
+  },
+  {
+   "merge": "00e7b5cb8a09d199e15baec7f4b469661b6817ed",
+   "pr": 12033,
+   "kind": "squash",
+   "base": "0b4425afae489c1617acfc615465d80ece7fb3b8",
+   "head": "6f4e76ec35aaa19190a87edf2aff9c81534739f9",
+   "merge_base": "a254873b564a8c0886ec46998a28995565e83d4d",
+   "title": "fix(api-service): validate HTTP step skip conditions during workflow sync fixes NV-8353 (#12033)",
+   "same_tree": true
+  },
+  {
+   "merge": "bd8ead4d1df1fb8f92b8cd4671edb1ba0f9e6262",
+   "pr": 11846,
+   "kind": "squash",
+   "base": "f154c48f9e8d172b0c37b58dbf0e1ad1559b8540",
+   "head": "f7e2e28b67991fe2e10770148e10e9bd63417654",
+   "merge_base": "d89efe7a49dee5d801971a258c761bdb63a904b0",
+   "title": "feat(novu): AI SDK connect template + existing-project reconcile fixes NV-8223 (#11846)",
+   "same_tree": true
+  },
+  {
+   "merge": "f9e18d8918c77679268e35511ecfb6b5d650cb47",
+   "pr": 8757,
+   "kind": "squash",
+   "base": "0e8b6319fea64c30d925d2c67d63fb765bb063d5",
+   "head": "0c95a15f583dda56123e382b2b4799e8c4650ccc",
+   "merge_base": "fdbcb271515c85f69c64a67219159fe7fe5db293",
+   "title": "feat(api-service): implement activity module (#8757)",
+   "same_tree": true
+  },
+  {
+   "merge": "c7d19752ef5fc57768c4d2170489b7bd1b0e3d45",
+   "pr": 12592,
+   "kind": "squash",
+   "base": "1eb99ad03850ce61eff840325d4a0c1177a7de59",
+   "head": "2323061f90711655e9a91975192f4f7a654ab906",
+   "merge_base": "3696c7c2bf8c61677c8a97dd943c9e97c29a17b3",
+   "title": "fix(novu): keep Web Chat Tailwind intact on merge hosts fixes NV-8783 (#12592)",
+   "same_tree": true
+  },
+  {
+   "merge": "4f69c7ca0355b3dd00b00d79992c9e01975bb4aa",
+   "pr": 10814,
+   "kind": "squash",
+   "base": "fe111d7cd4a9462d27a063c26745507b1640b741",
+   "head": "4580a97f2bea2cd24580e793454ada4cf38de919",
+   "merge_base": "20429d9d3fc1c4595d7a674b3335d49ac19b47bf",
+   "title": "feat(api-service): add permission requirements for domain management endpoints (#10814)",
+   "same_tree": true
+  },
+  {
+   "merge": "4684a4920b7c35f22d07224bc588ca629519aa6e",
+   "pr": 9752,
+   "kind": "squash",
+   "base": "7e472a307888c79b5f93396d4e5af5a94bca847f",
+   "head": "6db2b657d3bd75900f14c99acbbdf040302e2182",
+   "merge_base": "7a16fe515ff0f2af6cd9b9cb3627989b973a92d0",
+   "title": "refactor(dashboard, api-service): Step condition notation support in auto complete fixes NV-7007 (#9752)",
+   "same_tree": true
+  },
+  {
+   "merge": "cb6fdda93f859d6ce59e4609f012c82c284d66eb",
+   "pr": 11660,
+   "kind": "squash",
+   "base": "c08ac58543049d1265b2306c6a6c529ef05c3056",
+   "head": "7fb915f5c821e868b6b0535ac32e69861b16a9fd",
+   "merge_base": "8422391b0ac0e3ee0ff06798365ae94316b36440",
+   "title": "chore(root): add docs as valid PR title semantic scope fixes DOC-366 (#11660)",
+   "same_tree": true
+  },
+  {
+   "merge": "e2fe87a4e580617eac98170d8ca5f0c66c070489",
+   "pr": 9398,
+   "kind": "squash",
+   "base": "d29763c98d1868e42b2bd735cc60899b810604e2",
+   "head": "c6589b87857068d8213a489664e7e6fa534e64da",
+   "merge_base": "3911ed8151521ddccff73862cb6404c7cad948f5",
+   "title": "fix(api): remove examples from DTO to fix SDK gen (#9398)",
+   "same_tree": true
+  },
+  {
+   "merge": "efe7029374c5c245b17d858fc629bad510329be9",
+   "pr": 8470,
+   "kind": "squash",
+   "base": "f4fd513c08843a03c73d800e65ea6c1161d936c0",
+   "head": "8ba566457a6e30112316b693125241d7ba885e94",
+   "merge_base": "95611c90f57e122c0c9f5cbac7ba7040831c2cda",
+   "title": "feat(framework): add showCount parameter to pluralize filter (#8470)",
+   "same_tree": true
+  },
+  {
+   "merge": "57fa19682b1729f7f1e1280949ba4579c86d9533",
+   "pr": 10618,
+   "kind": "squash",
+   "base": "1634918bf91fd99d3699a180d68f52e74af70405",
+   "head": "69771b2847490df6202bf0cb0519c04bf306d06f",
+   "merge_base": "f53e2d9a58a8b09d8d357091d4edca00864f1da8",
+   "title": "fix(api-service): mark v1 in-app api as deprecated in favor of new inbox apis (#10618)",
+   "same_tree": true
+  },
+  {
+   "merge": "fe007f44a4d85f0b46f9b7935439c9cd827d0140",
+   "pr": 7700,
+   "kind": "squash",
+   "base": "f1ca320e17ff76eb7421ad10a48fdd132689ac40",
+   "head": "579df2b28aea25bf1bf5561b34eaacdbac49516a",
+   "merge_base": "044f387b7de92566af4d1d0fa9388a62fd558485",
+   "title": "feat(api-service): Nv 5353 allow only a za z0 1  characters for subscriberid (#7700)",
+   "same_tree": true
+  },
+  {
+   "merge": "189322ea2df86c01ce3159ada3f98ba6e9b53002",
+   "pr": 11491,
+   "kind": "squash",
+   "base": "cd582a0dffb2dd9b10e8713a2a0ed89b3e82d848",
+   "head": "92d6b9c081666f4280abd8e113c8be363825a947",
+   "merge_base": "dbccfc5b0b1adcf8e980503b027745625d874ee1",
+   "title": "🚀 Release v2.11.1 - novu/framework (#11491)",
+   "same_tree": true
+  },
+  {
+   "merge": "3ce11115995de4f6d8c36b7f10966bce2081ff72",
+   "pr": 9024,
+   "kind": "squash",
+   "base": "928a72d1a5b2cc863c4aabe4b3c3331757f455d0",
+   "head": "6ffc657270ee002d9baf7409856b6c5b95b07f78",
+   "merge_base": "0eac4e8fb592d5b2c6c786f1597d5e600e03047a",
+   "title": "feat(dashboard,api-service): severity and criticality in the activity feed fixes NV-6589 (#9024)",
+   "same_tree": true
+  },
+  {
+   "merge": "990dc187ac7a52847c116ea577d50da94da42a60",
+   "pr": 9798,
+   "kind": "squash",
+   "base": "d5fdd5d2548b47a38f241c9b3d37705c0cab2227",
+   "head": "757d0a8b3c1e2871f54a61460280ac3132cef2a6",
+   "merge_base": "82933011f4eae83c78dd090f6c45a83fd7e11515",
+   "title": "fix(api-service, dashboard): show preference updatedAt instead of workflow updatedAt (#9798)",
+   "same_tree": true
+  },
+  {
+   "merge": "877b37b51f59c917b38f909bb5a5b4e47c94e461",
+   "pr": 11974,
+   "kind": "squash",
+   "base": "8ed6e9dd38b9d3f455383e1d0964d57cba459ccb",
+   "head": "2350ed20821bd776ab9b8e1613497c83732373ad",
+   "merge_base": "28c6d223e1125f51f52774868cdb118a620b9b38",
+   "title": "🚀 Release v2.13.0 - novu/framework (#11974)",
+   "same_tree": true
+  },
+  {
+   "merge": "318a68127046a6c331d8b94e692dd1d87187a050",
+   "pr": 12444,
+   "kind": "squash",
+   "base": "30d9c5514a958d3bba3cee2362dcc031dbb417e1",
+   "head": "2286340a5e4197cef1f21d701266e8439814b844",
+   "merge_base": "f9d499369e2fbb7817acb57f4be9b9a72d464280",
+   "title": "feat(api-service,js): persist and deliver custom agent data end-to-end fixes NV-8646 (#12444)",
+   "same_tree": true
+  },
+  {
+   "merge": "0d71489ffc3d4cb53352966693f94dde96ad982d",
+   "pr": 9096,
+   "kind": "squash",
+   "base": "d35ac230b698f30263796257d6d444d3abbad438",
+   "head": "355b7550e7949e54c6a5a899d0122121f2fe0b43",
+   "merge_base": "c27e84bc6dc4bd62a9e7aa9aae312b875ac80ecf",
+   "title": "feat(providers): add resent and mailgun inbound webhook support fixes NV-6641 (#9096)",
+   "same_tree": true
+  },
+  {
+   "merge": "99ef8c4164a2fcd918e83a7b65ce721af3b51d2b",
+   "pr": 11884,
+   "kind": "squash",
+   "base": "cadbf62d97629d00bbfd89be182102eb1387baa3",
+   "head": "f01f2fc7ba163341f4056069393a562c4e57559a",
+   "merge_base": "be1912d7fefa3d43ddc3d1d69755eefb830627e5",
+   "title": "feat(docs): add documentation for topic subscription conditions usage and examples fixes DOC-401 (#11884)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "821ba0a1d2d33e54c6c03ccae38acc1d1df27ef6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "862f3a881944c4b33084f4b8f22aef85bda2bc0d",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0a13f9970f6430981d4bd39a4b883a0853999cb1",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "980d2ea87625a7c97976ac6f451f6dee534166f4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8c04c7ee4c0ab6c44a2a528862654f45c5d7416c",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "45a6f3b2cc2f7ff5f2c69003b438fcd981ef70fe",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "920cde23a08f6a9369187665e5b439b8941dd1bd",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9b6623ce7a539e07192556b3a77f8e61f5f5e5e4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7bf2e9c4833701bf0c853b2955b1201edb9448cc",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d05484daef20b04ab09d756c8e60ccdf700536d6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "34b3841c2756eddb5741f020a54a841f18cc8fbf",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "830439ac1eaa8f26faa864fc1d5862cec31b3de5",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "aa73e55f7c4a86e175f7f4caaccd4d04d4436af9",
+   "reason": "main had not moved"
+  }
+ ]
+}

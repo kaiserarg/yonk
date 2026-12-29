@@ -1,0 +1,10 @@
+import { expect } from 'chai';
+import * as sinon from 'sinon';
+import { Server } from '../server';
+import { Client } from '../client';
+
+export function testStarts() {
+  const spy = sinon.spy();
+  new Server().listen(spy);
+  expect(spy.called).to.equal(true);
+}

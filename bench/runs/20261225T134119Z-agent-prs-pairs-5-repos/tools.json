@@ -1,0 +1,30 @@
+[
+ {
+  "name": "git",
+  "status": "ok",
+  "driver": null,
+  "version": "git version 2.43.0",
+  "note": null
+ },
+ {
+  "name": "yonk",
+  "status": "ok",
+  "driver": null,
+  "version": "yonk 0.0.1",
+  "note": null
+ },
+ {
+  "name": "weave",
+  "status": "ok",
+  "driver": "'weave-driver' %O %A %B %L %P",
+  "version": "weave-driver 0.7.1",
+  "note": null
+ },
+ {
+  "name": "mergiraf",
+  "status": "ok",
+  "driver": "'mergiraf' merge --git %O %A %B -p %P -l %L",
+  "version": "mergiraf 0.20.0",
+  "note": null
+ }
+]

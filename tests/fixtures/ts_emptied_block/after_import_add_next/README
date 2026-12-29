@@ -1,0 +1,1 @@
+Theirs deletes the only function of an if (FLAG) block after an import, ours adds one before it: the addition lands inside the block. Was a conflict: the block's opener went with its first function, and in theirs with the import (bead yonk-omos).

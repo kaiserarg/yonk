@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk queue stats --json",
+  "description": "One line of JSON on stdout: what the merge queue did over a period, read from the history of `refs/yonk/queue`. Times are Unix seconds, lengths are seconds.",
+  "schema_version": 1,
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "since",
+    "from",
+    "to",
+    "history",
+    "landed",
+    "sent_back",
+    "main_held",
+    "queued_to_landed",
+    "notes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "yonk/queue-stats"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "since": {
+      "type": "string",
+      "description": "The period as given with `--since`."
+    },
+    "from": {
+      "type": "integer",
+      "description": "Start of the period."
+    },
+    "to": {
+      "type": "integer",
+      "description": "End of the period: now."
+    },
+    "history": {
+      "description": "Null if there is no queue.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "covers_period",
+            "starts",
+            "shallow"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "covers_period": {
+              "type": "boolean",
+              "description": "False if the history starts inside the period; the numbers then only cover the time since."
+            },
+            "starts": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "When the history starts, if that is inside the period."
+            },
+            "shallow": {
+              "type": "boolean",
+              "description": "The history was read to where a shallow clone cut it off."
+            }
+          }
+        }
+      ]
+    },
+    "landed": {
+      "type": "object",
+      "required": [
+        "pull_requests",
+        "batches",
+        "after_retry"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "pull_requests": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Each counts once, however often it was queued."
+        },
+        "batches": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "after_retry": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Pull requests whose tests failed at first and passed on a retry; null if nothing landed."
+        }
+      }
+    },
+    "sent_back": {
+      "type": "object",
+      "description": "A pull request counts each time it was sent back.",
+      "required": [
+        "total",
+        "conflict",
+        "check",
+        "quick",
+        "tests",
+        "other",
+        "unknown"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "conflict": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "check": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "`yonk check` (`--strict-check`)."
+        },
+        "quick": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The quick check (`--quick-cmd`)."
+        },
+        "tests": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The tests failed or timed out."
+        },
+        "other": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Could not be tried: already on main, head not found, or no common history."
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The cause isn't stored."
+        }
+      }
+    },
+    "main_held": {
+      "type": "object",
+      "description": "How long pull requests were held because main failed its own tests.",
+      "required": [
+        "seconds",
+        "at_least"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "at_least": {
+          "type": "boolean",
+          "description": "Part of the time isn't stored: main was held for this long or longer."
+        }
+      }
+    },
+    "queued_to_landed": {
+      "type": "object",
+      "required": [
+        "median_seconds",
+        "longest_seconds",
+        "unknown"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "median_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Null if no such time is known."
+        },
+        "longest_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pull requests that landed, but when they were queued isn't stored; the times leave them out."
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What the numbers leave out, for people."
+    }
+  }
+}

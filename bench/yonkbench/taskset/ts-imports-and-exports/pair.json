@@ -1,0 +1,22 @@
+{
+  "id": "ts-imports-and-exports",
+  "kind": "cooperbench",
+  "language": "typescript",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents add an import to the same import block and an exported function at the end of the module",
+  "check": "node --experimental-strip-types --test *.test.ts",
+  "agents": [
+    {
+      "id": "hash",
+      "prompt": "Add an exported function shortHash(s: string): string to labels.ts that returns the first 8 hex characters of the SHA-1 of s, using node:crypto. Add a test in hash.test.ts.",
+      "fake": "agents/hash.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "basename",
+      "prompt": "Add an exported function fileLabel(path: string): string to labels.ts that returns the file name of path upper-cased, using basename from node:path. Add a test in basename.test.ts.",
+      "fake": "agents/basename.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

@@ -1,0 +1,4015 @@
+# One entry per candidate read, in reading order; judged by hand from the commits.
+# Written and committed before any `yonk check` run. two_changes = true marks the
+# candidates where two changes clashed only with a lint rule, a dependency list or a
+# generated file: they keep that cause and count only in the wider number.
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "a1d8c7249e8d4097d8903129fbb1f7432eb6773e"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change swapped the uuid package, so New() no longer returns a string; the second added a test that passes uuid.New() as a string"
+first = "78caedeb6caaa86a94609614f364c592a7036888"
+second = "d3f19af9c1a50964fc61163335da28ec767a5e3f"
+repair = "a1d8c7249e8d4097d8903129fbb1f7432eb6773e"
+file = "tests/pause_workflow_execution_test.go"
+symbol = "uuid.New"
+evidence_first = "no RequestId: uuid.New() left in the file; it moved from pborman/uuid to google/uuid"
+evidence_second = "still imports pborman/uuid, whose New() returns a string"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "3e01afd894bf1aa75c9d8ce2d8102364a0ea5158"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a test that counts one saved node; the second stopped saving nodes that did not change"
+first = "c9b66a5f8a64b939990bfbeee7e4c36eaa50f91c"
+second = "0526ccbe85dd82f6018feb43350fbbe99ebf4c8b"
+repair = "3e01afd894bf1aa75c9d8ce2d8102364a0ea5158"
+file = "chasm/tree_test.go"
+symbol = "UpdatedNodes"
+evidence_first = "the new test expects one updated node, as the code then did"
+evidence_second = "the test is not in the branch"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "899a0fbdb644c4c11d0dffa7bbd16433c59fef68"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "each change added its own \"err :=\" in the same test function; together the second one declares nothing new, which Go rejects"
+first = "fdbae504851673bbe9f00d8f253fde7e0ad950b4"
+second = "5ab79219a40dd2974767e104f57c78dfe7918354"
+repair = "899a0fbdb644c4c11d0dffa7bbd16433c59fef68"
+file = "chasm/lib/callback/executors_test.go"
+symbol = "err"
+evidence_first = "declares err once, with err := chasmRegistry.Register"
+evidence_second = "declares err once, with ns, err := namespace.FromPersistentState; no Register call"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "baa033892586df799bb48ceb03d947ac87c35a13"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added two calls of a test helper; the second gave that helper a new first parameter"
+first = "ceb1cc1071b1fd37f8a2cd8ef5ed3e4333245cc2"
+second = "adf694f823cfedb05d78fb955df92f5ac9c5a48c"
+repair = "baa033892586df799bb48ceb03d947ac87c35a13"
+file = "tests/gethistory_test.go"
+symbol = "RegisterNamespace"
+evidence_first = "both new calls match RegisterNamespace without a context"
+evidence_second = "no call with otherNamespace; RegisterNamespace takes a context first"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "280a0349228c432c892824069c9ddbb33b6086da"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change moved the suite to a base type without the old helpers; the second added a test that uses them"
+first = "281ae1fcf103dd60364123660776f40cd0c3fcca"
+second = "ed67aadf612b42d50347bb0bf3ec397229046984"
+repair = "280a0349228c432c892824069c9ddbb33b6086da"
+file = "tests/continue_as_new_test.go"
+symbol = "OverrideDynamicConfig"
+evidence_first = "no s.OverrideDynamicConfig left; the suite no longer embeds FunctionalTestBase"
+evidence_second = "the suite still embeds FunctionalTestBase"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "20a622863ace7de99fb51879712d65075837838f"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "reverts one feature the same day; relanded two days later unchanged in idea"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "f770139613a9919fa617c8d7bb1f43d72de0db72"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "one change made billing metrics wrong"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "cfa186b0b647f561d60611eb7f54438ec93ee906"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "logs wanted back; nothing was broken"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "b98f0797e572dbd5c8d3509279ecc4f0ab8b21a9"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "failures in the nightly pipeline traced to this one change"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "bd19bc6059c2088e5b83d71a72e2539211de4350"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "3928d94d45c8ceec5b4536f3719e8837e21179a7"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "rolls back a behaviour change, no reason given"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "351efc374e0f01f0008e24ce2ac56cb9462b628c"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "relands an earlier revert"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "5ff0650a70f57de28fc91a6f817905d29d54bc40"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "causes problems in the replication stack in nightly runs"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "9ba6533e99971a432439def665c9ecd4f0253985"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "8baf2c38e695bf9473adf38c7a2ab41d3ca433d3"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "d69beadf18bdbeb036f67f248773d25b08e15a9f"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "design found too likely to hide real problems"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "635ef3658937ede78d53fe6d866fde14f82c4312"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "product decision, \"for now\""
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "000a5ade5d1effa07b02486548728bde82c9dc1e"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "the one change broke other builds"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "c0bbd997a63f304ce31c8fb08ac0b5fc2408cf0d"
+group = "revert"
+round = 3
+cause = "external_dependency"
+reason = "depended on an unreleased SDK version"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "b4f84685378da0f805561d34c3eb40c2ed58002f"
+group = "revert"
+round = 3
+cause = "config"
+reason = "too many clusters started, CI jobs ran out of memory"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "bbf656a5b02b48ca3f4a092e1744cac4b217d5eb"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "temporalio/temporal"
+sha = "6f4ed0624c0ff15c7285fbb48e51c649ac718844"
+group = "revert"
+round = 4
+cause = "single_bad_change"
+reason = "may have lost heartbeat timers"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "b25ae29d1bd93b1f07d072e28ffa7ff5754621f5"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "53a8a94a7278b8ff8a47745860946a1e54802078"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "2e360093d153b6cf0cfe3e3d6fdb56cba1504a30"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a dependency missing from the root workspace broke the deployment build"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "a9ed0b4a66fe4356c961ea9192317208a1b2a4cb"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "283b125369e816bf5c7e67453eed51455c739e6b"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "type errors that builds had been told to ignore; from one app's own code"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "bf316704124b58c5986ac2149fd28973fc1d4560"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change deleted an unused hook file; the second added an import of it. Found through a follow-up commit that names both and the repair"
+first = "b0e31be89a3fbc557fc9bcf1bc3a39507f4db2e4"
+second = "d11705ded0164a7463a7a15e5475bf8794fbe5b0"
+repair = "e73811f1c823a2a02de81ef872606da853b09fb9"
+file = "apps/studio/hooks/misc/useTrackExperimentExposure.ts"
+symbol = "useTrackExperimentExposure"
+evidence_first = "deletes the hook when nothing imports it"
+evidence_second = "the hook file is still there"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "f10f00ae69d95d1b7dafe9c2c3e73237831b563b"
+group = "repair"
+round = 1
+cause = "config"
+reason = "CI installs with a filter that misses a package only reached by a relative import"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "7587d5048e6599ffa31f20f82990fc2ebf5ceffc"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "2a17985a1c7950a6e5fa4963b2837a79fb0dd0ca"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "the title only contains the words \"to main\"; a styling fix"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "65815efb64c91273e441fd5e451df72bb4decf02"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "d3ffbe099954e236ccd0cda70516e0e1885c6599"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "bot formats documentation"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "f2c7e35c2347e263bcc9ae03922b4b7cfbbc844b"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "3723f7cd8432d7852edd645d22331cc38fa5842a"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "25e376a8b1aaf3d0f3d6e0b19baaffe931017f33"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "a950511e04bb99a623e9433503914ecabb122fa0"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "97713923f83842936d5350c401210673e8c234d6"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "a colour override caused problems"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "888b1794c637b0ba7bc7d9c3ce6ee1b12cac3053"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "1818b713b9812b9b2d9ff5c72ccaa4840a029f4a"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "d3d6dd0edad74216774fe91eaf92f0edbe8b6181"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "removes temporary debug logging"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "514938f2a64c8cf744d2b161d169dc2fa041f29c"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "content decision"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "9742de2ab2a8ca17d20c2e0d820bb4057c2d73bd"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "af42c0eec49eff4643412e22b0eef50e979cb31f"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "2773179a5ba9ef147ab0d54e152f8937e712a92e"
+group = "repair"
+round = 2
+cause = "config"
+reason = "package patches missing from the Docker build"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "5104754018966296247a85cd4116e35dbe02aec9"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change renamed a generated API type; the second added a test that looks it up by the old name"
+first = "737b8595f2576d1887654e0d11b717737d5ebf2e"
+second = "d2ed60da2728a0aeffe1351463cab4bf56819541"
+repair = "5104754018966296247a85cd4116e35dbe02aec9"
+file = "apps/studio/components/interfaces/Auth/Overview/OverviewMetrics.test.tsx"
+symbol = "AnalyticsResponse"
+evidence_first = "the test file does not exist yet"
+evidence_second = "the types file still has AnalyticsResponse"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "2fc591887effab9cce82dfe588479fcf9ea4278f"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "types generated from the live API gained a required field"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "929c3c7b4c584bf5f3fc9c524f9ecc746cff2886"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "3791e39471b98d9b6eacaa188682379828125378"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a new hook file lacked its 'use client' line"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "d60410be39cc4640bacbd9d5f6dd07ae851e0422"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "f2ae79e8876d411cc77e8d863f25ffe011b6a15c"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "7e91d7c4a30c00242d729e28909ddb9c03ec1e10"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "one app's own types and build set-up"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "ba132968cdf40a380160b5ed70716f2049c1e81c"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the lint workflow failed when grep found nothing"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "df002b40188afd5e42fb19ab7fbd2665254e50da"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "types generated from the live API made a field optional; the update landed without the fix"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "bfc691268eacec52ec429fb94e05a0e739a3662b"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "bot formats documentation headings"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "0ba30d79e13212d81a13a53477a44c4445bf94cf"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "the guard hid missing data"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "8b2dcaa3525c4c2031b810ecf737c57f8ff0706e"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "high error rates after one change"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "7494258b4503a7f7a9a184eaed8ce262b5d72b7c"
+group = "revert"
+round = 2
+cause = "external_dependency"
+reason = "the released package did not load from its CDN"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "767d65e0f56437f0c93257b41b370d1df6f12665"
+group = "revert"
+round = 2
+cause = "config"
+reason = "a build flag set and unset"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "28d6e51bef753b48a3c60376c0d9e0c4ceb9bdcc"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "fdc0a7f8977105fdbe4c00cbbe34e28affdb6288"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "documentation decision"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "8831e15fc35ce0a15d518541426d55493cac20fc"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "fd5ec9fadec656a9ba53814d0f78ecd801726f68"
+group = "revert"
+round = 3
+cause = "external_dependency"
+reason = "one dependency update rolled back"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "9ced729c39ad1f26dfbd3e9008dade42754dbc8e"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "content decision"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "d8b4d7bc8ff18c27aff5f60a755b0a8d9eee93be"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "f90f3b4d14a2d588d34851d8cf8f7bc40523f0b5"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "relands an earlier revert"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "1dffb467cf1d576f81ef5da8e80001852f11129e"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "content decision"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "63164fe1652b2280c423d589b6747f60dcf5f465"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "relands an earlier revert"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "41c6c3db16b6cc362b6d6e1c9f5f759b6573678d"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "supabase/supabase"
+sha = "6bdfca6de48689856dd33821784068541e69f219"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "relands an earlier revert"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "f895048cabdb95fb7c9e7f1a4839ea48f0f74093"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a system package was missing in one workflow"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "ead8ba7db7d18a7033e9ea1c88929621f26fb09e"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a comment in a new proto file broke the documentation tool"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "deb514e53064caece73901dc14f07ad4228b8e07"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "adds a new check"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "307caa3e6bace1d2501e3bd32d18439367df8191"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "an R package release broke installs"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "f5e00ae876db589a88d880e86b98c1cc7058fc1b"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "an R package release needed a new system library"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "16224c8af5d487b7cc490092a0d43ad744f3cf32"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "enables a rule and fixes what it finds in one change"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "396d25e6d9ae7ce33526ce508c28d5487f2e8009"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a lint clean-up that also reworks the lint tool"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "f88f3203f6d4230f7975d2c6e173a9d99eeb8b89"
+group = "repair"
+round = 1
+cause = "generated_file"
+reason = "the lock file was not updated after a version bump"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "64710400ffe42e2ef138edc5f2cc9673b631f626"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the wheel workflow did not know a new package type"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "0365d3d04e258c22aa577200b489fbacf5e3bdf9"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "adds a new policy rule"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "158215ade190fee09f55f9427e6724bfa8df539b"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "changelog text broke the lint rules"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "a7b4039773dd1838d1dcb964a52e051083ff97fd"
+group = "repair"
+round = 1
+cause = "config"
+reason = "Docker builds raced on a shared image name"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "f28df4483b6c17be46d3285a05961fe6cb4c55d4"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "stricter typing for a dev script"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "b5e9a7069fc03a829d98598e6ea7352682a75f85"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a pytest path setting made imports fail"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "3bd7e3881dd5d9f46d2523d39e7e3777a6268285"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "widens a type check"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "24df7e0f262e6c65e9986de414e7d245c34c2b44"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "423854c93d14e25d35911ebf428b66eecf121ece"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "2103b9eab61e340bf003b874331fe9ac7efb7b33"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "94aba1310bcb28c2e8c41479372724adc0ad55f5"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "a database mode change caused problems; one flaky test marked in passing"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "c0e8fed68bcda786fb7c15069c66eeeacc15a61c"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "wrong commit message; relanded"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "b9a6a419d0968310798f6ede138bcb0c0c8deef1"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a tool named \"repair\""
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "4ddd79dc11fe3eb87c87f8b1be1bc755b7c8846f"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a tool named \"repair\""
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "d8182a635f6cf64db2e3bef97bb5e38c419d8396"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a workflow lacked its submodule checkout"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "89e26d40538f2a4aa0b104a4cfc0214b89f58dd0"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "follow-up to one stacked feature"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "bba00291fdbfc582d503bb794daddb95e61d6042"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "follow-up to one feature: a null case, texts and a type check"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "0f74ab06c91ea1982ee64a9bb29d932a75e645c2"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "a dependency release broke the tests"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "88847cf2f8c082e497f11fd8406730126a2be7cf"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "0fdc5c86a660b7e9cd2e45a3f40571fd462d6fc6"
+group = "revert"
+round = 2
+cause = "external_dependency"
+reason = "a dependency release was avoided, then allowed again"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "b5ee8585c8b40899b225f37d1b19d09c24e79bbc"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "64990b8c00b67da62dfb36f0e2d6d785325568c2"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "c8adb5cb25f14f0491fae20a3337fbeb9295afc2"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "1bbff9f100fc1c92489f1248fdc812fec95acbba"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "removes dummy changes"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "a583074a510c6ce62c3ac67ba0dac3d4e20c225b"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "5254b376009da634c6b27c9d16501ae244a5311e"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "28a6892036c9d519582f75cf28a633199b66f2b2"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "changelog layout decision"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "9a8a94008d3cae370492c153ad0ea6a4254a5cae"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "365a38e0fb5fbe7e041a4eb5096d6d7c80afeafa"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "4181c9a5953feac1011435e05d258c45ecf2e36d"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "69c46bf359726f02ea816e3cc5745b1682df603f"
+group = "revert"
+round = 4
+cause = "config"
+reason = "a workflow refactor rolled back"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "ee7221c376feb6ac5833e3cef93cdc31c5bdba3c"
+group = "revert"
+round = 4
+cause = "single_bad_change"
+reason = "an accidental edit"
+
+[[candidate]]
+repo = "mlflow/mlflow"
+sha = "851595a5bed6c3c034fbe9e30dc1d0bd7d327853"
+group = "revert"
+round = 4
+cause = "config"
+reason = "dependency pinning no longer wanted"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "f233b5d7c869faf0b89b6af334e28b04fd9a47f5"
+group = "repair"
+round = 1
+cause = "config"
+two_changes = true
+reason = "a new module kept the dependency versions from before a repository-wide update"
+first = "1c7bb74241b368b2ac02126d848ee2ccb0a8cc48"
+second = "fe00549135c7b33c0671b256da4459183276ae1e"
+repair = "f233b5d7c869faf0b89b6af334e28b04fd9a47f5"
+file = "receiver/vcrreceiver/go.mod"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "e251e86a6e2a8a003ec2a1680255c052b26dfe91"
+group = "repair"
+round = 1
+cause = "config"
+two_changes = true
+reason = "the first change switched on a lint rule; the second added code that breaks it"
+first = "f6df0c0039ff0062c450e360747b67407bf74aae"
+second = "684357440cc2c7538ac87531fdb50dc33131920b"
+repair = "e251e86a6e2a8a003ec2a1680255c052b26dfe91"
+file = "receiver/httpcheckreceiver/scraper.go"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "5af8c701ef426e08b30cb976933fe4256ce51233"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "upgrades a linter and fixes what it finds"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "8021e74f2d5c21b5e4755642425c65baaa96cc9a"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "old C library versions lack a symbol"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "488a12f31790920f8d8974dbbbff98a103450b02"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a test that casts the processor to its type; the second made the factory return another type"
+first = "f68e846f003e2bc8787dd12f5b755b3490ec67da"
+second = "d69fe50d272b0e053d65179faef08524863e3f71"
+repair = "488a12f31790920f8d8974dbbbff98a103450b02"
+file = "processor/tailsamplingprocessor/processor_test.go"
+symbol = "tailSamplingSpanProcessor"
+evidence_first = "the factory returns *tailSamplingSpanProcessor, as the new test asserts"
+evidence_second = "the test is not in the branch; its own tests use shard0()"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "08a60f58fb107a5b8cc68bb2dfdb17eb3209095b"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "new code broke a lint rule that had been on for over a year"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "1bee9343debacd7c08d96ea03534ae6b5b780c6c"
+group = "repair"
+round = 1
+cause = "config"
+two_changes = true
+reason = "the second change switched on a lint rule minutes after the first added code that breaks it"
+first = "d9dd32d7dc16831a5868b9b756be86e2d3c4a73f"
+second = "fe3a2b91d6ced1e5b4d6bbea5f9334206bbcba82"
+repair = "1bee9343debacd7c08d96ea03534ae6b5b780c6c"
+file = "exporter/datadogexporter/factory.go"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "b4428fb2b9abfc650c69687350459243ebfbd6e7"
+group = "repair"
+round = 1
+cause = "generated_file"
+reason = "generated README not regenerated after one change"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "d25e2ed872d46cd5821502e688195f88fe2cf6aa"
+group = "repair"
+round = 1
+cause = "config"
+two_changes = true
+reason = "a new minimum Go version switched on a lint rule; the second change added tests that break it"
+first = "fa8fb906efe39067a69e55629e06dfe9f8cd221d"
+second = "8888fbfad0cc0b6496b56670669855a105dfb7f2"
+repair = "d25e2ed872d46cd5821502e688195f88fe2cf6aa"
+file = "processor/tailsamplingprocessor/processor_test.go"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "b22c4d6e909f81f3f6afdd2c694bdfceb55e0400"
+group = "repair"
+round = 1
+cause = "config"
+reason = "wrong make target in one workflow"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "2c89a14cb045780982d27ed8a9ece3e2b04feee0"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a dependency lacked symbols on FreeBSD"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "e2f012de6d31f36a95927bf49de8c2e249fd8ee5"
+group = "repair"
+round = 1
+cause = "config"
+reason = "integration tests hung after a CI split; partly a revert"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "e56538c1107f18db90c4243f849dbe3bf1a7376c"
+group = "repair"
+round = 1
+cause = "generated_file"
+reason = "a generated list was not regenerated"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "326f9c56c075e6e9c655dc2ec587bb20ba93177b"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "an indirect dependency broke actionlint"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "bfb02aa04b2e433bcbb82cfd1384f21ae2d2aa83"
+group = "repair"
+round = 1
+cause = "config"
+reason = "go.mod not tidied; the branch already had the update it clashed with"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "6636fdecd5ff494c49c655b339549d0127492bdd"
+group = "revert"
+round = 1
+cause = "external_dependency"
+reason = "a dependency's new major version broke cross-compiling"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "f432d531441a2631e46533feec8ede52e96e7e39"
+group = "revert"
+round = 1
+cause = "config"
+reason = "a workflow change did not work"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "71421d3f289c46c6d106576e5ae891daaad00a8a"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "the change made its own test fail every time"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "2c141764880201532ae4293884e7acb9fb89e54d"
+group = "revert"
+round = 1
+cause = "config"
+reason = "a build tool change did not work"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "e98fcfef4c01e41e4d5ef2fa119a8a76ce879827"
+group = "revert"
+round = 1
+cause = "external_dependency"
+reason = "a dependency update broke the AIX build"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "dbb4bd456583047ce754156ba3ee277e956c5544"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change added a test that calls a function; the second renamed that function"
+first = "489a35a76d8825bf018892f6be11856cf7925d6a"
+second = "e03d5214d44ff17ff5200aa724965ca2a1033e91"
+repair = "dbb4bd456583047ce754156ba3ee277e956c5544"
+file = "pkg/ottl/ottlfuncs/func_is_root_span_test.go"
+symbol = "NewIsRootSpanFactoryNew"
+evidence_first = "the function is still defined"
+evidence_second = "no use of the name is left in the branch"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "2ea82d958cf06b196e80d5513f4a17adb1a36ee2"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change removed the mutex embedded in TraceData; the second added a file that calls trace.Lock()"
+first = "b61bcf64ba8378e0b2efc13bc4ddb6a592e7030f"
+second = "6a0b9159b7f0e952903bd5cb9c427b2b4a56ef07"
+repair = "2ea82d958cf06b196e80d5513f4a17adb1a36ee2"
+file = "processor/tailsamplingprocessor/internal/sampling/bytes_limiting.go"
+symbol = "TraceData.Lock"
+evidence_first = "bytes_limiting.go does not exist yet"
+evidence_second = "TraceData still embeds sync.Mutex"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "07a9611f4b814f5f267d33f76f71758f559c1365"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change updated a dependency that renamed a field, and all uses; the second added tests with the old field name"
+first = "c9e3f1ab8cc431ca4c2970e188d8575706e43df9"
+second = "0087046281afca6f7607703841fd8cecbc778dae"
+repair = "07a9611f4b814f5f267d33f76f71758f559c1365"
+file = "exporter/coralogixexporter/logs_client_test.go"
+symbol = "TLSSetting"
+evidence_first = "no TLSSetting left in the file"
+evidence_second = "the branch still uses the older configgrpc with TLSSetting"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "2cd956a8b9f8f6c07c22e6b59cf6fa6c47e4049b"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a workflow ran on every label change"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "c413eeb8f0e9b29d1dcf72957d6871e8e92eb147"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "upgrades a linter and fixes what it finds"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "62fa02ae00529049c623b90d807c818b9b5acc59"
+group = "repair"
+round = 2
+cause = "config"
+two_changes = true
+reason = "the first change switched on a lint rule; the second added code that breaks it"
+first = "fe3a2b91d6ced1e5b4d6bbea5f9334206bbcba82"
+second = "6f8b3ce4a888baeacd01b7cbc1202bb4ea4249e2"
+repair = "62fa02ae00529049c623b90d807c818b9b5acc59"
+file = "receiver/splunkenterprisereceiver/scraper.go"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "d1ad7a4ad6343dda1d37421c3a5bb2c8e5b9765f"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a security fix merged from a private fork, where lint does not run"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "a778be9a1d775aef5cf8074df3546d7f7e156b04"
+group = "revert"
+round = 2
+cause = "config"
+reason = "a workflow change rolled back"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "6b9b4ad05d8457ffdf9b1b418c0217c3858ab049"
+group = "revert"
+round = 2
+cause = "config"
+reason = "a runner change rolled back"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "765ed69d45e1220dfedb7ebdad8df5d09c9e73a5"
+group = "revert"
+round = 2
+cause = "two_changes"
+reason = "the first change updated a dependency that turned two number fields into pointers; the second added a test that assigns numbers"
+first = "b4ee7bee77c8fcbf36f6a92bd430ada982262fca"
+second = "20a49b7d9a3771ddce731f375d5f6d60690cb722"
+repair = "765ed69d45e1220dfedb7ebdad8df5d09c9e73a5"
+file = "exporter/elasticsearchexporter/config_test.go"
+symbol = "MaxSizeItems"
+evidence_first = "no plain number is assigned to MaxSizeItems"
+evidence_second = "the branch still uses the older exporterbatcher, where the field is a number"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "8ef1f0a5435b01bb91f9e19237838f5d62b6d0c1"
+group = "revert"
+round = 2
+cause = "external_dependency"
+reason = "a dependency update rolled back"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "a151d166411c4e6e83324fff117d6fd49db751e8"
+group = "revert"
+round = 2
+cause = "config"
+reason = "a build tool switch broke a CI check"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "453ac81ca3dff9c82a2d52d335546b95b28bb99d"
+group = "revert"
+round = 3
+cause = "config"
+reason = "workflow permissions too tight"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "af8fc66c74ddd10f30b56bed025a01f79e3768a3"
+group = "revert"
+round = 3
+cause = "config"
+reason = "Go version used by the vulnerability check"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "bf85ce170c83240bf6dfdfd54689afcc2d59221a"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "broke the Windows tests, which its own PR did not run"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "b355c1b032885244dde1875927493faed48bfdb0"
+group = "revert"
+round = 3
+cause = "config"
+reason = "a Makefile change broke a workflow"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "9f84a6c92c0e28c7f2be4e925d2ef05e800076fc"
+group = "revert"
+round = 3
+cause = "config"
+reason = "a workflow posted too much"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "9788775639ac1ac541bf37ecdfab39e759cedcfb"
+group = "revert"
+round = 4
+cause = "external_dependency"
+reason = "a dependency update rolled back"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "67d9485fbc832f5fc2afcc299e60a6bf876538d1"
+group = "revert"
+round = 4
+cause = "external_dependency"
+reason = "a dependency update rolled back"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "1b7307b97abdd4814a9f0afc5ab4e742ac634a99"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "design decision"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "bdf034a13dea978fb907e8d569d5dc90c36c4946"
+group = "revert"
+round = 4
+cause = "config"
+reason = "a workflow did not work"
+
+[[candidate]]
+repo = "open-telemetry/opentelemetry-collector-contrib"
+sha = "7ae7e0159823b630b406ab635473394f5676cdf6"
+group = "revert"
+round = 4
+cause = "external_dependency"
+reason = "a dependency update rolled back"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "970f0ef31c345505cb4506df7e68e320e1f7c332"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing; that check did not gate main yet"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "9de990ecfa05b9593629ab4b4086e4a6b6448563"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a dependency release lacked wheels"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "d7b440bf4318454a1d7472f77c3b29d9576e0983"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "7e7f2a2ccf493e58b34d06e53951905bb45fd804"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "51064ba24094a943a1e1916a71899531303b2256"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "new code used a nullable column that had been nullable for a month"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "363ae9be1cf8104f6958cd577e8bcd2ae5050775"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a path missed when the sources moved"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "63e54f68dfdb92f16f56f3bbcafe6576ebefeef1"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "bd38225727abb6a0df3f4ea0e6fc68fa388f0632"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "upgrades mypy and fixes what it finds"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "734960df055b09cfa52a905664acfd576a504cc9"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "follow-up to one typing change"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "a4ea3ffc405264eaf028b1ef3b17f6829589ff5b"
+group = "repair"
+round = 1
+cause = "config"
+reason = "an old pin was left in one script"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "1b6ff208d300fd0a14dec0eabaa769f2c62a09c7"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a new start-up step leaked a log handler into later tests"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "b625c70f20aecef5eb6e815a02ef2610d3f0625d"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a build path missed by an earlier change"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "d2e8dd49271707728c58959fd6058178fe3e6d39"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "1848010b3bb810b5eda7fb836d617e9bbcf29748"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a dependency's types changed"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "bcf74de0e2d88365258e0ee5fc13c3409388743c"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "an incomplete fix the day before"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "6a703dd1f795784e446742dddf412b0fe3b4e4a0"
+group = "revert"
+round = 1
+cause = "external_dependency"
+reason = "a dependency update rolled back"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "1621508b108095ac944144f5c9565d124dc6be85"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "reverted for a wider discussion, not for a break"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "9ebc264474116c3f190e68895952247071b8f114"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "2874061932be696bddcec39f193b95289b7d6afb"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "one commit in a series got the check wrong"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "84e95b65f5b6f118be5c563be31990bdc520383b"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "the change made its own tests fail"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "6b547f9b611c65e98b301125cc5227c1bdd02d00"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a new rule file broke the lint command for generated code"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "834385195f525f841d250cc8e6a4e00c51e165b4"
+group = "repair"
+round = 2
+cause = "config"
+reason = "CI ran more than it should"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "8879eb8cf23cea724d0d0cc251b27b235fc979e3"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "found by a mypy upgrade"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "69c798a4f7a1b88c3cec1626d958e55094e9e049"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "one change broke a lint rule its PR should have caught"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "8ecca1dfbab934d2a988e1e27c5feca4ef3f24b6"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a check that tool versions are current"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "958f77fbb13303fd404ce16cefe40f47780f858d"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a README badge"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "0e3312d035edf23a61c68a26fe170dbd01178fe9"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "b7ef55a495d56eda59007dcf83216ea7f25936aa"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "part of the move to stricter typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "c43c778a76dd4b37950299c2417b8e4f3e92c59d"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "one packaging change left stale plugin names"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "92e6729cfc4a1fe5594bb999eab4f5ff7cd741b8"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a docstring broke the style check"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "d5c04a199717a7b2601203a8ea8d95aff1f267a5"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a CI check ran on pushes where it should not"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "62a0eb71731edbe5fd41aa7b85d764e65826ee84"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "208eab43bc86e193e3bed55d0e9b3232a45ad951"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a build script ignored its filter"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "8e5755bd5b16ac606f1d46f3d38d5645b71f1579"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "removing a test skip exposed an import that needs an optional package"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "85a06653155b126c30d80500ed96d9270c1eeb6a"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "follow-up to a first try at the same types"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "e2bb922a99cee49e8094938e708b9a35500e2823"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "fe5d81a922493f35748b004b76754110c9cb7a35"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "83e01cced6202b4b27b860a82ef1967e49105828"
+group = "revert"
+round = 2
+cause = "config"
+reason = "a verification step switched off and on again"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "b7fcda5136f0600ce74f600129ac800a43177df1"
+group = "revert"
+round = 2
+cause = "config"
+reason = "quarantined tests must not fail the run"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "dfca2cd9e6d20dd8136614b7f9ec785b30277ce0"
+group = "revert"
+round = 2
+cause = "config"
+reason = "a CI test option rolled back"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "fdabc9fa6372140f127c3c868cda6cb73022d535"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "stricter typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "0a02ded3e67ee5ef3f8f3ccc7554d08e4150aa2c"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a UI fix; \"error\" and \"import\" are in the feature's name"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "0d527b7226584bedd6ccb6785d9511ef366e4af5"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "32-bit targets were never built"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "91fbcbff93b00b73da64f5dfbb473470679475fc"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a command named \"lint\""
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "dd0ff5ad8d288401e261cb2e7fa2b971abc6f58e"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "moves a check to a schedule"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "94e189618aba7df9cc619152a8988ab20c202ed0"
+group = "repair"
+round = 3
+cause = "external_dependency"
+reason = "build tools pinned after an outside release broke a build"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "1724107d5608bf921af8120272001adb7b921ba5"
+group = "repair"
+round = 3
+cause = "config"
+reason = "integration tests chosen for the wrong platform"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "1a3162c9af21c5cbd31b72a498f296915abad191"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "YAML indentation in one file"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "e85b61dd40ef6a1a16fd9260aff4fe6f228be6e8"
+group = "repair"
+round = 3
+cause = "config"
+reason = "an exclude pattern matched too much"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "9775ae0b72c1cff08992c8d4e7da986e8f20b59e"
+group = "repair"
+round = 3
+cause = "config"
+reason = "a check that tool versions are current"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "b81f7c2bc8c1ecc62183fa84962442906b87ddf8"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "typing change that missed two packages"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "b54700e7b75470f98ff963d6314ba21536f24360"
+group = "repair"
+round = 3
+cause = "config"
+reason = "a hook pinned to the wrong revision"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "1a8d872c6d576736539e9b6f0b7fb786388ed1df"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "ea4e05b3d84c3833adc5580232691e8c67ad13d2"
+group = "repair"
+round = 3
+cause = "external_dependency"
+reason = "a dependency's types changed"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "b55fca0330f52b456a4ee2a3856d5ef7ef8bfc62"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "f3d292053ebffaf5fa9c8dfbe8d83ac74edd9487"
+group = "revert"
+round = 3
+cause = "external_dependency"
+reason = "a dependency update rolled back"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "c3f9da4846c8bde6b70aff771615d39e010decb0"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "1204920d2b08bcd687490c7303dd26689a357b43"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "1b795f6e2d6ec9db5f6d54c1b4f1cd824240439b"
+group = "revert"
+round = 3
+cause = "config"
+reason = "repository settings file"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "49a9fb6ec0b5d688d505c512c1a0d3e9ede108b7"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "a77625dfcc271210ccb7c9a838a72e4734287769"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing, in tests"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "f932eac81f3cab986b43badafea71a336e2fced4"
+group = "repair"
+round = 4
+cause = "generated_file"
+reason = "the generated API description differed after a dependency update"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "801f0316a8a35154dd391a2cd6cd44c2314e75dc"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "1a654344f03a98e64ae835686d24cbfad58de48a"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "a typing fix changed a return value a test relies on"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "cc2bb0d93ae4f54f0223a46245a16eba339c9b55"
+group = "repair"
+round = 4
+cause = "config"
+reason = "a check that tool versions are current"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "0f1ba974f9769f9e78328cc5693306b7420f8a90"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "0484dd7f755777380eeaf49b980189307d44eea6"
+group = "repair"
+round = 4
+cause = "numeric_threshold"
+reason = "one more query per loop went over a fixed limit; who used up the margin can't be shown"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "32b0040cd23b477972375edd4150aa1d6661a79f"
+group = "repair"
+round = 4
+cause = "config"
+reason = "an environment variable grew too long"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "bf2846be4417b7b6a84e16985ef49abd3f4de4b1"
+group = "repair"
+round = 4
+cause = "config"
+reason = "a check that tool versions are current"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "c66d54075b93b9e538d12bc4f536ec96c0e5fafb"
+group = "repair"
+round = 4
+cause = "config"
+reason = "a scheduled job lacked permissions"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "e62e5942a41717c75f19b42bdb87c82be1e618e2"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "part of the move to SQLAlchemy 2 typing"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "555ca215ae5c07dd1430da52083c4a3abb1370cc"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "a script edit left the new command unused"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "e2df9ef0597ded3f899f7cfb2e4a286e62fff5bd"
+group = "repair"
+round = 4
+cause = "external_dependency"
+reason = "keyword order matters to a dependency's types"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "699171a6d455cfd66ecc81fd5638129d06317826"
+group = "repair"
+round = 4
+cause = "external_dependency"
+reason = "a dependency release broke the type check"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "9a85faa9c55b907bd105ee41567bb7d55dab9f31"
+group = "repair"
+round = 4
+cause = "external_dependency"
+reason = "a build tool's new major version dropped an option"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "c636f475403cf565b2853ace31a5703f132ebbb4"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "f849bd55b80dcb6fac98706af92059f343efc630"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "48685e7715d02c643d73e39a3b1245b5fa7eb519"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "8021e24982e295ea01e5bba6b861f83cf173e450"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "process decision"
+
+[[candidate]]
+repo = "apache/airflow"
+sha = "af51d4fe622e35432a8b2eebd4b8e394bcf7c778"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "26b5f7a5f99221e512bc5710b14dab497d9132d5"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "unused argument in a security fix merged from a private fork"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "394fa9f40a3d600753f8eeefff5d6d4d1a0ebbeb"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change made a method take an object; the second, from a private fork, added tests that pass a string"
+first = "9e22c4b09b11cc6a6a5635b4f0c588fb4e01438b"
+second = "ecbec098837c7e544bcda19ed28a44394a12b7c7"
+repair = "394fa9f40a3d600753f8eeefff5d6d4d1a0ebbeb"
+file = "plugins/auth-backend/src/service/OidcService.test.ts"
+symbol = "verifyRevocationClient"
+evidence_first = "all callers pass an object"
+evidence_second = "written against a version whose method took a string (cherry-picked from a private fork)"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "fa6dd7a611e5938b42f7ee4f9792fba487012c5c"
+group = "repair"
+round = 1
+cause = "generated_file"
+reason = "an API report listed two keys in another order"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "a62111c8056c0a393c711a64206cc885e239bc7d"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "an option missed by one refactor"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "ff159f929b067db2461e55e81f14ffa08b51dc44"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "an unused import in one change"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "84bf4e5bae0201526ed56a1da0f5477fab342783"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a security fix; \"build ... URLs\" is not a build"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "5f0254515f6c64fdc2438c2eaa9673b0a849e570"
+group = "repair"
+round = 1
+cause = "generated_file"
+two_changes = true
+reason = "a generated API report was stale after both changes, though each had updated the reports it knew"
+first = "7e163ab4706dbdb3baaffe8e12737bd13f809f96"
+second = "d39c2dcce355cb8b362cf4c31b87be2243ca4d19"
+repair = "5f0254515f6c64fdc2438c2eaa9673b0a849e570"
+file = "plugins/techdocs/report-alpha.api.md"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "d06ba3a58ec93f854c3ad01a1e80215a379bfe35"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "pushed to main by mistake and rolled back within minutes"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "c47d2efd3f5ad3a093ae7f2f0d9b20dc28bcf501"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "0419acede2161aee565576c2a6182f423d69991a"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "pushed to main by mistake and rolled back within minutes"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "c1d0512d566fde772bc68bbc7a2e279ca818b565"
+group = "revert"
+round = 1
+cause = "external_dependency"
+reason = "a pin no longer needed after an outside fix"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "201add3d17ef6aecc9f769d27939f233ced2edb3"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "2bb6cdc6a6dc9bd4658edc41f5265b42911c5ae3"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "714bbb67e0987ffcf1b48f871e73aa815c87275a"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "5c3ebdbff5c813f8c0bfa48e3e7aada1070b8511"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "4eddd492247d289208af2275de5b9e98533130d8"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "55009be8a4917a65200ae4b562aeb9747f1538dc"
+group = "revert"
+round = 2
+cause = "external_dependency"
+reason = "a dependency pin put back"
+
+[[candidate]]
+repo = "backstage/backstage"
+sha = "12ad422d0d76e2cb63f248668fadd30056cfba62"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "design decision"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "bc37b30d5ad7be20a0f7e665a0bf99d0203a0574"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a tool version was out of step between two files"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "d8ba60d3a697757115e7c4b19876b500b6ad55c3"
+group = "repair"
+round = 1
+cause = "config"
+reason = "shell quoting in a workflow"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "3261044fcb3b0fb96c021f4e0ba0b7a7c25b5b77"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a build output was written the wrong way"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "06384d1f9252d9ce972ecf7e9f3556d5236eec24"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a documentation page broke the lint rules; the job had not run"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "747d3dc465b8cdcd94c7c9f2b17d2ca062936e9a"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a feature did not work with dynamic routes"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a required field to a Rust enum variant; the second added a crate whose test builds that variant without it"
+first = "202bba5998789d038a007f1fc67b1d90ee89602e"
+second = "0b9fffb187e26102a983fb57f152c8311e47b0a1"
+repair = "6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7"
+file = "turbopack/crates/turbopack-trace-size/src/lib.rs"
+symbol = "active_worker_threads"
+evidence_first = "the crate with the new test does not exist yet"
+evidence_second = "the row type has no such field"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "6dbaf95a1a0755008741dc966ff7268b85e41510"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a check had swallowed its exit code"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "ba20a5e8f26939b8963e2410dbc66d973ea9309b"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a product bug; \"build error\" is the feature"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "b28eb8e075a5436bd85e612d996332ecec062a86"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "new test variants lacked their expected output"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "34dd8d42fc06371831e2ed3f578e08eff3710d90"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a product bug for users' builds"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "6144980ce306a1d962304f1e3881ad2b84f5ff92"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "extends a feature's tests"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "3d1e0b3cf506ac2463a16eb4b4a0a160f0e9dd48"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a UI feature named after build errors"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "8200d896966c33e68169133fb019c1df73374040"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a new Node.js version dropped an API"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "7a59a7904a42012602ac3861ec2497594cf204d0"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "test pages did not fit a new test mode"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "f765823edda520806fb459177886ba8386ee94b1"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a product bug for users' builds"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "f0a056797af9ffe926bea71955743383dbeeb7b5"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "a test setting put back"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "4c70dd405a2d7c3eb58f507965eda7090ea659d4"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "48aebf9c571b29b60a080c6c6c23868739a86a75"
+group = "revert"
+round = 1
+cause = "flaky_test"
+reason = "a skipped flaky test switched on again"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "c2bba0ea269b42c3f5e47655a9daf41a3d4773e2"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "the clean-up caused regressions"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "631dd719283af2ac6534f4f82d2b8b12b1d57d55"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "pushed by mistake and rolled back at once"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change removed a parameter from a Rust function; the second added a call that passes it"
+first = "43381ce4ff05755f8a77463055d645742c384395"
+second = "c8d36d159e6d981d889e69e6ddc706312f6126d1"
+repair = "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2"
+file = "turbopack/crates/turbopack-ecmascript-runtime/src/browser_runtime.rs"
+symbol = "generate_source_map"
+evidence_first = "no generate_source_map left in the file"
+evidence_second = "the variable and the parameter are still there"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "f922205f9e860de24673269f81dea51e9e33b0cb"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a benchmark script fixed"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "2293d650f544881c36907a1f92881439096acff9"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change made a function async; the second added a call without await"
+first = "a430936c7f803767335eab151b294d69524621a2"
+second = "9e71bba0a0c85b04e306b4cd34c640f7a6b3b321"
+repair = "2293d650f544881c36907a1f92881439096acff9"
+file = "test/e2e/app-dir/cache-components/cache-components.test.ts"
+symbol = "computeCacheBustingSearchParam"
+evidence_first = "every call is awaited"
+evidence_second = "the function is not async in the branch"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "5a28b3d3ba2f95aac2bde9091e78b2cbb77450cd"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a lint warning in one change"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "e20f127a1f30d7fb7caadad9101074a355a44fea"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "completes a feature"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "65d222848dd0cb6a87f6e00d864068533bb54235"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a variable missing outside CI"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "ad93e452a458a27110e7cf5e8272e40d4741b756"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a product bug for users' builds"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "ec81c0e8f45e059ab27fea47ed9470bc250890f4"
+group = "repair"
+round = 2
+cause = "config"
+two_changes = true
+reason = "the first change added a lint rule; the second added code that breaks it"
+first = "e12bdb87ad0df58706c07448ffab78c410fcb133"
+second = "96b1500601de5ddeaf4cd169e9e2547f9886f90b"
+repair = "ec81c0e8f45e059ab27fea47ed9470bc250890f4"
+file = "packages/next/src/server/load-manifest.test.ts"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "2e114e44c56c796f634e1f8800417b8846fcf490"
+group = "repair"
+round = 2
+cause = "config"
+reason = "two lint set-ups disagreed"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "dabf1f664f882cccde8f19d7b760a782a6518914"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a product bug; \"main\" is not meant"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "b05d6d764216ffe22b0c802384fdda26f8841d6e"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "an unused import on some platforms"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "b11a172b15104bd6c6be0ef3eab4c9366c0995c8"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a typing error in a workflow file"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "d8cde2a57d586bfe7db588d8bfe4ff3d6830a4a7"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a product bug for users' builds"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "f92b159e57845db7a269817e04fc51dacf3e7689"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change replaced the imported names Page and Route by a namespace import; the second added a test that uses the bare names"
+first = "3eb1d035a6f19da1eb3755261e7da841fe9682b8"
+second = "eecc5f1c86d6cbf0a037aa03c0c7da5883a1fc02"
+repair = "f92b159e57845db7a269817e04fc51dacf3e7689"
+file = "test/e2e/app-dir/segment-cache/basic/segment-cache-basic.test.ts"
+symbol = "Page"
+evidence_first = "no use of the bare type Page is left"
+evidence_second = "the file still imports Page and Route from playwright"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "3884de9b4ef7f90d5ec451302c4b08c287a7223c"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a workflow trigger mistake"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "5742988dbe6b00a8fb1c676f24dfb992c3bdd289"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "6cc1049d4e2f67aa0f395f2ac3c6455ff3a5e6db"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "ed160544f9328f6b0faa04e15fed6bbe23259a3b"
+group = "revert"
+round = 2
+cause = "external_dependency"
+reason = "a toolchain update partly rolled back"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "a14cbc44d414ce268a1556591bdc09803c90ef65"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "b059afdf4f55c085ac67a451bfd2ee53cc688b62"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "an incremental build got slower"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "785e9660d47471d8585efad22de34813dd05b886"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a product bug"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "362b1efe98119b0b5bdc677ed77d1d8f3e8baef8"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "adds a target that had not been supported"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "00161ce1a3bc7d609afa30236d643d6fb98994ec"
+group = "repair"
+round = 3
+cause = "two_changes"
+reason = "the first change turned a Rust field from an index set into a Vec; the second added a call that only the set has"
+first = "fac43733becb2e2cb0b45081a05127c331b81692"
+second = "84112add6093585add91bfa157960e7db453908c"
+repair = "00161ce1a3bc7d609afa30236d643d6fb98994ec"
+file = "turbopack/crates/turbopack-core/src/module_graph/chunk_group_info.rs"
+symbol = "chunk_groups"
+evidence_first = "no get_index call on the field is left"
+evidence_second = "the field is still an FxIndexSet"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "8e5146f7c5387ae49f249e0375415f068ed600a2"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "a feature-gated line missed in one refactor"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "596443802d3f8616b46dca2007a8c5393110f6fb"
+group = "repair"
+round = 3
+cause = "two_changes"
+reason = "the first change made tests emit short export names by default; the second added a test that expects the original names"
+first = "a764068701ce0102ed70cdf3550b622f0003a40a"
+second = "680081dc7bd7110835219fbf918899e4cf809594"
+repair = "596443802d3f8616b46dca2007a8c5393110f6fb"
+file = "turbopack/crates/turbopack-tests/tests/execution/turbopack/exports/live/input/index.js"
+symbol = "zero_before_accessor"
+evidence_first = "the test is not there yet"
+evidence_second = "the option that changes the emitted names does not exist in the branch"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "4a99afc90f2afebbfe66afb932985029722b5846"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "link-time optimisation made one job too slow"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "5a44f652c983fb2b984bfae5c851b26a1d03e0d5"
+group = "repair"
+round = 3
+cause = "config"
+reason = "a workflow used the wrong bundler"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "c5b823e7b5163f80bec9115ba5e86bdeb1cce887"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "a documentation example broke the lint rules"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "a5a47b2a6e189c6537717e9abecbc25aee0aba14"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a product feature"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "52ea3cbabc0fe8e6b8cc8bdcc10843586c49c013"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a product bug for users' builds"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "b494f317ec430a64d280a5227cdf50fa4e985324"
+group = "repair"
+round = 3
+cause = "external_dependency"
+reason = "a React update logs a new message"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "e0d612eb7723eff156b8e2f1f9d1bc76c2f9c1bd"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a product bug for users' builds"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "683180bfb3f3ae24759360970787e60fc4fbf74b"
+group = "repair"
+round = 3
+cause = "config"
+reason = "test shards differed between jobs"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "7657545d157a04c3b21112f08e4675a4ebffeb5a"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "new code broke a lint rule that CI had just started to enforce"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "86312286153457178d32149166c7ced71e90831f"
+group = "repair"
+round = 3
+cause = "external_dependency"
+reason = "a dependency's build failed on Windows"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "608eec0504503b52a3df9d3c7c53c439d0c9c889"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "58ad0793da4b611124f557ea0768ad6d41fa0c51"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "the change broke an internal sync"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "f4fc1a642751869aa497002f9d05764e3c9beeac"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "memory use went up"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "199d975934aff4e90949370448a75fd5362b9ea9"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "artifacts became too large to cache"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "a32ddfdfd2f59e6899afc637132295fb188d9948"
+group = "revert"
+round = 3
+cause = "config"
+reason = "too many parallel deploy tests"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "006096cb75c24a5346050237ea85d36af07511ea"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "a product bug for users' builds"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "b821f423a6160f612dd70726841df5ff8e772bd2"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "made way for other work"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "c010ecb237a56b954bf67deba3226a9a580523c3"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "content timing"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "7f60746e127f84982dfb9a4dd1be42fc606f2e85"
+group = "revert"
+round = 4
+cause = "single_bad_change"
+reason = "the change broke a caching test"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "b89bbd82772784a98479d6c99b1b74156d588bdf"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "relands an earlier revert"
+
+[[candidate]]
+repo = "vercel/next.js"
+sha = "f1a69d7d76cddf40a144864f9d520453a1f1b4e3"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "cd7fe836b0278fb8a818d058009ab96ef6968b54"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change dropped an import that had no more uses; the second added tests that use it. A lint rule clash in another file was repaired in the same commit"
+first = "e8a36f7128339fb86da37761fcb60332667cde17"
+second = "7cf3cba27bec95fc6dfeaeb68b79471ddaaee1b7"
+repair = "cd7fe836b0278fb8a818d058009ab96ef6968b54"
+file = "tests/components/solaredge/test_sensor.py"
+symbol = "MagicMock"
+evidence_first = "no use of MagicMock is left in the file"
+evidence_second = "the file still imports MagicMock"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "51fbccd12509b020a15fd61f910946bde0bfe2be"
+group = "repair"
+round = 1
+cause = "flaky_test"
+reason = "tests shared a counter and depended on their order"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "bc7c5fbc860cea539e44fd3e4c2a5b20caa354a5"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "typing clean-up of tests"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "4deaeaeda048112c9ebd5e3883bccfcadb8dded6"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "follow-up to a first try at the same types"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "4866c775cec1d02fbd487eb6dd0547bd97b7155b"
+group = "repair"
+round = 1
+cause = "generated_file"
+two_changes = true
+reason = "a snapshot recorded before the first change was added by the second"
+first = "bedae1e12c324dae80ad291cfd175b75bbe48774"
+second = "49842379872c514db2f65333956a6f135e6b4e2b"
+repair = "4866c775cec1d02fbd487eb6dd0547bd97b7155b"
+file = "tests/components/enphase_envoy/snapshots/test_diagnostics.ambr"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "c74a298b5bbbc2d536eebd58bd923b5769330d6f"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a dependency pulled in a forbidden package"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "46b6557348530b18537527f4bc705bd0e2bd189a"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the patched name depended on import order"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "39c73cbbbd38b0d82ea30dfeef9395f874c45b75"
+group = "repair"
+round = 1
+cause = "config"
+two_changes = true
+reason = "the first change made sorted JSON a rule; the second added an unsorted entry"
+first = "96f84b2b99950cc786e05c86654016ce6e883f0c"
+second = "ca7332f597b35158bc94bf89880b6a3be8b9854e"
+repair = "39c73cbbbd38b0d82ea30dfeef9395f874c45b75"
+file = "homeassistant/components/telegram_bot/strings.json"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "bf9788b9c4724b46a0289342d6122477df2d883e"
+group = "repair"
+round = 1
+cause = "config"
+two_changes = true
+reason = "the first change switched on strict typing for the folder; the second added code that only passes without it"
+first = "e39897ff9a024b4f163e27c6a357e427ea2c7047"
+second = "d79dc8d22f73346ee406b95be32cc266cc686283"
+repair = "bf9788b9c4724b46a0289342d6122477df2d883e"
+file = "homeassistant/components/russound_rio/media_player.py"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "9222c8f8fc113c3f679f0c402b57a0f1f95f6dba"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change gave a base class two more constructor parameters; the second added a subclass that passes one"
+first = "27625a946b8ea5dc4982b10c4e24b4f0288e3fc3"
+second = "2fe8e772733a1290e7757191fd6df7981fe20467"
+repair = "9222c8f8fc113c3f679f0c402b57a0f1f95f6dba"
+file = "homeassistant/components/nobo_hub/switch.py"
+symbol = "NoboBaseEntity.__init__"
+evidence_first = "switch.py does not exist yet"
+evidence_second = "the base class still takes only the hub"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "4aade14c9ef30ae90afb0af0c1d0ec03f77db965"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change moved a text key to a shared one; the second added an entry that refers to the old key. A stale snapshot elsewhere was repaired in the same commit"
+first = "942bf2ef783f6c8a7dad738b9b5be45186577228"
+second = "cdd3ce428fcd5ca5aaed7d5576ca34f115d3ce55"
+repair = "4aade14c9ef30ae90afb0af0c1d0ec03f77db965"
+file = "homeassistant/components/lg_thinq/strings.json"
+symbol = "growth_mode::state::standard"
+evidence_first = "no reference to the key is left"
+evidence_second = "the key is still there"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "845572927c0ec960caca32476b807f8072de6fe6"
+group = "repair"
+round = 1
+cause = "config"
+two_changes = true
+reason = "the first change added a lint rule; the second added files that break it"
+first = "9286b517d341e16b471b70a6191815b3cc56f45e"
+second = "a7fd763570ef0c6b9612eb9458348f4eac14663c"
+repair = "845572927c0ec960caca32476b807f8072de6fe6"
+file = "homeassistant/components/cielo_home/__init__.py"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "56cc4044e436dd727308eeed91740201708cd4a4"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a dependency update changed types"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "ac5d4f4a81f56a2d924a8ad8fe24666cd164128b"
+group = "repair"
+round = 1
+cause = "generated_file"
+two_changes = true
+reason = "the first change added a snapshot; the second changed the value it records"
+first = "19951d9403da55381d0002f924aaa254e77a6c37"
+second = "9ce03c79f00c675e1b8330a82b6df684d951f9a7"
+repair = "ac5d4f4a81f56a2d924a8ad8fe24666cd164128b"
+file = "tests/components/nibe_heatpump/snapshots/test_number.ambr"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "fb5cca877bead93f5313757578563743c2ed028f"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a quality file claimed a rule was met; the branch already had the check"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "452b0775ee0062f41ce445ced60447fbf718c8f9"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "fafeedd01bd365ba697a1050cb24c9de27e9d958"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "the first message change was wrong"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "e20b88a54f016e0f3a9b01dd24a58f71a5cfbe4a"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "c3ee8efa7765d1cdf165aec3fb1c9e426b35535b"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "7a82aa4803d1ec15d759a671e2e034485a269e80"
+group = "revert"
+round = 1
+cause = "external_dependency"
+reason = "a licence exemption no longer needed"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "332a3fad3c6948f7157d63c1f869f12b2ec65b5a"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "a dependency's types changed"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "f11791f84d2f0c3bf5253e811753a5fb224e46d5"
+group = "repair"
+round = 2
+cause = "flaky_test"
+reason = "a test used the current date"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "5b8527f1e91a12e539e3532522830a8e31c27c60"
+group = "repair"
+round = 2
+cause = "config"
+two_changes = true
+reason = "the first change widened a lint rule; the second added code that breaks it"
+first = "3cea3f6575657f6fd5ae9344514d924b7550f803"
+second = "c498d4f14c040e4f477504cddbd62e3682c6cac7"
+repair = "5b8527f1e91a12e539e3532522830a8e31c27c60"
+file = "homeassistant/components/todoist/services.py"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "7e079303429335200da325c7830cc8a2232d323e"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "a dependency release broke CI"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "193720b4c6c04ae397ae50654ee4ca6143999123"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a workflow used a moving reference"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "ed15a01a6a286941a0df2862e831293c2e099a06"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a build script missed one requirements file"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "46a1dda8d86eb4f02629e27c2d0fd87af0d15ba0"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a workflow hardening broke a file pattern"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "52da429fb6cab96b6e7e8de697b304dd970516ac"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change split a base class and made a helper return the new, wider one; the second passes that result to a function typed with the old one"
+first = "ffba2717335e3c1b6593ef6ed5395c016b1689db"
+second = "aace0b0e0beb555017ca94489fa0de08c06ce4c8"
+repair = "52da429fb6cab96b6e7e8de697b304dd970516ac"
+file = "homeassistant/components/volvo/__init__.py"
+symbol = "AbstractOAuth2Implementation"
+evidence_first = "the volvo file does not use the type"
+evidence_second = "AbstractOAuth2BaseImplementation does not exist in the branch"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "4f2a7ce6d53cc80be493e3c5259510d2e9f1d8a3"
+group = "repair"
+round = 2
+cause = "generated_file"
+two_changes = true
+reason = "the first change moved an enum; the second added a snapshot with the old name"
+first = "c43ab4dbd18e6e48ca60817d1543961b22f5e86c"
+second = "c5d86d3eace2d3bef7fbd89cbba8fa41ad4ea3ca"
+repair = "4f2a7ce6d53cc80be493e3c5259510d2e9f1d8a3"
+file = "tests/components/scorpiontrack/snapshots/test_device_tracker.ambr"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "3a5196e834b2b66d0f54673f04e104b529878889"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "typing clean-up of tests"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "1bc582d4d2f24a614ed74599f408932dacaa1836"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a new integration broke a return type rule"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "a69a6893c0e95d6a49c252dc365c03d1a338db5a"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "be9b47539d6cd4145372c6a58ffceb4fba80f440"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "7678f8fddd0da3ecb2cc4cdbfd3308c18b4ee6d3"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "clearing statistics on unload lost data"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "9fd23a6d30b4d40e052a6e605d037fbca59dd467"
+group = "revert"
+round = 2
+cause = "external_dependency"
+reason = "a pin no longer needed"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "64da32b5f9ba5c86026339f71790a33084ea7639"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "7129544dc530def4a0fd22af0e187110ae6f3705"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "6c64204b74adeaa9d311fdc9fd92f3fa8173dcc5"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "fe348e17a3b709660fb5d24a193461fb19519892"
+group = "revert"
+round = 3
+cause = "external_dependency"
+reason = "a dependency update rolled back"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "5975cd6e09bf0ae679c48cd50a325989cd159101"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "b2b25ca28cb012ec30eedae5f5d3a94a99434234"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "d3a387482754d29ecc1eb8a27bd3d8ad4b0f8de0"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "42b50c71ec064297fb6623ae284305183be35f4e"
+group = "revert"
+round = 4
+cause = "flaky_test"
+reason = "the new tests failed now and then"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "18c5437fe708be2e36556a9c306ed055d66225d1"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "7ba94a680dacf007eca5f26e5e356d9202bee543"
+group = "revert"
+round = 4
+cause = "external_dependency"
+reason = "a dependency update rolled back"
+
+[[candidate]]
+repo = "home-assistant/core"
+sha = "173445431493df2c912aca087ac8131693665f98"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "0156f6e17c1e742a74bf46f4248b8007847398d1"
+group = "repair"
+round = 1
+cause = "config"
+reason = "an old base image could not be built"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "31e7bacdca59cf9543af5c86acbb8c9169d80eb9"
+group = "repair"
+round = 1
+cause = "config"
+reason = "an image build used a missing tag"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "0eabb569fbced0fc37d98ea6a6e6734d7a1b485e"
+group = "repair"
+round = 1
+cause = "config"
+reason = "an image build failed on another platform"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "b89a81cfcb38fabb983dd8dda4d025249d69c81f"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "removes calls marked as deprecated"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "a32f69590a9585adb12952dbc13f7137f37f49bf"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change left unused test variables"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "37afe38abf4edf76b0a3fb820e4e963263dda049"
+group = "repair"
+round = 1
+cause = "numeric_threshold"
+reason = "a metric needed a range, not a fixed zero"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "8d7db1d19e6fb80a8d56936de504c326baeef835"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "3bc8f01c74e80cb85e6f3813db1b410adba22bfe"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "9874e76ac44442ebfa33c824e2c57bcb9f0d2e5e"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "3165a764c5dd35a790ed9044446ca41c60ead4e4"
+group = "revert"
+round = 1
+cause = "flaky_test"
+reason = "a test sometimes panics because of a leaked goroutine"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "78c41fbcc9a1bad39021f22fbda516bfd04dbaeb"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "fb98a599a6811ee0b673883a0f471ec7b9e28083"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "5dd873be9566ddbebc7291bd8a6fb084d5ddf80c"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "the format change caused restore problems"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "1ed5965382e09c1fdc8b363c153e9ebee0942481"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "a release-time default switched back"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "2ab8f2d2b4490f3321da0cc07a3ca0cc504d1d3e"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "1c9840c58eafc01ddec038eb7fe2857120a2eb19"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "the kernel check was wrong for valid set-ups"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "32385309d3adfddd8d79f7a8e2e873db88a782b1"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "possible performance cost"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "57fbe0fb47fc3aebf98491ae52bfc24db12658e2"
+group = "revert"
+round = 3
+cause = "external_dependency"
+reason = "a dependency update rolled back"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "0798325ba13643358aa3ebb7c6ddc3006ac26a7c"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "23dc170619dd1b09377bf23ab9649bb3024275c7"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "d9538c2c8c204d244e95586f880702440edefe05"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given; the later change already had the test in its branch"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "6723beac00a3571761a2cae0dedad7f256e6cdcd"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "c79e13c177151a717e3123e5d9f1dbcbab893bc3"
+group = "revert"
+round = 4
+cause = "config"
+reason = "a CI setting put back"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "c01e10790ab14a23ee8874b428fb0ff35bbbdef2"
+group = "revert"
+round = 4
+cause = "external_dependency"
+reason = "a fix for one tool version rolled back"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "4d0d412686ff3a40a50e0f0c36ba248e596222ce"
+group = "revert"
+round = 4
+cause = "config"
+reason = "a test cluster config rolled back"
+
+[[candidate]]
+repo = "kubernetes/kubernetes"
+sha = "21525f39e08bf680b457cab285d73f4e537a52da"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "555f6469c6310165e2a2e1a4354eb578449260a2"
+group = "repair"
+round = 1
+cause = "config"
+reason = "packaging picked up files that differ per platform"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "f093f419f0f29d32df3009a264d470aba7224309"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier broke callers"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "f7b500c0e0af5e9e10765921dc4431b36012e803"
+group = "repair"
+round = 1
+cause = "flaky_test"
+reason = "a new smoke test failed in the product build"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "e9c39a60ce151299f6197024d877ef9d62b3b86f"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a pipeline condition used a function that is not available there"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "5734afd12be4ca96be20d4efd1fa5fb46b6b6d78"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "new telemetry used a reserved property name"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "42a44c0a9cf239be0cb1ae10ed4865a19d33a310"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier lacked an import"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "fae32c4c21fc40c9caaf480b4f7f28ca077a2be6"
+group = "repair"
+round = 1
+cause = "config"
+reason = "package start options"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "ce2c2f3c79a32b9917e32c61e058392dc5a1b6aa"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a compiler setting changed build output"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "25d137aeda7a73eb0b04d40dde49a83bf5f65cb9"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a rename missed in the same author's push"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "3e5f2755047ae1429cbedcb2277e37510725cd15"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a new workflow ran install scripts"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "5e0dc2f064c1cbf59132719deb9e7d4b541f79e5"
+group = "repair"
+round = 1
+cause = "unclear"
+reason = "the test's compile error can't be found in main's files"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "9ef3d038c703d4e3b93794955b800662664c4b97"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "the same break as 2f157094cb49, repaired twice within minutes"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "424ea5b80119c21b84731c955d848043227b9854"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a new workflow ran install scripts"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "490adb69a02d06615804ef53e67bf42985bb941e"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a use of an enum member; the second renamed that member"
+first = "e409efdad9deda8d4b95324d8db17cf15f933645"
+second = "b756565b44f1a885b103e00207eeed82c46b54f2"
+repair = "490adb69a02d06615804ef53e67bf42985bb941e"
+file = "src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts"
+symbol = "ActionType.SessionResponsePart"
+evidence_first = "the enum still has SessionResponsePart"
+evidence_second = "no use of SessionResponsePart is left"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "018b839d1b11f672c446fdf562166ec316816361"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a test pipeline did not build one part"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "a234109a108ad2ca78b7d0883688b0a84e3fab42"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "af74f12920dc6084ba169bed540f3837026b60db"
+group = "revert"
+round = 1
+cause = "external_dependency"
+reason = "a dependency update rolled back"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "5a67f6723697ece0b4a3915af0adcfbc28775aa5"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "5ae9f515ac6568c1d9cf6504073b44a05b641147"
+group = "revert"
+round = 1
+cause = "external_dependency"
+reason = "a dependency update rolled back"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "c0848ca7d184696da0ef28635d3e0a67ff3fd81d"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "unintended style changes"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "943e4769ffccd4c59a1508d9516d15ef297b4cbd"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier broke a check"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "02b0887072e416eef1b223125befb0115dad9fc6"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "one change leaked objects and failed the leak check"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "c21aca05cd901242c241a00c75d4a25530524cf1"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a network policy was too strict"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "b0008540dd7776da5ecfa5f0709af5b98b8a3d93"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change added a use of a private field; the second removed the field"
+first = "6b77674102534acce3bf5b4a29fe7b745fe40598"
+second = "6101c499fea6cbd6c7b1c08ffedc3eb7d3cb1430"
+repair = "b0008540dd7776da5ecfa5f0709af5b98b8a3d93"
+file = "src/vs/sessions/contrib/copilotChatSessions/browser/copilotChatSessionsProvider.ts"
+symbol = "_groupModel"
+evidence_first = "the field is still there"
+evidence_second = "neither the field nor a use of it is left"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "9c5e7fa8128531c86cb5b4f8118de806a21f0ccf"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change renamed an icon; the second added a use of the old name"
+first = "194bb1f17d45dbaae7083d1a4c10485155dbdff4"
+second = "49fd0a2d0d276d6d9a90c195a5c6d1aabe7a1813"
+repair = "9c5e7fa8128531c86cb5b4f8118de806a21f0ccf"
+file = "src/vs/workbench/services/extensionManagement/common/extensionsIcons.ts"
+symbol = "Codicon.extensionLarge"
+evidence_first = "no use of extensionLarge is left"
+evidence_second = "the icon is still called extensionLarge"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "1710d1283ac290b6856452eaf77afa5d58850fd4"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a pipeline parameter was missing"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "d9d821e7023b00578436ce0c578b30f8159f6349"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier did not compile"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "c30a65d2d2236101d34d1d68145511f7a3009f30"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier did not compile"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "9beeeadd5f5ee49c6285362d1c38c9d50f217b47"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "test doubles lacked an event; the branch already had those tests"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "b1b978c118c517376df3d95696201265e0d84264"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a build feed and file filters"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "2f157094cb495a990fcfe9043c37db2c1526cbd6"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "both changes added the same key to one object literal, in different places; TypeScript rejects the duplicate"
+first = "2a71cb14b38985064f1e641b90dd06fe006c0431"
+second = "320585af4f452d804f9fe106e113aac96e67148a"
+repair = "2f157094cb495a990fcfe9043c37db2c1526cbd6"
+file = "src/vs/platform/agentHost/node/copilot/copilotAgent.ts"
+symbol = "enableConfigDiscovery"
+evidence_first = "the object literal has the key once"
+evidence_second = "the object literal has the key once, in another place"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "3e8618636029e80f2f02ef4dfbbe38d0e5452f7c"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier did not compile"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "232e5a985c52dfe5653ecceeeead6f3064760c24"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a version number format"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "36f84aa3bcd066c52759c37037018fa5db4828ed"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a declaration file used a type its other user did not include; the branch already had that user"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "71692ffa91751f5cc69a9bd45d533bd0a654d3e0"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a function returned the wrong shape on macOS"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "4705f272670d50f54978a03b8646223196015925"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "5dcdc6c3ee0f02e239221c7e12146177b585fc7e"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "29c0ca5e1e78587b2717801be222cdeeb0b9b038"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "226d88883e926febb306d42209f1edb3ca1a83d5"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "3d6eb63d45688ab7578f40eccb513215261ffb03"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "603058db508edda2d316ecde3683f22f0df3cdab"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "a test file in the wrong folder"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "958e881cd1053ffc5c66cca865cea067158b9963"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier did not build"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "3fb3e1b9af15a69762892be569ce2195071dee1f"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a feature named \"Fix CI\""
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "b80d7d296e40277c15d4525761eece056e6ca84e"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier did not compile"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "ed18311fc0d39df7bf3e1118d6cb523ab9ebd69e"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "one change widened a protected method"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "48409a5d9f7d4c6275fc9cd522c89a9dca948ad4"
+group = "repair"
+round = 3
+cause = "config"
+reason = "a build file and its filters"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "38c912eb7d942ceec24165f4e7b255c48065840f"
+group = "repair"
+round = 3
+cause = "config"
+reason = "a pipeline used the wrong registry"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "93cc2b1a69b3aa3708c3206d9895a80ec0059d66"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a UI element named \"CI widget\""
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "d5b7cbacce9eb5ab1906568aa63d69c191a3a6ed"
+group = "repair"
+round = 3
+cause = "config"
+reason = "a container lacked a config file"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "084629c81c7a886374ee0c5784831e52ccffe335"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "the title only contains the words \"to Main Window\""
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "f3d5d1422e8d6cc9fc91986b0f12f48bccd5f55d"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "one change broke a local feature"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "f1b211e5ebf03457cd55e869dc33af09e681e358"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "new tests spied on a private method"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "03643810775dbd9182e542164153de9cd1cc2e3e"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "one change showed a control too often"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "6901acce9c8e11883b7426f3e8acd812230e0281"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "an interface gained a method; the branch already had the test double"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "7aafba5ad4d8f4369aed19da3e859e17508876b3"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier did not build"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "e166b7b679f77134d3b060944acd83885a551bb1"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "relands an earlier revert"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "94a9756f46480ccb4c32883506b636e165fdba1a"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "75ea5730ccc63ed68e9ee776ac07dadcda80c935"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "product decision"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "1c0b3b82e38a2bd40190f941ceebfc9cd9746939"
+group = "revert"
+round = 3
+cause = "config"
+reason = "lint set-up rolled back"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "819c80a16ad894c9c89ac8540fa16de369e72426"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "55505bf0b5b7abbe820137bf8e01bed9b72675cf"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "second try at repairing one change's test"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "58c1e2e3b5fad8e4582f4e1f6d652fbdd370c136"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier did not compile"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "8b6e23ae6695ef88f05f5359b9ff2b794a6c47a6"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "a pattern in the editor's task file was not escaped"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "b184dce8dba1777be7ccbc97661e5fdc5a675dbb"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "a new test file failed in the build"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "962113e37ab1bb521e3e931dc62a7c0a9e46146d"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "a test reached a private method that the build renames"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "2765d28c21c62c8f98ce97eab71cd273535a8bbb"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "a feature about failing CI"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "42f75324c5ca687c5950d9b2fc661206a31eb0b6"
+group = "repair"
+round = 4
+cause = "config"
+reason = "a check needed one more exception"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "6ccb5d4fef2e262caaa438c583b4fa059071eb09"
+group = "repair"
+round = 4
+cause = "config"
+reason = "a new workflow lacked install steps"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "ef400fc69fd6037f25526dd043e5f0664741736f"
+group = "repair"
+round = 4
+cause = "config"
+reason = "packaging picked up files that differ per platform"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "9a2c9f33e751370451c565f4cc552a6afff796a7"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "a feature about failing CI"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "5bfbf026164cb38e9c8f668bd37236f77eb3695f"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "a test assumed a development build"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "06a2bc84d0555f4c7ebd176809673e61fa49c6ff"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "security fixes; \"on main\" is in the title"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "4926127b0691c8cb11324892ff87647c17306d8b"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier broke a lint rule"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "5c8496abb6c667d9229e79ef9cc09947f3159c40"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "a namespace import broke the minified build"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "fd7faee71063ce226fc90862badf4cb5e0d9fb0a"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "the same author's push minutes earlier broke callers"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "000e601e5e27cd796fd1664e84f1206ab25a145c"
+group = "revert"
+round = 4
+cause = "config"
+reason = "a CI cache change rolled back"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "d63338e7a9f595607b2c2156a147533f092c02db"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "product decision"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "db7bcf59788523327660b1428c4e4bb1e8fa0974"
+group = "revert"
+round = 4
+cause = "config"
+reason = "a pipeline step switched on again"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "9670b57eecc77e4b79dea74d44ebd9bcc3d48b63"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/vscode"
+sha = "159bc7357b6fc8226d6d666a00475752a4b9c5ca"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"

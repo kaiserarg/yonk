@@ -1,0 +1,2 @@
+expressjs/express merge f6ec710 (https://github.com/expressjs/express/commit/f6ec710534e2944cc2c631cf71f63095ff30581c), file lib/application.js: git merged it cleanly, Yonk 0.0.1 left a conflict (benchmark of 2026-12-12). expected.js is git's merge (ort) result.
+expect: clean

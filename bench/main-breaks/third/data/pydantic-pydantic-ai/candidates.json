@@ -1,0 +1,1320 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "pydantic/pydantic-ai",
+ "head": "d90f31151cae358168a19239d32c2c7e8929c266",
+ "first_parent_commits": 5826,
+ "matched": {
+  "repair": 24,
+  "revert": 29
+ },
+ "dropped": {
+  "old_target": 1,
+  "nothing_in_window": 10
+ },
+ "repair": [
+  {
+   "sha": "45ed0ec35d95f08bbd0bd2e1e3f828c7ed9924c1",
+   "group": "repair",
+   "pr": null,
+   "time": 1738242069,
+   "title": "fix \"After CI\" job, set path",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bc4e0d8d796537a5907fda296c14cabec163efaa",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix \"After CI\" job, again?"
+    },
+    {
+     "sha": "83035695833de5b1bc28c5f98a60bd20790de60b",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "fix \"After CI\" job"
+    },
+    {
+     "sha": "0d32021d913a94eb24a400aa9fa50f5c4fc9a7d3",
+     "pr": null,
+     "hours_before": 0.6,
+     "title": "fix deploy CI jobs"
+    },
+    {
+     "sha": "d9415d55b7af326625fa7491373ca3ddc3a8fd69",
+     "pr": 815,
+     "hours_before": 0.7,
+     "title": "PR previews (#815)"
+    },
+    {
+     "sha": "de50759ba6e8a0cb965e103b6344c37df55e61f9",
+     "pr": null,
+     "hours_before": 1.0,
+     "title": "fix after-ci to not require checkout"
+    },
+    {
+     "sha": "01987c3569e1bc7c525a3d77232de31a3b38c896",
+     "pr": null,
+     "hours_before": 1.2,
+     "title": "fix after-ci"
+    },
+    {
+     "sha": "48f3c1dc6112f11c85e5398357a17c5e048a20d4",
+     "pr": null,
+     "hours_before": 1.2,
+     "title": "fix after-ci"
+    },
+    {
+     "sha": "e9a21c36e049845f7ba67a8fe52cf7be26ede829",
+     "pr": null,
+     "hours_before": 1.3,
+     "title": "adding docs preview after CI"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "4f1875dd54bcf8bbc3487154c622b183537e10ff",
+   "group": "repair",
+   "pr": null,
+   "time": 1744797715,
+   "title": "fix docs preview on main",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7f0433249762e0660bddd43bf9609023b6949552",
+     "pr": 1498,
+     "hours_before": 0.3,
+     "title": "Add `deploy-docs-preview` (#1498)"
+    },
+    {
+     "sha": "a4064f95520108182e82c8e677ae7eb7401d4198",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "use new env name in after-ci.yml"
+    },
+    {
+     "sha": "d676f16942131f615341d3853ab0cbada35fdf1c",
+     "pr": 1491,
+     "hours_before": 12.4,
+     "title": "Fix release CI job (#1491)"
+    },
+    {
+     "sha": "c83ff7ac9fd5f8b72d6d20290874f4bd4d248bd5",
+     "pr": 1482,
+     "hours_before": 27.2,
+     "title": "ci: send tweet on release (#1482)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "0d32021d913a94eb24a400aa9fa50f5c4fc9a7d3",
+   "group": "repair",
+   "pr": null,
+   "time": 1738239916,
+   "title": "fix deploy CI jobs",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d9415d55b7af326625fa7491373ca3ddc3a8fd69",
+     "pr": 815,
+     "hours_before": 0.1,
+     "title": "PR previews (#815)"
+    },
+    {
+     "sha": "de50759ba6e8a0cb965e103b6344c37df55e61f9",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "fix after-ci to not require checkout"
+    },
+    {
+     "sha": "01987c3569e1bc7c525a3d77232de31a3b38c896",
+     "pr": null,
+     "hours_before": 0.6,
+     "title": "fix after-ci"
+    },
+    {
+     "sha": "48f3c1dc6112f11c85e5398357a17c5e048a20d4",
+     "pr": null,
+     "hours_before": 0.7,
+     "title": "fix after-ci"
+    },
+    {
+     "sha": "e9a21c36e049845f7ba67a8fe52cf7be26ede829",
+     "pr": null,
+     "hours_before": 0.7,
+     "title": "adding docs preview after CI"
+    },
+    {
+     "sha": "2398e50502ec2286765b4ab1251f12d2db7045e8",
+     "pr": 725,
+     "hours_before": 2.3,
+     "title": "Port `pydantic_ai.Agent` to using `pydantic_graph` (#725)"
+    },
+    {
+     "sha": "f4fc435fbc966db372a17832a139742e21596216",
+     "pr": 810,
+     "hours_before": 13.0,
+     "title": "Add `Cohere` docs and additional (live) tests (#810)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "1501b37e0fa09d1cdc177650399e97a3d0b2fcfc",
+   "group": "repair",
+   "pr": 14688,
+   "time": 1795803384,
+   "title": "Fix flaky `test_args_as_dict_rejects_non_dict_json_under_optimization` by compiling `args_as_dict` with `optimize=1` in process (#14688)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6b801daa038a40fd46b3e91447d387714f624978",
+     "pr": 14402,
+     "hours_before": 2.3,
+     "title": "Stamp model-stream events with a `ModelResponseOrigin` so consumers can tell retried and replaced attempts apart (#14402)"
+    },
+    {
+     "sha": "52aced1d27dca2c598bdfbb0b5ab4c6f128a68ba",
+     "pr": 14645,
+     "hours_before": 22.4,
+     "title": "Add per-tool `ui_visibility` so UI adapters can keep tool results from the client (#14645)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "0adb76a21fc3e1adad18d85796804ffeafde7cc0",
+   "group": "repair",
+   "pr": 780,
+   "time": 1737914008,
+   "title": "Fix CI by removing references to shutdown groq models (#780)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a72c8756986348e2b13ccc303e1ed8b78bfe3b85",
+     "pr": 772,
+     "hours_before": 25.2,
+     "title": "Fix typo in Google VertexAIModel documentation (mkdocs) (#772)"
+    },
+    {
+     "sha": "79978273f51b5e6a044fd85994cd2e70d2bbdbaf",
+     "pr": 769,
+     "hours_before": 42.0,
+     "title": "Remove ArgsDict and ArgsJson (#769)"
+    },
+    {
+     "sha": "c33fe4b156bcddda5bd87ee92c4e28c6d03eab3a",
+     "pr": 766,
+     "hours_before": 43.1,
+     "title": "Adding subclasses of `ModelSettings` to support specialized model requests (#766)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "a7d1d98ec913e72e4decd440f9005bda1f5ac158",
+   "group": "repair",
+   "pr": 5941,
+   "time": 1781542760,
+   "title": "Fix CI duration report baseline collection (#5941)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d6bd7991693f575168ee20ed0f6c98acc84a5c6b",
+     "pr": 5931,
+     "hours_before": 25.0,
+     "title": "Emit Logfire metrics for CI test durations (#5931)"
+    },
+    {
+     "sha": "9ddf50e23c136071a9ac914d5c76a280d730c5a7",
+     "pr": 5930,
+     "hours_before": 26.4,
+     "title": "Group CI test telemetry in Logfire spans (#5930)"
+    },
+    {
+     "sha": "7fc423324185c3613dc272aba3fce591afed2900",
+     "pr": 5923,
+     "hours_before": 40.1,
+     "title": "Track CI duration telemetry (#5923)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "7ba103796eb487ad02d71f2e8be253bca65d6005",
+   "group": "repair",
+   "pr": 3284,
+   "time": 1761759823,
+   "title": "Fix send-tweet CI job (#3284)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5accf0f227030088906e5b9046123567871841c7",
+     "pr": 3283,
+     "hours_before": 0.2,
+     "title": "Disable uv cache for smokeshow as there's nothing to cache (#3283)"
+    },
+    {
+     "sha": "e2ba27ab42d58a6d2dabbbf8439484ee8944a0ab",
+     "pr": 3282,
+     "hours_before": 1.7,
+     "title": "Set GHA setup-uv cache-suffix for different package sets (#3282)"
+    },
+    {
+     "sha": "0e1f0d50e7964193cd2bd100056510b4d81f3f38",
+     "pr": 3271,
+     "hours_before": 41.3,
+     "title": "Don't prune uv cache in CI (#3271)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "4d261d5072bd23032c76269eba0b5921ad8c8d4e",
+   "group": "repair",
+   "pr": null,
+   "time": 1744798647,
+   "title": "fix docs preview on main, take 2",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4f1875dd54bcf8bbc3487154c622b183537e10ff",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "fix docs preview on main"
+    },
+    {
+     "sha": "7f0433249762e0660bddd43bf9609023b6949552",
+     "pr": 1498,
+     "hours_before": 0.5,
+     "title": "Add `deploy-docs-preview` (#1498)"
+    },
+    {
+     "sha": "d676f16942131f615341d3853ab0cbada35fdf1c",
+     "pr": 1491,
+     "hours_before": 12.7,
+     "title": "Fix release CI job (#1491)"
+    },
+    {
+     "sha": "c83ff7ac9fd5f8b72d6d20290874f4bd4d248bd5",
+     "pr": 1482,
+     "hours_before": 27.4,
+     "title": "ci: send tweet on release (#1482)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "a64dc1496e57d247c29d5b2679ac3ba838d77e58",
+   "group": "repair",
+   "pr": 1090,
+   "time": 1741620735,
+   "title": "Fix CI after merging outdated branch (#1090)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cad6cd2a9ca053e32610c4dff17792158dbbc040",
+     "pr": 980,
+     "hours_before": 1.0,
+     "title": "Add documentation of using `iter` for Graph interruption (human in the loop) (#980)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "543b4f810fdab24197cfd9ef30db1676fcc531cc",
+   "group": "repair",
+   "pr": 5564,
+   "time": 1779804423,
+   "title": "ci: Fix lowest-version CI dependency resolution (#5564)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5c6aea57b7489e8e71a44b9c9956ccace2754326",
+     "pr": 5571,
+     "hours_before": 13.2,
+     "title": "fix(ui): Strip `force_download` flag from client-submitted `FileUrl` parts in `UIAdapter.sanitize_messages` (#5571)"
+    },
+    {
+     "sha": "0123cf065a7a50e75e96a3f9b5cc0f6dd4b414a0",
+     "pr": 5646,
+     "hours_before": 15.1,
+     "title": "gh-aw: add `pydantic-ai-stale-issues-finder` and share shim workflow fragments (#5646)"
+    },
+    {
+     "sha": "2f8868895c42c3c2183dae32bdae76082e0bc54b",
+     "pr": 5632,
+     "hours_before": 45.8,
+     "title": "deps: close dependabot alerts via lockfile bumps and one extras pin (#5632)"
+    },
+    {
+     "sha": "e6813ddd42db34e3f82d6c82a9b70d3595d24758",
+     "pr": 5589,
+     "hours_before": 47.9,
+     "title": "chore(deps): bump the github-actions group with 2 updates (#5589)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "38bf50ac55fdd7cb91ecc964e8288df2d0406a19",
+   "group": "repair",
+   "pr": 10080,
+   "time": 1791635718,
+   "title": "Fix the CI failures on `main`: per-test budget, subprocess guard, and Docker Hub rate limit (#10080)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4c6fc3ce0ae28d4a69533ff1aa20695210b03d97",
+     "pr": 10064,
+     "hours_before": 9.1,
+     "title": "Support Python 3.15 (#10064)"
+    },
+    {
+     "sha": "24baca87f553758308294d872d68e82e67efec16",
+     "pr": 10063,
+     "hours_before": 16.2,
+     "title": "Keep macOS `MallocStackLogging` noise from child processes out of the clai2 TUI (#10063)"
+    },
+    {
+     "sha": "1c96491fe883065efed53f365beb4e9738b4547e",
+     "pr": 10054,
+     "hours_before": 16.5,
+     "title": "Speed up CI by fixing the slowest tests, balancing shards by measured duration, and guarding test cost (#10054)"
+    },
+    {
+     "sha": "d1696e53f54db0c48eb0ac226d9b1be4a4c625bc",
+     "pr": 8745,
+     "hours_before": 20.5,
+     "title": "Record each failed `FallbackModel` attempt with its model, timing, error and usage, and count rejected responses in `RunUsage` (#8745)"
+    },
+    {
+     "sha": "79e314814dc9415d5a0c22289dbb6c7707d38048",
+     "pr": 6537,
+     "hours_before": 21.1,
+     "title": "Add a general `Caching` docs page covering how providers cache, cost, invalidation and monitoring (#6537)"
+    },
+    {
+     "sha": "d9a8a4bbee3f37d990a7a9e9bfdc71c8ddba4d33",
+     "pr": 9924,
+     "hours_before": 45.8,
+     "title": "Emit canonical session events from the `gh-aw` `clai2` runner (#9924)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "d676f16942131f615341d3853ab0cbada35fdf1c",
+   "group": "repair",
+   "pr": 1491,
+   "time": 1744752911,
+   "title": "Fix release CI job (#1491)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "eec1532a07eac676e62dc8124c0ee59bf6508639",
+     "pr": 1487,
+     "hours_before": 4.2,
+     "title": "Add Changelog (#1487)"
+    },
+    {
+     "sha": "c83ff7ac9fd5f8b72d6d20290874f4bd4d248bd5",
+     "pr": 1482,
+     "hours_before": 14.7,
+     "title": "ci: send tweet on release (#1482)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "fb24f32d38c6a295cc43dcfc81a6710cdc94b200",
+   "group": "repair",
+   "pr": 12933,
+   "time": 1794819533,
+   "title": "Fix 16 CI flakes in the tests, so a runner stall no longer changes their outcome (#12933)",
+   "files": 22,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "399bd253f1dff39820c9f4aac9142b21c96087bd",
+     "pr": 13566,
+     "hours_before": 5.0,
+     "title": "Fix flaky `test_run_sync_token_cancel_from_another_thread` by closing the event loop `run_sync` leaves on its worker thread (#13566)"
+    },
+    {
+     "sha": "2a690aacc8a9d987fdf517be22f1745932c0300c",
+     "pr": 12572,
+     "hours_before": 6.6,
+     "title": "Apply `FunctionToolset`'s `strict`, `sequential`, `defer_loading` and `include_return_schema` defaults to `Tool` instances (#12572)"
+    },
+    {
+     "sha": "8095ee8355431bdf561d0832528d70d11c18be1a",
+     "pr": 13475,
+     "hours_before": 31.7,
+     "title": "Add `WindowsWorkspace`, a PowerShell workspace for Windows hosts, and use it in `clai2` on Windows (#13475)"
+    },
+    {
+     "sha": "343a773983e8e392a48d8c0dac6aacb418894df0",
+     "pr": 12678,
+     "hours_before": 32.1,
+     "title": "Make harness test `skipif` guards portable when `os.geteuid` is absent (#12678)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "bc4e0d8d796537a5907fda296c14cabec163efaa",
+   "group": "repair",
+   "pr": null,
+   "time": 1738241939,
+   "title": "fix \"After CI\" job, again?",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "83035695833de5b1bc28c5f98a60bd20790de60b",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "fix \"After CI\" job"
+    },
+    {
+     "sha": "0d32021d913a94eb24a400aa9fa50f5c4fc9a7d3",
+     "pr": null,
+     "hours_before": 0.6,
+     "title": "fix deploy CI jobs"
+    },
+    {
+     "sha": "d9415d55b7af326625fa7491373ca3ddc3a8fd69",
+     "pr": 815,
+     "hours_before": 0.6,
+     "title": "PR previews (#815)"
+    },
+    {
+     "sha": "de50759ba6e8a0cb965e103b6344c37df55e61f9",
+     "pr": null,
+     "hours_before": 0.9,
+     "title": "fix after-ci to not require checkout"
+    },
+    {
+     "sha": "01987c3569e1bc7c525a3d77232de31a3b38c896",
+     "pr": null,
+     "hours_before": 1.1,
+     "title": "fix after-ci"
+    },
+    {
+     "sha": "48f3c1dc6112f11c85e5398357a17c5e048a20d4",
+     "pr": null,
+     "hours_before": 1.2,
+     "title": "fix after-ci"
+    },
+    {
+     "sha": "e9a21c36e049845f7ba67a8fe52cf7be26ede829",
+     "pr": null,
+     "hours_before": 1.3,
+     "title": "adding docs preview after CI"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "83035695833de5b1bc28c5f98a60bd20790de60b",
+   "group": "repair",
+   "pr": null,
+   "time": 1738241374,
+   "title": "fix \"After CI\" job",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0d32021d913a94eb24a400aa9fa50f5c4fc9a7d3",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "fix deploy CI jobs"
+    },
+    {
+     "sha": "d9415d55b7af326625fa7491373ca3ddc3a8fd69",
+     "pr": 815,
+     "hours_before": 0.5,
+     "title": "PR previews (#815)"
+    },
+    {
+     "sha": "de50759ba6e8a0cb965e103b6344c37df55e61f9",
+     "pr": null,
+     "hours_before": 0.8,
+     "title": "fix after-ci to not require checkout"
+    },
+    {
+     "sha": "01987c3569e1bc7c525a3d77232de31a3b38c896",
+     "pr": null,
+     "hours_before": 1.0,
+     "title": "fix after-ci"
+    },
+    {
+     "sha": "48f3c1dc6112f11c85e5398357a17c5e048a20d4",
+     "pr": null,
+     "hours_before": 1.1,
+     "title": "fix after-ci"
+    },
+    {
+     "sha": "e9a21c36e049845f7ba67a8fe52cf7be26ede829",
+     "pr": null,
+     "hours_before": 1.1,
+     "title": "adding docs preview after CI"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "94b43053ed648e98e1be78abdb73c82ae9d4423f",
+   "group": "repair",
+   "pr": 2304,
+   "time": 1753390454,
+   "title": "Fix docs build failure by adding MoonshotAIProvider to API docs (#2304)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2af4db60f725afd83ae7c559e97cde4757af6dc2",
+     "pr": 2277,
+     "hours_before": 7.4,
+     "title": "Add Vercel AI Gateway provider (#2277)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "78625442219685cd7f41a47bac95a966a7681e6a",
+   "group": "repair",
+   "pr": 10961,
+   "time": 1792633245,
+   "title": "Fix seven CI test flakes, and print every thread's stack when a test runs past 120 seconds (#10961)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cc2023378c63f898f81ec8743e408f624f8634b5",
+     "pr": 10711,
+     "hours_before": 3.2,
+     "title": "Keep the `clai2` `/resume` browser responsive with large session stores (#10711)"
+    },
+    {
+     "sha": "587f617379380d8c7dba109cb42478a905f99429",
+     "pr": 10740,
+     "hours_before": 13.7,
+     "title": "Add BoxLiteSandbox: a local BoxLite micro-VM workspace (#10740)"
+    },
+    {
+     "sha": "255a491205576d929390698302001a4b43596424",
+     "pr": 9341,
+     "hours_before": 15.9,
+     "title": "Add `DockerSandbox` harness capability that runs the workspace in a local Docker or Podman container (#9341)"
+    },
+    {
+     "sha": "ac2ed118fcca3895eaadea7f8961cd590de5681d",
+     "pr": 10866,
+     "hours_before": 23.9,
+     "title": "Lock Pillow 13.0.0 to close the open `pillow` Dependabot alerts (#10866)"
+    },
+    {
+     "sha": "7ff46e1e2d7cd7dc2200aaa7a3771c0cd9f7e773",
+     "pr": 10806,
+     "hours_before": 25.9,
+     "title": "Lock patched versions of 14 dependencies to close all open Dependabot alerts, including the `certifi` emSign root removal (#10806)"
+    },
+    {
+     "sha": "77b915a2c488c60aed1ac58cc9a66f1448d99cb4",
+     "pr": 9354,
+     "hours_before": 27.4,
+     "title": "Add provider-neutral model error categories like `ModelRateLimitError`, `ModelUnavailableError`, `ModelServerError` and `ModelContextWindowExceededError`, and `ModelHTTPError.for_category` (#9354)"
+    },
+    {
+     "sha": "56a59a53e24623ac5c002ebfddbdf42e741abc2b",
+     "pr": 10738,
+     "hours_before": 28.1,
+     "title": "Add `ElevenLabsRealtimeModel` for Eleven Realtime speech-to-speech models (#10738)"
+    },
+    {
+     "sha": "cac693270a489d95971e0685320497301070fabd",
+     "pr": 10610,
+     "hours_before": 28.6,
+     "title": "Add `DaytonaSandbox`: a workspace that runs `Coder`, `Shell`, `FileSystem` and every other harness capability in a Daytona sandbox (#10610)"
+    },
+    {
+     "sha": "4d229c69a11e386a452c57b0dc94dd3ba33c33f1",
+     "pr": 10698,
+     "hours_before": 37.6,
+     "title": "Fix flaky `CodeMode` warning-filter test under coverage on Python 3.14 (#10698)"
+    }
+   ],
+   "same_files_total": 9
+  }
+ ],
+ "revert": [
+  {
+   "sha": "5b4bacbcafc8dde64014244ff8a09db06eb07255",
+   "group": "revert",
+   "pr": null,
+   "time": 1782900931,
+   "title": "Revert \"fix: skip thinking-only OpenAI chat history messages\"",
+   "files": 2,
+   "target": "18bb7ce95a7127479771c09668d91629e34f1e1d",
+   "same_files": [
+    {
+     "sha": "f9c5e3fcaadc9dd0290939676863dfe7072170cd",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"test: tighten OpenAI thinking-only history assertion\""
+    },
+    {
+     "sha": "a3a837cc63d5bbf3dea9083343d69b125d567213",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "test: tighten OpenAI thinking-only history assertion"
+    },
+    {
+     "sha": "18bb7ce95a7127479771c09668d91629e34f1e1d",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "fix: skip thinking-only OpenAI chat history messages"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "a459860ab25439b6336bb1a39ccc01266df201aa",
+   "group": "revert",
+   "pr": 9546,
+   "time": 1790868866,
+   "title": "Revert \"Fix documentation link in AGENTS.md\" (#9546)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "394bc3278be3e60e42fdc5feef43e548b1114791",
+     "pr": 8900,
+     "hours_before": 0.0,
+     "title": "Fix documentation link in AGENTS.md (#8900)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f3f40fe37bef1ee152c5f10907c5041444b75ee5",
+   "group": "revert",
+   "pr": 3155,
+   "time": 1760370802,
+   "title": "Revert \"Add support for durable execution with Prefect\" (#3155)",
+   "files": 34,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "89381a24cb5dfb36af47b0631e1a3c981550750d",
+     "pr": 3074,
+     "hours_before": 0.4,
+     "title": "Add support for durable execution with Prefect (#3074)"
+    },
+    {
+     "sha": "40dab50643e24f143f6f29ecd5ccc728f5d767be",
+     "pr": 3152,
+     "hours_before": 5.3,
+     "title": "Include all API docs in llms.txt (#3152)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "93281e75c338541db4bbc5b1ac6c765f6d9dde00",
+   "group": "revert",
+   "pr": 3932,
+   "time": 1767747453,
+   "title": "Revert \"tests: Patch Prefect hang (#3930)\" (#3932)",
+   "files": 1,
+   "target": "be6232836cbc79e7d8577301d20f0dafac44d96d",
+   "same_files": [
+    {
+     "sha": "be6232836cbc79e7d8577301d20f0dafac44d96d",
+     "pr": 3930,
+     "hours_before": 2.3,
+     "title": "tests: Patch Prefect hang (#3930)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "97bbf3187173dbea546b5899df67eedf55419901",
+   "group": "revert",
+   "pr": 3508,
+   "time": 1763736453,
+   "title": "Revert \"feat: enforce message history starts with user message\" (#3508)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "556ee0957b729122eadb186c18b3c619d6c98372",
+     "pr": 3498,
+     "hours_before": 15.7,
+     "title": "Disable Outlines llama.cpp tests (#3498)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1b2760e1fdc5055f83a41ec376b22d75c30e5e45",
+   "group": "revert",
+   "pr": 3950,
+   "time": 1767830407,
+   "title": "Revert \"ci: Add automatic PR labeling for size and category\" (#3950)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8662f2cd7883237cb4d97c776bedd9ce9f5cc244",
+     "pr": 3933,
+     "hours_before": 0.5,
+     "title": "ci: Add automatic PR labeling for size and category (#3933)"
+    },
+    {
+     "sha": "ebc848d2907ae729dc76fca0a44f8b1fa849f191",
+     "pr": 3931,
+     "hours_before": 24.4,
+     "title": "chore: Clarify that maintainer will set PR label and don't consider PRs stale so quickly (#3931)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f9c5e3fcaadc9dd0290939676863dfe7072170cd",
+   "group": "revert",
+   "pr": null,
+   "time": 1782900931,
+   "title": "Revert \"test: tighten OpenAI thinking-only history assertion\"",
+   "files": 1,
+   "target": "a3a837cc63d5bbf3dea9083343d69b125d567213",
+   "same_files": [
+    {
+     "sha": "a3a837cc63d5bbf3dea9083343d69b125d567213",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "test: tighten OpenAI thinking-only history assertion"
+    },
+    {
+     "sha": "18bb7ce95a7127479771c09668d91629e34f1e1d",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "fix: skip thinking-only OpenAI chat history messages"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "136ffa9a2a60e1b98fe89db50884973ab4942259",
+   "group": "revert",
+   "pr": 503,
+   "time": 1734632948,
+   "title": "Revert \"Fix icon colors on docs homepage\" (#503)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a6260fcc7bb0ab531b2b853e81678502f1ba9d2b",
+     "pr": 501,
+     "hours_before": 0.1,
+     "title": "Fix icon colors on docs homepage (#501)"
+    },
+    {
+     "sha": "a390336ba7fd4c54a7cf74776f735ad9e4eb90c4",
+     "pr": 276,
+     "hours_before": 0.5,
+     "title": "Documentation: add grids, tables to make intro info easier to digest (#276)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7a09324cd5c2579952a78ecd12044400ed65bab3",
+   "group": "revert",
+   "pr": 1542,
+   "time": 1744976312,
+   "title": "Revert \"Update `feature-request.yaml` template\" (#1542)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7c1dd0c8da4a9b0ac0bcb84f1ee384d328e74eb3",
+     "pr": 1540,
+     "hours_before": 0.2,
+     "title": "Update `feature-request.yaml` template (#1540)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a60f0e11ca59ea82b90294ae12c1ef556af7965a",
+   "group": "revert",
+   "pr": 1244,
+   "time": 1742985322,
+   "title": "Revert \"use hyphen in docs\" (#1244)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "96c2f7453f681332f434a7f86feafb4cf347fe42",
+     "pr": 1241,
+     "hours_before": 0.1,
+     "title": "use hyphen in docs (#1241)"
+    },
+    {
+     "sha": "669d8099b83bc37c02470e155ba97d9741351de2",
+     "pr": 1239,
+     "hours_before": 2.4,
+     "title": "Remove non-provider parameters from models (#1239)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f74a093ae387b3bc92970c65eb6eef81e4be2b29",
+   "group": "revert",
+   "pr": 4202,
+   "time": 1770267033,
+   "title": "Revert \"Add PR auto-review based on rules extracted from past PR comments\" (#4202)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "282b30ea07cdd60103d53598ff50ff48340fe9a8",
+     "pr": 4199,
+     "hours_before": 5.9,
+     "title": "Add PR auto-review based on rules extracted from past PR comments (#4199)"
+    },
+    {
+     "sha": "bc49f61ab4f853f3564be4712475898bd0a63f6f",
+     "pr": 4185,
+     "hours_before": 31.8,
+     "title": "Tone down \"as much context as possible\" in AGENTS.md (#4185)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8c91c4b49e62d42bf3f85617f08febe09477f453",
+   "group": "revert",
+   "pr": 3293,
+   "time": 1761838880,
+   "title": "Revert \"Fix send-tweet CI job\" (#3293)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0739a4ad9eb5d8805d67695c480cc26e0e886bc6",
+     "pr": 3287,
+     "hours_before": 17.4,
+     "title": "Don't fail after-ci deploy-docs-preview if PR docs job failed (#3287)"
+    },
+    {
+     "sha": "03b2271157a11064c2559519fd14154a3e30db49",
+     "pr": 3285,
+     "hours_before": 17.8,
+     "title": "Exclude outlines from dev group (#3285)"
+    },
+    {
+     "sha": "7ba103796eb487ad02d71f2e8be253bca65d6005",
+     "pr": 3284,
+     "hours_before": 22.0,
+     "title": "Fix send-tweet CI job (#3284)"
+    },
+    {
+     "sha": "5accf0f227030088906e5b9046123567871841c7",
+     "pr": 3283,
+     "hours_before": 22.2,
+     "title": "Disable uv cache for smokeshow as there's nothing to cache (#3283)"
+    },
+    {
+     "sha": "e2ba27ab42d58a6d2dabbbf8439484ee8944a0ab",
+     "pr": 3282,
+     "hours_before": 23.6,
+     "title": "Set GHA setup-uv cache-suffix for different package sets (#3282)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "d10f036db45580abad82b2e49ded54ac393f17ea",
+   "group": "revert",
+   "pr": 2132,
+   "time": 1751642295,
+   "title": "Revert \"Use contextvars for tracking the MCP sampling model\" (#2132)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "49658f3e5fa701c8d6470872a097ae81d02ccf77",
+     "pr": 2117,
+     "hours_before": 40.7,
+     "title": "Use contextvars for tracking the MCP sampling model (#2117)"
+    },
+    {
+     "sha": "78009901a52c4559e314d34ffe59e4191d57a1dc",
+     "pr": 2118,
+     "hours_before": 42.1,
+     "title": "Use contextvars for agent overriding, rather than a local attribute (#2118)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "4f09bf07785d1c8360b4f66fa9bd6f8c633c815f",
+   "group": "revert",
+   "pr": 5522,
+   "time": 1779190782,
+   "title": "Revert \"Drop instrumentation v1 and default to v5\" (#5522)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b9d5bbeceffe3d7230332c3e34643f7ffa20d9c4",
+     "pr": 5511,
+     "hours_before": 0.3,
+     "title": "Drop instrumentation v1 and default to v5 (#5511)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "75f0400d39d89149763a0852cfd6011e95fe977c",
+   "group": "revert",
+   "pr": 9452,
+   "time": 1790767655,
+   "title": "Revert the `testmon` CI experiment (#9452)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "648f6f4643befd784674293ef498b39ba766a6e8",
+     "pr": 9445,
+     "hours_before": 3.1,
+     "title": "Make `testmon` reuse coverage caches across source commits (#9445)"
+    },
+    {
+     "sha": "c199a2efda543cbc2b22a5bdec0955a7b41fe4a0",
+     "pr": 9073,
+     "hours_before": 18.7,
+     "title": "Expose shared skills and directory `AGENTS.md` guides to Claude Code (#9073)"
+    },
+    {
+     "sha": "5aad68f2b7f6042c5f058c89671375b2a8859238",
+     "pr": 9287,
+     "hours_before": 19.3,
+     "title": "Cache branch coverage across selective test runs (#9287)"
+    },
+    {
+     "sha": "388b65af000289d6794a1419364ec42f813e1ddf",
+     "pr": 9281,
+     "hours_before": 20.3,
+     "title": "Stop the gh-aw pin reminder when `gh issue list` fails (#9281)"
+    },
+    {
+     "sha": "65a8efe7b0d5bb393e26e9de1a4bdf70c9215c6c",
+     "pr": 8910,
+     "hours_before": 21.7,
+     "title": "Point gh-aw consumers at `pydantic/pydantic-ai` and restore the engine pin reminder (#8910)"
+    },
+    {
+     "sha": "a5b47bffc35b46cdbccba715584e0d91089a9c17",
+     "pr": 9062,
+     "hours_before": 22.0,
+     "title": "Run the harness Temporal suites in the `test-durable-exec` job (#9062)"
+    },
+    {
+     "sha": "55ae557e4853c8d1962fcea33b3d96fa15bd1b8d",
+     "pr": 8906,
+     "hours_before": 31.7,
+     "title": "Run Pyright in its own CI step instead of the pre-commit `typecheck` hook (#8906)"
+    },
+    {
+     "sha": "aa4175cc11791d2e943671ab4f4d6aea2e662eeb",
+     "pr": 9027,
+     "hours_before": 35.4,
+     "title": "Remove sandbox live tests from pull request, push, and tag CI (#9027)"
+    },
+    {
+     "sha": "83b594103d6518192d4fcbf966057323b38e08c5",
+     "pr": 8983,
+     "hours_before": 36.5,
+     "title": "Install `pydantic-clai2`'s extra in clai2-only CI so coverage sees extra-gated tests (#8983)"
+    },
+    {
+     "sha": "af3ece3d80bb6dcb29cefdaecd300fdabf0e5c77",
+     "pr": 8960,
+     "hours_before": 39.7,
+     "title": "Run only the `pydantic-clai2` CI cells for pull requests confined to it, and drop the line-by-line review checkbox (#8960)"
+    },
+    {
+     "sha": "ef13bc118077307771a6455c86d8fabeb93363a8",
+     "pr": 8866,
+     "hours_before": 45.5,
+     "title": "Run harness capabilities in any workspace: `Coder`, `FileSystem`, `Shell` and the rest work through `ctx.workspace`, locally or in a sandbox (#8866)"
+    }
+   ],
+   "same_files_total": 11
+  },
+  {
+   "sha": "cda77a79cdfde33cca6491d7f4e1b5f63facd57b",
+   "group": "revert",
+   "pr": 8267,
+   "time": 1789091051,
+   "title": "Revert the `instrumenting-pydantic-ai` skill (#8267)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5aecb14f3eac5c9cbbab9dba676779be7132ad66",
+     "pr": 8242,
+     "hours_before": 2.8,
+     "title": "Add an `instrumenting-pydantic-ai` skill for the first-run banner to point at (#8242)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c317d5eb2b360dba73250b3ce55e876477fd31cb",
+   "group": "revert",
+   "pr": 3228,
+   "time": 1761158553,
+   "title": "Revert \"Only list MCP tools once, not at every agent run step\" (#3228)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2f195dc480324a2dd6a19ba21471addfeefc43a7",
+     "pr": 3227,
+     "hours_before": 1.0,
+     "title": "Only list MCP tools once, not at every agent run step (#3227)"
+    },
+    {
+     "sha": "e7171f3a883344f5a26db08cb8dcc824554462ca",
+     "pr": 3224,
+     "hours_before": 3.4,
+     "title": "Ensure toolset spans (e.g. MCP sampling) are nested under agent run span (#3224)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5f9a376fdf0b3b782e256b61a8bb642299d3d545",
+   "group": "revert",
+   "pr": 6301,
+   "time": 1783377911,
+   "title": "Revert \"fix(agent): honor `end_strategy=\"early\"` for `NativeOutput`\" (#6301)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f554f72f2cbacd64c1f241785619716403690dc8",
+     "pr": 5643,
+     "hours_before": 11.1,
+     "title": "send retry prompt for empty model responses instead of silent resubmit (#5643)"
+    },
+    {
+     "sha": "79e237956fb2e7b09f2a6d7a52f77273d6ae7e07",
+     "pr": 6279,
+     "hours_before": 11.4,
+     "title": "fix(agent): honor `end_strategy=\"early\"` for `NativeOutput` (#6279)"
+    },
+    {
+     "sha": "d7e399521c1d1a7f617af88dfa8ef0a213382761",
+     "pr": 6270,
+     "hours_before": 43.7,
+     "title": "Add `message` and `message_part` test helpers to collapse history-narrowing ladders (#6270)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "2e15bb7178cdc833967e7a90795678246baddfca",
+   "group": "revert",
+   "pr": 4847,
+   "time": 1774475660,
+   "title": "Revert accidental merge of unfinished feature (#4847)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cd0968c9ce3840264788779f227422e5beb2915c",
+     "pr": null,
+     "hours_before": 0.8,
+     "title": "Merge branch 'main' of github.com:pydantic/pydantic-ai into python-signatures"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "aff49a9272db28bfb83efca9124e9181ee835b1d",
+   "group": "revert",
+   "pr": 1172,
+   "time": 1742343448,
+   "title": "Revert \"(Temporarily) disable type checking for mcp-run-python\" (#1172)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b27a22f8e3f0a6e57c998e4dfd43749a1c6db440",
+     "pr": 1169,
+     "hours_before": 1.1,
+     "title": "(Temporarily) disable type checking for mcp-run-python (#1169)"
+    },
+    {
+     "sha": "87e0133b01fd33e01f235edd3831d3bf4eed3dba",
+     "pr": 1140,
+     "hours_before": 24.8,
+     "title": "MCP server to run Python code in a sandbox (#1140)"
+    },
+    {
+     "sha": "444f5d080b664f72ecb732980b19a8fb6dd52016",
+     "pr": 1100,
+     "hours_before": 31.9,
+     "title": "Add support for MCP servers (#1100)"
+    },
+    {
+     "sha": "1479995d690213f992f1fb5386fe68c43ba199fb",
+     "pr": 1150,
+     "hours_before": 33.3,
+     "title": "Version 0.0.41 (#1150)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "c7a3591dfb6d43678dbdb2e283d39975a81f6b75",
+   "group": "revert",
+   "pr": 2358,
+   "time": 1753807389,
+   "title": "Revert \"Remove older deprecated models of Anthropic\" (#2358)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8f20f9b576b5d6f465e294d8a3a2ce9e73034f1b",
+     "pr": 2345,
+     "hours_before": 2.0,
+     "title": "Remove older deprecated models of Anthropic (#2345)"
+    },
+    {
+     "sha": "004d63bd3cb05b846c6fbe447176bbff8709f7b4",
+     "pr": 2340,
+     "hours_before": 23.1,
+     "title": "Revert \"Pin tokenizers <= 0.21.2 as later 0.21.4 doesn't have required wheels\" (#2340)"
+    },
+    {
+     "sha": "33aaef1e17078636078919aa4e360738de7b2abf",
+     "pr": 2335,
+     "hours_before": 26.2,
+     "title": "Pin tokenizers <= 0.21.2 as later 0.21.4 doesn't have required wheels (#2335)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "9188e5187f7a1bb45abf9afdc38253d8815d1ed2",
+   "group": "revert",
+   "pr": 3921,
+   "time": 1767690451,
+   "title": "Revert \"Use in-memory SQLite for DBOS tests\" (#3921)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fe1ae9aa9253a974217d30e985f0c7082a45a925",
+     "pr": 3800,
+     "hours_before": 9.8,
+     "title": "Use in-memory SQLite for DBOS tests (#3800)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "004d63bd3cb05b846c6fbe447176bbff8709f7b4",
+   "group": "revert",
+   "pr": 2340,
+   "time": 1753724265,
+   "title": "Revert \"Pin tokenizers <= 0.21.2 as later 0.21.4 doesn't have required wheels\" (#2340)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "33aaef1e17078636078919aa4e360738de7b2abf",
+     "pr": 2335,
+     "hours_before": 3.1,
+     "title": "Pin tokenizers <= 0.21.2 as later 0.21.4 doesn't have required wheels (#2335)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b20b6cc471d6fc1537b72edc388d629eb361ca3d",
+   "group": "revert",
+   "pr": 4004,
+   "time": 1768405016,
+   "title": "Revert \"Update titles & add meta descriptors on docs\" (#4004)",
+   "files": 110,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d3f619008a287962566b4ce8b2fc56e773b2409c",
+     "pr": 3887,
+     "hours_before": 15.3,
+     "title": "Add SambaNova provider support (#3887)"
+    },
+    {
+     "sha": "c307395093bc8b849e803b08917460eb22d2fce2",
+     "pr": 3914,
+     "hours_before": 15.4,
+     "title": "docs: add Bedrock application inference profiles documentation (#3914)"
+    },
+    {
+     "sha": "318d1d78b39a2a1bd6b868f375194cedb089310b",
+     "pr": 3964,
+     "hours_before": 29.9,
+     "title": "Update titles & add meta descriptors on docs (#3964)"
+    },
+    {
+     "sha": "0f670025442f9b12c7c69f8cdf7f7f3e96c1765e",
+     "pr": 3991,
+     "hours_before": 43.2,
+     "title": "remove `beta` from paig docs (#3991)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "1e0e99c35cb75a0caa2a88a34af0e27b85917abc",
+   "group": "revert",
+   "pr": 3174,
+   "time": 1760534570,
+   "title": "Revert \"Fix `RunUsage.tool_calls` being undercounted due to race condition when running tools in parallel\" (#3174)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "afccc1b960b14d9c7ca842c9b139bde9a662c3be",
+     "pr": 3133,
+     "hours_before": 3.6,
+     "title": "Fix `RunUsage.tool_calls` being undercounted due to race condition when running tools in parallel (#3133)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

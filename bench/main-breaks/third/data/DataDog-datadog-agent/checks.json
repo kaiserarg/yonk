@@ -1,0 +1,308 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "DataDog/datadog-agent",
+ "yonk": "2f5a90bf4e018ad05d7191e4a5245ffadae8ba27",
+ "breaks": [
+  {
+   "candidate": "80b29cc0a7b8dc75447a6e2607c2fff7487b268d",
+   "merge": "dbed176b5f2ef37bab1f92a6c13e88858843f465",
+   "pr": 38170,
+   "kind": "squash",
+   "base": "aac65abcefb20cf2ce2450341e62c8fb348d3ab9",
+   "head": "a631b78e2c992271d5b7e6bca5121ef86f69d057",
+   "merge_base": "b821bc9c3beda0af589c04c0a4e39f0c0bbc9259",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 293,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "candidate": "db6fccbd5d492548a0ef6f9ecb87abb4bade9711",
+   "merge": "1f09e73f637ca131173cc3b19d928cdba9d183a6",
+   "pr": 38411,
+   "kind": "squash",
+   "base": "637f134e6af2496e3e3c0474711e16d2dc841770",
+   "head": "3b116cbd46a8377b727e5bc1280c63650d8f7c66",
+   "merge_base": "39476d097937ce83e8688ea46c3640d569ef57ca",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 254,
+   "findings": [
+    {
+     "path": "pkg/dyninst/compiler/snapshot_test.go",
+     "kind": "both-edited",
+     "symbol": "runTest",
+     "side": null,
+     "message": "both sides edited `runTest`; the combined change was never seen by either side, review it",
+     "line": 44
+    },
+    {
+     "path": "pkg/dyninst/throttler_test.go",
+     "kind": "both-edited",
+     "symbol": "enforcesBudget",
+     "side": null,
+     "message": "both sides edited `enforcesBudget`; the combined change was never seen by either side, review it",
+     "line": 35
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "12105229e37cfedebbb2132d51ae74b1404dc7bb",
+   "merge": "b3da0c10af8067da41026724240c4153073037b7",
+   "pr": 57323,
+   "kind": "squash",
+   "base": "e96574078cc106b0cdd56254e0522aa6131bd810",
+   "head": "c138ef01060d5ff8334c1c9d2121499d4ca15ba6",
+   "merge_base": "6461c6c6a3ac776ad66a346793cc7dd8e8619d14",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 1082,
+   "findings": [
+    {
+     "path": "pkg/opentelemetry-mapping-go/otlp/attributes/source_test.go",
+     "kind": "both-edited",
+     "symbol": "TestSourceFromAttrs",
+     "side": null,
+     "message": "both sides edited `TestSourceFromAttrs`; the combined change was never seen by either side, review it",
+     "line": 57
+    }
+   ],
+   "conflicts": [
+    "pkg/opentelemetry-mapping-go/otlp/attributes/source.go"
+   ]
+  }
+ ],
+ "sample": [
+  {
+   "merge": "350038eda272012da77904f83a921b99be87ae69",
+   "status": "ok",
+   "exit": 0,
+   "files": 96,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "98d11270ed1f615c52a829a736c4acb6832c7514",
+   "status": "ok",
+   "exit": 0,
+   "files": 33,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3162fc669d03dd8c02560cf4f90f7c8f5b56e0d8",
+   "status": "ok",
+   "exit": 0,
+   "files": 256,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "88d160a57faf8b2e7a48611477faed3918c2b274",
+   "status": "ok",
+   "exit": 0,
+   "files": 299,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "50c27c67014d906b1ffd9a5a815133d47248c624",
+   "status": "ok",
+   "exit": 0,
+   "files": 226,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fe3c26796a14c128991120820abef34bf3f62f71",
+   "status": "ok",
+   "exit": 0,
+   "files": 401,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "edef109f14dbee395e884c05682d4238b3f2b887",
+   "status": "ok",
+   "exit": 2,
+   "files": 73,
+   "findings": [
+    {
+     "path": "comp/snmpscanmanager/impl/status_test.go",
+     "kind": "broken-reference",
+     "symbol": "name",
+     "side": "theirs",
+     "message": "`name` was renamed or deleted by theirs, but ours added 5 uses of it that the merge kept",
+     "line": 28
+    },
+    {
+     "path": "pkg/logs/tailers/file/fingerprint_test.go",
+     "kind": "broken-reference",
+     "symbol": "name",
+     "side": "theirs",
+     "message": "`name` was renamed or deleted by theirs, but ours added 9 uses of it that the merge kept",
+     "line": 1048
+    },
+    {
+     "path": "pkg/security/secl/compiler/eval/variables.go",
+     "kind": "duplicate-definition",
+     "symbol": "var (",
+     "side": null,
+     "message": "ours added `var (` in pkg/security/secl/compiler/eval/eval.go and theirs added `var (` in pkg/security/secl/compiler/eval/variables.go; both are in the same Go package",
+     "line": 23
+    },
+    {
+     "path": "pkg/security/secl/compiler/eval/variables.go",
+     "kind": "duplicate-definition",
+     "symbol": "var )",
+     "side": null,
+     "message": "ours added `var )` in pkg/security/secl/compiler/eval/eval.go and theirs added `var )` in pkg/security/secl/compiler/eval/variables.go; both are in the same Go package",
+     "line": null
+    },
+    {
+     "path": "pkg/util/testutil/elements_test.go",
+     "kind": "broken-reference",
+     "symbol": "name",
+     "side": "theirs",
+     "message": "`name` was renamed or deleted by theirs, but ours added 2 uses of it that the merge kept",
+     "line": 31
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "556de4cc2713fa756d732994124a6a45bd7a8eac",
+   "status": "ok",
+   "exit": 0,
+   "files": 1691,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b433d18499758d9504aefdc29b3c99048105f107",
+   "status": "ok",
+   "exit": 0,
+   "files": 39,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c438fc8d03e0e38b81f0d182f1ba467f34aa376c",
+   "status": "ok",
+   "exit": 0,
+   "files": 506,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0bf3ea97fdfcfa5ba85952687d0c66803fd3caa8",
+   "status": "ok",
+   "exit": 0,
+   "files": 69,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "483ca20a30976bbdfe3207f08e463382c20570cf",
+   "status": "ok",
+   "exit": 0,
+   "files": 24,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "583e2b966cac22426131008f509bc7a1e7c3b676",
+   "status": "ok",
+   "exit": 0,
+   "files": 14,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "704371e41db7fbd3e09b3a0d14ea80f2d3386852",
+   "status": "ok",
+   "exit": 0,
+   "files": 55,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cf633cec60c45b550050955deb49191e4630b47a",
+   "status": "ok",
+   "exit": 0,
+   "files": 757,
+   "findings": [
+    {
+     "path": "pkg/clusteragent/autoscaling/workload/dump_test.go",
+     "kind": "both-edited",
+     "symbol": "TestDump",
+     "side": null,
+     "message": "both sides edited `TestDump`; the combined change was never seen by either side, review it",
+     "line": 34
+    },
+    {
+     "path": "pkg/clusteragent/autoscaling/workload/dump_test.go",
+     "kind": "both-edited",
+     "symbol": "createFakePodAutoscaler",
+     "side": null,
+     "message": "both sides edited `createFakePodAutoscaler`; the combined change was never seen by either side, review it",
+     "line": 41
+    },
+    {
+     "path": "pkg/clusteragent/autoscaling/workload/model/pod_autoscaler_string.go",
+     "kind": "both-edited",
+     "symbol": "PodAutoscalerInternal.UnmarshalJSON",
+     "side": null,
+     "message": "both sides edited `PodAutoscalerInternal.UnmarshalJSON`; the combined change was never seen by either side, review it",
+     "line": 331
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "71b4cd5f5c0b41353b62e9956f75d38b73a32915",
+   "status": "ok",
+   "exit": 0,
+   "files": 81,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4b725e9a2d3d8529041f00e7e044b899eec2e134",
+   "status": "ok",
+   "exit": 0,
+   "files": 100,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e8aa670415867b47f4394b482522da406ad58ec0",
+   "status": "ok",
+   "exit": 0,
+   "files": 675,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2790e7068c59cbc09379de0f101ac65da9c9cdaa",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8a94c11842a9618eb9992ec5028353ce0a73f69f",
+   "status": "ok",
+   "exit": 0,
+   "files": 580,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

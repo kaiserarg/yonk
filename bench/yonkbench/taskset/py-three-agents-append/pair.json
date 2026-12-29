@@ -1,0 +1,28 @@
+{
+  "id": "py-three-agents-append",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: three agents each add a function at the end of the same module",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "median",
+      "prompt": "Add median(xs) to stats.py and a test in test_median.py.",
+      "fake": "agents/median.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "spread",
+      "prompt": "Add spread(xs) to stats.py returning max(xs) - min(xs), and a test in test_spread.py.",
+      "fake": "agents/spread.sh",
+      "fake_delay": 0.3
+    },
+    {
+      "id": "variance",
+      "prompt": "Add variance(xs) (population variance) to stats.py and a test in test_variance.py.",
+      "fake": "agents/variance.sh",
+      "fake_delay": 0.6
+    }
+  ]
+}

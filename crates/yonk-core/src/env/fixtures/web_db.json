@@ -1,0 +1,93 @@
+{
+  "name": "yonk-test",
+  "networks": {
+    "default": {
+      "name": "yonk-test_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "image": "postgres",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "data",
+          "target": "/var/lib/x",
+          "volume": {}
+        }
+      ],
+      "expose": [
+        "5432"
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 5432,
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "web": {
+      "container_name": "web1",
+      "command": null,
+      "entrypoint": null,
+      "image": "nginx",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "8080",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "host_ip": "127.0.0.1",
+          "target": 5000,
+          "published": "5000",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "host_ip": "127.0.0.1",
+          "target": 5001,
+          "published": "5001",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 9000,
+          "published": "9000",
+          "protocol": "udp"
+        },
+        {
+          "mode": "ingress",
+          "target": 22,
+          "published": "2222",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "worker": {
+      "command": null,
+      "entrypoint": null,
+      "image": "busybox",
+      "networks": {
+        "default": null
+      }
+    }
+  },
+  "volumes": {
+    "data": {
+      "name": "yonk-test_data"
+    }
+  }
+}

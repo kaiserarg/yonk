@@ -1,0 +1,32 @@
+# Maintainer: kaiserarg <https://github.com/kaiserarg>
+#
+# AUR package `yonk-bin`: installs the prebuilt yonk binary from the GitHub
+# Release (the same archives install.sh and the Homebrew tap use).
+# pkgver and sha256sums are rewritten by packaging/aur/update.sh from the
+# release's SHA256SUMS; crates/yonk/tests/packaging_aur.rs fails if pkgver
+# drifts from the workspace version in Cargo.toml.
+
+pkgname=yonk-bin
+_pkgname=yonk
+pkgver=0.0.1
+pkgrel=1
+pkgdesc="Agent-native semantic merge engine that merges code entity by entity (prebuilt binary)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/kaiserarg/yonk"
+license=('Apache-2.0')
+depends=('gcc-libs' 'glibc')
+provides=("$_pkgname=$pkgver")
+conflicts=("$_pkgname")
+options=('!strip')
+source_x86_64=("$pkgname-$pkgver-x86_64.tar.gz::$url/releases/download/v$pkgver/$_pkgname-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("$pkgname-$pkgver-aarch64.tar.gz::$url/releases/download/v$pkgver/$_pkgname-aarch64-unknown-linux-gnu.tar.gz")
+sha256sums_x86_64=('FILLED_BY_UPDATE_SH')
+sha256sums_aarch64=('FILLED_BY_UPDATE_SH')
+
+check() {
+  "$srcdir/$_pkgname" --version
+}
+
+package() {
+  install -Dm0755 "$srcdir/$_pkgname" "$pkgdir/usr/bin/$_pkgname"
+}

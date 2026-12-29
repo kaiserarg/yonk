@@ -1,0 +1,83 @@
+name: Brew audit
+
+# Runs `brew audit --strict` on the rendered Homebrew formula
+# (packaging/homebrew/audit-formula.sh). On PRs and pushes that touch the
+# formula (pushes to swarm branches too, which get no pull_request run) it
+# audits the template with placeholder checksums. With a version (manual run,
+# or called from the release workflow once a release exists) it audits the
+# real release's formula online and installs and tests it, which is
+# the check to pass before the first push to the kaiserarg/homebrew-yonk tap.
+#
+# The homebrew-core job runs `brew audit --new --strict` on the draft
+# homebrew-core formula (packaging/homebrew-core/audit.sh). `--new` implies
+# `--online` (homepage and head URL checks); the notability bar only applies
+# inside homebrew/core. While the formula's sha256 is the all-zeros placeholder
+# that packaging/homebrew-core/update.sh fills in at the first release, the
+# release tarball does not exist yet, so the script skips the source URL audit
+# (`--except=urls`) and prints a note.
+
+on:
+  pull_request:
+    paths:
+      - packaging/homebrew/**
+      - packaging/homebrew-core/**
+      - .github/workflows/brew-audit.yml
+  push:
+    branches: [main, "agent/**"]
+    paths:
+      - packaging/homebrew/**
+      - packaging/homebrew-core/**
+      - .github/workflows/brew-audit.yml
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release to audit, e.g. 0.1.0 (empty audits the template only)
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      version:
+        description: Release to audit, e.g. 0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: brew audit --strict
+    # Linuxbrew: macOS minutes bill at 10x and the audit is the same.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Homebrew/actions main, pinned by commit.
+      - uses: Homebrew/actions/setup-homebrew@9938643fc0d849caeb9950072e7d54294e160eb2
+      - name: Audit the formula
+        env:
+          VERSION: ${{ inputs.version }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
+        run: |
+          if [ -z "$VERSION" ]; then
+            sh packaging/homebrew/audit-formula.sh
+            exit 0
+          fi
+          version=${VERSION#v}
+          curl -fsSL -o SHA256SUMS \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${version}/SHA256SUMS"
+          YONK_AUDIT_ONLINE=1 YONK_AUDIT_INSTALL=1 \
+            sh packaging/homebrew/audit-formula.sh "$version" SHA256SUMS
+
+  homebrew-core:
+    name: brew audit --new --strict (homebrew-core draft)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Homebrew/actions main, pinned by commit.
+      - uses: Homebrew/actions/setup-homebrew@9938643fc0d849caeb9950072e7d54294e160eb2
+      - name: Audit the homebrew-core formula
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
+        run: sh packaging/homebrew-core/audit.sh

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk explain --json",
+  "description": "The provenance note of a merge commit, printed by `yonk explain [<commit>] --json`: per merged file, the merge path and which side won in each entity either side touched. Read from the commit's git note under `refs/notes/yonk`.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "version", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/explain" },
+    "schema_version": { "const": 1 },
+    "version": { "const": 1 },
+    "files": {
+      "type": "array",
+      "description": "Files yonk merged, sorted by path.",
+      "items": { "$ref": "#/$defs/file" }
+    }
+  },
+  "$defs": {
+    "decision": {
+      "enum": ["ours", "theirs", "combined", "line-preferred", "conflict"]
+    },
+    "change": {
+      "enum": ["unchanged", "modified", "added", "deleted", "moved", "renamed", "absent"]
+    },
+    "file": {
+      "type": "object",
+      "required": ["path", "strategy", "decision", "conflicts"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "strategy": {
+          "enum": [
+            "trivial",
+            "entity",
+            "git-identical",
+            "line:unsupported-language",
+            "line:too-large",
+            "line:parse-error",
+            "line:parse-cancelled",
+            "line:invalid-result",
+            "line:ambiguous",
+            "line:entity-conflict"
+          ]
+        },
+        "decision": { "$ref": "#/$defs/decision" },
+        "conflicts": { "type": "integer", "minimum": 0 },
+        "entities": {
+          "type": "array",
+          "description": "Entities either side touched, in match order; absent for trivial merges and line fallbacks.",
+          "items": { "$ref": "#/$defs/entity" }
+        }
+      }
+    },
+    "entity": {
+      "type": "object",
+      "required": ["kind", "name", "decision", "ours", "theirs"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": ["function", "class", "interface", "enum", "suite", "method", "type", "constant", "import", "statement", "code"]
+        },
+        "name": { "type": "string" },
+        "decision": { "$ref": "#/$defs/decision" },
+        "ours": { "$ref": "#/$defs/change" },
+        "theirs": { "$ref": "#/$defs/change" }
+      }
+    }
+  }
+}

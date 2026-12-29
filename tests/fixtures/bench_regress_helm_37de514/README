@@ -1,0 +1,2 @@
+helm/helm merge 37de514 (https://github.com/helm/helm/commit/37de51428cc6e635754e747e7aba4d6695a529bd), file pkg/chart/v2/lint/rules/template.go: git merged it cleanly, Yonk 0.0.1 left a conflict (benchmark of 2026-12-12). expected.go is git's merge (ort) result.
+expect: clean

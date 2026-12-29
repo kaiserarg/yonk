@@ -1,0 +1,213 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "getsentry/sentry",
+ "pool": 39278,
+ "merges": [
+  {
+   "merge": "de670630ee276e47c4b2cc6d301460f40ccc164c",
+   "pr": 101899,
+   "kind": "squash",
+   "base": "71b9129f0dc4c851d73991597567e6e14150553a",
+   "head": "44d8b3472597b0c60e924e491a87ac46ba1fe001",
+   "merge_base": "0f5ff015be0ffd369fb2bc7329a81c05296bdbbc",
+   "title": "chore(aci milestone 3): remove dual write feature flag (#101899)",
+   "same_tree": true
+  },
+  {
+   "merge": "c6b6382dbe0c0b9894c0dcca22bd10de0c21eeab",
+   "pr": 84329,
+   "kind": "squash",
+   "base": "93ee4ed579276caa7ec3675db901906c69c76d20",
+   "head": "d1ea23bd364777ec9d3cdf95796e6eada1711fb4",
+   "merge_base": "b2490a5cfa8263d876b888422033138778f875dd",
+   "title": "feat(uptime): Allow max org limit to be ignored (#84329)",
+   "same_tree": true
+  },
+  {
+   "merge": "fc87cc736e0ee257a31c38985f05b07d576df6e3",
+   "pr": 119334,
+   "kind": "squash",
+   "base": "f6732823625970d662487a905b3cb9a90fab9609",
+   "head": "1c8c89f950b2998d496ab4eb5d222638b61bbe1a",
+   "merge_base": "cbc03b6657f97eee33b19f858d076814d5c8151d",
+   "title": "feat(pr-iteration): Fold PR review-comment anchor into Autofix prompt (#119334)",
+   "same_tree": true
+  },
+  {
+   "merge": "ef922b6dab197f4fdd851477608ab879b37f5fc4",
+   "pr": 87228,
+   "kind": "squash",
+   "base": "44bf4f8e57b0a85f34ab544b964333a7d5d6a7cc",
+   "head": "5936b39b21da6d4f80fd0a5bdcac961a3abace34",
+   "merge_base": "a33d4d7e8502e7ec11090ae6aae258329878c88f",
+   "title": "feat(shared-views): Add visibility param to groupsearchview endpoint (#87228)",
+   "same_tree": true
+  },
+  {
+   "merge": "ddc7b00a8e094886b6764eb9240b88cc3ccdb62a",
+   "pr": 118477,
+   "kind": "squash",
+   "base": "54a3708e669bcae78a25787008def720960408db",
+   "head": "b813b111843adbd9210d0161c66cc102bb4bc11b",
+   "merge_base": "9c7c867026d333886e7a9e2ce8cc6de218020740",
+   "title": "fix(organizationMembers): Convert OrganizationMemberRow to function component (#118477)",
+   "same_tree": true
+  },
+  {
+   "merge": "66e2adafa71dbf5eae37df08d4d14c2a23a1df47",
+   "pr": 82908,
+   "kind": "squash",
+   "base": "205decf10a5e550813b7cffc7e8691cb2c0df88f",
+   "head": "08b5a6e0e8abc8ff2d12d4296c7c41e1a7827db1",
+   "merge_base": "7604cde72042fe64be7af0ed642115b7181b60d5",
+   "title": "fix(hydration issue): Only look at IncrementalSource.Mutation types for hydration before/after (#82908)",
+   "same_tree": true
+  },
+  {
+   "merge": "5dbbd97a44b8910359d07866b972bcbc200f81f4",
+   "pr": 99398,
+   "kind": "squash",
+   "base": "864de60579c035f6d2b649ddc2d2cb27d34e6d3a",
+   "head": "1e061c129c1e85e97ec3af1e58a04904f198a9f3",
+   "merge_base": "c7316ef81316fdc28d6f3f1e4499c8451114ed4f",
+   "title": "fix(replay): Turn on user-feedback-ai-titles feature flag for frontend use (#99398)",
+   "same_tree": true
+  },
+  {
+   "merge": "56b02df5d7378c31d4c914e90cca12c08d55d86e",
+   "pr": 89226,
+   "kind": "squash",
+   "base": "a46bd151428701523a280010f8ac37476da7b51d",
+   "head": "26d36fa49517e7c7e54c4c97398de67489c006a4",
+   "merge_base": "2b3df2db330bd0b3d0587c8044b1bef02b0302ee",
+   "title": "fix(explore): Explore Saved Queries respect user id on sort by starred (#89226)",
+   "same_tree": true
+  },
+  {
+   "merge": "1117c037e0114ee0b4cc91c719ccab83515eed58",
+   "pr": 86007,
+   "kind": "squash",
+   "base": "e8eba8f042b92355306cde1b3c56bd92909a3cff",
+   "head": "32c679531bc7170345b7084f1467b081b293fa7c",
+   "merge_base": "332940e378a5c4f1a61a99e1e71ba2a91faface9",
+   "title": "perf(migrations): Improve performance of migration tests a little (#86007)",
+   "same_tree": true
+  },
+  {
+   "merge": "233536c755e69d78a45e7434adccba82b0be3f6f",
+   "pr": 128156,
+   "kind": "squash",
+   "base": "c5492b3d84ae653f21fde35b3710b8ee9096c6c9",
+   "head": "db2e7f4e926d916bf1f0a27a8791f58b3207d475",
+   "merge_base": "362f2283ca0777c307b78710a1646fc93a4fb594",
+   "title": "ref(db): Drop unused Group.level index (#128156)",
+   "same_tree": true
+  },
+  {
+   "merge": "ec321705a2724685547a9f40e378aee9b7b843c0",
+   "pr": 89657,
+   "kind": "squash",
+   "base": "4e9538c3731acc067491fba8068629d609125a94",
+   "head": "a29fc0a8f9a7b503ecf00f8a96f5346294aeab97",
+   "merge_base": "ca701443c4ae4a39399beb4510ea2bd8b9076e81",
+   "title": "ref(insights): Add `meta` to `useSpanMetricsTopNSeries` response (#89657)",
+   "same_tree": true
+  },
+  {
+   "merge": "8d795007282e7e17d206a020ecbffb73802a0cd9",
+   "pr": 110244,
+   "kind": "squash",
+   "base": "927cd817ec15f7642b634a6d64dd69795798f79f",
+   "head": "66dd217dbe588e0726f04c0956bedeb4f48e36ef",
+   "merge_base": "8b79857b2eff86f4df2f3abaf1e46c74893e3781",
+   "title": "feat(dashboards): Add optional onboarding widgets for prebuilt dashboards (#110244)",
+   "same_tree": true
+  },
+  {
+   "merge": "611e810134a09a1d367a945b65df8a7077f72492",
+   "pr": 118299,
+   "kind": "squash",
+   "base": "cd4fe2a8c133a92ffec654686f204e7b90888bae",
+   "head": "6d80e99cf36b832b2a4e799d9b0de9af382c6fc8",
+   "merge_base": "4d31a2aa6d514797909c0386308b0bee44b74634",
+   "title": "ref(project-creation): Allow clearing the SCM platform selection (#118299)",
+   "same_tree": true
+  },
+  {
+   "merge": "32aac7b14ee9a205dd74c2b05ee608c460b5d502",
+   "pr": 125688,
+   "kind": "squash",
+   "base": "507084d38c811ed62bc70e2eb1ddc3c34ec4d663",
+   "head": "f982e0b83de4e80718c70ebe4c2340636fa070f7",
+   "merge_base": "feb56af09d6df275904e5fe1c2bff9582050f931",
+   "title": "ref(pull-requests): Point PullRequest.external_id at the text column (#125688)",
+   "same_tree": true
+  },
+  {
+   "merge": "55f418fa4b6cfc7b747475b564eab90734fc37da",
+   "pr": 122843,
+   "kind": "squash",
+   "base": "1b4d30d3eaf3e3664c8fabf652cb02a6e0f4197a",
+   "head": "e9f1ff26e69afa63276585ba7fc9b4384f5566e9",
+   "merge_base": "f215db2c618e510dfb67c52af3500a37f870b124",
+   "title": "fix(explore): Register span item details referrer (#122843)",
+   "same_tree": true
+  },
+  {
+   "merge": "207ed589b1e7c2e0462804f1f8144608c7b99e52",
+   "pr": 117195,
+   "kind": "squash",
+   "base": "0bbd5519ecfe1b51df70234687a6eb5abd003043",
+   "head": "ca4e5f667a7cb5c3a110f914b8acf33aad978884",
+   "merge_base": "931ae81f78ca7300ed3a13fcf48508866c0f721e",
+   "title": "feat(seer): Add cross-event filter params to execute_table_query (#117195)",
+   "same_tree": true
+  },
+  {
+   "merge": "c1a593a7116ee3821cbc53a43d6579d61d8bc35d",
+   "pr": 126931,
+   "kind": "squash",
+   "base": "c6d55ed7fb2659a54923bd6c5f89d746d483c0c2",
+   "head": "f5652cdede5e79496d2b942ccbf5e540cc50bf50",
+   "merge_base": "11c8977914788ef26c23203ca8a3c1d0ae1d95e9",
+   "title": "test(developer-settings): Paste instead of typing in sentryApplicationDetails spec (#126931)",
+   "same_tree": true
+  },
+  {
+   "merge": "fbb115cc631b44b6361320f1ca8829cd46d471ae",
+   "pr": 86539,
+   "kind": "squash",
+   "base": "446c71a3ebfff07094052dd93d7de5f7202fab0b",
+   "head": "62e8a377c64c6cc2b594db42789d3099ca3e81e7",
+   "merge_base": "395a2a55ab27e526ecb3a62d28242b468bf313c2",
+   "title": "fix(errors): initialize top_level_exceptions variable always (#86539)",
+   "same_tree": true
+  },
+  {
+   "merge": "c0bf011011897d29b6ee7074a96212a6e4c09f9d",
+   "pr": 128178,
+   "kind": "squash",
+   "base": "3be8aa4d1f660957f1ea31e0c17ae5a9bae5dc30",
+   "head": "6038a052ab296bd21ab6933386c976fdff0e97c5",
+   "merge_base": "afa0078dda293dc7ef8d910fa87e070483960caf",
+   "title": "perf(scm): Fetch a repository's integration once per SCM client (#128178)",
+   "same_tree": true
+  },
+  {
+   "merge": "feef73b3751506ce7e5d4e3d2156126b8293c6e2",
+   "pr": 101099,
+   "kind": "squash",
+   "base": "9487037f72b0cb844e3e50fac998c59376f043c1",
+   "head": "05a36f70d7e35e408f0646ceb666be1ab3683e42",
+   "merge_base": "1253037954abbe40d4cfd2969de36068980275fe",
+   "title": "fix(relocations) Ignore str/int deltas for useroptions (#101099)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "58c72d10323cd86171c08064182d7d5ff11b04f4",
+   "reason": "main had not moved"
+  }
+ ]
+}

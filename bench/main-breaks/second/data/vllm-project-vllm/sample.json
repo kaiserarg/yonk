@@ -1,0 +1,213 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "vllm-project/vllm",
+ "pool": 22901,
+ "merges": [
+  {
+   "merge": "cfbcb9ed87b342663b212150053fb2ddb6f59a57",
+   "pr": 21010,
+   "kind": "squash",
+   "base": "76ddeff2931d1a5bc4192815c6ed778541e9f59e",
+   "head": "2906d21eb8ffd008c973e5b15ae061ddf08f750c",
+   "merge_base": "ed10f3cea199a7a1f3532fbe367f5c5479a6cae9",
+   "title": "[Voxtral] Add more tests (#21010)",
+   "same_tree": true
+  },
+  {
+   "merge": "d9ab1ad9d1be96885f4387a33a3a82233c009ce9",
+   "pr": 27752,
+   "kind": "squash",
+   "base": "608bb1446285db42fcc3aa33881c8c5dd0646ce0",
+   "head": "1127c4220297a4621c1841643b9df3516e7f1111",
+   "merge_base": "811df41ee90125a028f54261d4b3687dc6787b8d",
+   "title": "`reasoning_content` -> `reasoning` (#27752)",
+   "same_tree": true
+  },
+  {
+   "merge": "3a6963664537ed21172e2ec12e96e3a2dcd3718c",
+   "pr": 59494,
+   "kind": "squash",
+   "base": "26bfdfb6bc5ef85e2128b9ddcf27c369356edd3b",
+   "head": "b0864f1d68e7fe078246907513a95c87e12c7fb6",
+   "merge_base": "c055c1e075ed461cff922aa710d387281f651940",
+   "title": "[Bugfix][HiSparse] Fix a chunked-prefill preemption livelock (#59494)",
+   "same_tree": true
+  },
+  {
+   "merge": "32636580a6f1c3bc41deefc4bf7800f850c24034",
+   "pr": 51065,
+   "kind": "squash",
+   "base": "8da75d61904cd0b2c5c322746ea15251773ec51f",
+   "head": "38425ab83e46d89cb3aa66e79b4d13c02329016a",
+   "merge_base": "d5f0a6e829faa69d1db289bf62b14dae136c02b2",
+   "title": "[Bugfix][MLA] TritonMLA: fix illegal memory access on causal multi-token decode (#51065)",
+   "same_tree": true
+  },
+  {
+   "merge": "bb363db9a5ec2edc7b39e99b00af363a89d1fb81",
+   "pr": 54982,
+   "kind": "squash",
+   "base": "848ab131bcdb5264bcff0d802f47f7d4adb0f548",
+   "head": "7cced059778758790a8eb5179543d6610d91beb7",
+   "merge_base": "41848caa63b131f931618055d3ece0b487ce8edb",
+   "title": "feat: Add support for reasoning_token_count to reasoning parser (#54982)",
+   "same_tree": true
+  },
+  {
+   "merge": "4e1c6a02641e427a6140d33262f1467906817781",
+   "pr": 18229,
+   "kind": "squash",
+   "base": "c7852a6d9bc0a2d5ea075060af4c15a7494499b6",
+   "head": "b08b5889ba054c31a8b4f03bad13f960e83dcec6",
+   "merge_base": "0b34593017953051b3225b1483ce0f4670e3eb0e",
+   "title": "[Bugfix] fix rotary embedding test for _get_padded_tensor_shape (#18229)",
+   "same_tree": true
+  },
+  {
+   "merge": "035a6cb09a3f7076d2e79db1af3070325230bb59",
+   "pr": 33900,
+   "kind": "squash",
+   "base": "a32cb49b60688fb64a6d3d7f86378b4d2fad06e6",
+   "head": "288d49a334fa9d53a116a33ff59016e4b1174c46",
+   "merge_base": "7bd42e609d24501f59a8b405229ed91f4ca8037c",
+   "title": "[Misc] Update code for encoder-decoder models (#33900)",
+   "same_tree": true
+  },
+  {
+   "merge": "5829ca82e82ec0b17c3da0100446cbca25cb1149",
+   "pr": 64575,
+   "kind": "squash",
+   "base": "8777b4c86ce89ba21cb8376621ad8a7d7a9a1a59",
+   "head": "46c6391a443952a40c8942abad407bd1587125b0",
+   "merge_base": "67d677bdef939cb95b433dfcd43a4eca234aa29b",
+   "title": "[Frontend] Reject Anthropic-defined tools by type in /v1/messages (#64575)",
+   "same_tree": true
+  },
+  {
+   "merge": "55dcce91df150f576c28520d987eaf1498fcb0bd",
+   "pr": 16113,
+   "kind": "squash",
+   "base": "8017c8db7f7831b997a772da89ff8a134376260c",
+   "head": "834d3e0b57e14a3ad6bd177a2cce486a24ee509e",
+   "merge_base": "95d63f38c039e6fce57cf9cddb4c32bbc655a376",
+   "title": "Upstream Llama4 Support to Main (#16113)",
+   "same_tree": true
+  },
+  {
+   "merge": "10d765482d19abfab6c66b5f815720a66aa9de42",
+   "pr": 22650,
+   "kind": "squash",
+   "base": "39b643dc1ac68bb595a9e0a3ea0834e9adc00e92",
+   "head": "adca299e4c49788773697f7dbb2dac44501b55e1",
+   "merge_base": "13cdc021732d69e7006cbe2ad564d987e749ce31",
+   "title": "`FusedMoE` support for the Transformers backend (#22650)",
+   "same_tree": true
+  },
+  {
+   "merge": "e826fa88b0e88321d8c90e4d18f518f5c97dd30f",
+   "pr": 64129,
+   "kind": "squash",
+   "base": "6ba10507e11c012d40051548c07c10c9bc5971d6",
+   "head": "519fe42b848a5a211ed372540f8f792c6deac805",
+   "merge_base": "2a777ce26e8315fa503ac5e88b595235d1c2b928",
+   "title": "[Perf][DCP] Sparse indexer: key only significant bits in the DCP top-k merge (#64129)",
+   "same_tree": true
+  },
+  {
+   "merge": "0e93ac0b3a18ebf8fa50f9263735fca5d69498ff",
+   "pr": 26155,
+   "kind": "squash",
+   "base": "5446ad1d24ac50d74f6a554651d24b1085fe88a4",
+   "head": "7ca60ba063e45e0f32cec0c0501110af8f270f7d",
+   "merge_base": "10d765482d19abfab6c66b5f815720a66aa9de42",
+   "title": "[CI] Fix distributed hybrid tests in CI (#26155)",
+   "same_tree": true
+  },
+  {
+   "merge": "6c73b08dec2af5052288169663549687ba61f330",
+   "pr": 55618,
+   "kind": "squash",
+   "base": "9ea8f3ffc354901b740f0b31988900897b7221d7",
+   "head": "a49328bc6479d94e84620b8fc8e21f18e9796832",
+   "merge_base": "607a6e48c5b9780ae8405497f77bee65698c61c7",
+   "title": "[Bugfix] reject string file on translation like transcription (#55618)",
+   "same_tree": true
+  },
+  {
+   "merge": "5c08d2c72aae7527a94f6b2281270ef8ad0e833b",
+   "pr": 65848,
+   "kind": "squash",
+   "base": "b0fbb3cc6796cf509e43debe0ae4f28f0f47eb71",
+   "head": "d970868188f188afa0523d895d49a96a9dd66a99",
+   "merge_base": "3ea131ca2c28b02e1a83ed1490bf8a3c69ddbfe0",
+   "title": "[Model] Add Ling VL video, YaRN, and vision DP support (#65848)",
+   "same_tree": true
+  },
+  {
+   "merge": "70ef4d30096bd41e025cdf79c7c89de6ce4e9c79",
+   "pr": 46418,
+   "kind": "squash",
+   "base": "e2fe8375722605cd7b3106b0365fa8eadef98b10",
+   "head": "dc619108ead384f22ab45dfa033c71fc858cc3bb",
+   "merge_base": "44d95069e9d6f764bea72f8a9ae6fa7f21187182",
+   "title": "[ROCm][CI] Purging away redundant test group definitions (#46418)",
+   "same_tree": true
+  },
+  {
+   "merge": "d9408ffba3c8da5e289b5695d507707afce10a2f",
+   "pr": 33529,
+   "kind": "squash",
+   "base": "16a65e41736c5e8d27e9e843668f6e3f99d68d9a",
+   "head": "d88d906187ae1f7dbd497e71248cfa1feef8a519",
+   "merge_base": "ef53395e2ccbe049c332207e31838e03566b2ae8",
+   "title": "Triton MLA perf fixes (#33529)",
+   "same_tree": true
+  },
+  {
+   "merge": "8c1557a79c539ffe82d004d2a0c8d7b5e71159ce",
+   "pr": 52136,
+   "kind": "squash",
+   "base": "804e5377aa0b0cea9544061beb2ebff162543c72",
+   "head": "3a73e1d052d32bb53d979e278e681827dddfffaf",
+   "merge_base": "ec4a3a537068db40afbc9374a67da719c8c9b964",
+   "title": "Add `pydocstyle` to the `ruff` rules (#52136)",
+   "same_tree": true
+  },
+  {
+   "merge": "b8165e5e58ee25a9f5183e692b6259d37c3873ad",
+   "pr": 52261,
+   "kind": "squash",
+   "base": "103c419f048474d757c752524abb1e155dd01b9a",
+   "head": "cbc1bfd3993ca6f601c215a7421eaf815890b47f",
+   "merge_base": "ac7509e2b1db40fec2f03dde1ed4e9dfdc2338c9",
+   "title": "[Frontend] Consolidate entrypoint exception handler (#52261)",
+   "same_tree": true
+  },
+  {
+   "merge": "e45c8a9f4bad29472991ef01b2fa754a2f565723",
+   "pr": 46833,
+   "kind": "squash",
+   "base": "b153dd3f2811d76dadac9d563180a6dffd0b10fb",
+   "head": "d86b4b5fc4f3bf1015556b06a8dd5c218711b614",
+   "merge_base": "d980a3cc6ed9fc83386894211170f1ca85ac9735",
+   "title": "[Rust Frontend] Start current wave for a stale DP FirstRequest (#46833)",
+   "same_tree": true
+  },
+  {
+   "merge": "f17a6aa4ec3462ad812331259c527388eb09eb0d",
+   "pr": 24131,
+   "kind": "squash",
+   "base": "6c8deacd7211ce4f536d22938e26c9ab931bb1f0",
+   "head": "f180d5e8d32371e911553939de79f60f6e4bf4f4",
+   "merge_base": "2bef2d1405faa1d1bd80b5183336a068396ec02d",
+   "title": "[Ultravox] Fix Gemma instantiation, support quantization via --hf-overrides (#24131)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "583e6f22269c15ff3f69431b756486c64bf3ea0c",
+   "reason": "main had not moved"
+  }
+ ]
+}

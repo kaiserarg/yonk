@@ -1,0 +1,225 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "backstage/backstage",
+ "pool": 5080,
+ "merges": [
+  {
+   "merge": "6cabf7373699ce2923bcd9455e7af95ea449c693",
+   "pr": 33669,
+   "kind": "merge",
+   "base": "aa8c802cf2c5f5371dedc323f3b73f8afa507a0f",
+   "head": "0f8b40ddc5b9ce6583eafa36d0d666b9bc3ccd9b",
+   "merge_base": "0336f92de898cc0bb159de9e96259f865831b245",
+   "title": "docs: migrate getting-started docs to new frontend system",
+   "same_tree": true
+  },
+  {
+   "merge": "a3f864696053b8d01de563f78539193e40340207",
+   "pr": 28315,
+   "kind": "merge",
+   "base": "bc572f21f2ca89b74c074df3b02e6b456e323067",
+   "head": "d37913877db525216a0050fa70d748e1ee78c545",
+   "merge_base": "10d45f446f2b6feec06f94c45aca4ec3a9cc1ddf",
+   "title": "repo-tools: add SQL reports",
+   "same_tree": true
+  },
+  {
+   "merge": "09152f42fef877610192e86c46e8daf714b3b903",
+   "pr": 28847,
+   "kind": "merge",
+   "base": "318ee64b757a5037e0aa6ac2534d7a47360168c7",
+   "head": "005d24142d8db034e77cb256079dc4e8d80c52c1",
+   "merge_base": "97f78162c683cbf022af92c136c834a53f2b71b7",
+   "title": "plugins/{notifications,signals}: add support for new frontend system",
+   "same_tree": true
+  },
+  {
+   "merge": "f23343776314232ccc621597f4d66830c030b423",
+   "pr": 34991,
+   "kind": "squash",
+   "base": "e370956e7028d515883d95a47c47de846a356886",
+   "head": "e4701d788a0d115a4bfb7079af6af93f580dd577",
+   "merge_base": "97bd51f79df0075c06c7939c338496b9513e77c9",
+   "title": "chore(deps): bump shell-quote from 1.8.3 to 1.10.0 in /microsite (#34991)",
+   "same_tree": true
+  },
+  {
+   "merge": "b3bf190942d605899ce41897690a9dd83da3fe76",
+   "pr": 34724,
+   "kind": "merge",
+   "base": "d6889421a0290de283bfb4e4c8dc9799044d02f5",
+   "head": "83ff4a7e96190733d35bc0d7999d85a2d195f657",
+   "merge_base": "15442bf67bba7b4d837719d46473cfe9b5004c96",
+   "title": "fix: always rebuild patch-release branch from scratch",
+   "same_tree": true
+  },
+  {
+   "merge": "b304686e035832f87298e4f88d570a260aa98bbb",
+   "pr": 34353,
+   "kind": "merge",
+   "base": "844026931d1f2db52a0a369e03fd99d993ea4494",
+   "head": "def82d4d5e27ff1cf11f3c4ca3f5fbb8d5df7639",
+   "merge_base": "6fa1cacfbe5690fd6767d1b30564a5eab5f0a089",
+   "title": "fix(backend-defaults): use ipKeyGenerator for rate limiter keys",
+   "same_tree": true
+  },
+  {
+   "merge": "ddd54c755c93a1d24aa7c988e579faa82c91f3b9",
+   "pr": 32835,
+   "kind": "merge",
+   "base": "b782714c0342c1e9dbefaeb744f6809d7bfdca78",
+   "head": "286cc4c7b260a29d16af75996b453ea6752f7552",
+   "merge_base": "8fc6bf9bfb1ae5b5fb498bca35e56df39b3b3e84",
+   "title": "module-federation-common: followup to initial implementation",
+   "same_tree": true
+  },
+  {
+   "merge": "40d8e94bd8fa94a57f23149f7631f63b51e8150f",
+   "pr": 32038,
+   "kind": "merge",
+   "base": "13b3085450d983bff2876a3ad96d5bc1e0c19c08",
+   "head": "98884553e000f28a92487757d3e4a7e6b3126159",
+   "merge_base": "a3f313c15a78252dfda9003d6e6f8386ab826f57",
+   "title": "chore(deps): update actions/labeler action to v6",
+   "same_tree": true
+  },
+  {
+   "merge": "e46104b364768f3b3f6926bc17ae94b779f09907",
+   "pr": 31688,
+   "kind": "merge",
+   "base": "7c004bf8a7f9bbc0e5dcbba04c8384183692d92c",
+   "head": "825ebb9994326e9da1fcb11a28003f4e6f68c30f",
+   "merge_base": "39591f4c27862afa45563989d800f9ebeae65adb",
+   "title": "Don't warn when parsing storeOptions for 'memory' cache",
+   "same_tree": true
+  },
+  {
+   "merge": "20413a071688ac0e124a8bdb33c7404b4d93a525",
+   "pr": 29407,
+   "kind": "merge",
+   "base": "9e43b0b6580a37ee3da5b7ec75ee8561028e7f5c",
+   "head": "9eec76377d96a10f748dc388c67c44616d879d59",
+   "merge_base": "a31a430c17526873f3dab54213238bb9f6f7ff89",
+   "title": "feat: support pathes in gitlab:group:ensureExists (#29399)",
+   "same_tree": true
+  },
+  {
+   "merge": "a71ae901982187668b7d25c9fdd7917dcac0285c",
+   "pr": 34417,
+   "kind": "merge",
+   "base": "b33bb24b5a230605d8559dc28c5cd76a95a24e55",
+   "head": "28e5198e23383680f533e791617d405effe66777",
+   "merge_base": "150f2901786bdbdf61cc625b2ac996e8b0ac415b",
+   "title": "chore(deps): update dependency graphql to v16.14.0",
+   "same_tree": true
+  },
+  {
+   "merge": "d32708ef71fa63c2ad4a7c45d83986d4f84b2461",
+   "pr": 33353,
+   "kind": "merge",
+   "base": "722ce6f54c698d9b987eb8b4b1e7c04a00efef83",
+   "head": "0733b76b757ee9ad82ff2dae0c368d9ec20c0922",
+   "merge_base": "6f01c33a0ed6e77b042652ce39033f989514fad4",
+   "title": "fix(ui): open external Table row hrefs in a new tab",
+   "same_tree": true
+  },
+  {
+   "merge": "c03e1b0fd6ff1d42ba24d49ee3f09add555ceb89",
+   "pr": 28242,
+   "kind": "merge",
+   "base": "0de7b05f0a9ebbd0e6464c934de645f9a7fbc002",
+   "head": "98c63449efcd999c454fba89dc2093806aba2cc1",
+   "merge_base": "0f56358f70597659a7bb0b18e46cbf1e6701e956",
+   "title": "docs(analytics): update matomo module link to community-plugins",
+   "same_tree": true
+  },
+  {
+   "merge": "4e581a66e58621a7f24dc05e98b93c1df0454da3",
+   "pr": 32343,
+   "kind": "squash",
+   "base": "2f51676452c81295072a732b0d8cb21511f4b367",
+   "head": "d8031d690c09220fae9bd3e4e25ae4e1fe1c9a75",
+   "merge_base": "f7aef07e509251ce3145d7f502a8e537aa0060c4",
+   "title": "fix(scaffolder): show template-specific title in browser tab (#32343)",
+   "same_tree": true
+  },
+  {
+   "merge": "f7f54fca9df85ac2c1d4f401f09d1a33de743967",
+   "pr": 33277,
+   "kind": "merge",
+   "base": "26b5f7a5f99221e512bc5710b14dab497d9132d5",
+   "head": "70183e9c5555257abd229c540da1172bda9d1fa8",
+   "merge_base": "90ea210559ab7fbe7d42ad499b28bfeefe7675e3",
+   "title": "AGENTS.md: fix duplicate /packages/app entry in Key Directories",
+   "same_tree": true
+  },
+  {
+   "merge": "68bc2567e26faf520bfd4db58280039506f143a6",
+   "pr": 34234,
+   "kind": "merge",
+   "base": "28a84f79b3aaaa30b4e5b31661c9196eaa7831b6",
+   "head": "fa10a5c3c53d9ccc281f707030acd5251d5311e0",
+   "merge_base": "55407755125d2396861b5f8a81e2d073da8f4f18",
+   "title": "chore(deps): update dependency nodemailer to v8.0.7",
+   "same_tree": true
+  },
+  {
+   "merge": "dd5cc5be520c23b8066b12f1ab4bc6687aa8a673",
+   "pr": 33307,
+   "kind": "merge",
+   "base": "c7abbf03738628567ac92d2376863c34e6467c98",
+   "head": "293dfe00f11edbe50690f6d1db6df3d51f2d156e",
+   "merge_base": "2195a2955abd5d67a9ca5cac3ba83453f79b61ba",
+   "title": "chore(deps): update docker/build-push-action action to v7",
+   "same_tree": true
+  },
+  {
+   "merge": "9d3319e89f46099108aaae14defd5a5bee08a816",
+   "pr": 29230,
+   "kind": "merge",
+   "base": "93b27c47708d6d39350d85598296117fd0982487",
+   "head": "89948b2bfdddc705c7266f8c94f20ffa09352523",
+   "merge_base": "85df833fe33c45cf2ad8e0322dafb118b89a5ea8",
+   "title": "Made \"github:repo:push\" action idempotent",
+   "same_tree": true
+  },
+  {
+   "merge": "11ce6ea81caf40910738dc976270d78e0a50da39",
+   "pr": 31950,
+   "kind": "merge",
+   "base": "fd5cd7d97c8c174ae69280ebc919b9872412f211",
+   "head": "97c7b2f72da28d258161b66ee2158258106035be",
+   "merge_base": "ba6d883a3b8df3d935957d135a73979b15c674a9",
+   "title": "chore(deps): update dependency slack/web-api to v7.13.0",
+   "same_tree": true
+  },
+  {
+   "merge": "77625b4a2ac8b93042188484d104a6c44e05e6b1",
+   "pr": 34733,
+   "kind": "merge",
+   "base": "e197484b87402262ffab70e91255b33e3580a5ac",
+   "head": "0af974f670c9a4510bcd5cd7df11bd68359ef740",
+   "merge_base": "6ce67c6fa3de95b823ecc42befa1e52d61bbf4e9",
+   "title": "Create elasticsearch-devtool.yml for plugin details",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "594de037f11470233cf322b5b677e6b2a899a503",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "c6395a54e68e1b4590e3db1f0a5d29f9ec0b0aa1",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8fc6bf9bfb1ae5b5fb498bca35e56df39b3b3e84",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7c173d6bb53a78c93747d7c0b288d3b021947f00",
+   "reason": "main had not moved"
+  }
+ ]
+}

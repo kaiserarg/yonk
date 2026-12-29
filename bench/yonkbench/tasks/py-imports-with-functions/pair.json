@@ -1,0 +1,65 @@
+{
+  "id": "py-imports-with-functions",
+  "kind": "cooperbench",
+  "language": "python",
+  "source": "synthetic mock pair: two agents each add an import and a function to the same module",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "dump",
+      "prompt": "Add dump(obj) to util.py that returns json.dumps(obj, sort_keys=True), importing json, and a test in test_dump.py.",
+      "edits": [
+        {
+          "file": "util.py",
+          "replace": "import os\n",
+          "with": "import json\nimport os\n"
+        },
+        {
+          "file": "util.py",
+          "append": "\n\ndef dump(obj):\n    return json.dumps(obj, sort_keys=True)\n"
+        },
+        {
+          "file": "test_dump.py",
+          "write": "import unittest\n\nimport util\n\n\nclass Dump(unittest.TestCase):\n    def test_dump(self):\n        self.assertEqual(util.dump({\"b\": 1, \"a\": 2}), '{\"a\": 2, \"b\": 1}')\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "words",
+      "prompt": "Add words(s) to util.py that returns re.findall(r\"\\w+\", s), importing re, and a test in test_words.py.",
+      "edits": [
+        {
+          "file": "util.py",
+          "replace": "import os\n",
+          "with": "import os\nimport re\n"
+        },
+        {
+          "file": "util.py",
+          "append": "\n\ndef words(s):\n    return re.findall(r\"\\w+\", s)\n"
+        },
+        {
+          "file": "test_words.py",
+          "write": "import unittest\n\nimport util\n\n\nclass Words(unittest.TestCase):\n    def test_words(self):\n        self.assertEqual(util.words(\"a, b\"), [\"a\", \"b\"])\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

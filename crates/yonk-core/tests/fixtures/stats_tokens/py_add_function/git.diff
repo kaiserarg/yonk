@@ -1,0 +1,16 @@
+diff --git a/pkg/app.py b/pkg/app.py
+index 5c83ed6..6553c8c 100644
+--- a/pkg/app.py
++++ b/pkg/app.py
+@@ -30,6 +30,11 @@ def handler_3(request, context=None):
+     return value * 2
+ 
+ 
++def handler_new(request):
++    """A brand new handler."""
++    return request
++
++
+ def handler_4(request, context=None):
+     """Handle request kind 4."""
+     if request is None:

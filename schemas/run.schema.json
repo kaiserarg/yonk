@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk run --json",
+  "description": "One line of JSON on stdout after `yonk run --json -- <test command>`: the command's exit code, the recognized runner's counts and each failing test with its first error lines. The exit code of yonk is the command's own.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "command", "runner", "exit_code", "passed", "failed", "skipped", "failures", "tail", "output_lines", "output_bytes"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/run" },
+    "schema_version": { "const": 1 },
+    "command": { "type": "array", "items": { "type": "string" }, "description": "The command and its arguments, as given after `--`." },
+    "runner": { "enum": ["cargo", "pytest", "go", "jest", "vitest", "node", "unknown"], "description": "The test runner recognized from the output; `unknown` when none was." },
+    "exit_code": { "type": "integer", "minimum": 0, "description": "The command's exit code (128 + the signal if it was killed); never 0 for a failure." },
+    "passed": { "type": ["integer", "null"], "minimum": 0, "description": "Tests passed; null for an unknown runner." },
+    "failed": { "type": ["integer", "null"], "minimum": 0, "description": "Tests failed (pytest errors included); null for an unknown runner." },
+    "skipped": { "type": ["integer", "null"], "minimum": 0, "description": "Tests skipped, ignored or todo; null for an unknown runner." },
+    "packages": {
+      "type": ["object", "null"],
+      "description": "Package results for plain `go test` (no `-v`), which names no passing test, so `passed` is 0: the `ok` and `FAIL` package lines. Null for `go test -v`, other runners and an unknown runner.",
+      "required": ["ok", "failed"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "type": "integer", "minimum": 0, "description": "Packages whose tests passed (`ok` lines)." },
+        "failed": { "type": "integer", "minimum": 0, "description": "Packages that failed, build failures included (`FAIL` lines)." }
+      }
+    },
+    "failures": {
+      "type": "array",
+      "description": "Each failing test, in output order.",
+      "items": {
+        "type": "object",
+        "required": ["name", "lines"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "description": "The test's name as the runner prints it (pytest: the node id)." },
+          "lines": { "type": "array", "items": { "type": "string" }, "description": "Its first error lines (at most `--lines`)." }
+        }
+      }
+    },
+    "tail": { "type": "array", "items": { "type": "string" }, "description": "The last `--tail` lines of output, kept for an unknown runner or a failure with no failing test named (a build error); empty otherwise." },
+    "output_lines": { "type": "integer", "minimum": 0, "description": "Lines the command printed (stdout and stderr)." },
+    "output_bytes": { "type": "integer", "minimum": 0, "description": "Bytes the command printed." }
+  }
+}

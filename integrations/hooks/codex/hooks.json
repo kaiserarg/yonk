@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.codex/hooks/yonk-verify-hook.sh\"",
+            "statusMessage": "yonk verify: running the tests this change affects",
+            "timeout": 900
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,2 @@
+webpack/webpack merge 94d8741 (https://github.com/webpack/webpack/commit/94d874162af4512e5a294170edefb575d1f82db5), file types.d.ts: git merged it cleanly, Yonk 0.0.1 left a conflict (benchmark of 2026-12-12). expected.ts is git's merge (ort) result.
+expect: clean

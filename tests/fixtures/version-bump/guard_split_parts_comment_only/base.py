@@ -1,0 +1,7 @@
+MAJOR_VERSION = 1
+
+
+# old
+
+MINOR_VERSION = 0
+PATCH_VERSION = 0

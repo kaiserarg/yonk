@@ -1,0 +1,2297 @@
+[
+ {
+  "tool": "yonk",
+  "repo": "airbytehq/airbyte+pairs",
+  "merge": "422f755552098de716faa6ef5f8982aa1d731e72",
+  "path": "airbyte-integrations/connectors/source-linear/AGENTS.md",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new sections at one place, both kept; weave drops a blank line between them"
+ },
+ {
+  "tool": "yonk",
+  "repo": "airbytehq/airbyte+pairs",
+  "merge": "422f755552098de716faa6ef5f8982aa1d731e72",
+  "path": "airbyte-integrations/connectors/source-linear/CONTRIBUTING.md",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new sections at one place, both kept; weave drops a blank line between them"
+ },
+ {
+  "tool": "yonk",
+  "repo": "airbytehq/airbyte+pairs",
+  "merge": "6e07803ba69628d84c9c441933c837e9bbaee0f7",
+  "path": "airbyte-cdk/bulk/core/load/changelog.md",
+  "flagged": false,
+  "verdict": "unsure",
+  "reason": "both rows kept, but both PRs took version 1.0.5, so the changelog lists it twice; a person would renumber one"
+ },
+ {
+  "tool": "yonk",
+  "repo": "airbytehq/airbyte+pairs",
+  "merge": "adb9ccebdb1b98eea7478e1683aa318c38868139",
+  "path": "docs/release_notes/agents/readme.md",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both dated sections kept whole; July 15 now stands above July 20, an order slip only"
+ },
+ {
+  "tool": "yonk",
+  "repo": "airbytehq/airbyte+pairs",
+  "merge": "d925ddad8f5b15446574294817364b838979ac35",
+  "path": "airbyte-integrations/connectors/source-shopify/source_shopify/source.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' renamed auth import and ours' new import, both used"
+ },
+ {
+  "tool": "yonk",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "345dbe977cd5b7e3f4eb6576dceb3de733714230",
+  "path": "CONTRIBUTING.md",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent sections at one place, both kept"
+ },
+ {
+  "tool": "yonk",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "5870f107f5b5b517f830a43df81fa1cc274788d3",
+  "path": "base-action/src/run-claude.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both new option fields kept, the fields theirs removed are gone with their uses"
+ },
+ {
+  "tool": "yonk",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "68ede8ca737a1061949228f4a4061e8f645ef229",
+  "path": "src/github/operations/session-guard.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' wider os and path imports plus ours' new git-programs import, all used"
+ },
+ {
+  "tool": "yonk",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "7b062f14490d57b321e1ddafa4e56b509a0a2d0d",
+  "path": "src/github/operations/session-guard.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one import from each side; the local toRulePath theirs moved out is gone"
+ },
+ {
+  "tool": "yonk",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "bfdcf1f8f28f074f9d624771040f2571065299c8",
+  "path": "action.yml",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides bump one pinned action; keeps the higher version, v0.0.20, with its own sha"
+ },
+ {
+  "tool": "yonk",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "c73c3203dfcafb950e63b7a874debd2afde3a675",
+  "path": "src/entrypoints/run.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both imports kept, each used by the code its side added"
+ },
+ {
+  "tool": "yonk",
+  "repo": "apache/airflow+pairs",
+  "merge": "07a30a2450f25af055e7666eff4e96d91b9da1d0",
+  "path": "dev/breeze/uv.lock",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "each package entry is the side that changed it; gitpython, bumped by both, takes the higher version whole"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "0591520f0ab55581e5516c5fd51b942eb0282da4",
+  "path": "packages/lib/di/tokens.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "new entries with different keys in one object literal, all kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "63241a47c19a09a8cd4ffb27277ee188a125c266",
+  "path": "apps/web/package.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "each dependency is the side that changed it"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "663077a7133b48f57ea2729c68bd8d00380b7c0f",
+  "path": "packages/features/bookings/repositories/BookingRepository.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, all kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "93da4354864f5c62effec6b525f869f33507c251",
+  "path": "docs/api-reference/v2/openapi.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs only reformats the file: same JSON as base; equal to ours"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/service/BookingAuditProducerService.interface.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours reindented the interface; each side's new method is there once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/service/BookingAuditTaskerProducerService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, both kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/bookings/lib/onBookingEvents/BookingEventHandlerService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, both kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "c2c1b56a548a816188cb27cc4a3599b17028da03",
+  "path": "packages/lib/server/repository/team.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, both kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "ede3828e183e8243e9015b2ff993cd91dfef4052",
+  "path": "packages/lib/di/tokens.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "new entries with different keys in one object literal, all kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+  "path": "apps/web/modules/settings/outOfOffice/OutOfOfficeEntriesList.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new import path with theirs' reflowed import"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+  "path": "apps/web/modules/users/components/UserTable/PlatformManagedUsersTable.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new import path with theirs' reflowed import"
+ },
+ {
+  "tool": "yonk",
+  "repo": "continuedev/continue+pairs",
+  "merge": "5db77bed8ad517280e64cd3360e7ae2a76c2775e",
+  "path": "gui/src/redux/slices/sessionSlice.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides removed getIdeMessenger, ours also added a function there; equal to ours, which has all of theirs"
+ },
+ {
+  "tool": "yonk",
+  "repo": "langchain-ai/langgraph+pairs",
+  "merge": "75c1d359af37cf3c6b274d186820a3b4e95efcb9",
+  "path": "libs/langgraph/tests/test_channels.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new tests and theirs' renamed test and sentinel are all kept; no name is left without an import"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "103a39b58d4e095ca98c9a0c857be9c1f718444c",
+  "path": "internal/tsoptions/tsconfigparsing_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions from each side, all kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "567df01ce2e11beaa687ccbddce619ee40abdad5",
+  "path": "internal/tsoptions/tsconfigparsing_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions from each side, all kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "8a27667434315a7d8870639ff379bc3fd98ac6ec",
+  "path": "internal/tsoptions/commandlineparser_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions, both kept"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "9202f7de694ebbf22d1e6b8948fb6815d0da98e9",
+  "path": "internal/tsoptions/tsconfigparsing_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions from each side, all kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+  "path": "src/common/settingKeys.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' two constants added to ours' file; line endings aside, no overlap"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "5c763b75b06b2cacfd356ad4b2bb8e67499e02c7",
+  "path": "src/test/github/folderRepositoryManager.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent describe blocks, both kept"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "69c7c78e28764b4543f79b4b481cc03aaf9fc5a5",
+  "path": "src/test/github/folderRepositoryManager.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent describe blocks, both kept"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "8ae30ea4ec01368a148b488c5e7188d69e5e8b6a",
+  "path": "src/api/api.d.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added Worktree with the same five fields in another order; kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "a1faad67b24e05b08f7d3ac4475dae5e1229c66c",
+  "path": "src/github/copilotRemoteAgent.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "AuthProvider import ours removed is gone, CopilotPRStatus theirs added is there; both used right"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "package.nls.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' reworded strings plus theirs' two new keys"
+ },
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "src/common/settingKeys.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' two constants added to ours' file; line endings aside, no overlap"
+ },
+ {
+  "tool": "yonk",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "20e6e109ed6883e485dcade3d19c766ce999e99f",
+  "path": ".github/workflows/docs.yml",
+  "flagged": false,
+  "verdict": "unsure",
+  "reason": "both sides added the workflow; nothing is lost and it is valid, but ours' docs job and theirs' check job run the same lint twice, which neither side wrote"
+ },
+ {
+  "tool": "yonk",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "24e5259f1bc162119549d8f6b45acbb54dedae3c",
+  "path": "tests/utils/test_search_utils.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new tests, all kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "37656d33f1f0267b69fff4966193ee214ee50cb7",
+  "path": "tests/agent/test_cli.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' extra assertion stays in its test, theirs' new tests follow it"
+ },
+ {
+  "tool": "yonk",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "6a40abe5cd338b832cb00b4873113a1c9dc30a47",
+  "path": "tests/genai/evaluate/test_evaluation.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test sections, all kept once, no duplicate names"
+ },
+ {
+  "tool": "yonk",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "9498696bcb05ac4dd9e8e37ab87a825eb2cca5b1",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both new keys are there, compared key by key; mergiraf leaves them out of sort order"
+ },
+ {
+  "tool": "yonk",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "969226df25fc9a53a8ad659ef800206fbccc6412",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every key is the side that changed it, compared key by key; weave's key order is no longer sorted"
+ },
+ {
+  "tool": "yonk",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "bd03fb0f9eb066be2cbc26ea166953c33500e89b",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both new keys are there, compared key by key; mergiraf leaves them out of sort order"
+ },
+ {
+  "tool": "yonk",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "c009c6a5bac45977064faa78796bc12df554fced",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every key is the side that changed it, compared key by key"
+ },
+ {
+  "tool": "yonk",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "c5aaa3e868443f747a98f24bed4453e8b6f4cd23",
+  "path": "tests/tracing/test_fluent.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new tests, all kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "e4bcb57367a74970c6422ca4e21cd47aed7e4b7d",
+  "path": "mlflow/environment_variables.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new variables at the place where theirs only removed a blank line"
+ },
+ {
+  "tool": "yonk",
+  "repo": "supabase/supabase+pairs",
+  "merge": "02a4f3a20ecb9fe84b1ecf297479555cc88d3496",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new keys in one object literal, both kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/components/layouts/AppLayout/OrganizationDropdown.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths plus the PartnerIcon import theirs added"
+ },
+ {
+  "tool": "yonk",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/data/organizations/organization-query.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths plus the import theirs added"
+ },
+ {
+  "tool": "yonk",
+  "repo": "supabase/supabase+pairs",
+  "merge": "724f4fc16a4fd6a1d35d58f5de0f8417887e51cd",
+  "path": "apps/studio/components/interfaces/Account/AccessTokens/AccessToken.constants.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent constants, both kept"
+ },
+ {
+  "tool": "yonk",
+  "repo": "supabase/supabase+pairs",
+  "merge": "78fb0e2c639b43079e7dc28c61ff48d3d7b2d519",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new keys in one object literal, both kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "576984dc7ddb918d907ca85bda8acdab53205838",
+  "path": "service/history/api/updateworkflow/api_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "union of the imports both sides added, each once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "576984dc7ddb918d907ca85bda8acdab53205838",
+  "path": "service/history/workflow/task_generator_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions, all kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "608d19275e44e40d33d126ba1c49a8b5e0826c57",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new api version kept, the version both dropped is gone, nothing either side added is lost"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "608d19275e44e40d33d126ba1c49a8b5e0826c57",
+  "path": "service/matching/handler.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new functions at one place, both kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "742b5fe3a1c7542aac7ab4ed2fa53501020366e8",
+  "path": "service/matching/simple_partition_scaler_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions, all kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "785db6e36684129311dd4165def036cd749e13b5",
+  "path": "chasm/lib/scheduler/scheduler_nexus_completion_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two different imports added at one place, both kept"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "7beab7ea495c30ab3118d8b23aa095cb38344d52",
+  "path": "tests/worker_deployment_version_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new suite methods, all kept once; weave puts theirs' first"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "7d9a9c94209c7581ad4c72558022a7225fd4ad7e",
+  "path": "chasm/lib/callback/config.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new RetryPolicy type and field with theirs' added field; theirs only realigned the other two"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "9123c692dbdcb43e53f9afefd5f5c5f99948d617",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every hash line either side added is there once and the replaced ones are gone; an extra version in go.sum is harmless"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "95b4937fdff2d61c1b55599bd5b710c14f8039ae",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every hash line either side added is there once and the replaced ones are gone; an extra version in go.sum is harmless"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "99916f2868464b2654c0e161037c5018af819b9e",
+  "path": "service/history/api/updateworkflow/api_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "union of the imports both sides added, each once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "99916f2868464b2654c0e161037c5018af819b9e",
+  "path": "service/history/workflow/task_generator_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions, all kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "a0612b2b61d7dfd419253c7afc261a78d539ceeb",
+  "path": "tests/worker_deployment_version_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new suite methods, all kept once; weave puts theirs' first"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "ad5ad94110edef9fbd64cba79190b3da5983d670",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new api version kept, the version both dropped is gone, nothing either side added is lost"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "ad5ad94110edef9fbd64cba79190b3da5983d670",
+  "path": "service/matching/handler.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new functions at one place, both kept once"
+ },
+ {
+  "tool": "yonk",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "c5ac903d42308e5ac9ad456417162fb5461168a8",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every hash line either side added is there once and the replaced ones are gone; an extra version in go.sum is harmless"
+ },
+ {
+  "tool": "yonk",
+  "repo": "vercel/next.js",
+  "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+  "path": "packages/next/src/server/switchyard/routing/table.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to the merge that landed"
+ },
+ {
+  "tool": "weave",
+  "repo": "airbytehq/airbyte+pairs",
+  "merge": "422f755552098de716faa6ef5f8982aa1d731e72",
+  "path": "airbyte-integrations/connectors/source-linear/AGENTS.md",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new sections at one place, both kept; weave drops a blank line between them"
+ },
+ {
+  "tool": "weave",
+  "repo": "airbytehq/airbyte+pairs",
+  "merge": "422f755552098de716faa6ef5f8982aa1d731e72",
+  "path": "airbyte-integrations/connectors/source-linear/CONTRIBUTING.md",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new sections at one place, both kept; weave drops a blank line between them"
+ },
+ {
+  "tool": "weave",
+  "repo": "airbytehq/airbyte+pairs",
+  "merge": "adb9ccebdb1b98eea7478e1683aa318c38868139",
+  "path": "docs/release_notes/agents/readme.md",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both dated sections kept whole; July 15 now stands above July 20, an order slip only"
+ },
+ {
+  "tool": "weave",
+  "repo": "airbytehq/airbyte+pairs",
+  "merge": "d925ddad8f5b15446574294817364b838979ac35",
+  "path": "airbyte-integrations/connectors/source-shopify/source_shopify/source.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' renamed auth import and ours' new import, both used"
+ },
+ {
+  "tool": "weave",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "345dbe977cd5b7e3f4eb6576dceb3de733714230",
+  "path": "CONTRIBUTING.md",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent sections at one place, both kept"
+ },
+ {
+  "tool": "weave",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "414662af4d6398f4554b793980160c96a891dd47",
+  "path": "src/github/context.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to theirs, which holds ours' import change and adds two types"
+ },
+ {
+  "tool": "weave",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "49b890aa195fa5d353d2e87b8f8c33e77a1aba59",
+  "path": "src/github/context.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to theirs, which holds ours' import change and adds two types"
+ },
+ {
+  "tool": "weave",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "5870f107f5b5b517f830a43df81fa1cc274788d3",
+  "path": "base-action/src/index.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' replacement of the options plus the executable path ours added"
+ },
+ {
+  "tool": "weave",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "7b062f14490d57b321e1ddafa4e56b509a0a2d0d",
+  "path": "src/github/operations/session-guard.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one import from each side; the local toRulePath theirs moved out is gone"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "0591520f0ab55581e5516c5fd51b942eb0282da4",
+  "path": "packages/lib/di/tokens.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "new entries with different keys in one object literal, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+  "path": "apps/web/public/static/locales/en/common.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every key is the side that changed it, compared key by key"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "55ee17465b6cae5c84540120c4645076ca7c3438",
+  "path": "apps/web/public/static/locales/en/common.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every key is the side that changed it, compared key by key"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "663077a7133b48f57ea2729c68bd8d00380b7c0f",
+  "path": "packages/features/bookings/repositories/BookingRepository.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9cad9ea1701068ab6f25a836cec2a247321c3206",
+  "path": "apps/web/modules/embed/components/Embed.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs only reflowed the tag; ours' new classes kept"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/actions/AttendeeAddedAuditActionService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours reindented the file, theirs renamed one parameter; the rename is kept"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/actions/RejectedAuditActionService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours reindented the file, theirs renamed one parameter; the rename is kept"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/actions/RescheduleRequestedAuditActionService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours reindented the file, theirs renamed one parameter; the rename is kept"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/service/BookingAuditProducerService.interface.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours reindented the interface; each side's new method is there once"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/service/BookingAuditTaskerProducerService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, both kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/bookings/lib/onBookingEvents/BookingEventHandlerService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, both kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "c2c1b56a548a816188cb27cc4a3599b17028da03",
+  "path": "packages/lib/server/repository/team.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, both kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+  "path": "apps/web/public/static/locales/en/common.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every key is the side that changed it, compared key by key"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "ede3828e183e8243e9015b2ff993cd91dfef4052",
+  "path": "packages/lib/di/tokens.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "new entries with different keys in one object literal, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+  "path": "apps/web/modules/settings/outOfOffice/OutOfOfficeEntriesList.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new import path with theirs' reflowed import"
+ },
+ {
+  "tool": "weave",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+  "path": "apps/web/modules/users/components/UserTable/PlatformManagedUsersTable.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new import path with theirs' reflowed import"
+ },
+ {
+  "tool": "weave",
+  "repo": "continuedev/continue+pairs",
+  "merge": "49754406b3d237a4b637c4cf5ed45fd2c5659a2a",
+  "path": "src/index.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' validateFlags call replaces the checks; ours only removed a blank line in them; both imports kept"
+ },
+ {
+  "tool": "weave",
+  "repo": "langchain-ai/langgraph+pairs",
+  "merge": "75c1d359af37cf3c6b274d186820a3b4e95efcb9",
+  "path": "libs/langgraph/tests/test_channels.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new tests and theirs' renamed test and sentinel are all kept; no name is left without an import"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "103a39b58d4e095ca98c9a0c857be9c1f718444c",
+  "path": "internal/tsoptions/tsconfigparsing_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions from each side, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "2bb4ef156371df56ffa034cd6805d9b6f520ed6a",
+  "path": "internal/checker/utilities.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "new entries with different keys in one map literal, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "567df01ce2e11beaa687ccbddce619ee40abdad5",
+  "path": "internal/tsoptions/tsconfigparsing_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions from each side, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "8a27667434315a7d8870639ff379bc3fd98ac6ec",
+  "path": "internal/tsoptions/commandlineparser_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions, both kept"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "9202f7de694ebbf22d1e6b8948fb6815d0da98e9",
+  "path": "internal/tsoptions/tsconfigparsing_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions from each side, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+  "path": "src/common/settingKeys.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' two constants added to ours' file; line endings aside, no overlap"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "a1faad67b24e05b08f7d3ac4475dae5e1229c66c",
+  "path": "src/github/copilotRemoteAgent.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "AuthProvider import ours removed is gone, CopilotPRStatus theirs added is there; both used right"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "b635b2f1f14b2f04a4a1ed922ff2dc7695f77034",
+  "path": "src/github/activityBarViewProvider.ts",
+  "flagged": true,
+  "verdict": "false_clean",
+  "reason": "theirs deleted updateReviewers from the class, ours added a call to it in readyForReviewAndMergeCommand; the result keeps the call without the method (flagged by yonk check)"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "b635b2f1f14b2f04a4a1ed922ff2dc7695f77034",
+  "path": "src/github/pullRequestOverview.ts",
+  "flagged": true,
+  "verdict": "false_clean",
+  "reason": "theirs deleted updateReviewers from the class, ours added a call to it in readyForReviewAndMergeCommand; the result keeps the call without the method (flagged by yonk check)"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "package.nls.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' reworded strings plus theirs' two new keys"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "src/common/settingKeys.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' two constants added to ours' file; line endings aside, no overlap"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "ccf580ca564aa331413a4565b4b800643dda1c25",
+  "path": "src/common/settingKeys.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' constant added and its removed ones gone; ours' only changes elsewhere"
+ },
+ {
+  "tool": "weave",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "e1d55e345cbce87b494c396f7af921cf58ed92a8",
+  "path": "src/@types/vscode.proposed.chatParticipantAdditions.d.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the same onDidChangeChatRequestTools namespace; kept once, with ours' extra block"
+ },
+ {
+  "tool": "weave",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "24e5259f1bc162119549d8f6b45acbb54dedae3c",
+  "path": "tests/utils/test_search_utils.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new tests, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "2c1bb2ccd4821f63d060137fccb1888c0db3514a",
+  "path": ".github/actions/check-component-ids/componentId-registry.js",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the file; equal to theirs, which has every line of ours"
+ },
+ {
+  "tool": "weave",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "37656d33f1f0267b69fff4966193ee214ee50cb7",
+  "path": "tests/agent/test_cli.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' extra assertion stays in its test, theirs' new tests follow it"
+ },
+ {
+  "tool": "weave",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "6a40abe5cd338b832cb00b4873113a1c9dc30a47",
+  "path": "tests/genai/evaluate/test_evaluation.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test sections, all kept once, no duplicate names"
+ },
+ {
+  "tool": "weave",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "9498696bcb05ac4dd9e8e37ab87a825eb2cca5b1",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both new keys are there, compared key by key; mergiraf leaves them out of sort order"
+ },
+ {
+  "tool": "weave",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "969226df25fc9a53a8ad659ef800206fbccc6412",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every key is the side that changed it, compared key by key; weave's key order is no longer sorted"
+ },
+ {
+  "tool": "weave",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "9e9ad6bce52675cbd16fda1a36da12e53b1c26f7",
+  "path": "mlflow/tracing/constant.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the same constant; equal to ours, which has more"
+ },
+ {
+  "tool": "weave",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "bd03fb0f9eb066be2cbc26ea166953c33500e89b",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both new keys are there, compared key by key; mergiraf leaves them out of sort order"
+ },
+ {
+  "tool": "weave",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "c009c6a5bac45977064faa78796bc12df554fced",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every key is the side that changed it, compared key by key"
+ },
+ {
+  "tool": "weave",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "c5aaa3e868443f747a98f24bed4453e8b6f4cd23",
+  "path": "tests/tracing/test_fluent.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new tests, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "e4bcb57367a74970c6422ca4e21cd47aed7e4b7d",
+  "path": "mlflow/environment_variables.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new variables at the place where theirs only removed a blank line"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "02a4f3a20ecb9fe84b1ecf297479555cc88d3496",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new keys in one object literal, both kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/components/layouts/AppLayout/OrganizationDropdown.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths plus the PartnerIcon import theirs added"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/data/organizations/organization-query.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths plus the import theirs added"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "589b4ac16410d2ae5242651ed45641a9831979af",
+  "path": "apps/studio/components/ui/AiAssistantDropdown.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the same props; equal to ours, which has more"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "724f4fc16a4fd6a1d35d58f5de0f8417887e51cd",
+  "path": "apps/studio/components/interfaces/Account/AccessTokens/AccessToken.constants.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent constants, both kept"
+ },
+ {
+  "tool": "weave",
+  "repo": "supabase/supabase+pairs",
+  "merge": "78fb0e2c639b43079e7dc28c61ff48d3d7b2d519",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new keys in one object literal, both kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "064b4a513c2bc2bc80b285338a3d367b5e9634ed",
+  "path": "service/frontend/namespace_handler.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the same block, theirs with more after it; kept once with theirs' extra lines"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "576984dc7ddb918d907ca85bda8acdab53205838",
+  "path": "service/history/workflow/task_generator_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "608d19275e44e40d33d126ba1c49a8b5e0826c57",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new api version kept, the version both dropped is gone, nothing either side added is lost"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "608d19275e44e40d33d126ba1c49a8b5e0826c57",
+  "path": "service/matching/handler.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new functions at one place, both kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "742b5fe3a1c7542aac7ab4ed2fa53501020366e8",
+  "path": "service/matching/simple_partition_scaler_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "7beab7ea495c30ab3118d8b23aa095cb38344d52",
+  "path": "tests/worker_deployment_version_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new suite methods, all kept once; weave puts theirs' first"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+  "path": "chasm/lib/namespacereplication/fx.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the file; equal to theirs, which has every line of ours"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+  "path": "chasm/lib/namespacereplication/gen/namespacereplicationpb/v1/message.go-helpers.pb.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "generated file equal to theirs, whose enum map holds ours' entry and one more"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+  "path": "chasm/lib/namespacereplication/statemachine_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the file; equal to theirs, which has every line of ours"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "9123c692dbdcb43e53f9afefd5f5c5f99948d617",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every hash line either side added is there once and the replaced ones are gone; an extra version in go.sum is harmless"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "95b4937fdff2d61c1b55599bd5b710c14f8039ae",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every hash line either side added is there once and the replaced ones are gone; an extra version in go.sum is harmless"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "99916f2868464b2654c0e161037c5018af819b9e",
+  "path": "service/history/workflow/task_generator_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions, all kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "a0612b2b61d7dfd419253c7afc261a78d539ceeb",
+  "path": "tests/worker_deployment_version_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new suite methods, all kept once; weave puts theirs' first"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "a3c18a428050b46f01b5ea6c809051fd47879880",
+  "path": "common/wideevents/replication_events_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "same literal realigned by one side; both sides' new keys are there once"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "a3c18a428050b46f01b5ea6c809051fd47879880",
+  "path": "service/history/replication/replication_events.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both realigned the same literal; ours' and theirs' new keys are all there once"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "ad5ad94110edef9fbd64cba79190b3da5983d670",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new api version kept, the version both dropped is gone, nothing either side added is lost"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "ad5ad94110edef9fbd64cba79190b3da5983d670",
+  "path": "service/matching/handler.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new functions at one place, both kept once"
+ },
+ {
+  "tool": "weave",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "c5ac903d42308e5ac9ad456417162fb5461168a8",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every hash line either side added is there once and the replaced ones are gone; an extra version in go.sum is harmless"
+ },
+ {
+  "tool": "weave",
+  "repo": "vercel/next.js",
+  "merge": "2d316fa3f30e22b883c4fffd282352b0628fb671",
+  "path": "packages/next/src/server/lib/switchyard-route-table.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to the merge that landed"
+ },
+ {
+  "tool": "weave",
+  "repo": "vercel/next.js",
+  "merge": "2d316fa3f30e22b883c4fffd282352b0628fb671",
+  "path": "packages/next/src/server/switchyard/routing/testdata/decide.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to the merge that landed"
+ },
+ {
+  "tool": "weave",
+  "repo": "vercel/next.js",
+  "merge": "2d316fa3f30e22b883c4fffd282352b0628fb671",
+  "path": "test/production/app-dir/switchyard-go/next.config.ts",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "theirs had removed compress: false, the result brings it back; the merge that landed does not have it"
+ },
+ {
+  "tool": "weave",
+  "repo": "vercel/next.js",
+  "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+  "path": "packages/next/src/server/lib/switchyard-route-table.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to the merge that landed"
+ },
+ {
+  "tool": "weave",
+  "repo": "vercel/next.js",
+  "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+  "path": "packages/next/src/server/switchyard/routing/decide_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to the merge that landed"
+ },
+ {
+  "tool": "weave",
+  "repo": "vercel/next.js",
+  "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+  "path": "packages/next/src/server/switchyard/routing/table.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to the merge that landed"
+ },
+ {
+  "tool": "weave",
+  "repo": "vercel/next.js",
+  "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+  "path": "packages/next/src/server/switchyard/routing/testdata/decide.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to the merge that landed"
+ },
+ {
+  "tool": "weave",
+  "repo": "vercel/next.js",
+  "merge": "8e95d01ca0de038bd0b1ae5e2566e592ae766932",
+  "path": "test/production/app-dir/switchyard-go/switchyard-go.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to the merge that landed"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "airbytehq/airbyte+pairs",
+  "merge": "d925ddad8f5b15446574294817364b838979ac35",
+  "path": "airbyte-integrations/connectors/source-shopify/source_shopify/source.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' renamed auth import and ours' new import, both used"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "airbytehq/airbyte+pairs",
+  "merge": "eb9daf2a7c2c78fed86aaf02cdbff8653fbc16d4",
+  "path": "airbyte-integrations/connectors/source-granola/unit_tests/mock_server/test_notes.py",
+  "flagged": true,
+  "verdict": "false_clean",
+  "reason": "theirs deleted _SLICE_BOUNDS and _notes_within, the tests ours added still use them: NameError when they run (flagged by yonk check)"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "345dbe977cd5b7e3f4eb6576dceb3de733714230",
+  "path": "CONTRIBUTING.md",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent sections at one place, both kept"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "414662af4d6398f4554b793980160c96a891dd47",
+  "path": "src/github/context.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to theirs, which holds ours' import change and adds two types"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "49b890aa195fa5d353d2e87b8f8c33e77a1aba59",
+  "path": "src/github/context.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to theirs, which holds ours' import change and adds two types"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "5870f107f5b5b517f830a43df81fa1cc274788d3",
+  "path": "base-action/src/run-claude.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both new option fields kept, the fields theirs removed are gone with their uses"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "68ede8ca737a1061949228f4a4061e8f645ef229",
+  "path": "src/github/operations/session-guard.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' wider os and path imports plus ours' new git-programs import, all used"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "7b062f14490d57b321e1ddafa4e56b509a0a2d0d",
+  "path": "src/github/operations/session-guard.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one import from each side; the local toRulePath theirs moved out is gone"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "c73c3203dfcafb950e63b7a874debd2afde3a675",
+  "path": "src/entrypoints/run.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both imports kept, each used by the code its side added"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "e8531714a896b5254b7e393306a642ec621333f2",
+  "path": "src/entrypoints/run.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "all edits of both sides present, imports used"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "anthropics/claude-code-action+pairs",
+  "merge": "f71e811ce5e6e0b819d43e81210573da4576d13a",
+  "path": "src/modes/tag/index.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' deny wrappers plus ours' permission mode choice; nothing dropped"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "0591520f0ab55581e5516c5fd51b942eb0282da4",
+  "path": "packages/lib/di/tokens.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "new entries with different keys in one object literal, all kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "31e5ad97e653876f471257083512e54f06c839d4",
+  "path": "packages/features/bookings/repositories/BookingRepository.ts",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "BookingUpdateData, BookingWhereInput and BookingWhereUniqueInput are declared twice: Duplicate identifier"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+  "path": "apps/web/public/static/locales/en/common.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every key is the side that changed it, compared key by key"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "3ac4342a75d6ba23ac8371958314be0ade5544c0",
+  "path": "packages/emails/billing-email-service.ts",
+  "flagged": true,
+  "verdict": "false_clean",
+  "reason": "sendProrationInvoiceEmails and sendProrationReminderEmails are each declared twice: does not compile"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "663077a7133b48f57ea2729c68bd8d00380b7c0f",
+  "path": "packages/features/bookings/repositories/BookingRepository.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, all kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "83c9ab4ef9e122dbbf2e8dc7b84ac4434a2be285",
+  "path": "packages/features/booking-audit/lib/service/BookingAuditViewerService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' new call with the await ours added; layout only is off"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/actions/AttendeeAddedAuditActionService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours reindented the file, theirs renamed one parameter; the rename is kept"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/actions/RejectedAuditActionService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours reindented the file, theirs renamed one parameter; the rename is kept"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/actions/RescheduleRequestedAuditActionService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours reindented the file, theirs renamed one parameter; the rename is kept"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/service/BookingAuditProducerService.interface.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours reindented the interface; each side's new method is there once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/booking-audit/lib/service/BookingAuditTaskerProducerService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, both kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "9d991139ed938198bda0817ca6e87f5198c48cc2",
+  "path": "packages/features/bookings/lib/onBookingEvents/BookingEventHandlerService.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, both kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "b86288b0ce611332b15369f5d746a2e224b9e9e6",
+  "path": "packages/features/bookings/lib/handleNewBooking/getAuditActionSource.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' removed comment in ours' reformatted function"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "c2c1b56a548a816188cb27cc4a3599b17028da03",
+  "path": "packages/lib/server/repository/team.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new methods, both kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "c9718fab687b0d8feff36a1b5bdf09128dd61743",
+  "path": "packages/features/bookings/lib/payment/handleNoShowFee.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' rename and ours' function form applied at both places"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "d5ba3380047f9db324983675cc2f707651a9d6b8",
+  "path": "apps/web/modules/event-types/components/tabs/advanced/EventAdvancedTab.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs moved one import, ours changed the path of another; both applied"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+  "path": "apps/web/public/static/locales/en/common.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every key is the side that changed it, compared key by key"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "e08aa861ba54ff4c00deee3b38f0a4162831a617",
+  "path": "packages/emails/billing-email-service.ts",
+  "flagged": true,
+  "verdict": "false_clean",
+  "reason": "sendProrationInvoiceEmails and sendProrationReminderEmails are each declared twice: does not compile"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "ede3828e183e8243e9015b2ff993cd91dfef4052",
+  "path": "packages/lib/di/tokens.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "new entries with different keys in one object literal, all kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+  "path": "apps/web/modules/settings/outOfOffice/OutOfOfficeEntriesList.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new import path with theirs' reflowed import"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+  "path": "apps/web/modules/users/components/UserTable/PlatformManagedUsersTable.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new import path with theirs' reflowed import"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "cline/cline+pairs",
+  "merge": "0a4a3533c01d9f0374f1e999e28241dc39500f7b",
+  "path": "apps/examples/desktop-app/sidecar/chat-session.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "forgetCorePipe added to theirs' multi-line import; all names kept"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "cline/cline+pairs",
+  "merge": "fc576a26b2e592daa88148d5463ab4b2838d8363",
+  "path": "package-lock.json",
+  "flagged": true,
+  "verdict": "right",
+  "reason": "every key is the side that changed it; the cli version both bumped takes the higher. The lockfile-mismatch yonk check flags (commander, tiktoken) is already in ours' own lockfile"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "continuedev/continue+pairs",
+  "merge": "49754406b3d237a4b637c4cf5ed45fd2c5659a2a",
+  "path": "src/index.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' validateFlags call replaces the checks; ours only removed a blank line in them; both imports kept"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "continuedev/continue+pairs",
+  "merge": "5db77bed8ad517280e64cd3360e7ae2a76c2775e",
+  "path": "gui/src/redux/slices/sessionSlice.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides removed getIdeMessenger, ours also added a function there; equal to ours, which has all of theirs"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "langchain-ai/langgraph+pairs",
+  "merge": "10ddd37a4fa7f51d51da1a314a369e92d08ddf24",
+  "path": "libs/langgraph/pyproject.toml",
+  "flagged": false,
+  "verdict": "unsure",
+  "reason": "keeps both bounds of langgraph-checkpoint as two entries on one line; pip intersects them, but neither side wrote it"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "langchain-ai/langgraph+pairs",
+  "merge": "75c1d359af37cf3c6b274d186820a3b4e95efcb9",
+  "path": "libs/langgraph/tests/test_channels.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new tests and theirs' renamed test and sentinel are all kept; no name is left without an import"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "103a39b58d4e095ca98c9a0c857be9c1f718444c",
+  "path": "internal/tsoptions/tsconfigparsing_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions from each side, all kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "2bb4ef156371df56ffa034cd6805d9b6f520ed6a",
+  "path": "internal/checker/utilities.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "new entries with different keys in one map literal, all kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "45029031a4ca0a05bb8b834fb2ea71385e6ffcc3",
+  "path": "internal/compiler/program.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent option checks added at one place, both kept; they only add diagnostics"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "544f4d48a76a83f625cb49190a3875f84ea73fb7",
+  "path": "testdata/baselines/reference/compiler/declarationEmitConstObjectLiteralGenericMethod1.js",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "the code is merged right, but 8 lines neither side touched change from LF to CRLF in a baseline that is compared byte for byte"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "567df01ce2e11beaa687ccbddce619ee40abdad5",
+  "path": "internal/tsoptions/tsconfigparsing_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions from each side, all kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "8a27667434315a7d8870639ff379bc3fd98ac6ec",
+  "path": "internal/tsoptions/commandlineparser_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions, both kept"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "9202f7de694ebbf22d1e6b8948fb6815d0da98e9",
+  "path": "internal/tsoptions/tsconfigparsing_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions from each side, all kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+  "path": "src/common/settingKeys.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' two constants added to ours' file; line endings aside, no overlap"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+  "path": "src/github/activityBarViewProvider.ts",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "imports PR_SETTINGS_NAMESPACE twice from settingKeys: Duplicate identifier, does not compile"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+  "path": "src/github/pullRequestOverview.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one import with the union of both sides' added names"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+  "path": "src/github/pullRequestReviewCommon.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours moved the loop into a helper; theirs' new item argument is applied in the helper"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "69c7c78e28764b4543f79b4b481cc03aaf9fc5a5",
+  "path": "src/test/github/folderRepositoryManager.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent describe blocks, both kept"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "7e4f872f11faaebcd39bcfa5e47f2fd2c38f890c",
+  "path": "src/github/createPRViewProvider.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' changed condition plus the usingTemplate line theirs added after it"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "a1faad67b24e05b08f7d3ac4475dae5e1229c66c",
+  "path": "src/github/copilotRemoteAgent.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "AuthProvider import ours removed is gone, CopilotPRStatus theirs added is there; both used right"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "b635b2f1f14b2f04a4a1ed922ff2dc7695f77034",
+  "path": "src/github/pullRequestOverview.ts",
+  "flagged": true,
+  "verdict": "false_clean",
+  "reason": "theirs deleted updateReviewers from the class, ours added a call to it in readyForReviewAndMergeCommand; the result keeps the call without the method (flagged by yonk check)"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "package.nls.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' reworded strings plus theirs' two new keys"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "src/common/settingKeys.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' two constants added to ours' file; line endings aside, no overlap"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "src/github/activityBarViewProvider.ts",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "imports PR_SETTINGS_NAMESPACE twice from settingKeys: Duplicate identifier, does not compile"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "src/github/pullRequestOverview.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one import with the union of both sides' added names"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "src/github/pullRequestReviewCommon.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours moved the loop into a helper; theirs' new item argument is applied in the helper"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "ccf580ca564aa331413a4565b4b800643dda1c25",
+  "path": "src/common/settingKeys.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' constant added and its removed ones gone; ours' only changes elsewhere"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "e1d55e345cbce87b494c396f7af921cf58ed92a8",
+  "path": "src/@types/vscode.proposed.chatParticipantAdditions.d.ts",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "keeps the namespace both sides added twice: onDidChangeChatRequestTools is declared twice, a compile error"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "01a8519c96706530079879af51a8890fffda96f7",
+  "path": ".github/workflows/triage.yml",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours moved the gate into a job that already needs label, which is what theirs added; equal to ours there"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "20e6e109ed6883e485dcade3d19c766ce999e99f",
+  "path": "docs/sidebarsClassicML.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' reworded labels with ours' new entry; ours only added trailing commas to those lines"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "5187b9dff426fe51adb4891aafe576a3b34f2f2a",
+  "path": "mlflow/server/js/src/shared/web-shared/genai-traces-table/cellRenderers/rendererFunctions.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one import with the union of both sides' names"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "6b6302c88f2d7a87b598255862c3ecb13d763c73",
+  "path": "mlflow/server/js/src/assistant/AssistantChatPanel.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' renamed mock with the mock theirs added next to it, at each place"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "9498696bcb05ac4dd9e8e37ab87a825eb2cca5b1",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both new keys are there, compared key by key; mergiraf leaves them out of sort order"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "969226df25fc9a53a8ad659ef800206fbccc6412",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every key is the side that changed it, compared key by key; weave's key order is no longer sorted"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "bd03fb0f9eb066be2cbc26ea166953c33500e89b",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both new keys are there, compared key by key; mergiraf leaves them out of sort order"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "c009c6a5bac45977064faa78796bc12df554fced",
+  "path": "mlflow/server/js/src/lang/default/en.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every key is the side that changed it, compared key by key"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "e4bcb57367a74970c6422ca4e21cd47aed7e4b7d",
+  "path": "mlflow/environment_variables.py",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new variables at the place where theirs only removed a blank line"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "02a4f3a20ecb9fe84b1ecf297479555cc88d3496",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new keys in one object literal, both kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/components/interfaces/Organization/OrganizationCard.tsx",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "imports PartnerIcon twice, from components/ and @/components/: Duplicate identifier, does not compile"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/components/layouts/AppLayout/OrganizationDropdown.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths plus the PartnerIcon import theirs added"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/components/layouts/OrganizationLayout.tsx",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "drops the ButtonTooltip import theirs added and keeps its use: Cannot find name, does not compile"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/data/organizations/organization-query.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths plus the import theirs added"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/data/organizations/organizations-query.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' @/ import paths plus the import theirs added"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "589b4ac16410d2ae5242651ed45641a9831979af",
+  "path": "apps/studio/components/ui/AiAssistantDropdown.tsx",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "extraDropdownItems is declared twice (Duplicate identifier), does not compile"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "78fb0e2c639b43079e7dc28c61ff48d3d7b2d519",
+  "path": "apps/docs/data/ai-prompts.data.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two new keys in one object literal, both kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "supabase/supabase+pairs",
+  "merge": "877fe2b5e78f12426a9f3ac3faad7b2c0795cc3d",
+  "path": "apps/studio/components/interfaces/Explorer/__tests__/hooks.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' added mock and theirs' removed one, both applied; layout only is off"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "01e92a35ad88a0d348149173c23edeada25f7a97",
+  "path": "service/matching/physical_task_queue_manager.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' new condition with ours' extra return value; every return in the function has three values"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "295b6d96daab39f2271483d0dcc1adef9c8e2edf",
+  "path": "service/matching/physical_task_queue_manager.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' new condition with ours' extra return value; every return in the function has three values"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "576984dc7ddb918d907ca85bda8acdab53205838",
+  "path": "service/history/api/updateworkflow/api_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "union of the imports both sides added, each once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "576984dc7ddb918d907ca85bda8acdab53205838",
+  "path": "service/history/workflow/task_generator_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions, all kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "608d19275e44e40d33d126ba1c49a8b5e0826c57",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new api version kept, the version both dropped is gone, nothing either side added is lost"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "608d19275e44e40d33d126ba1c49a8b5e0826c57",
+  "path": "service/matching/handler.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new functions at one place, both kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "68dccb7f9610008866e6a271a791773384b3594f",
+  "path": "service/matching/physical_task_queue_manager.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' new condition with ours' extra return value; every return in the function has three values"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "785db6e36684129311dd4165def036cd749e13b5",
+  "path": "chasm/lib/scheduler/scheduler_nexus_completion_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two different imports added at one place, both kept"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "7beab7ea495c30ab3118d8b23aa095cb38344d52",
+  "path": "tests/worker_deployment_version_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new suite methods, all kept once; weave puts theirs' first"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "7d9a9c94209c7581ad4c72558022a7225fd4ad7e",
+  "path": "chasm/lib/callback/config.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new RetryPolicy type and field with theirs' added field; theirs only realigned the other two"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+  "path": "chasm/lib/namespacereplication/gen/namespacereplicationpb/v1/message.go-helpers.pb.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "generated file equal to theirs, whose enum map holds ours' entry and one more"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "9123c692dbdcb43e53f9afefd5f5c5f99948d617",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every hash line either side added is there once and the replaced ones are gone; an extra version in go.sum is harmless"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "95b4937fdff2d61c1b55599bd5b710c14f8039ae",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every hash line either side added is there once and the replaced ones are gone; an extra version in go.sum is harmless"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "99916f2868464b2654c0e161037c5018af819b9e",
+  "path": "service/history/api/updateworkflow/api_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "union of the imports both sides added, each once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "99916f2868464b2654c0e161037c5018af819b9e",
+  "path": "service/history/workflow/task_generator_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new test functions, all kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "a0612b2b61d7dfd419253c7afc261a78d539ceeb",
+  "path": "tests/worker_deployment_version_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "independent new suite methods, all kept once; weave puts theirs' first"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "a3c18a428050b46f01b5ea6c809051fd47879880",
+  "path": "common/wideevents/replication_events_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "same literal realigned by one side; both sides' new keys are there once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "a3c18a428050b46f01b5ea6c809051fd47879880",
+  "path": "service/history/replication/replication_events.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both realigned the same literal; ours' and theirs' new keys are all there once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "ad5ad94110edef9fbd64cba79190b3da5983d670",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' new api version kept, the version both dropped is gone, nothing either side added is lost"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "ad5ad94110edef9fbd64cba79190b3da5983d670",
+  "path": "service/matching/handler.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "two independent new functions at one place, both kept once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "c5ac903d42308e5ac9ad456417162fb5461168a8",
+  "path": "go.sum",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "every hash line either side added is there once and the replaced ones are gone; an extra version in go.sum is harmless"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "d3c05279e1b423cf60ca0abc88669e0fd5aa3ba8",
+  "path": "service/matching/physical_task_queue_manager.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' new condition with ours' extra return value; every return in the function has three values"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "temporalio/temporal+pairs",
+  "merge": "de77180e261b264042dc4dbecdfba21fa6600bb0",
+  "path": "service/matching/physical_task_queue_manager.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' new condition with ours' extra return value; every return in the function has three values"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "vercel/next.js",
+  "merge": "2d316fa3f30e22b883c4fffd282352b0628fb671",
+  "path": "packages/next/src/server/lib/switchyard-route-table.ts",
+  "flagged": true,
+  "verdict": "false_clean",
+  "reason": "patternOf is defined twice (flagged by yonk check); the merge that landed has it once"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "vercel/next.js",
+  "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+  "path": "packages/next/src/server/switchyard/routing/decide_test.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to the merge that landed"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "vercel/next.js",
+  "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+  "path": "packages/next/src/server/switchyard/routing/table.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "equal to the merge that landed"
+ }
+]

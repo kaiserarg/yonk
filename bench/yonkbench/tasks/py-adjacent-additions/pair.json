@@ -1,0 +1,37 @@
+{
+  "id": "py-adjacent-additions",
+  "kind": "cooperbench",
+  "language": "python",
+  "source": "synthetic self-test pair: two agents each add a function at the end of the same module",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "mul",
+      "prompt": "Add a function mul(a, b) to mathx.py that returns a * b, and a test for it in a new file test_mul.py.",
+      "fake": "agents/mul.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "div",
+      "prompt": "Add a function div(a, b) to mathx.py that returns a / b, and a test for it in a new file test_div.py.",
+      "fake": "agents/div.sh",
+      "fake_delay": 0.3
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

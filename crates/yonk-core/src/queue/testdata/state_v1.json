@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "pr": 3,
+      "head": "9ee6e94aea13288d0bfd67c5e01a496500f50acb",
+      "touches": [
+        {
+          "path": "app.ts",
+          "entity": "f"
+        }
+      ]
+    },
+    {
+      "pr": 4,
+      "head": "ee3bf40a7ce61415de5f4303bdf70701e864f884",
+      "touches": [
+        {
+          "path": "four.txt",
+          "entity": null
+        }
+      ]
+    }
+  ],
+  "splits": [
+    [
+      3
+    ],
+    [
+      4
+    ]
+  ],
+  "log": [
+    {
+      "event": "landed",
+      "prs": [
+        1
+      ],
+      "commit": "399ad07a2be256f105d333f963426912ba28a329",
+      "base": "807cacc1a21730345e0bb1445c56eb709f4ca98b"
+    },
+    {
+      "event": "ejected",
+      "pr": 2,
+      "reason": "tests failed (exit status: 1)"
+    }
+  ]
+}

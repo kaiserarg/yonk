@@ -1,0 +1,5 @@
+black==24.1.1
+mypy==1.8.0
+pytest==7.4.4
+pytest-cov==4.1.0
+ruff==0.1.14

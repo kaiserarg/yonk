@@ -1,0 +1,16 @@
+{
+  "items": [
+    {"number": 103, "title": "Add retry", "pull_request": {}},
+    {"number": 104, "title": "Add timeout flag", "pull_request": {}},
+    {"number": 105, "title": "Fix typo", "pull_request": {}},
+    {"number": 112, "title": "Closed without merge", "pull_request": {}},
+    {"number": 114, "title": "Rename codex-chat panel", "pull_request": {}},
+    {"number": 115, "title": "Docs: see chatgpt.com/codex for the product", "pull_request": {}}
+  ],
+  "extra_pulls": [
+    {"number": 114, "merged_at": "2026-11-08T10:00:00Z", "merge_commit_sha": "4444444444444444444444444444444444444444",
+     "user": {"login": "octocat", "type": "User"}, "head": {"ref": "codex-chat-fix", "sha": "b444444444444444444444444444444444444444"}, "body": ""},
+    {"number": 115, "merged_at": "2026-11-08T11:00:00Z", "merge_commit_sha": "5555555555555555555555555555555555555555",
+     "user": {"login": "octocat", "type": "User"}, "head": {"ref": "docs-fix", "sha": "b555555555555555555555555555555555555555"}, "body": "Mentions chatgpt.com/codex in the title only."}
+  ]
+}

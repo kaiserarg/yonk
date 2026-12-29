@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk orient --json",
+  "description": "One line of JSON on stdout after `yonk orient --json`: the start-of-session brief (branch, upstream distance, changed entities, untracked count, other agents' claims on the changed files, open conflict packets, last commits).",
+  "schema_version": 1,
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "version",
+    "branch",
+    "head",
+    "upstream",
+    "clean",
+    "files",
+    "untracked",
+    "claims",
+    "packets",
+    "log"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "yonk/orient"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "version": {
+      "const": 1
+    },
+    "branch": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "head": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "upstream": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "name",
+        "ahead",
+        "behind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "ahead": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "behind": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "The current branch's upstream and how far HEAD is ahead of and behind it; null without one."
+    },
+    "clean": {
+      "type": "boolean"
+    },
+    "files": {
+      "type": "array",
+      "description": "Changed and conflicted files (not untracked ones), as in `yonk status --json`.",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "status",
+          "staged",
+          "unstaged",
+          "entities"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "added",
+              "modified",
+              "deleted",
+              "renamed",
+              "conflicted"
+            ]
+          },
+          "staged": {
+            "type": "boolean"
+          },
+          "unstaged": {
+            "type": "boolean"
+          },
+          "from": {
+            "type": "string",
+            "description": "Only for renames: the old path."
+          },
+          "conflicts": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Only for conflicted files: conflict blocks."
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "kind",
+                "change"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    null,
+                    "function",
+                    "class",
+                    "method",
+                    "type",
+                    "constant",
+                    "import",
+                    "statement",
+                    "interstitial"
+                  ]
+                },
+                "change": {
+                  "enum": [
+                    "added",
+                    "deleted",
+                    "conflicted",
+                    "modified"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "untracked": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "claims": {
+      "type": "array",
+      "description": "Other agents' live claims on the changed files (local board).",
+      "items": {
+        "type": "object",
+        "required": [
+          "agent",
+          "branch",
+          "path",
+          "symbol",
+          "intent",
+          "expires_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "intent": {
+            "enum": [
+              "replace",
+              "extend",
+              "remove",
+              "read"
+            ]
+          },
+          "expires_at": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "packets": {
+      "type": "array",
+      "description": "Repo paths with an open conflict packet (`yonk conflicts <path>`).",
+      "items": {
+        "type": "string"
+      }
+    },
+    "log": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "required": [
+          "hash",
+          "subject"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,48 @@
+# Bench smoke guard (bench/smoke/run.sh, checked by check.py).
+#
+# "Never worse than git": Yonk may add at most `max_added` conflicts (files
+# git merges cleanly that Yonk leaves conflicted) on each pinned repo, and no
+# known false clean merge may come back (Yonk merging that file of that merge
+# cleanly again).
+#
+# Caught breaks (files git merges cleanly into a broken reference, such as
+# express 8a5ecd3d8934 lib/request.js, that Yonk conflicts on) are not
+# conflicts added: check.py lists them and allows them. Set
+# `max_caught_breaks = N` to cap them too (no cap when absent).
+
+max_added = 0
+
+# Small repos, pinned to the heads of the public benchmark run (docs/BENCHMARK.md).
+# `limit` is passed to `yonk bench --limit`: the newest N merges reachable from `head`.
+[[repo]]
+name = "expressjs/express"
+url = "https://github.com/expressjs/express.git"
+head = "43fca52d28a422c8be48fd489cbd4f2d6152bab6"
+limit = 50
+
+[[repo]]
+name = "pallets/flask"
+url = "https://github.com/pallets/flask.git"
+head = "49943b5a94413a530761350f04e896f76e8d620e"
+limit = 50
+
+# Known false clean merges (bench/latest.json, false_clean_merges_known).
+# `commit` may be a prefix of the merge's hash. Entries for repos outside the
+# smoke set are kept so the list is the full known set.
+[[false_clean]]
+repo = "expressjs/express"
+commit = "c319fe260ade"
+file = "lib/application.js"
+bead = "yonk-slg.13"
+
+[[false_clean]]
+repo = "prometheus/prometheus"
+commit = "f6beddd492fd"
+file = "cmd/prometheus/features_test.go"
+bead = "yonk-slg.14"
+
+[[false_clean]]
+repo = "nestjs/nest"
+commit = "5d1b19bca65c"
+file = "packages/microservices/test/server/server-redis.spec.ts"
+bead = "yonk-slg.28"

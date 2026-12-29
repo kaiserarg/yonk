@@ -1,0 +1,3936 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "vercel/next.js",
+ "head": "f4e2a0146342763467ae273d4413cf6896e30f71",
+ "first_parent_commits": 10999,
+ "matched": {
+  "repair": 72,
+  "revert": 137
+ },
+ "dropped": {
+  "old_target": 45,
+  "nothing_in_window": 33
+ },
+ "repair": [
+  {
+   "sha": "bc37b30d5ad7be20a0f7e665a0bf99d0203a0574",
+   "group": "repair",
+   "pr": 100569,
+   "time": 1792669965,
+   "title": "ci: Fix ast-grep CI step (#100569)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "354b77ded869e27f352533ade982369cf6f7003a",
+     "pr": 100121,
+     "hours_before": 42.3,
+     "title": "[cd] Gate release bot credentials behind GitHub environments (#100121)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d8ba60d3a697757115e7c4b19876b500b6ad55c3",
+   "group": "repair",
+   "pr": 75614,
+   "time": 1738595769,
+   "title": "Fix rustflags in *-musl builds (#75614)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bcef4dd3b46487bf359581cb223be52f39ee7003",
+     "pr": 75599,
+     "hours_before": 5.0,
+     "title": "fix rustflags for musl targets (#75599)"
+    },
+    {
+     "sha": "cefa93ca5cc2f2fb82ace84d02928f0d3b30430f",
+     "pr": 75600,
+     "hours_before": 5.3,
+     "title": "Fix corepack keys (#75600)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "3261044fcb3b0fb96c021f4e0ba0b7a7c25b5b77",
+   "group": "repair",
+   "pr": 77618,
+   "time": 1743340454,
+   "title": "Turbopack build: fix deterministic build test (#77618)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a7cad4e178dda29229ec5a816309bbecde42ff5c",
+     "pr": 77615,
+     "hours_before": 2.4,
+     "title": "Turbopack build: Fix symbolic-file-links test (#77615)"
+    },
+    {
+     "sha": "c3f3a577e069a6105bcf474400325c39490b174f",
+     "pr": 77604,
+     "hours_before": 14.2,
+     "title": "Update Turbopack production test manifest (#77604)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "06384d1f9252d9ce972ecf7e9f3556d5236eec24",
+   "group": "repair",
+   "pr": 77785,
+   "time": 1743699255,
+   "title": "[docs] fix lint issue in use link status doc (#77785)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6fa2d2124ba307a044ba413e0ca3acae7fd56f78",
+     "pr": 77648,
+     "hours_before": 4.5,
+     "title": "doc: useLinkStatus (#77648)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "747d3dc465b8cdcd94c7c9f2b17d2ca062936e9a",
+   "group": "repair",
+   "pr": 90899,
+   "time": 1772725632,
+   "title": "Fix prefetch inlining build failure with dynamic routes (#90899)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4b56af9faba336561ca8e80424ccb2f7216fd0c3",
+     "pr": 90666,
+     "hours_before": 21.6,
+     "title": "Cached Navigations: Cache runtime stage data from navigation requests (#90666)"
+    },
+    {
+     "sha": "1d14e93cc3e2e2c2ed8ae4058c681fc8e5f80a00",
+     "pr": 90306,
+     "hours_before": 24.5,
+     "title": "Cached Navigations: Cache visited fully static pages in the segment cache (#90306)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7",
+   "group": "repair",
+   "pr": 99824,
+   "time": 1791395260,
+   "title": "Turbopack: fix turbo-trace-size test after MemorySample gained active_worker_threads (#99824)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0b9fffb187e26102a983fb57f152c8311e47b0a1",
+     "pr": 99765,
+     "hours_before": 1.5,
+     "title": "Turbopack: add turbo-trace-size CLI to inspect trace file size (#99765)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6dbaf95a1a0755008741dc966ff7268b85e41510",
+   "group": "repair",
+   "pr": 78839,
+   "time": 1746526875,
+   "title": "fix: error build if fixture typechecking fails (#78839)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "40a51ed3591fa9818f69f9acb88edbb46d0c6391",
+     "pr": 77668,
+     "hours_before": 16.9,
+     "title": "build: Update `swc/core` npm package to `v1.11.24` (#77668)"
+    },
+    {
+     "sha": "95ec8412445e04a81b77da4bc8f2b9db4bc794d5",
+     "pr": 78834,
+     "hours_before": 18.9,
+     "title": "Downgrade React from `408d055a-20250430` to `197d6a04-20250424` (#78834)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "ba20a5e8f26939b8963e2410dbc66d973ea9309b",
+   "group": "repair",
+   "pr": 85875,
+   "time": 1762878641,
+   "title": "Fix false-positive build error for `cacheLife` & `cacheTag` (#85875)",
+   "files": 18,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5bd7c6fec0390244d412719bca889101ff37501a",
+     "pr": 85872,
+     "hours_before": 2.9,
+     "title": "[test] Add missing test fixtures for `cacheLife` & `cacheTag` in client (#85872)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b28eb8e075a5436bd85e612d996332ecec062a86",
+   "group": "repair",
+   "pr": 84467,
+   "time": 1759441231,
+   "title": "[ci]: fix build-output-prerender to support segment cache env (#84467)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "047e641442a6043294fecc65b857470e387db0ea",
+     "pr": 84465,
+     "hours_before": 3.3,
+     "title": "[segment cache]: fix trailingSlash handling with output: export (#84465)"
+    },
+    {
+     "sha": "c9c628561131bac0ec3820292fb679b768683ebd",
+     "pr": 84440,
+     "hours_before": 6.2,
+     "title": "[ci]: split clientSegmentCache test runners off from experimental (#84440)"
+    },
+    {
+     "sha": "ab758f16364cac927fd0c1bf23588e2705ef0361",
+     "pr": 84419,
+     "hours_before": 26.8,
+     "title": "Revert \"auto-enable clientParamParsing and clientSegmentCache w/ cacheComponents\" (#84419)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "34dd8d42fc06371831e2ed3f578e08eff3710d90",
+   "group": "repair",
+   "pr": 84873,
+   "time": 1761705403,
+   "title": "[turbopack] fix build of empty entries of pages (#84873)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d8cde2a57d586bfe7db588d8bfe4ff3d6830a4a7",
+     "pr": 85403,
+     "hours_before": 3.3,
+     "title": "fix: build CLI output not displaying Proxy (Middleware) when nodejs runtime (#85403)"
+    },
+    {
+     "sha": "b95dbe6a3a79a459173557a3b670eb6cb2c6d060",
+     "pr": 85443,
+     "hours_before": 12.9,
+     "title": "fix: Proxy not picked up on Windows (#85443)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6144980ce306a1d962304f1e3881ad2b84f5ff92",
+   "group": "repair",
+   "pr": 90057,
+   "time": 1771286054,
+   "title": "Expand deferred entries test suite and fix turbopack build (#90057)",
+   "files": 31,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "80e849e152aa244d270cd539766e3bd69a97b6cf",
+     "pr": 89336,
+     "hours_before": 14.5,
+     "title": "fix(turbopack): --debug-build-paths fails with route groups (#89336)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3d1e0b3cf506ac2463a16eb4b4a0a160f0e9dd48",
+   "group": "repair",
+   "pr": 80850,
+   "time": 1750864184,
+   "title": "[devtools] fix: build error should share the issue content layout (#80850)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3edb270df5e632cfd8fc57bbf624c1867c0ee1bf",
+     "pr": 80848,
+     "hours_before": 16.3,
+     "title": "[devtools] refactor segment explorer styles (#80848)"
+    },
+    {
+     "sha": "212d0e7ef91738284a8cc34135088e3eaf8edd87",
+     "pr": 80805,
+     "hours_before": 28.2,
+     "title": "[devtools] segment explorer tab (#80805)"
+    },
+    {
+     "sha": "c1c523bfde79ff6584bb8b31318e1bebd56a85dc",
+     "pr": 80729,
+     "hours_before": 44.3,
+     "title": "[devtools] panel ui issues tab content (#80729)"
+    },
+    {
+     "sha": "226a9a10e69b7894f7e11c6dd110b580873b4deb",
+     "pr": 80728,
+     "hours_before": 45.3,
+     "title": "[devtools] panel ui issues tab sidebar (#80728)"
+    },
+    {
+     "sha": "3797fb921b5a309c90ba5867da9e3fb1d3428b8b",
+     "pr": 80727,
+     "hours_before": 45.3,
+     "title": "[devtools] set up panel ui issues tab infra (#80727)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "8200d896966c33e68169133fb019c1df73374040",
+   "group": "repair",
+   "pr": 100819,
+   "time": 1793182349,
+   "title": "test: fix native addon compilation on Node.js 26 (#100819)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "52b1400416e866eb3f69e93f7cb83d333a21e2c8",
+     "pr": 100419,
+     "hours_before": 43.3,
+     "title": "test: read isNextDev/isNextDeploy/isNextStart from e2e-utils (#100419)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7a59a7904a42012602ac3861ec2497594cf204d0",
+   "group": "repair",
+   "pr": 82841,
+   "time": 1755710461,
+   "title": "[test] fix cache components build error in next-form tests (#82841)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "50c172daa94e6c73d623214caa047e3fb1dffef3",
+     "pr": 82830,
+     "hours_before": 0.1,
+     "title": "[test] update existing passed tests for cache components suite (#82830)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f765823edda520806fb459177886ba8386ee94b1",
+   "group": "repair",
+   "pr": 92806,
+   "time": 1776215305,
+   "title": "prefetchInlining: fix build crash on notFound() pages (#92806)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d803902de7eea069ec9c6cf573dd0c1a23a9cb96",
+     "pr": 92625,
+     "hours_before": 29.4,
+     "title": "Fix prefetch hints not being loaded during revalidation (#92625)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2",
+   "group": "repair",
+   "pr": 101888,
+   "time": 1794861927,
+   "title": "Fix Rust build regression in bootstrap metadata embedding (#101888)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c8d36d159e6d981d889e69e6ddc706312f6126d1",
+     "pr": 97574,
+     "hours_before": 1.9,
+     "title": "[no-unsafe-inline] Stop inlining the Turbopack chunk group bootstrap (#97574)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f922205f9e860de24673269f81dea51e9e33b0cb",
+   "group": "repair",
+   "pr": 100820,
+   "time": 1793198913,
+   "title": "bench: fix nested-deps-app-router-many-pages build harness (#100820)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f111dc7f9632cc4ca5f8127574c8eed5cf3c32d0",
+     "pr": 100818,
+     "hours_before": 0.6,
+     "title": "Use fast-jwt instead of jsonwebtoken (#100818)"
+    },
+    {
+     "sha": "778966e950129a1d7e96a259279bb5ed9666d2fd",
+     "pr": 100791,
+     "hours_before": 17.4,
+     "title": "Upgrade React from `ab0d927f-20261020` to `dc9aed36-20261027` (#100791)"
+    },
+    {
+     "sha": "c550b32e6938ece4d6c0532dd03125236ad2c0aa",
+     "pr": 99714,
+     "hours_before": 17.9,
+     "title": "chore(deps): bump sharp0.35.5 (#99714)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "2293d650f544881c36907a1f92881439096acff9",
+   "group": "repair",
+   "pr": 93113,
+   "time": 1776821131,
+   "title": "[tests]: fix cache-components.test.ts type error (#93113)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9e71bba0a0c85b04e306b4cd34c640f7a6b3b321",
+     "pr": 93101,
+     "hours_before": 3.9,
+     "title": "Patch setHeader for direct route handlers (#93101)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5a28b3d3ba2f95aac2bde9091e78b2cbb77450cd",
+   "group": "repair",
+   "pr": 102276,
+   "time": 1795487614,
+   "title": "fix lint warning (#102276)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d94ca381e7c25601405db49cd26514695bcf699f",
+     "pr": 102195,
+     "hours_before": 1.2,
+     "title": "turbo-tasks: fail executions that use a cell of a task GC collected mid-execution (#102195)"
+    },
+    {
+     "sha": "57edfeac4440da9a9e78e3d05f7ba5ef53d6a105",
+     "pr": 102169,
+     "hours_before": 32.1,
+     "title": "turbo-tasks-backend: report the caller location for missing-task panics (#102169)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e20f127a1f30d7fb7caadad9101074a355a44fea",
+   "group": "repair",
+   "pr": 89616,
+   "time": 1770441891,
+   "title": "Fix missing non-deferred turbopack build items (#89616)",
+   "files": 16,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7429f7ce86accf790414553d4b8c066fbf41e6e6",
+     "pr": 88971,
+     "hours_before": 13.9,
+     "title": "refactor: extract route discovery into unified `discoverRoutes()` API (#88971)"
+    },
+    {
+     "sha": "a2ee2d5830c048baa456aaa699db22902aab345a",
+     "pr": 89533,
+     "hours_before": 32.8,
+     "title": "Turbpopack: fix is_persistent_caching_enabled (#89533)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "65d222848dd0cb6a87f6e00d864068533bb54235",
+   "group": "repair",
+   "pr": 74041,
+   "time": 1734468279,
+   "title": "chore(turbopack): Fix build error when CI environment variable is not supplied (#74041)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "490623be335520c22eb71647c901108a6540b19b",
+     "pr": 74015,
+     "hours_before": 1.3,
+     "title": "[Turbopack] move git version info to top-level crate to fix caching issues (#74015)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ad93e452a458a27110e7cf5e8272e40d4741b756",
+   "group": "repair",
+   "pr": 85867,
+   "time": 1762743519,
+   "title": "Fix telemetry event loss on build failures and server shutdown (#85867)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "13bf3d97bb3013a49b32f7a1f5c4ebe893b289ce",
+     "pr": 85787,
+     "hours_before": 28.3,
+     "title": "[turbopack] Make it possible to synchronously access native bindings (#85787)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ec81c0e8f45e059ab27fea47ed9470bc250890f4",
+   "group": "repair",
+   "pr": 101910,
+   "time": 1794903239,
+   "title": "Fix canary lint: remove `as any` casts in load-manifest.test.ts (next/internal/no-as-any) (#101910)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "96b1500601de5ddeaf4cd169e9e2547f9886f90b",
+     "pr": 101787,
+     "hours_before": 0.9,
+     "title": "Evaluate JS manifests with compileFunction instead of a new context (#101787)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2e114e44c56c796f634e1f8800417b8846fcf490",
+   "group": "repair",
+   "pr": 74503,
+   "time": 1735946234,
+   "title": "Fix linting between lint-check and lint-staged (#74503)",
+   "files": 17,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d70595e5b631e0a1950f7ef65a37435705fd8ffc",
+     "pr": 74257,
+     "hours_before": 2.6,
+     "title": "feat(next/image): add support for `images.qualities` in next.config (#74257)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "dabf1f664f882cccde8f19d7b760a782a6518914",
+   "group": "repair",
+   "pr": 84131,
+   "time": 1758706120,
+   "title": "Fix double comma in build manifest (#84131)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "210ac99319f5cb822cb01972a1c4f2b3fb71836e",
+     "pr": 84125,
+     "hours_before": 21.8,
+     "title": "Turbopack: Skip loading webpack plugin (#84125)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b05d6d764216ffe22b0c802384fdda26f8841d6e",
+   "group": "repair",
+   "pr": 81997,
+   "time": 1753327618,
+   "title": "Turbopack: Move fs watcher anyhow::Context import inline to fix compilation warnings (#81997)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "22d0b54d4cc6b7ec0fd5e9f785049d5c32431d09",
+     "pr": 81909,
+     "hours_before": 31.5,
+     "title": "Turbopack: Update notify-rs crate, remove workaround for fixed bug (#81909)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b11a172b15104bd6c6be0ef3eab4c9366c0995c8",
+   "group": "repair",
+   "pr": 79569,
+   "time": 1748031720,
+   "title": "Fix build and deploy workflow (#79569)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "56c3ae8191da51ba5a01371db8e48f103faf4562",
+     "pr": 79409,
+     "hours_before": 5.3,
+     "title": "[release] notify release status via slack (#79409)"
+    },
+    {
+     "sha": "d8be11a62b9fd59dd59d11e1320c34bce7309200",
+     "pr": 79039,
+     "hours_before": 6.8,
+     "title": "[release] use changesets/action for release-candidate (#79039)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "d8cde2a57d586bfe7db588d8bfe4ff3d6830a4a7",
+   "group": "repair",
+   "pr": 85403,
+   "time": 1761693429,
+   "title": "fix: build CLI output not displaying Proxy (Middleware) when nodejs runtime (#85403)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b95dbe6a3a79a459173557a3b670eb6cb2c6d060",
+     "pr": 85443,
+     "hours_before": 9.5,
+     "title": "fix: Proxy not picked up on Windows (#85443)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f92b159e57845db7a269817e04fc51dacf3e7689",
+   "group": "repair",
+   "pr": 73755,
+   "time": 1733859769,
+   "title": "test: fix type error in segment-cache-basic test (#73755)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "eecc5f1c86d6cbf0a037aa03c0c7da5883a1fc02",
+     "pr": 73540,
+     "hours_before": 1.1,
+     "title": "[Segment Cache] Skip dynamic request if possible (#73540)"
+    },
+    {
+     "sha": "3eb1d035a6f19da1eb3755261e7da841fe9682b8",
+     "pr": 73715,
+     "hours_before": 16.3,
+     "title": "Fix: Prefetching lazily generated param (#73715)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "3884de9b4ef7f90d5ec451302c4b08c287a7223c",
+   "group": "repair",
+   "pr": null,
+   "time": 1765825778,
+   "title": "[ci] Fix build-and-deploy",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "33e9ed59136b62f4d3cc197a6e5033f938908264",
+     "pr": 87207,
+     "hours_before": 0.1,
+     "title": "[ci] Ensure build-and-deploy runs on pushes (#87207)"
+    },
+    {
+     "sha": "d245369d00a20452d3deca1b128a375cfdb42700",
+     "pr": 87176,
+     "hours_before": 0.8,
+     "title": "[ci] Stop running build_and_deploy on tag pushes (#87176)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "785e9660d47471d8585efad22de34813dd05b886",
+   "group": "repair",
+   "pr": 75984,
+   "time": 1739481786,
+   "title": "Fix: Build error causes infinite loop on new dev overlay in Turbopack (#75984)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1c85b755b56ac619ded669a65b7343f154492eba",
+     "pr": 75882,
+     "hours_before": 2.4,
+     "title": "[DevOverlay]: enable by default (#75882)"
+    },
+    {
+     "sha": "601421a34a403b45324d8a4a4dcd55698f0048d3",
+     "pr": 75932,
+     "hours_before": 42.6,
+     "title": "[DevOverlay]: fix missing Error context for build-time errors (#75932)"
+    },
+    {
+     "sha": "9ffd729e8a11ce1dc56ce78e0750d2d6f0623788",
+     "pr": 75918,
+     "hours_before": 47.5,
+     "title": "[DevOverlay]: render indicator in pages router (#75918)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "362b1efe98119b0b5bdc677ed77d1d8f3e8baef8",
+   "group": "repair",
+   "pr": 97853,
+   "time": 1787660036,
+   "title": "fix(turbo-tasks): compile EventListener::wait on wasm (#97853)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "33b7edfc1977a4d17d8ce3043a20e190b5773646",
+     "pr": 96808,
+     "hours_before": 13.5,
+     "title": "turbo-tasks: execute scheduled tasks inline when they are read (#96808)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "00161ce1a3bc7d609afa30236d643d6fb98994ec",
+   "group": "repair",
+   "pr": 100949,
+   "time": 1793355727,
+   "title": "fix(turbopack): fix canary build after chunk_groups became a Vec (#100949)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "801b7f1dedef8a51c3f0d18d77bf3e8ad77975c5",
+     "pr": 100947,
+     "hours_before": 0.2,
+     "title": "Reland \"perf(turbopack): canonicalize async loader availability\" (#100947)"
+    },
+    {
+     "sha": "84112add6093585add91bfa157960e7db453908c",
+     "pr": 100928,
+     "hours_before": 0.7,
+     "title": "fix(turbopack): avoid panics from transient chunk group indices (#100928)"
+    },
+    {
+     "sha": "fac43733becb2e2cb0b45081a05127c331b81692",
+     "pr": 100935,
+     "hours_before": 0.8,
+     "title": "Turbopack: store ChunkGroupInfo::chunk_groups as a Vec (#100935)"
+    },
+    {
+     "sha": "a14cbc44d414ce268a1556591bdc09803c90ef65",
+     "pr": 100898,
+     "hours_before": 13.8,
+     "title": "Revert \"perf(turbopack): canonicalize async loader availability\" (#100898)"
+    },
+    {
+     "sha": "ebcc2840285c40315b5b7ac72b508b876b38d20b",
+     "pr": 100705,
+     "hours_before": 28.6,
+     "title": "perf(turbopack): canonicalize async loader availability (#100705)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "8e5146f7c5387ae49f249e0375415f068ed600a2",
+   "group": "repair",
+   "pr": 88598,
+   "time": 1768500279,
+   "title": "Fix optional `parent_task_id` compile failure w/`tokio_tracing` enabled (#88598)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c15f024992bf6a8d6c29a47f49134913b5862338",
+     "pr": 88456,
+     "hours_before": 24.3,
+     "title": "Turbopack: Clean up `VcRead::Repr` associated type (#88456)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "596443802d3f8616b46dca2007a8c5393110f6fb",
+   "group": "repair",
+   "pr": 99621,
+   "time": 1790992636,
+   "title": "Fix CI break caused by #98932 (#99621)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "680081dc7bd7110835219fbf918899e4cf809594",
+     "pr": 98932,
+     "hours_before": 3.0,
+     "title": "Optimize esm exports by shifting the protocol burden to getters (#98932)"
+    },
+    {
+     "sha": "a764068701ce0102ed70cdf3550b622f0003a40a",
+     "pr": 99309,
+     "hours_before": 5.6,
+     "title": "Allow opt-in facade-backed export mangling (#99309)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "4a99afc90f2afebbfe66afb932985029722b5846",
+   "group": "repair",
+   "pr": 91424,
+   "time": 1773612420,
+   "title": "fix: test-cargo-unit CI job timing out since LTO was enabled (#91424)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0f599731b86e177508c9d28af7414e9d94a01193",
+     "pr": null,
+     "hours_before": 22.7,
+     "title": "v16.2.0-canary.99"
+    },
+    {
+     "sha": "95e92c73983066f1177257069bd6fff9273dd52d",
+     "pr": 90868,
+     "hours_before": 27.2,
+     "title": "[turbopack] const-ify most of the registration code (#90868)"
+    },
+    {
+     "sha": "2b4bde2ebbe8a6b6358b694428cc5c69cff69350",
+     "pr": 91343,
+     "hours_before": 27.3,
+     "title": "Enable thin LTO for release builds (#91343)"
+    },
+    {
+     "sha": "792522d2b33b6abf9b450e3403d93fe4f7ef913b",
+     "pr": null,
+     "hours_before": 44.7,
+     "title": "v16.2.0-canary.98"
+    },
+    {
+     "sha": "2769b55586b5cbbb8a1ef6d6cfaf23674fa69714",
+     "pr": null,
+     "hours_before": 46.7,
+     "title": "v16.2.0-canary.97"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "5a44f652c983fb2b984bfae5c851b26a1d03e0d5",
+   "group": "repair",
+   "pr": 87235,
+   "time": 1765901861,
+   "title": "[ci] Fix releaseStats in build-and-deploy (#87235)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ec20150b7fea0543dbd0650ad16ea120704329c2",
+     "pr": 87209,
+     "hours_before": 5.6,
+     "title": "[ci] Stop using restore-keys for package manager stores (#87209)"
+    },
+    {
+     "sha": "8023cb3f4d46a2fe2a8b10daf77caf9ea1170684",
+     "pr": 87191,
+     "hours_before": 19.6,
+     "title": "[ci] Cancel in-progress build_and_deploy for PRs (#87191)"
+    },
+    {
+     "sha": "a4a30b80deadcb3f0b3cf679a7bc34dac5f2da2b",
+     "pr": null,
+     "hours_before": 20.4,
+     "title": "[ci] Ensure build-and-deploy run on path-like branches"
+    },
+    {
+     "sha": "3884de9b4ef7f90d5ec451302c4b08c287a7223c",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "[ci] Fix build-and-deploy"
+    },
+    {
+     "sha": "33e9ed59136b62f4d3cc197a6e5033f938908264",
+     "pr": 87207,
+     "hours_before": 21.2,
+     "title": "[ci] Ensure build-and-deploy runs on pushes (#87207)"
+    },
+    {
+     "sha": "d245369d00a20452d3deca1b128a375cfdb42700",
+     "pr": 87176,
+     "hours_before": 21.9,
+     "title": "[ci] Stop running build_and_deploy on tag pushes (#87176)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "c5b823e7b5163f80bec9115ba5e86bdeb1cce887",
+   "group": "repair",
+   "pr": 75703,
+   "time": 1738776551,
+   "title": "Fix lint for cacheTag doc (#75703)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "674d32bed3a4ed361ed7f8f2a649b37056cacbf7",
+     "pr": 75693,
+     "hours_before": 0.7,
+     "title": "docs: fix example for multiple tags in cacheTag usage (#75693)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a5a47b2a6e189c6537717e9abecbc25aee0aba14",
+   "group": "repair",
+   "pr": 84886,
+   "time": 1760667844,
+   "title": "fix: throw error during build when invalid export for Proxy (#84886)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "66376415ab585f25d753258452f7014ba4927793",
+     "pr": 84644,
+     "hours_before": 11.3,
+     "title": "[Cache Components] separate runtime stage in dev render (#84644)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "52ea3cbabc0fe8e6b8cc8bdcc10843586c49c013",
+   "group": "repair",
+   "pr": 86489,
+   "time": 1764192589,
+   "title": "Fix stale dev types causing build failure after route deletion (#86489)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fd7838e95dd4d07b3218d3eab069277614f59147",
+     "pr": 85940,
+     "hours_before": 38.1,
+     "title": "[turbopack] Enable the filesystem cache for dev in canary builds (#85940)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b494f317ec430a64d280a5227cdf50fa4e985324",
+   "group": "repair",
+   "pr": 100202,
+   "time": 1792009235,
+   "title": "Fix CI for react 18.3 (#100202)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "869151fce8c1984e713f23213242676c04824871",
+     "pr": 100194,
+     "hours_before": 2.0,
+     "title": "Upgrade React from `b618bbb4-20261007` to `07dde64d-20261013` (#100194)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e0d612eb7723eff156b8e2f1f9d1bc76c2f9c1bd",
+   "group": "repair",
+   "pr": 85074,
+   "time": 1760916472,
+   "title": "Fix build crash with parallel routes and root-level dynamic parameters (#85074)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0f09c40ac98d71179f974a74fde3797d46f38f11",
+     "pr": 85073,
+     "hours_before": 1.7,
+     "title": "Turbopack: Better error for sassOptions.functions as it's unsupported (#85073)"
+    },
+    {
+     "sha": "700fecf2f21220b96f2eb2192af528196784cc3d",
+     "pr": 85052,
+     "hours_before": 2.2,
+     "title": "cli: build partial entries --debug-build-paths arg (#85052)"
+    },
+    {
+     "sha": "553f2b6bad9ce1b73749dba8a370842ca61f5da0",
+     "pr": 84928,
+     "hours_before": 15.1,
+     "title": "[Cache Components] correctly label IO promises in devtools (#84928)"
+    },
+    {
+     "sha": "1b949df737e216f4cd30cffa58782118731c17d5",
+     "pr": 85050,
+     "hours_before": 21.6,
+     "title": "[cache components] stabilize cacheLife profiles (#85050)"
+    },
+    {
+     "sha": "85c3d20a917a5256dd632046f5e5863569755b1c",
+     "pr": 85035,
+     "hours_before": 26.2,
+     "title": "[cache components]: move flag out of experimental (#85035)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "683180bfb3f3ae24759360970787e60fc4fbf74b",
+   "group": "repair",
+   "pr": 90672,
+   "time": 1772237743,
+   "title": "Centralize test timings to fix shard divergence in CI (#90672)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "55bb48da2566c42b55be10305cf81017e1ae44a9",
+     "pr": 90665,
+     "hours_before": 2.4,
+     "title": "Ensure we only run main test mode with custom deploy script (#90665)"
+    },
+    {
+     "sha": "38b69ff7093e941986af1bddd09191ecdd11f41a",
+     "pr": 90600,
+     "hours_before": 17.9,
+     "title": "test: Run Adapter e2e tests with Turbopack instead (#90600)"
+    },
+    {
+     "sha": "91ab570933a21eb42d0ccf733518c15a49a91f5c",
+     "pr": 90602,
+     "hours_before": 31.1,
+     "title": "test: remove stray TURBOPACK_BUILD=1 (#90602)"
+    },
+    {
+     "sha": "a8de0a004490343fc7ad6181282b3b810a17b2b4",
+     "pr": 90310,
+     "hours_before": 33.2,
+     "title": "Enable `experimental.reactDebugChannel` by default (#90310)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "7657545d157a04c3b21112f08e4675a4ebffeb5a",
+   "group": "repair",
+   "pr": 100597,
+   "time": 1792687695,
+   "title": "Fix webpack build dependency cell creation order (#100597)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "443a9e7abf105be7b9e4bfe77200aebb2d46645f",
+     "pr": 99549,
+     "hours_before": 1.5,
+     "title": "More parity for webpack loader build dependencies (#99549)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "86312286153457178d32149166c7ced71e90831f",
+   "group": "repair",
+   "pr": 77650,
+   "time": 1743453863,
+   "title": "[og] fix vercel og build issue on windows (#77650)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "64e4ba70319bae55ae2bd3d06025dda6666f3daf",
+     "pr": 77630,
+     "hours_before": 6.9,
+     "title": "Turbopack build: Fix basepath test (#77630)"
+    },
+    {
+     "sha": "34aae512b04a4e41fcfc278f021fd04825add75a",
+     "pr": 77623,
+     "hours_before": 18.8,
+     "title": "Update pnpm swc-build-native's file path (#77623)"
+    },
+    {
+     "sha": "1887fd91e1575f3ed329823d73d3594f444823fa",
+     "pr": null,
+     "hours_before": 21.3,
+     "title": "v15.3.0-canary.26"
+    },
+    {
+     "sha": "a5852e7b82ef85c199d6e1bda32321bb1a81349f",
+     "pr": null,
+     "hours_before": 45.3,
+     "title": "v15.3.0-canary.25"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "006096cb75c24a5346050237ea85d36af07511ea",
+   "group": "repair",
+   "pr": 94365,
+   "time": 1780489383,
+   "title": "fix: build hangs if sync IO aborts before root chunk is flushed (#94365)",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2ac8c6778ef8d6fd7f996956cf7670f38b829761",
+     "pr": 94349,
+     "hours_before": 0.5,
+     "title": "refactor: make stage advancing logic more generic (#94349)"
+    },
+    {
+     "sha": "459ae1b0e442e0154d587a6a3813b781a944f2cb",
+     "pr": 94345,
+     "hours_before": 22.5,
+     "title": "refactor: use named arguments for StagedRenderingController (#94345)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ],
+ "revert": [
+  {
+   "sha": "f0a056797af9ffe926bea71955743383dbeeb7b5",
+   "group": "revert",
+   "pr": 82173,
+   "time": 1753816998,
+   "title": "[test] revert config change in hello-world test (#82173)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9484919a6278d03174cf3f675711e6e3afc0f487",
+     "pr": 82069,
+     "hours_before": 20.2,
+     "title": "[CacheComponents] Use fallback params when validating dynamic routes in dev (#82069)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4c70dd405a2d7c3eb58f507965eda7090ea659d4",
+   "group": "revert",
+   "pr": 77672,
+   "time": 1743502423,
+   "title": "Revert \"Remove useSyncExternalStore from useIsDevRendering (#77651)\" (#77672)",
+   "files": 3,
+   "target": "f691a326c5fd74813e003cfff4ad02b885b32d08",
+   "same_files": [
+    {
+     "sha": "f691a326c5fd74813e003cfff4ad02b885b32d08",
+     "pr": 77651,
+     "hours_before": 11.6,
+     "title": "Remove useSyncExternalStore from useIsDevRendering (#77651)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "48aebf9c571b29b60a080c6c6c23868739a86a75",
+   "group": "revert",
+   "pr": 81433,
+   "time": 1752023006,
+   "title": "Revert \"[test] Skip flaky cdn-cache-busting test\" (#81433)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d9a774117cfef44c173c961c5e1699734eb7f62a",
+     "pr": 81429,
+     "hours_before": 5.4,
+     "title": "[test] Skip flaky cdn-cache-busting test (#81429)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c2bba0ea269b42c3f5e47655a9daf41a3d4773e2",
+   "group": "revert",
+   "pr": 90948,
+   "time": 1772748944,
+   "title": "Revert legacy PPR removal (#90948)",
+   "files": 61,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c83f475c1c76c2a23dd5cadd4f92809c979d688a",
+     "pr": 90813,
+     "hours_before": 24.3,
+     "title": "Address review feedback: extract modules, clean up imports (#90813)"
+    },
+    {
+     "sha": "1c9577e3de3346554a73b26bf751c0e525d34567",
+     "pr": 90395,
+     "hours_before": 24.9,
+     "title": "partial fallbacks: add adapter flag (#90395)"
+    },
+    {
+     "sha": "b4013ed333ec84c08d91c9a17be0185831dff7b9",
+     "pr": 90726,
+     "hours_before": 27.2,
+     "title": "Remove legacy PPR postpone cluster (#90726)"
+    },
+    {
+     "sha": "4b56af9faba336561ca8e80424ccb2f7216fd0c3",
+     "pr": 90666,
+     "hours_before": 28.1,
+     "title": "Cached Navigations: Cache runtime stage data from navigation requests (#90666)"
+    },
+    {
+     "sha": "d52d9336d5b8d6623156ea426a9246557455b1c7",
+     "pr": 90725,
+     "hours_before": 28.8,
+     "title": "Clean up legacy PPR references in test fixtures (#90725)"
+    },
+    {
+     "sha": "c37ef4844d2137716a897eb5a52394e383ec6910",
+     "pr": 90721,
+     "hours_before": 29.5,
+     "title": "Remove `PrerenderStorePPR` type and all `prerender-ppr` switch cases (#90721)"
+    },
+    {
+     "sha": "5a18a71bba11f5c7f3a8778ecfeaa81a22fd2b7f",
+     "pr": 90539,
+     "hours_before": 29.5,
+     "title": "Cached Navigations: Cache static stage of partially static initial HTML (#90539)"
+    },
+    {
+     "sha": "8dd8a958e8847954b61bc27a00fad7e96a071a57",
+     "pr": 90713,
+     "hours_before": 30.5,
+     "title": "Remove `isRoutePPREnabled` from render options and delete dead PPR branch (#90713)"
+    },
+    {
+     "sha": "1d14e93cc3e2e2c2ed8ae4058c681fc8e5f80a00",
+     "pr": 90306,
+     "hours_before": 30.9,
+     "title": "Cached Navigations: Cache visited fully static pages in the segment cache (#90306)"
+    },
+    {
+     "sha": "70a2e8d934887ca1ca6e4bf3d1aeae205476b5fd",
+     "pr": 90704,
+     "hours_before": 31.3,
+     "title": "Replace PPR config helpers with cacheComponents checks (#90704)"
+    },
+    {
+     "sha": "802073e7064fdbfccef9c582427282532207afbc",
+     "pr": 90840,
+     "hours_before": 46.3,
+     "title": "[otel] set parent span name (#90840)"
+    },
+    {
+     "sha": "3411e998907fdda48cfc3df4e7a7350d19d1e46f",
+     "pr": 90836,
+     "hours_before": 47.4,
+     "title": "Remove leaf segment force-refetch check (#90836)"
+    }
+   ],
+   "same_files_total": 12
+  },
+  {
+   "sha": "631dd719283af2ac6534f4f82d2b8b12b1d57d55",
+   "group": "revert",
+   "pr": null,
+   "time": 1759716901,
+   "title": "Revert \"next mcp router\"",
+   "files": 5,
+   "target": "48d9966c54ab469fda90a8796bb0a902229c3587",
+   "same_files": [
+    {
+     "sha": "48d9966c54ab469fda90a8796bb0a902229c3587",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "next mcp router"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5742988dbe6b00a8fb1c676f24dfb992c3bdd289",
+   "group": "revert",
+   "pr": 83169,
+   "time": 1756384217,
+   "title": "Revert \"Turbopack: Persisting happens in foreground tasks\" (#83169)",
+   "files": 1,
+   "target": "5146e4c5024ef3a0b677bd9f48bbf64d9fd5e455",
+   "same_files": [
+    {
+     "sha": "5146e4c5024ef3a0b677bd9f48bbf64d9fd5e455",
+     "pr": 83020,
+     "hours_before": 2.5,
+     "title": "Turbopack: Persisting happens in foreground tasks (#83020)"
+    },
+    {
+     "sha": "4914f32baeb8c6f991a2baf1dcd59bf5957e0e2e",
+     "pr": 83014,
+     "hours_before": 4.4,
+     "title": "Turbopack: persist when stopping (after build) (#83014)"
+    },
+    {
+     "sha": "2cc5408165ba8596fdd77dac2338f608c00e7293",
+     "pr": 83019,
+     "hours_before": 4.6,
+     "title": "Turbopack: refactor backend jobs (#83019)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "6cc1049d4e2f67aa0f395f2ac3c6455ff3a5e6db",
+   "group": "revert",
+   "pr": 95113,
+   "time": 1782302170,
+   "title": "Revert \"Remove legacy PPR codepaths\" (#95113)",
+   "files": 81,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "61f8830a39db26dc0f95061ad2ea3b4723cee1f9",
+     "pr": 95100,
+     "hours_before": 2.7,
+     "title": "Keep the resolved cache life for `cacheMaxMemorySize: 0` caches in dev (#95100)"
+    },
+    {
+     "sha": "e59eb73bbcda8851e6cbe8448c511264ae66ef82",
+     "pr": 95066,
+     "hours_before": 14.0,
+     "title": "Compute dev fallback params from the most-specific prerendered route (#95066)"
+    },
+    {
+     "sha": "824fcd63f8e49368f227cb92e755f126b301373c",
+     "pr": 95097,
+     "hours_before": 16.2,
+     "title": "Opt Partial Prefetching routes into the runtime stage of Cached Navs (#95097)"
+    },
+    {
+     "sha": "f965c00411b1e125d79651ce4acf997137f94291",
+     "pr": 94926,
+     "hours_before": 18.5,
+     "title": "Insights: drop irrelevant fix cards from instant errors (#94926)"
+    },
+    {
+     "sha": "70407f1251ccea84fccbc551976be13e687c983f",
+     "pr": 94534,
+     "hours_before": 19.6,
+     "title": "Serve ISR fallback shells in response to prefetch requests (#94534)"
+    },
+    {
+     "sha": "406523ea55ab26362c18cf7075254559808e4902",
+     "pr": 95083,
+     "hours_before": 23.8,
+     "title": "Fix false-positive `export const dynamic` in Cache Components detection (#95083)"
+    },
+    {
+     "sha": "e383590aaf1229538e4b645d03ee67727b4df094",
+     "pr": 95064,
+     "hours_before": 40.3,
+     "title": "Add a global opt-in for the runtime stage of Cached Navigations (#95064)"
+    },
+    {
+     "sha": "e7f4e336c076a0d15ec6118128a368fc3593f58e",
+     "pr": 94955,
+     "hours_before": 40.6,
+     "title": "Remove legacy PPR codepaths (#94955)"
+    },
+    {
+     "sha": "89c6799257193b9c711c6711ed6ed97bc7d0472a",
+     "pr": 94957,
+     "hours_before": 42.3,
+     "title": "Statically prerender metadata image routes under Cache Components (#94957)"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "ed160544f9328f6b0faa04e15fed6bbe23259a3b",
+   "group": "revert",
+   "pr": 79117,
+   "time": 1747092335,
+   "title": "Revert toolchain update to 2025-05-12 (#79117)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1866e4403b0956a8325489a67811032cca05fc19",
+     "pr": 79099,
+     "hours_before": 2.0,
+     "title": "Update rust toolchain to 2025-05-12 (#79099)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a14cbc44d414ce268a1556591bdc09803c90ef65",
+   "group": "revert",
+   "pr": 100898,
+   "time": 1793306209,
+   "title": "Revert \"perf(turbopack): canonicalize async loader availability\" (#100898)",
+   "files": 111,
+   "target": "ebcc2840285c40315b5b7ac72b508b876b38d20b",
+   "same_files": [
+    {
+     "sha": "ebcc2840285c40315b5b7ac72b508b876b38d20b",
+     "pr": 100705,
+     "hours_before": 14.8,
+     "title": "perf(turbopack): canonicalize async loader availability (#100705)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b059afdf4f55c085ac67a451bfd2ee53cc688b62",
+   "group": "revert",
+   "pr": 81112,
+   "time": 1751362374,
+   "title": "Revert \"perf(turbopack/rcstr): Add serialization-time optimization (#78645)\" (#81112)",
+   "files": 13,
+   "target": "2689a741014f57c3fbda32cb488f67607fbc6fe6",
+   "same_files": [
+    {
+     "sha": "dde872d7e5432df98bf287a5f1c4c2f183927f96",
+     "pr": 80981,
+     "hours_before": 0.1,
+     "title": "perf(turbopack): Disable `concurrent` of the SWC minifier. (#80981)"
+    },
+    {
+     "sha": "9b151f2d54abe4bafd41c27d6d2bc381dedb6036",
+     "pr": 80860,
+     "hours_before": 5.0,
+     "title": "Turbopack: Improve compaction in Persistent Caching (#80860)"
+    },
+    {
+     "sha": "726d7b0f418cc117e4cee38dfe79a912584d0ee0",
+     "pr": 81092,
+     "hours_before": 8.7,
+     "title": "build(turbopack): Update `swc_core` to `v29.4.0` (#81092)"
+    },
+    {
+     "sha": "2689a741014f57c3fbda32cb488f67607fbc6fe6",
+     "pr": 78645,
+     "hours_before": 24.8,
+     "title": "perf(turbopack/rcstr): Add serialization-time optimization (#78645)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "608eec0504503b52a3df9d3c7c53c439d0c9c889",
+   "group": "revert",
+   "pr": 88441,
+   "time": 1768248920,
+   "title": "Revert \"[Turbopack] Move DirList to its own module\" (#88441)",
+   "files": 5,
+   "target": "d90847dead1f5c135741043f7720844583a26d0a",
+   "same_files": [
+    {
+     "sha": "d90847dead1f5c135741043f7720844583a26d0a",
+     "pr": 88256,
+     "hours_before": 2.0,
+     "title": "[Turbopack] Move DirList to its own module (#88256)"
+    },
+    {
+     "sha": "17acc812237db6eee64a13844beb45a11a5758b4",
+     "pr": 86675,
+     "hours_before": 3.9,
+     "title": "[turbopack] Compute transitive side effects and use them to trim imports (#86675)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "58ad0793da4b611124f557ea0768ad6d41fa0c51",
+   "group": "revert",
+   "pr": 99227,
+   "time": 1790334375,
+   "title": "Revert \"Add experimental custom webpack support\" (#99227)",
+   "files": 19,
+   "target": "b12b46b6fa102c061afb9bdd332ae4fcd9a28038",
+   "same_files": [
+    {
+     "sha": "c1ce6ea2bef6165c720c9443850a3116673f1fd7",
+     "pr": null,
+     "hours_before": 11.7,
+     "title": "v16.4.0-canary.45"
+    },
+    {
+     "sha": "bae2c569ed818a339243697110eae8ab77c6a829",
+     "pr": null,
+     "hours_before": 18.4,
+     "title": "v16.4.0-canary.44"
+    },
+    {
+     "sha": "5a46fc6c3f25f9d3d4129c589515f2fddc438cc8",
+     "pr": null,
+     "hours_before": 24.8,
+     "title": "v16.4.0-canary.43"
+    },
+    {
+     "sha": "b71c948098e07c2c7e623730024ed72c940d3e25",
+     "pr": null,
+     "hours_before": 35.0,
+     "title": "v16.4.0-canary.42"
+    },
+    {
+     "sha": "3950aff8bb9cbb61f748c20a6c13566e99457325",
+     "pr": 99074,
+     "hours_before": 35.5,
+     "title": "Promote next analyze command (#99074)"
+    },
+    {
+     "sha": "c9a2a71111985933b33d1801320a7b4433ed58ae",
+     "pr": null,
+     "hours_before": 35.8,
+     "title": "v16.4.0-canary.41"
+    },
+    {
+     "sha": "b12b46b6fa102c061afb9bdd332ae4fcd9a28038",
+     "pr": 98862,
+     "hours_before": 37.9,
+     "title": "Add experimental custom webpack support (#98862)"
+    },
+    {
+     "sha": "8fab0b4b7775c03286206283a058f52a0065a34e",
+     "pr": 98997,
+     "hours_before": 39.0,
+     "title": "Add some more verification and safety rules around custom `distDir` (#98997)"
+    },
+    {
+     "sha": "12f85871307ef8945235ddcad2668066a53e4947",
+     "pr": 98274,
+     "hours_before": 42.8,
+     "title": "docs: clarify Cache Components build output (#98274)"
+    },
+    {
+     "sha": "c9b90452a58e171c10f99753e79439f2111507ce",
+     "pr": null,
+     "hours_before": 44.1,
+     "title": "v16.4.0-canary.40"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "f4fc1a642751869aa497002f9d05764e3c9beeac",
+   "group": "revert",
+   "pr": 79296,
+   "time": 1747417456,
+   "title": "Revert \"perf(turbopack): Use rayon threadpool for `minify()`\" (#79296)",
+   "files": 6,
+   "target": "e0c2e2aed75f06b3fea2e76649457a3c4c617306",
+   "same_files": [
+    {
+     "sha": "e0c2e2aed75f06b3fea2e76649457a3c4c617306",
+     "pr": 79261,
+     "hours_before": 2.2,
+     "title": "perf(turbopack): Use rayon threadpool for `minify()` (#79261)"
+    },
+    {
+     "sha": "62de494f3c28e3a6e949a434047ea3023121d239",
+     "pr": 79218,
+     "hours_before": 24.9,
+     "title": "perf(turbopack): Implement `ShrinkToFit` for `AutoMap` (#79218)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "199d975934aff4e90949370448a75fd5362b9ea9",
+   "group": "revert",
+   "pr": 90525,
+   "time": 1772034380,
+   "title": "Revert \"Turbopack: Add line numbers to debug info in release-with-assertions profile (#90474)\" (#90525)",
+   "files": 1,
+   "target": "782f16621df7c2f59fc06e4d9cf2879b2a12f7eb",
+   "same_files": [
+    {
+     "sha": "782f16621df7c2f59fc06e4d9cf2879b2a12f7eb",
+     "pr": 90474,
+     "hours_before": 6.5,
+     "title": "Turbopack: Add line numbers to debug info in release-with-assertions profile (#90474)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a32ddfdfd2f59e6899afc637132295fb188d9948",
+   "group": "revert",
+   "pr": 99840,
+   "time": 1791429731,
+   "title": "Revert \"[ci] Increase deploy test concurrency to 8\" (#99840)",
+   "files": 3,
+   "target": "1aec1b2fbddfd789cc355db0a260ddc63592d16b",
+   "same_files": [
+    {
+     "sha": "1aec1b2fbddfd789cc355db0a260ddc63592d16b",
+     "pr": 99770,
+     "hours_before": 8.6,
+     "title": "[ci] Increase deploy test concurrency to 8 (#99770)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b821f423a6160f612dd70726841df5ff8e772bd2",
+   "group": "revert",
+   "pr": 88153,
+   "time": 1767707054,
+   "title": "Revert \"dx: avoid next-env.d.ts change in dev\" (#88153)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "42493fb3a408a6d74596977a2bb01469a437d0f4",
+     "pr": 88103,
+     "hours_before": 24.1,
+     "title": "dx: avoid next-env.d.ts change in dev (#88103)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c010ecb237a56b954bf67deba3226a9a580523c3",
+   "group": "revert",
+   "pr": 77977,
+   "time": 1744212756,
+   "title": "Revert \"docs: revert image 15.3 change until live\" (#77977)",
+   "files": 1,
+   "target": "27bb7066dc1950306eeec660f3f8e90db55fa8e0",
+   "same_files": [
+    {
+     "sha": "27bb7066dc1950306eeec660f3f8e90db55fa8e0",
+     "pr": 77941,
+     "hours_before": 21.6,
+     "title": "docs: revert image 15.3 change until live (#77941)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7f60746e127f84982dfb9a4dd1be42fc606f2e85",
+   "group": "revert",
+   "pr": 90096,
+   "time": 1771352980,
+   "title": "Revert \"[turbopack] Fix some modification tracking bugs in TaskStorage\" (#90096)",
+   "files": 1,
+   "target": "326fb8131f3e2fcad8853f3341036771ccb5a91a",
+   "same_files": [
+    {
+     "sha": "326fb8131f3e2fcad8853f3341036771ccb5a91a",
+     "pr": 89708,
+     "hours_before": 10.8,
+     "title": "[turbopack] Fix some modification tracking bugs in TaskStorage (#89708)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b89bbd82772784a98479d6c99b1b74156d588bdf",
+   "group": "revert",
+   "pr": 96315,
+   "time": 1785277740,
+   "title": "Revert \"Revert \"[turbopack] Track re-exports in `import_usage` inside of `compute_import_usage`\"\" (#96315)",
+   "files": 42,
+   "target": "625dccbc4a1ffdddbc22f11d054f8e7c4bcac7c0",
+   "same_files": [
+    {
+     "sha": "625dccbc4a1ffdddbc22f11d054f8e7c4bcac7c0",
+     "pr": 96311,
+     "hours_before": 2.0,
+     "title": "Revert \"[turbopack] Track re-exports in `import_usage` inside of `compute_import_usage`\" (#96311)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f1a69d7d76cddf40a144864f9d520453a1f1b4e3",
+   "group": "revert",
+   "pr": 100302,
+   "time": 1792151244,
+   "title": "Revert \"Keep requests through middleware in a single OpenTelemetry trace\" (#100302)",
+   "files": 22,
+   "target": "2e559938ff9d3fae80594795dbba191f39537fb9",
+   "same_files": [
+    {
+     "sha": "00c4ba8b6e268c792da64207fa9453132bfcec5f",
+     "pr": 99269,
+     "hours_before": 13.9,
+     "title": "Hoist app page request URL into render context (#99269)"
+    },
+    {
+     "sha": "2e559938ff9d3fae80594795dbba191f39537fb9",
+     "pr": 100136,
+     "hours_before": 28.8,
+     "title": "Keep requests through middleware in a single OpenTelemetry trace (#100136)"
+    },
+    {
+     "sha": "f66360c7237b3a52dc0adc8672edf8d20404151e",
+     "pr": 99963,
+     "hours_before": 43.4,
+     "title": "Reload on missed Turbopack startup CSS updates (#99963)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "a49cd429556659dfca722879bac89f345db0722f",
+   "group": "revert",
+   "pr": 86415,
+   "time": 1763808752,
+   "title": "Revert \"Turbopack: remove Asset supertrait from Module trait. Modules don't have content\" (#86415)",
+   "files": 39,
+   "target": "afec7a52ddedc107f7f8c16ea1ed836dfc633a6f",
+   "same_files": [
+    {
+     "sha": "33e1764252b239f899f222ad210efa1444795f4e",
+     "pr": 86240,
+     "hours_before": 23.1,
+     "title": "Bump swc to 48 (#86240)"
+    },
+    {
+     "sha": "afec7a52ddedc107f7f8c16ea1ed836dfc633a6f",
+     "pr": 86339,
+     "hours_before": 25.5,
+     "title": "Turbopack: remove Asset supertrait from Module trait. Modules don't have content (#86339)"
+    },
+    {
+     "sha": "f7b7f3c14ffeff685a2ad4a6d5df292fab687979",
+     "pr": 86257,
+     "hours_before": 37.1,
+     "title": "Turbopack: add NEXT_TURBOPACK_WRITE_ROUTES_HASHES_MANIFEST to write hashes into manifest (#86257)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "e75d082512cd7633d0fd91e04ea2dafd4a29f861",
+   "group": "revert",
+   "pr": 95884,
+   "time": 1784248406,
+   "title": "Revert \"Run more test suites under cacheComponents flag\" (#95884)",
+   "files": 19,
+   "target": "6e558b179089202e5ac3489eb5fbbc4ad9af55dd",
+   "same_files": [
+    {
+     "sha": "6e558b179089202e5ac3489eb5fbbc4ad9af55dd",
+     "pr": 95878,
+     "hours_before": 2.7,
+     "title": "Run more test suites under cacheComponents flag (#95878)"
+    },
+    {
+     "sha": "40b0e3d8485c65e66b288202149edca231aee0c8",
+     "pr": 95799,
+     "hours_before": 38.7,
+     "title": "Preserve init errors from async route modules (#95799)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5eb6eefdafd594cddf2da15b9a4aefc90d67a137",
+   "group": "revert",
+   "pr": 89283,
+   "time": 1769769179,
+   "title": "Revert \"fix(router): support BigInt in query parameters\" (#89283)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a1e958980d953a2d59f7c6a65000633e55425b59",
+     "pr": 89213,
+     "hours_before": 10.3,
+     "title": "fix(router): support BigInt in query parameters (#89213)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a6e6f7050747deb0b8ea2944e2ba8d537914ad1f",
+   "group": "revert",
+   "pr": 77103,
+   "time": 1741921282,
+   "title": "Revert \"Update rust toolchain to 2025-03-12\" (#77103)",
+   "files": 14,
+   "target": "d6dbb70e32b90d5e544e9e1588c78efd845b0400",
+   "same_files": [
+    {
+     "sha": "d6dbb70e32b90d5e544e9e1588c78efd845b0400",
+     "pr": 77054,
+     "hours_before": 4.5,
+     "title": "Update rust toolchain to 2025-03-12 (#77054)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "aa4d90c754ece54f831a7402590819f6e779c1fe",
+   "group": "revert",
+   "pr": 80259,
+   "time": 1749278963,
+   "title": "Revert \"[test] fix flaky test of basepath navigation\" (#80259)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "222f7f5b1e42e6107c39895e639e04d53d49da8d",
+     "pr": 80213,
+     "hours_before": 33.8,
+     "title": "[test] fix flaky test of basepath navigation (#80213)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3baea3576e8c8e6d02e2a28aa38380a924ba8263",
+   "group": "revert",
+   "pr": 95853,
+   "time": 1784204397,
+   "title": "Revert \"Replay same-document traversals that happen before hydration\" (#95853)",
+   "files": 7,
+   "target": "2ce362f312fd53e44dc360071fa056ad57f8c85a",
+   "same_files": [
+    {
+     "sha": "2ce362f312fd53e44dc360071fa056ad57f8c85a",
+     "pr": 95682,
+     "hours_before": 18.7,
+     "title": "Replay same-document traversals that happen before hydration (#95682)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "20ff9f28afa9547b9855db3386d79473bf51b9ad",
+   "group": "revert",
+   "pr": 100634,
+   "time": 1792743196,
+   "title": "Revert \"More parity for webpack loader build dependencies (#99549)\" (#100634)",
+   "files": 86,
+   "target": "443a9e7abf105be7b9e4bfe77200aebb2d46645f",
+   "same_files": [
+    {
+     "sha": "e828f1e5dc7ba504621ff2a3ed7b3bf625c33e91",
+     "pr": 99826,
+     "hours_before": 12.2,
+     "title": "Add webpack utils (#99826)"
+    },
+    {
+     "sha": "7657545d157a04c3b21112f08e4675a4ebffeb5a",
+     "pr": 100597,
+     "hours_before": 15.4,
+     "title": "Fix webpack build dependency cell creation order (#100597)"
+    },
+    {
+     "sha": "443a9e7abf105be7b9e4bfe77200aebb2d46645f",
+     "pr": 99549,
+     "hours_before": 16.9,
+     "title": "More parity for webpack loader build dependencies (#99549)"
+    },
+    {
+     "sha": "4e28b0ee690850d113d9af4fcee37966e90ffd24",
+     "pr": 100557,
+     "hours_before": 20.1,
+     "title": "Update Rspack development test manifest (#100557)"
+    },
+    {
+     "sha": "1984f672c01923e26a23ab24063d42a5263b1561",
+     "pr": 100508,
+     "hours_before": 40.4,
+     "title": "Bump to swc v82.2.0 (#100508)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "8538cdc5f26c07747cd3138b2cd48f8e7d9b88e1",
+   "group": "revert",
+   "pr": 75858,
+   "time": 1739189694,
+   "title": "Revert \"[metadata] new metadata insertion API and support PPR\" (#75858)",
+   "files": 33,
+   "target": "2220d73277e829bb318ca6d4ebbc39574e0bb61e",
+   "same_files": [
+    {
+     "sha": "2220d73277e829bb318ca6d4ebbc39574e0bb61e",
+     "pr": 75366,
+     "hours_before": 42.3,
+     "title": "[metadata] new metadata insertion API and support PPR (#75366)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4b4b878c99ec5b1fac6d18808f21be6e144d5f12",
+   "group": "revert",
+   "pr": 97835,
+   "time": 1787611013,
+   "title": "Revert \"Record fallback cache lifetime for blocking PPR routes (#97821)\" (#97835)",
+   "files": 5,
+   "target": "2690ad4922cbe201537b3dd31b740eba97e28831",
+   "same_files": [
+    {
+     "sha": "8911fe3612382fe97975c6e52a3dc0ad5602728c",
+     "pr": 96874,
+     "hours_before": 2.4,
+     "title": "Write traces with buffered synchronous IO (#96874)"
+    },
+    {
+     "sha": "2690ad4922cbe201537b3dd31b740eba97e28831",
+     "pr": 97821,
+     "hours_before": 3.5,
+     "title": "Record fallback cache lifetime for blocking PPR routes (#97821)"
+    },
+    {
+     "sha": "6f1fb7f73a93e1b5ea753e15b03a122d34f608bb",
+     "pr": 97738,
+     "hours_before": 13.9,
+     "title": "Serve a run of fallback shells from one route entry (#97738)"
+    },
+    {
+     "sha": "45d3aa06cf9635f955d534b30bf0371eed07a513",
+     "pr": 97726,
+     "hours_before": 13.9,
+     "title": "Stop emitting a separate route entry for a dynamic route's RSC form (#97726)"
+    },
+    {
+     "sha": "7678e6e953967c85d87c76e36cb5ad06c78956ff",
+     "pr": 97720,
+     "hours_before": 13.9,
+     "title": "Stop emitting a redundant route per prefetch segment (#97720)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "0d2e80554afca371c5c74c74bac6066c0e108331",
+   "group": "revert",
+   "pr": 80215,
+   "time": 1749156279,
+   "title": "Revert \"[turbopack] Compute Import Traces for Issues\" (#80215)",
+   "files": 81,
+   "target": "7a66008cae5f88ce06a6039b8ad955e2d08fe026",
+   "same_files": [
+    {
+     "sha": "ef888e8eae7246acee72ee1601dc0dfd41e88d1e",
+     "pr": 80056,
+     "hours_before": 0.4,
+     "title": "Typecheck `require()` calls (#80056)"
+    },
+    {
+     "sha": "7a66008cae5f88ce06a6039b8ad955e2d08fe026",
+     "pr": 79351,
+     "hours_before": 2.4,
+     "title": "[turbopack] Compute Import Traces for Issues (#79351)"
+    },
+    {
+     "sha": "3180c1805df9d831d279cf40e32c779fb4d6e79b",
+     "pr": 80198,
+     "hours_before": 5.6,
+     "title": "Remove forks to switch back to upstream crates (#80198)"
+    },
+    {
+     "sha": "1429d7242159be90ecb2423f034770cb251a0e54",
+     "pr": 80200,
+     "hours_before": 7.0,
+     "title": "Upgrade rust version to 2025-06-04 (#80200)"
+    },
+    {
+     "sha": "1f941656ce10b6c5a3a5b778c3d0ede742a660e5",
+     "pr": 80130,
+     "hours_before": 11.6,
+     "title": "[turbopack] Remove uses of `Value<ReferenceType>` by making `ReferenceType` a TaskInput (#80130)"
+    },
+    {
+     "sha": "46fa52c54641a94b9ae9fbaebdb9346b2816c3af",
+     "pr": 80161,
+     "hours_before": 13.4,
+     "title": "build(turbopack): Update `swc_core` to `v26.4.4` (#80161)"
+    },
+    {
+     "sha": "4c683ed2ca4e32b50d28f5d75f3fd6e2b10429d2",
+     "pr": 80148,
+     "hours_before": 22.3,
+     "title": "Turbopack: add tool to print DB structure (#80148)"
+    },
+    {
+     "sha": "1a18884755973acb4d68ac3989971ef81e2876bb",
+     "pr": 80155,
+     "hours_before": 32.0,
+     "title": "Turbopack Build: Implement helpful error for missing sass package (#80155)"
+    },
+    {
+     "sha": "1a42db2b21522ce7d0b3536a9a7edbf6b4522a0c",
+     "pr": 80082,
+     "hours_before": 42.5,
+     "title": "fix(turbo-persistence): Atomically mark old versioned directories for deletion before deleting them (#80082)"
+    },
+    {
+     "sha": "4e110ef3af176385d669f1a886eb46f1d169bd87",
+     "pr": 80076,
+     "hours_before": 42.6,
+     "title": "[turbopack] Eliminate many calls to `into` and from and cell involving RcStr (#80076)"
+    },
+    {
+     "sha": "b981ac58e11714d3ad4e7253ac5f41cf2535bcc2",
+     "pr": 80121,
+     "hours_before": 44.1,
+     "title": "chore(turbopack): Remove unused dependencies reported by cargo-shear (#80121)"
+    },
+    {
+     "sha": "a74a58721a8f881ae463aa35ac64e734b53aa85f",
+     "pr": 80119,
+     "hours_before": 45.7,
+     "title": "fix React 18 test failures (#80119)"
+    }
+   ],
+   "same_files_total": 13
+  },
+  {
+   "sha": "3fe3fb79d6efb69d227fef8d0576ec753112cf10",
+   "group": "revert",
+   "pr": 81981,
+   "time": 1753292422,
+   "title": "Revert \"[test] workaround test that needs stylus\" (#81981)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7c62caba0067c0e64179c8ed8322329838913e32",
+     "pr": 81965,
+     "hours_before": 7.3,
+     "title": "[test] workaround test that needs stylus (#81965)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9c1f2727f929b92e1a04d31c6cf425b4f42b5072",
+   "group": "revert",
+   "pr": 80466,
+   "time": 1749768191,
+   "title": "Revert \"refactor(turbopack): Make invalidator flag explicit\" (#80466)",
+   "files": 12,
+   "target": "a720ef8e056d6dcea8bc5ed8f34f43968d3a0c0d",
+   "same_files": [
+    {
+     "sha": "a720ef8e056d6dcea8bc5ed8f34f43968d3a0c0d",
+     "pr": 80414,
+     "hours_before": 2.0,
+     "title": "refactor(turbopack): Make invalidator flag explicit (#80414)"
+    },
+    {
+     "sha": "2ecfdb8bf3c2782f539ed494f6442942ec6c1023",
+     "pr": 80080,
+     "hours_before": 34.0,
+     "title": "Fix a couple typos (#80080)"
+    },
+    {
+     "sha": "041c9413edfe94b2f3994a16ade8992de6d450dc",
+     "pr": 79178,
+     "hours_before": 40.1,
+     "title": "Require that `turbo_tasks::value_trait` items be annotated with `turbo-tasks::function` (#79178)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "dedf6d3ad96ecefb8681bd53dcf67ea7d7a3a694",
+   "group": "revert",
+   "pr": 78062,
+   "time": 1744385285,
+   "title": "Revert Rust upgrade to nightly-2025-04-10 (#78062)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2b6304ed1b20c62356c0c6cebbd21a5a0b2d8544",
+     "pr": 78039,
+     "hours_before": 17.6,
+     "title": "Update Rust toolchain to nightly-2025-04-10 (#78039)"
+    },
+    {
+     "sha": "a77422706c4a828c529c6f2e82da5dfa0b78b3c8",
+     "pr": 78032,
+     "hours_before": 19.3,
+     "title": "Turbopack: use hashbrown HashMaps instead of now-removed std raw entry api (#78032)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "d13912e548c0f8ddf22ede9b84bf29b2cc213640",
+   "group": "revert",
+   "pr": 79102,
+   "time": 1747072788,
+   "title": "Revert \"build: Update `swc_core` to `v24.0.0`\" (#79102)",
+   "files": 11,
+   "target": "4748daf08ebdfdf9fdfd6b8f8e3bdb416969018b",
+   "same_files": [
+    {
+     "sha": "4748daf08ebdfdf9fdfd6b8f8e3bdb416969018b",
+     "pr": 79092,
+     "hours_before": 0.8,
+     "title": "build: Update `swc_core` to `v24.0.0` (#79092)"
+    },
+    {
+     "sha": "99f8e56d604d1447a41997dfaa370aa8db45655d",
+     "pr": 79012,
+     "hours_before": 2.4,
+     "title": "perf(turbopack): Update `modularize_imports` (#79012)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2ffdaafbe962fe1a6e5b5011dd5fea6be48cd497",
+   "group": "revert",
+   "pr": 80666,
+   "time": 1750295329,
+   "title": "Revert \"(E2E) Log which config file is used for `next start`\" (#80666)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "45263d66e47c66bdddf38f6ff379aef75233fd99",
+     "pr": 80573,
+     "hours_before": 33.8,
+     "title": "[fix] clone the config module to avoid mutation (#80573)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "34885c4fe1ef03085abd65f7bda6e1708bed9ce1",
+   "group": "revert",
+   "pr": 77339,
+   "time": 1742485792,
+   "title": "Revert \"Turbopack: layout segment optimization for Pages\" (#77339)",
+   "files": 5,
+   "target": "618263df195c0c13d60e593867577d867329e4f0",
+   "same_files": [
+    {
+     "sha": "618263df195c0c13d60e593867577d867329e4f0",
+     "pr": 74815,
+     "hours_before": 2.9,
+     "title": "Turbopack: layout segment optimization for Pages (#74815)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9ba29b4125bf368f92d36b34a5a34aa8dce0a8ce",
+   "group": "revert",
+   "pr": 84394,
+   "time": 1759363457,
+   "title": "Revert \"Revert \"Revert \"Revert \"Add a --webpack flag and default --turbopack to true (#84216)\"\"\"\" (#84394)",
+   "files": 17,
+   "target": "3dcb8895058ee54e3037b78e367ae324538ee0f0",
+   "same_files": [
+    {
+     "sha": "036ee22caeda519a0966ac56f1ab79ebe2ae8124",
+     "pr": 84427,
+     "hours_before": 1.7,
+     "title": "Upgrade React from `1bd1f01f-20251001` to `86181134-20251001` (#84427)"
+    },
+    {
+     "sha": "2386cb91d23d56afdd21f631824f8ccc8b1c0151",
+     "pr": 84417,
+     "hours_before": 3.5,
+     "title": "Upgrade React from `548235db-20251001` to `1bd1f01f-20251001` (#84417)"
+    },
+    {
+     "sha": "afaf42b95c4425a9c95cb69136ef67b9ba412929",
+     "pr": 84401,
+     "hours_before": 4.6,
+     "title": "[Breaking] Update default browserslist config (#84401)"
+    },
+    {
+     "sha": "79706a33e85986fef33a60c1701373f60008746b",
+     "pr": 84416,
+     "hours_before": 5.0,
+     "title": "Upgrade React from `ef889445-20250930` to `548235db-20251001` (#84416)"
+    },
+    {
+     "sha": "2c08aba7731c793f9f08db07d2791bb05864b53f",
+     "pr": 84383,
+     "hours_before": 7.5,
+     "title": "Upgrade React from `d15d7fd7-20250929` to `ef889445-20250930` (#84383)"
+    },
+    {
+     "sha": "3dcb8895058ee54e3037b78e367ae324538ee0f0",
+     "pr": 84389,
+     "hours_before": 25.5,
+     "title": "Revert \"Revert \"Revert \"Add a --webpack flag and default --turbopack to true (#84216)\"\"\" (#84389)"
+    },
+    {
+     "sha": "a432e06ded535bdba2f88a0af92aecf9ec9c8769",
+     "pr": 84312,
+     "hours_before": 31.2,
+     "title": "[Breaking] Remove deprecated built-in AMP (#84312)"
+    },
+    {
+     "sha": "9a76ce433b9915bd6030f2001cf43ec3aeee3074",
+     "pr": 84351,
+     "hours_before": 32.7,
+     "title": "Revert \"Revert \"Add a --webpack flag and default --turbopack to true (#84216)\"\" (#84351)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "3dcb8895058ee54e3037b78e367ae324538ee0f0",
+   "group": "revert",
+   "pr": 84389,
+   "time": 1759271789,
+   "title": "Revert \"Revert \"Revert \"Add a --webpack flag and default --turbopack to true (#84216)\"\"\" (#84389)",
+   "files": 17,
+   "target": "9a76ce433b9915bd6030f2001cf43ec3aeee3074",
+   "same_files": [
+    {
+     "sha": "a432e06ded535bdba2f88a0af92aecf9ec9c8769",
+     "pr": 84312,
+     "hours_before": 5.7,
+     "title": "[Breaking] Remove deprecated built-in AMP (#84312)"
+    },
+    {
+     "sha": "9a76ce433b9915bd6030f2001cf43ec3aeee3074",
+     "pr": 84351,
+     "hours_before": 7.2,
+     "title": "Revert \"Revert \"Add a --webpack flag and default --turbopack to true (#84216)\"\" (#84351)"
+    },
+    {
+     "sha": "fbb50f49fd1bfeff7f34a54faa69ce2ab2aeccc3",
+     "pr": 84347,
+     "hours_before": 29.1,
+     "title": "Upgrade React from `df38ac9a-20250926` to `d15d7fd7-20250929` (#84347)"
+    },
+    {
+     "sha": "dadfaa1b5a28c6b62e07ba1cfa16c8f3d091703b",
+     "pr": 84348,
+     "hours_before": 29.2,
+     "title": "Revert \"Add a --webpack flag and default --turbopack to true (#84216)\" (#84348)"
+    },
+    {
+     "sha": "8586cdf17dd1460fd2560bcdc8288e122e8eaff7",
+     "pr": 84215,
+     "hours_before": 31.2,
+     "title": "Turbopack: add separate turbopackPersistentCachingForBuild/ForDev flags (#84215)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "4bbc8c7ac8c7d5c6456da7e49570899b4dbc814b",
+   "group": "revert",
+   "pr": 83243,
+   "time": 1756501510,
+   "title": "Revert \"[Breaking] Bump minimum Node.js version to `>=20.9.0`\" (#83243)",
+   "files": 15,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a53d2b51cef18dde8d8136872d02ef9a02772a02",
+     "pr": null,
+     "hours_before": 4.9,
+     "title": "v15.5.1-canary.18"
+    },
+    {
+     "sha": "11762a78fb132ab211945b87c94184c597eba7e1",
+     "pr": 83113,
+     "hours_before": 5.8,
+     "title": "[Breaking] Bump minimum Node.js version to `>=20.9.0` (#83113)"
+    },
+    {
+     "sha": "be97051fdb4dd2d9cf67793bd42f405ef25f2cb1",
+     "pr": null,
+     "hours_before": 21.7,
+     "title": "v15.5.1-canary.17"
+    },
+    {
+     "sha": "168ed36582739fd03a62ed06471428d9e1f38fce",
+     "pr": null,
+     "hours_before": 32.5,
+     "title": "v15.5.1-canary.16"
+    },
+    {
+     "sha": "dba7a656ef3e8d46397c3af7d3ae59453f922bd6",
+     "pr": 83164,
+     "hours_before": 33.2,
+     "title": "Upgrade React from `33a1095d-20250827` to `8d7b5e49-20250827` (#83164)"
+    },
+    {
+     "sha": "ada23ff30cd3dfce2c1156f5b8d71447314985a2",
+     "pr": null,
+     "hours_before": 33.5,
+     "title": "v15.5.1-canary.15"
+    },
+    {
+     "sha": "6964259f6e5bb72605a801a2ea3322faabc3c1dd",
+     "pr": 83101,
+     "hours_before": 35.4,
+     "title": "[test] Rename \"cache component\" CI shards to \"experimental\" (#83101)"
+    },
+    {
+     "sha": "e531166760d37adcd98d35c521edab845ba090a2",
+     "pr": null,
+     "hours_before": 45.7,
+     "title": "v15.5.1-canary.14"
+    },
+    {
+     "sha": "970a0554bfb6cecd9ec2af61257c1acc7193f80e",
+     "pr": 82863,
+     "hours_before": 46.2,
+     "title": "chore: update rspack to 1.5.0 (#82863)"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "1366054856fb9d5491a450f19e493f9e34b0aebd",
+   "group": "revert",
+   "pr": 75745,
+   "time": 1738847294,
+   "title": "Revert \"chore(next-swc-napi): Remove unused(?) rlib target\" (#75745)",
+   "files": 1,
+   "target": "1eb708adcc510124b898997ec116113387e8fd59",
+   "same_files": [
+    {
+     "sha": "1eb708adcc510124b898997ec116113387e8fd59",
+     "pr": 75707,
+     "hours_before": 16.2,
+     "title": "chore(next-swc-napi): Remove unused(?) rlib target (#75707)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ee5c7d39b7e05fa1d2b38ea9fa0d5cdf4bc711ba",
+   "group": "revert",
+   "pr": 76879,
+   "time": 1741289481,
+   "title": "Revert \"fix(turbopack): Use vergen-git2 instead of shadow-rs for napi and next-api crates to fix stale git lock files\" (#76879)",
+   "files": 16,
+   "target": "190df615aa3be3e477258a27537d4afd670b8646",
+   "same_files": [
+    {
+     "sha": "190df615aa3be3e477258a27537d4afd670b8646",
+     "pr": 76773,
+     "hours_before": 1.3,
+     "title": "fix(turbopack): Use vergen-git2 instead of shadow-rs for napi and next-api crates to fix stale git lock files (#76773)"
+    },
+    {
+     "sha": "5453818a183fb4db44ebd7a543edf5daf2e7582b",
+     "pr": 76814,
+     "hours_before": 2.7,
+     "title": "Turbopack: Add __turbopack_load_by_url__ (#76814)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c5ee69c9eb4a67ce73264a8835aef3c1925130d0",
+   "group": "revert",
+   "pr": 78935,
+   "time": 1746657520,
+   "title": "Revert \"build: Update `swc_core` to `v23.2.0`\" (#78935)",
+   "files": 4,
+   "target": "576e6978842d2fd663ee4909081934f2aa1fff1e",
+   "same_files": [
+    {
+     "sha": "576e6978842d2fd663ee4909081934f2aa1fff1e",
+     "pr": 78885,
+     "hours_before": 5.0,
+     "title": "build: Update `swc_core` to `v23.2.0` (#78885)"
+    },
+    {
+     "sha": "faa6e3d28a9385195ae567b04e601bfa17d83f7f",
+     "pr": 78776,
+     "hours_before": 38.7,
+     "title": "Turbopack: flush key spaces when done with them (#78776)"
+    },
+    {
+     "sha": "e22f3f80a0c6855f3b9b8d0a666ef7bd78a9b420",
+     "pr": 78686,
+     "hours_before": 46.2,
+     "title": "Add a new `fs` method to track a glob. (#78686)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "9a76ce433b9915bd6030f2001cf43ec3aeee3074",
+   "group": "revert",
+   "pr": 84351,
+   "time": 1759245790,
+   "title": "Revert \"Revert \"Add a --webpack flag and default --turbopack to true (#84216)\"\" (#84351)",
+   "files": 17,
+   "target": "dadfaa1b5a28c6b62e07ba1cfa16c8f3d091703b",
+   "same_files": [
+    {
+     "sha": "fbb50f49fd1bfeff7f34a54faa69ce2ab2aeccc3",
+     "pr": 84347,
+     "hours_before": 21.8,
+     "title": "Upgrade React from `df38ac9a-20250926` to `d15d7fd7-20250929` (#84347)"
+    },
+    {
+     "sha": "dadfaa1b5a28c6b62e07ba1cfa16c8f3d091703b",
+     "pr": 84348,
+     "hours_before": 22.0,
+     "title": "Revert \"Add a --webpack flag and default --turbopack to true (#84216)\" (#84348)"
+    },
+    {
+     "sha": "8586cdf17dd1460fd2560bcdc8288e122e8eaff7",
+     "pr": 84215,
+     "hours_before": 23.9,
+     "title": "Turbopack: add separate turbopackPersistentCachingForBuild/ForDev flags (#84215)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "00c027932476d941b9a1027ac5c1ab51969cd3d7",
+   "group": "revert",
+   "pr": 84932,
+   "time": 1760581055,
+   "title": "Revert \"Include server latency in debug info\" (#84932)",
+   "files": 13,
+   "target": "2e327560519ef5f641bf211877b404da7b5edbae",
+   "same_files": [
+    {
+     "sha": "2e327560519ef5f641bf211877b404da7b5edbae",
+     "pr": 84580,
+     "hours_before": 4.6,
+     "title": "Include server latency in debug info (#84580)"
+    },
+    {
+     "sha": "6d59d11e35e581545fafc7429d690b6f27cec0f4",
+     "pr": 84763,
+     "hours_before": 30.2,
+     "title": "remove `clientParamParsing` configuration & bundle it with `cacheComponents` (#84763)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5ef117cdf38cdffa682ef4e33b3c3fc7458e8a47",
+   "group": "revert",
+   "pr": 91172,
+   "time": 1773338167,
+   "title": "Revert \"Exclude partial fallback for deploy mode\" (#91172)",
+   "files": 2,
+   "target": "e341790630d98cad731cc05c7e1f803e88097975",
+   "same_files": [
+    {
+     "sha": "38a1d1d73b6104230ba4cf5836201ba47262cab5",
+     "pr": 91173,
+     "hours_before": 40.2,
+     "title": "Add RDC action test to deploy manifest and update PR test trigger (#91173)"
+    },
+    {
+     "sha": "e341790630d98cad731cc05c7e1f803e88097975",
+     "pr": 91163,
+     "hours_before": 46.7,
+     "title": "Exclude partial fallback for deploy mode (#91163)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "357e514cf7bdc276bfd830003c38027c17d9de05",
+   "group": "revert",
+   "pr": 98050,
+   "time": 1787946092,
+   "title": "Revert \"test: re-enable sync IO root coverage\" (#98050)",
+   "files": 1,
+   "target": "5e390edb7f5e3489978f354ada4f48d9eafb1b8b",
+   "same_files": [
+    {
+     "sha": "5e390edb7f5e3489978f354ada4f48d9eafb1b8b",
+     "pr": 97996,
+     "hours_before": 2.5,
+     "title": "test: re-enable sync IO root coverage (#97996)"
+    },
+    {
+     "sha": "0a2bd1d531595b1d6d115c2c912f897e9053d3b8",
+     "pr": 97986,
+     "hours_before": 28.2,
+     "title": "test: disable flaky sync-io-blocks-root.test.ts (#97986)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "50524de08afc20984f24e68fa8de1e1c415ccc3c",
+   "group": "revert",
+   "pr": 82658,
+   "time": 1755198585,
+   "title": "Revert \"Turbopack: avoid using rayon in favor of tokio tasks (#82256)\" (#82658)",
+   "files": 53,
+   "target": "823b9f50cd21214260cc03890d20b81364fc22ce",
+   "same_files": [
+    {
+     "sha": "5d4e85d2c51b382d5a1d3cf2e6e5c2f68dba138c",
+     "pr": 82634,
+     "hours_before": 4.5,
+     "title": "Turbopack: add `turbo_tasks::spawn` (#82634)"
+    },
+    {
+     "sha": "1a6b1a625fcdf2b91a3a681360211f473cdeeeee",
+     "pr": 82635,
+     "hours_before": 5.2,
+     "title": "Turbopack: do not run a compaction when opening the db (#82635)"
+    },
+    {
+     "sha": "f79cd752e3dea17562399d3760a8f15c923e58b7",
+     "pr": 82641,
+     "hours_before": 7.1,
+     "title": "Turbopack: patch sourcemap crate (#82641)"
+    },
+    {
+     "sha": "823b9f50cd21214260cc03890d20b81364fc22ce",
+     "pr": 82256,
+     "hours_before": 30.7,
+     "title": "Turbopack: avoid using rayon in favor of tokio tasks (#82256)"
+    },
+    {
+     "sha": "61f0853021e078eed39d315719ec0c848843fdcd",
+     "pr": 82592,
+     "hours_before": 37.9,
+     "title": "[turbopack] Fix a crash under turbopackPersistentCaching (#82592)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "e98f958908ff54680a766523999694bd24ad8f07",
+   "group": "revert",
+   "pr": 82219,
+   "time": 1753925337,
+   "title": "Revert \"Upgrade vercel og (#82201)\" (#82219)",
+   "files": 18,
+   "target": "ac5fdf56d5650faca8f1c70a0496212bd3d52a7d",
+   "same_files": [
+    {
+     "sha": "d2f9c0f918f5906b9a8235d4edc4f9f91863ee24",
+     "pr": 82217,
+     "hours_before": 0.5,
+     "title": "Revert \"Initial MCP implementation (#81770)\" (#82217)"
+    },
+    {
+     "sha": "25a70e86985d52c8fae77d40f6776b3eed5315e3",
+     "pr": null,
+     "hours_before": 2.1,
+     "title": "v15.4.2-canary.22"
+    },
+    {
+     "sha": "2b84bc2553f8fcbe931bde2a197bd0a273cb5254",
+     "pr": 82207,
+     "hours_before": 7.6,
+     "title": "Upgrade React from `9be531cd-20250729` to `9784cb37-20250730` (#82207)"
+    },
+    {
+     "sha": "ac5fdf56d5650faca8f1c70a0496212bd3d52a7d",
+     "pr": 82201,
+     "hours_before": 8.4,
+     "title": "Upgrade vercel og (#82201)"
+    },
+    {
+     "sha": "d75d00313f2c99c5c64b0dbafa49a7666983b936",
+     "pr": 82206,
+     "hours_before": 8.4,
+     "title": "[devtool] bump base-ui to 1.0.0-beta.2 (#82206)"
+    },
+    {
+     "sha": "2c9fe23ce1d2b16eb6f55b3b26c893385642cc90",
+     "pr": null,
+     "hours_before": 10.5,
+     "title": "v15.4.2-canary.21"
+    },
+    {
+     "sha": "1b2e69fdd09b00f1fd503a6450e5aefe1db519f9",
+     "pr": null,
+     "hours_before": 26.1,
+     "title": "v15.4.2-canary.20"
+    },
+    {
+     "sha": "e5c1dff8262b4d7dcef5bda0af9d9171196457bd",
+     "pr": 82159,
+     "hours_before": 32.3,
+     "title": "Upgrade React from `eaee5308-20250728` to `9be531cd-20250729` (#82159)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "c5ddf825830f5892e535167a4e77bf939d4abd20",
+   "group": "revert",
+   "pr": 92845,
+   "time": 1776277079,
+   "title": "Revert \"Node.js streams: Add forkpoint for prerenderToStream\" (#92845)",
+   "files": 3,
+   "target": "3f66e1bf4fd1a5ae674cc6d5fa8f300033693bc9",
+   "same_files": [
+    {
+     "sha": "3f66e1bf4fd1a5ae674cc6d5fa8f300033693bc9",
+     "pr": 92513,
+     "hours_before": 5.1,
+     "title": "Node.js streams: Add forkpoint for prerenderToStream (#92513)"
+    },
+    {
+     "sha": "f2fc8621d8d55c41cefe632865257b68264f8f1a",
+     "pr": 92512,
+     "hours_before": 5.1,
+     "title": "Node.js streams: Add forkpoint for renderWithRestartOnCacheMissInValidation (#92512)"
+    },
+    {
+     "sha": "f3f3d8a5c4e635d283eab1698d986c06002debaf",
+     "pr": 92511,
+     "hours_before": 5.1,
+     "title": "Node.js streams: Add forkpoint for createCombinedPayloadStream (#92511)"
+    },
+    {
+     "sha": "ce3b173ed00ce97e5415d01eee71a76b844c1d5a",
+     "pr": 92510,
+     "hours_before": 5.1,
+     "title": "Node.js streams: Add forkpoint for logMessagesAndSendErrorsToBrowser (#92510)"
+    },
+    {
+     "sha": "9c53486aff934f6c65b68a57abe609928ae7f144",
+     "pr": 92509,
+     "hours_before": 27.8,
+     "title": "Node.js streams: Add forkpoint for generateStagedDynamicFlightRenderResult (#92509)"
+    },
+    {
+     "sha": "b42b5c6a347d99f93403008fe07d19db9b11ea2d",
+     "pr": 92474,
+     "hours_before": 27.9,
+     "title": "Node.js streams: Add forkpoint for generateDynamicFlightRenderResult (#92474)"
+    },
+    {
+     "sha": "ed650742dd555e674d96613a57d9af192e58a0f7",
+     "pr": 92471,
+     "hours_before": 27.9,
+     "title": "Node.js streams: Add forkpoint for continueDynamicHTMLResume (#92471)"
+    },
+    {
+     "sha": "d803902de7eea069ec9c6cf573dd0c1a23a9cb96",
+     "pr": 92625,
+     "hours_before": 46.5,
+     "title": "Fix prefetch hints not being loaded during revalidation (#92625)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "324a854f24008b00f20ac7d31b764b30c21f8adc",
+   "group": "revert",
+   "pr": 77849,
+   "time": 1743810272,
+   "title": "Revert \"[dev-overlay] Fix error dialog resizing logic\" (#77849)",
+   "files": 11,
+   "target": "5ff57ead845dcb0803482d1e5522ea041791491b",
+   "same_files": [
+    {
+     "sha": "65c3c8450b45d38ced8c842706147e7b876ca4b8",
+     "pr": 77848,
+     "hours_before": 1.2,
+     "title": "[test] temporarily disable flaky test for react 18 (#77848)"
+    },
+    {
+     "sha": "5ff57ead845dcb0803482d1e5522ea041791491b",
+     "pr": 77830,
+     "hours_before": 8.0,
+     "title": "[dev-overlay] Fix error dialog resizing logic (#77830)"
+    },
+    {
+     "sha": "5bcbd139250ecf63c4b8df69b9e5254da4ca2340",
+     "pr": 77769,
+     "hours_before": 14.4,
+     "title": "[dev-overlay] sync horizontal scrollbar style (#77769)"
+    },
+    {
+     "sha": "c41b72b33e076e1e45d34fc2400bac1093ddeea3",
+     "pr": 77727,
+     "hours_before": 39.1,
+     "title": "[dev-tools] Fix flashing of disabled state on indicator (#77727)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "5b10604925853d8cd0bee61eb49d4894707cf7ac",
+   "group": "revert",
+   "pr": 99734,
+   "time": 1791304681,
+   "title": "Revert stabilization of `forbidden()` and `unauthorized()` (#99734)",
+   "files": 52,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f3a6f976de26c40e7a6543a3175666906e84e050",
+     "pr": 99507,
+     "hours_before": 0.2,
+     "title": "Preserve configured output directories during static export (#99507)"
+    },
+    {
+     "sha": "22f8122ad3b1cd3635edc077d6dbf02c59874a03",
+     "pr": 99702,
+     "hours_before": 6.0,
+     "title": "Keep dev and build running during upgrade prompts (#99702)"
+    },
+    {
+     "sha": "b4a4c055ad9ce0537ce9cfa4cf3c2000ad94785c",
+     "pr": 99698,
+     "hours_before": 6.3,
+     "title": "docs: use auth interruption APIs in examples (#99698)"
+    },
+    {
+     "sha": "8051552d49b613c99b4175777b3fecf64daf13a7",
+     "pr": 99696,
+     "hours_before": 6.3,
+     "title": "docs: recommend auth interruption APIs in error handling (#99696)"
+    },
+    {
+     "sha": "e4801332c582dcffdf234857786d63edaa815d19",
+     "pr": 99594,
+     "hours_before": 17.4,
+     "title": "Record parameter matching usage in build metadata (#99594)"
+    },
+    {
+     "sha": "9997c1c07382b88afc48c14043c4dd1b1837568e",
+     "pr": 99387,
+     "hours_before": 17.5,
+     "title": "Bundle Analyzer Agent Skill: Stream versioned analyzer graph as JSON Lines (#99387)"
+    },
+    {
+     "sha": "0d5f6a7ea54ce88c859fe93791eaca885ab4bd48",
+     "pr": 99688,
+     "hours_before": 19.0,
+     "title": "[PPF] Log Sync IO errors in runtime prerenders (#99688)"
+    },
+    {
+     "sha": "6194d642b6fd743437da21dac3c720a587e6b9b2",
+     "pr": 99689,
+     "hours_before": 21.5,
+     "title": "Stabilize `forbidden()` and `unauthorized()` (#99689)"
+    },
+    {
+     "sha": "a2b3c15ee1086acab983bc1257ae5e7f3510af3a",
+     "pr": 99496,
+     "hours_before": 23.0,
+     "title": "Avoid mutating config for default export paths (#99496)"
+    },
+    {
+     "sha": "898164497098037668992ed9de1e2156ad208560",
+     "pr": 99491,
+     "hours_before": 23.0,
+     "title": "Keep compile-mode metadata outside configuration (#99491)"
+    },
+    {
+     "sha": "f17e61cb1f430177bf1f062706e09ea630268267",
+     "pr": 99490,
+     "hours_before": 23.0,
+     "title": "Keep dynamic asset prefixes outside configuration (#99490)"
+    },
+    {
+     "sha": "41215d77762375b4b5154b12cfbb4372a835f8a0",
+     "pr": 97801,
+     "hours_before": 26.0,
+     "title": "Add Instant Insights for prefetch() and navigation() (#97801)"
+    }
+   ],
+   "same_files_total": 14
+  },
+  {
+   "sha": "69ddf917b180269d783b173b44901da5dd9f2faa",
+   "group": "revert",
+   "pr": 102379,
+   "time": 1795633706,
+   "title": "Revert \"Enable lazy dynamic imports by default in development (#101873)\" (#102379)",
+   "files": 7,
+   "target": "59490df84441ac088a9e1fb037b252a4c874bafa",
+   "same_files": [
+    {
+     "sha": "59490df84441ac088a9e1fb037b252a4c874bafa",
+     "pr": 101873,
+     "hours_before": 19.2,
+     "title": "Enable lazy dynamic imports by default in development (#101873)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "52788bdfe16de091f037748fc8a1837d770aef4f",
+   "group": "revert",
+   "pr": 98715,
+   "time": 1789553699,
+   "title": "Revert \"Fix App Router locale path matching with Pages i18n\" (#98715)",
+   "files": 21,
+   "target": "1d5dd6720010520d7d8bc1350183300234d3bd18",
+   "same_files": [
+    {
+     "sha": "1d5dd6720010520d7d8bc1350183300234d3bd18",
+     "pr": 98095,
+     "hours_before": 1.6,
+     "title": "Fix App Router locale path matching with Pages i18n (#98095)"
+    },
+    {
+     "sha": "000390a8fc0e0292597a2e6a8d98a9391a69b882",
+     "pr": 93246,
+     "hours_before": 43.2,
+     "title": "fix: detect proxy.ts correctly with compound pageExtensions (#93246)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "3d920355dd7f037c942456532d26d6f7eebaea4d",
+   "group": "revert",
+   "pr": 94617,
+   "time": 1781034468,
+   "title": "Revert \"Stabilize catchError and retry by removing unstable_ prefix\" (#94617)",
+   "files": 35,
+   "target": "6b3936a3329486cc3c126d8cb7701f95517adbc0",
+   "same_files": [
+    {
+     "sha": "6b3936a3329486cc3c126d8cb7701f95517adbc0",
+     "pr": 94610,
+     "hours_before": 0.7,
+     "title": "Stabilize catchError and retry by removing unstable_ prefix (#94610)"
+    },
+    {
+     "sha": "5b99d26df84086348aea7659ada5bfa5c5615c6a",
+     "pr": 94496,
+     "hours_before": 6.5,
+     "title": "instant: polish client-hook overlay wording, cards, and docs links (#94496)"
+    },
+    {
+     "sha": "adb2913661391278f55385c57d690aeb5a00e135",
+     "pr": 94571,
+     "hours_before": 18.3,
+     "title": "Stabilize export const prefetch (#94571)"
+    },
+    {
+     "sha": "ec28a4fdc622e29345cb04e89640fd7236707f1f",
+     "pr": 93938,
+     "hours_before": 29.6,
+     "title": "Remove `experimental.useNodeStreams` flag as it's enabled (#93938)"
+    },
+    {
+     "sha": "f5af284527d86fc1542f802bbf56fe3875fafd33",
+     "pr": 94448,
+     "hours_before": 39.2,
+     "title": "Add global config to enable Partial Prefetching (#94448)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "8a8a00d5d05bf5f0c2de93ade95389d4aeb1571f",
+   "group": "revert",
+   "pr": 87311,
+   "time": 1766073613,
+   "title": "Revert \"Move next-env.d.ts to dist dir\" (#87311)",
+   "files": 25,
+   "target": "25da5f0426f0469865913ef156ffaecdb22f318b",
+   "same_files": [
+    {
+     "sha": "25da5f0426f0469865913ef156ffaecdb22f318b",
+     "pr": 86752,
+     "hours_before": 6.3,
+     "title": "Move next-env.d.ts to dist dir (#86752)"
+    },
+    {
+     "sha": "aa8a243e7213d77abeb71c48f6ab5e7f5c2c1229",
+     "pr": 81399,
+     "hours_before": 11.6,
+     "title": "feat: use Rspack persistent cache by default (#81399)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "d1681f2200eade70f645a0e994e4dc7ec0b3126f",
+   "group": "revert",
+   "pr": 76640,
+   "time": 1740698100,
+   "title": "Revert \"Run nightly bundler integration tests also with React 18\" (#76640)",
+   "files": 1,
+   "target": "f81ba18cbfe9399fd93cd40e4b7e3116b1df8fd4",
+   "same_files": [
+    {
+     "sha": "f81ba18cbfe9399fd93cd40e4b7e3116b1df8fd4",
+     "pr": 76606,
+     "hours_before": 7.4,
+     "title": "Run nightly bundler integration tests also with React 18 (#76606)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4fd19ea7539e47ece29293cef3d1e998cd346b32",
+   "group": "revert",
+   "pr": 95129,
+   "time": 1782317367,
+   "title": "Revert \"Add missing switch case\" (#95129)",
+   "files": 1,
+   "target": "72c26d1442602c9ab000354b7addb63841884a91",
+   "same_files": [
+    {
+     "sha": "72c26d1442602c9ab000354b7addb63841884a91",
+     "pr": 95127,
+     "hours_before": 1.5,
+     "title": "Add missing switch case (#95127)"
+    },
+    {
+     "sha": "5ed0a5c98887746d0183bce5ae436d887384c0f1",
+     "pr": 94798,
+     "hours_before": 1.9,
+     "title": "dev-overlay: wire Link prefetch={true} Partial Prefetching warning into Insights (#94798)"
+    },
+    {
+     "sha": "6cc1049d4e2f67aa0f395f2ac3c6455ff3a5e6db",
+     "pr": 95113,
+     "hours_before": 4.2,
+     "title": "Revert \"Remove legacy PPR codepaths\" (#95113)"
+    },
+    {
+     "sha": "61f8830a39db26dc0f95061ad2ea3b4723cee1f9",
+     "pr": 95100,
+     "hours_before": 6.9,
+     "title": "Keep the resolved cache life for `cacheMaxMemorySize: 0` caches in dev (#95100)"
+    },
+    {
+     "sha": "e7f4e336c076a0d15ec6118128a368fc3593f58e",
+     "pr": 94955,
+     "hours_before": 44.8,
+     "title": "Remove legacy PPR codepaths (#94955)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "212ced6fb0a51205bf2f6a2b00393c3fbe09e0d5",
+   "group": "revert",
+   "pr": 90384,
+   "time": 1771885926,
+   "title": "Revert \"keep next-env.d.s unchanged between dev and build\" (#90384)",
+   "files": 22,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "54d12035a043c8ce9df63ee460b84d794fca2fd2",
+     "pr": 90312,
+     "hours_before": 45.3,
+     "title": "Fix route.replace crash with --debug-build-paths (#90312)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "741f6fc9d38651e03586da1de92b45fbff39c814",
+   "group": "revert",
+   "pr": 77978,
+   "time": 1744215816,
+   "title": "Revert standalone extension change for module type (#77978)",
+   "files": 2,
+   "target": "81cf396853ae43cde4d7676616ab1582d1f5b68d",
+   "same_files": [
+    {
+     "sha": "81cf396853ae43cde4d7676616ab1582d1f5b68d",
+     "pr": 77944,
+     "hours_before": 21.4,
+     "title": "Output server.mjs for standalone with type: module (#77944)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "71036838c6e436a272e6a2ac4aedae5170a637a5",
+   "group": "revert",
+   "pr": 94032,
+   "time": 1779464187,
+   "title": "Revert \"Include PPR routes in dynamicRoutes regardless of revalidate time\" (#94032)",
+   "files": 1,
+   "target": "2d0ed312066b0170410bbd0fd4e30dbcd75516b7",
+   "same_files": [
+    {
+     "sha": "2d0ed312066b0170410bbd0fd4e30dbcd75516b7",
+     "pr": 94025,
+     "hours_before": 19.6,
+     "title": "Include PPR routes in dynamicRoutes regardless of revalidate time (#94025)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "303e38ecf3a4e4b128f78168b8e1ae8f0a6d3640",
+   "group": "revert",
+   "pr": 89323,
+   "time": 1769813512,
+   "title": "Revert \"Replace build id in Pages data routes with deployment id (#88959)\" (#89323)",
+   "files": 27,
+   "target": "6766a270c410459909a791ea4e2585d751cf0742",
+   "same_files": [
+    {
+     "sha": "6766a270c410459909a791ea4e2585d751cf0742",
+     "pr": 88959,
+     "hours_before": 5.5,
+     "title": "Replace build id in Pages data routes with deployment id (#88959)"
+    },
+    {
+     "sha": "af18c32bc81e500f748f18c23e47f7329d5684d9",
+     "pr": 89119,
+     "hours_before": 7.2,
+     "title": "Improve lock dir error message (#89119)"
+    },
+    {
+     "sha": "b0ebf2a822dd82283d2122323c3d51682dbcb13b",
+     "pr": 89202,
+     "hours_before": 24.4,
+     "title": "fix: fully static pages should emit & serve static rsc payloads (#89202)"
+    },
+    {
+     "sha": "0e457e95a96089eea85159635d7b75838699dd87",
+     "pr": 89263,
+     "hours_before": 24.4,
+     "title": "Keep pages/404.js to be able to dynamically render it anyway (#89263)"
+    },
+    {
+     "sha": "cf07866e9984afaa13b9b86251f53e25e72507e7",
+     "pr": 89246,
+     "hours_before": 26.0,
+     "title": "Sort prerender manifest routes (#89246)"
+    },
+    {
+     "sha": "f1a047fd80944ac722ab6e481e1ec077378d31fc",
+     "pr": 89167,
+     "hours_before": 32.9,
+     "title": "IsolatedDevBuild flag removal (#89167)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "ab758f16364cac927fd0c1bf23588e2705ef0361",
+   "group": "revert",
+   "pr": 84419,
+   "time": 1759344759,
+   "title": "Revert \"auto-enable clientParamParsing and clientSegmentCache w/ cacheComponents\" (#84419)",
+   "files": 3,
+   "target": "efa1ad49e829312e86ae94288e89cb054795c126",
+   "same_files": [
+    {
+     "sha": "efa1ad49e829312e86ae94288e89cb054795c126",
+     "pr": 84250,
+     "hours_before": 25.9,
+     "title": "auto-enable clientParamParsing and clientSegmentCache w/ cacheComponents (#84250)"
+    },
+    {
+     "sha": "a432e06ded535bdba2f88a0af92aecf9ec9c8769",
+     "pr": 84312,
+     "hours_before": 26.0,
+     "title": "[Breaking] Remove deprecated built-in AMP (#84312)"
+    },
+    {
+     "sha": "fe357ef2abce84862eb15cf30efa50f7bcbffbc2",
+     "pr": 84277,
+     "hours_before": 32.4,
+     "title": "Turbopack: remove canary version check for turbopackPersistentCachingForDev (#84277)"
+    },
+    {
+     "sha": "4642591dc094eb7bc5326345f8e8f910a2a3ce8e",
+     "pr": 84220,
+     "hours_before": 43.7,
+     "title": "Mark React Compiler integration as stable (#84220)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "4d26abdd268b3ac9ee0d42ea6bf6f72a72725d8a",
+   "group": "revert",
+   "pr": 83725,
+   "time": 1757691355,
+   "title": "Revert \"Remove clientParamParsing requirement from RDC for Navigations\" (#83725)",
+   "files": 2,
+   "target": "c8edeb6f6c50ba232c3a32fd027ebc4b162d4c1e",
+   "same_files": [
+    {
+     "sha": "c8edeb6f6c50ba232c3a32fd027ebc4b162d4c1e",
+     "pr": 83661,
+     "hours_before": 23.6,
+     "title": "Remove clientParamParsing requirement from RDC for Navigations (#83661)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "201c9604b6ba436202dc8dc7194c701a2918fdf1",
+   "group": "revert",
+   "pr": 88449,
+   "time": 1768256062,
+   "title": "Revert \"[prebuilt-skew-protection] feat: adding in automatic deploymentId\" (#88449)",
+   "files": 19,
+   "target": "0daf2b58b4a75c908775a7df0b5a473e646531f8",
+   "same_files": [
+    {
+     "sha": "0daf2b58b4a75c908775a7df0b5a473e646531f8",
+     "pr": 88012,
+     "hours_before": 0.8,
+     "title": "[prebuilt-skew-protection] feat: adding in automatic deploymentId (#88012)"
+    },
+    {
+     "sha": "90a4927806cbcd52d65cc9ff0330dc9bb4b6bcb7",
+     "pr": 88129,
+     "hours_before": 4.9,
+     "title": "fix: use RDC for server action requests (#88129)"
+    },
+    {
+     "sha": "d2e62656b88ed3ad52412abe22826d0e56efde94",
+     "pr": 88321,
+     "hours_before": 8.6,
+     "title": "Don't import typescript at runtime (#88321)"
+    },
+    {
+     "sha": "9c5e3da9daace868479bd8eb5c0aa09414c1452a",
+     "pr": 88421,
+     "hours_before": 9.1,
+     "title": "Revert \"refactor: consolidate PPR into cacheComponents architecture (#88243)\" (#88421)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "fbdec18a8031c5a71f0fa3f7fbcfd65ec8f6bbfc",
+   "group": "revert",
+   "pr": 80794,
+   "time": 1750672470,
+   "title": "Revert \"[ppr] RDC for RSCs\" (#80794)",
+   "files": 21,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "da46d66667bbd877d651b12c2717b250301f52c0",
+     "pr": 80762,
+     "hours_before": 24.8,
+     "title": "Downgrade React from `79d9aed7-20250620` to `197d6a04-20250424` (#80762)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "09c2f3c992b9175abe72c1710e3d903a8f92a744",
+   "group": "revert",
+   "pr": 86394,
+   "time": 1763754013,
+   "title": "Revert \"Turbopack: add bundle-analyzer to versioning and add dependen… (#86394)",
+   "files": 4,
+   "target": "5b97f1f7b51dddfc1df42e0bd03730f90ebc9337",
+   "same_files": [
+    {
+     "sha": "d673568300ab9336ebe610516c5a3439ab7cb8f5",
+     "pr": null,
+     "hours_before": 6.9,
+     "title": "v16.0.2-canary.28"
+    },
+    {
+     "sha": "e9a3ba935f9fe99fbfbd634627de28736892c976",
+     "pr": 86350,
+     "hours_before": 9.0,
+     "title": "Turbopack: fix import chain by determining depth locally per route (#86350)"
+    },
+    {
+     "sha": "5b97f1f7b51dddfc1df42e0bd03730f90ebc9337",
+     "pr": 86355,
+     "hours_before": 12.1,
+     "title": "Turbopack: add bundle-analyzer to versioning and add dependency (#86355)"
+    },
+    {
+     "sha": "2300bb20e83c6a48952f3b744692fda70791e7ae",
+     "pr": null,
+     "hours_before": 20.3,
+     "title": "v16.0.2-canary.27"
+    },
+    {
+     "sha": "76198e2169081249dd9044d4594b141473ccbfa6",
+     "pr": 86351,
+     "hours_before": 20.9,
+     "title": "Upgrade React from `0972e239-20251118` to `8ac5f4eb-20251119` (#86351)"
+    },
+    {
+     "sha": "f0a1a69a2b7f20bd87caf72ff358d7c4f782ca45",
+     "pr": 86258,
+     "hours_before": 32.1,
+     "title": "Turbopack: bundle-analyzer need to avoid using the local next.js build (#86258)"
+    },
+    {
+     "sha": "18213e397dc3dfd3d72fb7045d4ba170b2dd0cf3",
+     "pr": null,
+     "hours_before": 44.3,
+     "title": "v16.0.2-canary.26"
+    },
+    {
+     "sha": "8ce869fbda267a64ebc938001e2df78085e2edcd",
+     "pr": null,
+     "hours_before": 47.2,
+     "title": "v16.0.2-canary.25"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "16eb3b2906492eb6d96040321c23377fc1275b51",
+   "group": "revert",
+   "pr": 78974,
+   "time": 1746745191,
+   "title": "Revert \"fix: alternate bundler support for dropping client page\" (#78974)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "af0473b7f43bbabe0b327ec65348bf85610a1153",
+     "pr": 78968,
+     "hours_before": 0.1,
+     "title": "Fix tracing of server actions imported by client components (#78968)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0464eae4c948308289a333ea2e11ea4be546901a",
+   "group": "revert",
+   "pr": 82066,
+   "time": 1753486902,
+   "title": "Revert \"Upgrade vercel og and remove yoga type patching (#81937)\" (#82066)",
+   "files": 18,
+   "target": "89a8b65341af7652ea781fab35a0381ccd4daa57",
+   "same_files": [
+    {
+     "sha": "34233054b3812af90bda47be62b02d3f42b8cab3",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "v15.4.2-canary.17"
+    },
+    {
+     "sha": "4b768017775f80057b7c23841acf39aa38a49fa4",
+     "pr": 82063,
+     "hours_before": 1.3,
+     "title": "Upgrade React from `3d14fcf0-20250724` to `19baee81-20250725` (#82063)"
+    },
+    {
+     "sha": "62856be393812274fdd110adaa5674ab82ad3180",
+     "pr": 82020,
+     "hours_before": 8.8,
+     "title": "Upgrade React from `edac0dde-20250723` to `3d14fcf0-20250724` (#82020)"
+    },
+    {
+     "sha": "a49f676c60edb5b81afcd2a1b4224064ead4d732",
+     "pr": 82004,
+     "hours_before": 8.8,
+     "title": "[devtools] Apply React Compiler to Next.js DevTools source (#82004)"
+    },
+    {
+     "sha": "025a98a9fd6a85df0fcaa7397ef41a79033d4c34",
+     "pr": 82009,
+     "hours_before": 11.5,
+     "title": "[test] Allow running `lint-eslint` on a specific directory (#82009)"
+    },
+    {
+     "sha": "18f719f11b54f314bbc47815969fe52352b31233",
+     "pr": 82002,
+     "hours_before": 11.8,
+     "title": "[reactcompiler] Test with latest RC (#82002)"
+    },
+    {
+     "sha": "89a8b65341af7652ea781fab35a0381ccd4daa57",
+     "pr": 81937,
+     "hours_before": 15.0,
+     "title": "Upgrade vercel og and remove yoga type patching (#81937)"
+    },
+    {
+     "sha": "7d7ce4d2e7e7f5512a63e3f889653b2a26f8b13d",
+     "pr": null,
+     "hours_before": 24.3,
+     "title": "v15.4.2-canary.16"
+    },
+    {
+     "sha": "cc30663d97ec5cbb472d777396606766cb9e89ae",
+     "pr": 81984,
+     "hours_before": 41.4,
+     "title": "Upgrade React from `7513996f-20250722` to `edac0dde-20250723` (#81984)"
+    },
+    {
+     "sha": "b7a97a059877c525ebac41e5d0647e71e5dbb44c",
+     "pr": 81770,
+     "hours_before": 47.9,
+     "title": "Initial MCP implementation (#81770)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "77b8f0e742c6b995846c3e5722e6c3a64cd76b1f",
+   "group": "revert",
+   "pr": 78809,
+   "time": 1746296284,
+   "title": "Revert \"De-dupe build_and_deploy run for PRs\" (#78809)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e66de04ddaeb71fcb2641bd708e9be5475010abe",
+     "pr": 78792,
+     "hours_before": 19.6,
+     "title": "De-dupe build_and_deploy run for PRs (#78792)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9d2d2421adfd903de2c487164fdfc71de664d6b0",
+   "group": "revert",
+   "pr": 89322,
+   "time": 1769820624,
+   "title": "Revert \"Fix/zlib mem node\" (#89322)",
+   "files": 1,
+   "target": "abfd99455120c5636238ddebb63636b19011e556",
+   "same_files": [
+    {
+     "sha": "abfd99455120c5636238ddebb63636b19011e556",
+     "pr": 89099,
+     "hours_before": 5.6,
+     "title": "Fix/zlib mem node (#89099)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2de9722011e9f14c301fa0df099fd3591d047682",
+   "group": "revert",
+   "pr": 73866,
+   "time": 1734038241,
+   "title": "Revert \"feat: Update `swc_core` to `v9.0.0`\" (#73866)",
+   "files": 9,
+   "target": "0b637c491d56cb7fcc8bb9c95dd888db22859bd6",
+   "same_files": [
+    {
+     "sha": "477e1e4becde7dc6e26fb817bd85eb2108aeec24",
+     "pr": 73169,
+     "hours_before": 10.7,
+     "title": "Bump Rust version (#73169)"
+    },
+    {
+     "sha": "0b637c491d56cb7fcc8bb9c95dd888db22859bd6",
+     "pr": 73696,
+     "hours_before": 12.9,
+     "title": "feat: Update `swc_core` to `v9.0.0` (#73696)"
+    },
+    {
+     "sha": "c442fb42ee97a18c0baf8287e00f12dfb126784c",
+     "pr": 73806,
+     "hours_before": 27.1,
+     "title": "Detach next-error-code-swc-plugin from workspace (#73806)"
+    },
+    {
+     "sha": "306d4bda68b16395c21e8434d791bbf5ca8abd7c",
+     "pr": 73332,
+     "hours_before": 28.8,
+     "title": "feat: error code (#73332)"
+    },
+    {
+     "sha": "e0987559c0e0ed99c63d6d30c764d385f61eed7e",
+     "pr": 73714,
+     "hours_before": 47.5,
+     "title": "refactor(turbopack): Add `NonLocalValue` derives to types deriving TraceRawVcs (#73714)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "1111200bc949e09c44f14e3b51af987ecc2fa6b3",
+   "group": "revert",
+   "pr": 84697,
+   "time": 1760027200,
+   "title": "Revert \"[Breaking] Skip Next.js internal routes `/_next` in middleware\" (#84697)",
+   "files": 31,
+   "target": "6b7205038a1b2d4b10cfe48a6779ea8222c81b50",
+   "same_files": [
+    {
+     "sha": "396fed36a28dafd0ebdd326c743fe8bcb12f1853",
+     "pr": 83861,
+     "hours_before": 0.7,
+     "title": "Remove bailed out SSG routes from the list of SSG (#83861)"
+    },
+    {
+     "sha": "600238f0b66ba0ee40c1d4e2ee7a5d91f6a0a6e2",
+     "pr": 84647,
+     "hours_before": 3.9,
+     "title": "breaking(next/image)!: remove 16px from default `images.imageSizes` config (#84647)"
+    },
+    {
+     "sha": "d7a58203d18048773560cc5c238c696c37df73c9",
+     "pr": 84119,
+     "hours_before": 14.4,
+     "title": "Deprecate `middleware` and recommend `proxy` (#84119)"
+    },
+    {
+     "sha": "d81ef2691c9d1c4d90ea54bd979b219044a86d09",
+     "pr": 84280,
+     "hours_before": 14.5,
+     "title": "feat(breaking): Hard Deprecate PPR Configuration (#84280)"
+    },
+    {
+     "sha": "41e39426ebae0b7a61146f7935fe78956bf93a4c",
+     "pr": 83136,
+     "hours_before": 16.9,
+     "title": "Remove automatic linting from build (#83136)"
+    },
+    {
+     "sha": "714a702068c5d5c95354b2b76159e57832b25799",
+     "pr": 84539,
+     "hours_before": 17.7,
+     "title": "[middleware]: add upper bound to cloneBodyStream (#84539)"
+    },
+    {
+     "sha": "6b7205038a1b2d4b10cfe48a6779ea8222c81b50",
+     "pr": 84239,
+     "hours_before": 19.4,
+     "title": "[Breaking] Skip Next.js internal routes `/_next` in middleware (#84239)"
+    },
+    {
+     "sha": "22c5a06d8d312d29c4f7705abe4569d52f809af3",
+     "pr": 84561,
+     "hours_before": 19.9,
+     "title": "[Breaking] Enable `experimental.isolatedDevBuild` by default (#84561)"
+    },
+    {
+     "sha": "d60d2350477e11777c760fcdcfeda33e3bcfe49b",
+     "pr": 84639,
+     "hours_before": 20.1,
+     "title": "[Cache Components] Disable static indicator (#84639)"
+    },
+    {
+     "sha": "ab09e87861dce530459b7ccdd42ea2fca6f04fcc",
+     "pr": 84637,
+     "hours_before": 20.8,
+     "title": "Reapply \"[Breaking] Remove deprecated `publicRuntimeConfig` and `serverRuntimeConfig` (#83944)\" (#84167) (#84637)"
+    },
+    {
+     "sha": "c2945499ec2b106f5ccdfd667df01e72663a3db7",
+     "pr": 84168,
+     "hours_before": 22.2,
+     "title": "Add deprecation warning to Runtime config (#84168)"
+    },
+    {
+     "sha": "0b74ff9b2b7a92fdc5ee7d11cd433dd1746f2a44",
+     "pr": 84428,
+     "hours_before": 22.6,
+     "title": "feat: Acquire a lockfile on `distDir` in `next dev` and `next build` (#84428)"
+    }
+   ],
+   "same_files_total": 17
+  },
+  {
+   "sha": "09851e208cc62c8b6fe7a953b42c88e843129178",
+   "group": "revert",
+   "pr": 89624,
+   "time": 1770442598,
+   "title": "Revert \"Ensure _middleware is consistent in adapter for name/id\" (#89624)",
+   "files": 1,
+   "target": "7b2a4673d97e2e73f6bf5064b217a05fb9d77f89",
+   "same_files": [
+    {
+     "sha": "522de8c34fbf8070ab4c0deb90b716f0ceb6f8e4",
+     "pr": 89593,
+     "hours_before": 10.0,
+     "title": "Fix deployment id header when proxying (#89593)"
+    },
+    {
+     "sha": "bba2a9cf268cca9bf3fb754eedfe0dfc79512e9d",
+     "pr": 89574,
+     "hours_before": 13.7,
+     "title": "Ensure static metadata are static outputs for adapters (#89574)"
+    },
+    {
+     "sha": "7b2a4673d97e2e73f6bf5064b217a05fb9d77f89",
+     "pr": 89559,
+     "hours_before": 29.7,
+     "title": "Ensure _middleware is consistent in adapter for name/id (#89559)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "8514cd64b1b1934483b5ecdb65fbec6a400dc47a",
+   "group": "revert",
+   "pr": 75442,
+   "time": 1738178093,
+   "title": "Revert \"fix: handle optional catchalls correctly\" (#75442)",
+   "files": 7,
+   "target": "b679a610efc55630d3fdd20c8ca69a74dbc67f9c",
+   "same_files": [
+    {
+     "sha": "b679a610efc55630d3fdd20c8ca69a74dbc67f9c",
+     "pr": 75377,
+     "hours_before": 23.3,
+     "title": "fix: handle optional catchalls correctly (#75377)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9741cb57a6e78a06f12bc691508093cf36d659fe",
+   "group": "revert",
+   "pr": 94018,
+   "time": 1779367497,
+   "title": "Revert \"Prerender HTTP access fallbacks with Cache Components semantics\" (#94018)",
+   "files": 2,
+   "target": "5b6747ad3fd34ebcc409e3743b705524b420a122",
+   "same_files": [
+    {
+     "sha": "5b6747ad3fd34ebcc409e3743b705524b420a122",
+     "pr": 93988,
+     "hours_before": 13.7,
+     "title": "Prerender HTTP access fallbacks with Cache Components semantics (#93988)"
+    },
+    {
+     "sha": "fda6986b264e1f01fad493fc9c174e7b2ac9919c",
+     "pr": 93987,
+     "hours_before": 14.2,
+     "title": "[test] Prerendering HTTP access fallback pages with Cache Components (#93987)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "aee02f850cac7d6952be9f40e57e25c4f4099640",
+   "group": "revert",
+   "pr": 84167,
+   "time": 1758702076,
+   "title": "Revert \"[Breaking] Remove deprecated `publicRuntimeConfig` and `serverRuntimeConfig` (#83944)\" (#84167)",
+   "files": 48,
+   "target": "9ee864e34c87a985fe434ef9351c9a9bc302aa08",
+   "same_files": [
+    {
+     "sha": "55f83e0fb7255e6af94f3b6593ddceb55b5bcc26",
+     "pr": 84062,
+     "hours_before": 1.4,
+     "title": "[turbopack] Ensure React Compiler options are based dev vs prod (#84062)"
+    },
+    {
+     "sha": "e0e6213fecbb88bd0cac5d455f501d16180fcd5a",
+     "pr": 84099,
+     "hours_before": 8.2,
+     "title": "ci: Enable `experimental.isolatedDevBuild` for `test-experimental-dev` (#84099)"
+    },
+    {
+     "sha": "03c92e2c7f3d8a06085b54cec5b6794927cb9e9c",
+     "pr": 84117,
+     "hours_before": 8.5,
+     "title": "Update Rspack development test manifest (#84117)"
+    },
+    {
+     "sha": "1fffbcac27bc81c2b35cc1ca915c48bd3219e067",
+     "pr": 84069,
+     "hours_before": 13.6,
+     "title": "Flag excess properties in Next.js config with TypeScript (#84069)"
+    },
+    {
+     "sha": "498c7fce681eec548beac280420e9e297d58da90",
+     "pr": 84109,
+     "hours_before": 14.3,
+     "title": "Turbopack: Remove the deprecated `.turbo` config object (#84109)"
+    },
+    {
+     "sha": "58a60479550ee4c2e7a3ff5de696c01c196303f9",
+     "pr": 84100,
+     "hours_before": 17.5,
+     "title": "Feat: Add Model Context Protocol (MCP) server to Next.js dev server (#84100)"
+    },
+    {
+     "sha": "7ff17dd13ed347fa450341ea7d640d298d50cdba",
+     "pr": 84080,
+     "hours_before": 23.6,
+     "title": "trace-build: Add missing spans (#84080)"
+    },
+    {
+     "sha": "51656e537ce529ae80d247f6b651eff3bd78649b",
+     "pr": 84111,
+     "hours_before": 27.6,
+     "title": "Turbopack: Remove useless 'default' built-in webpack loader condition (#84111)"
+    },
+    {
+     "sha": "4edf40d7dbdda6fcdea2a0bbb61ec0cd39165642",
+     "pr": 84104,
+     "hours_before": 32.6,
+     "title": "Fix layout for `ssgPageRoutes` in the file tree (#84104)"
+    },
+    {
+     "sha": "36bff1060eef4f6d0a8a9ad408be66489a276cc4",
+     "pr": 84102,
+     "hours_before": 32.8,
+     "title": "[breaking]: enable router scroll optimization by default (#84102)"
+    },
+    {
+     "sha": "b853167072928d0d7bc281a278a518ff489b6223",
+     "pr": 83502,
+     "hours_before": 33.8,
+     "title": "Turbopack: Merge babel-loader and react-compiler configuration logic to avoid running babel twice (#83502)"
+    },
+    {
+     "sha": "34f1f5a0642902c5d15d1c5f8439a30bb10962bd",
+     "pr": 84060,
+     "hours_before": 34.3,
+     "title": "Update Rspack production test manifest (#84060)"
+    }
+   ],
+   "same_files_total": 16
+  },
+  {
+   "sha": "19bf594b60e1f289d35e6c891b0e8cc8a72bda7e",
+   "group": "revert",
+   "pr": 81131,
+   "time": 1751390700,
+   "title": "Revert \"[devtool] merge segment explorer flag into panel ui flag (#81085)\" (#81131)",
+   "files": 20,
+   "target": "13401d8fd84f4801da98f90fbfc5fc82a4056da2",
+   "same_files": [
+    {
+     "sha": "a8ae109b3363f74356e04893d3bbf2deaa6b0d05",
+     "pr": 80874,
+     "hours_before": 0.7,
+     "title": "[turbopack] Implement `Issue::source` on more Issue subtypes (#80874)"
+    },
+    {
+     "sha": "7131d706ae63bd8314ffbd91ca4bd08b32e7855d",
+     "pr": 81127,
+     "hours_before": 1.4,
+     "title": "Fix flakey devtools test (#81127)"
+    },
+    {
+     "sha": "13401d8fd84f4801da98f90fbfc5fc82a4056da2",
+     "pr": 81085,
+     "hours_before": 3.8,
+     "title": "[devtool] merge segment explorer flag into panel ui flag (#81085)"
+    },
+    {
+     "sha": "6f0225a09b27679310eddc0858172355fd875def",
+     "pr": 81091,
+     "hours_before": 4.3,
+     "title": "[devtools]: default to issues tab when error overlay is programmatically toggled (#81091)"
+    },
+    {
+     "sha": "824f853747a63702526803aea373895a8177ed7e",
+     "pr": 81082,
+     "hours_before": 20.1,
+     "title": "[devtools]: move RestartServerButton to panel footer (#81082)"
+    },
+    {
+     "sha": "4e53b980a1926dffc70274ac8fbdd485cabe5320",
+     "pr": 81071,
+     "hours_before": 23.1,
+     "title": "Turbopack: cleanup NextConfig derives (#81071)"
+    },
+    {
+     "sha": "2714a2a0787eb71d81711404ff8473cf57ca2c20",
+     "pr": 81003,
+     "hours_before": 23.8,
+     "title": "[segment explorer] show current route (#81003)"
+    },
+    {
+     "sha": "b9cabd28137040e847b7ba1fa67b5a13409f195d",
+     "pr": 81072,
+     "hours_before": 25.4,
+     "title": "[devtools]: width/height adjustments (#81072)"
+    },
+    {
+     "sha": "82c85a5b7bfbe38ee9c979d9da739925da20723c",
+     "pr": 80948,
+     "hours_before": 26.5,
+     "title": "[segment explorer] trigger boundary initial support (#80948)"
+    },
+    {
+     "sha": "b1e3a7dd74f9fcea14721dc5e33c5e209f013bae",
+     "pr": 80634,
+     "hours_before": 32.6,
+     "title": "refactor(turbopack): Use `FileSystemPath` instead of `Vc<T>` (#80634)"
+    },
+    {
+     "sha": "36930024ff9e0d9d070f4c3e5ba1f865202c4c23",
+     "pr": 81044,
+     "hours_before": 45.8,
+     "title": "Ignore `JSON.parse <anonymous> (0:0)` stack frames in test snapshots (#81044)"
+    }
+   ],
+   "same_files_total": 11
+  },
+  {
+   "sha": "de89c8cd0126fa237f21d42ca2eec2a8025a3260",
+   "group": "revert",
+   "pr": 79160,
+   "time": 1747156909,
+   "title": "Revert \"Fix false-positive `\"use cache\"` misplacement error\" (#79160)",
+   "files": 7,
+   "target": "c1262aa970d8cba8f56de04535a108d61e5956fc",
+   "same_files": [
+    {
+     "sha": "c1262aa970d8cba8f56de04535a108d61e5956fc",
+     "pr": 79151,
+     "hours_before": 4.4,
+     "title": "Fix false-positive `\"use cache\"` misplacement error (#79151)"
+    },
+    {
+     "sha": "bd15740e48b356de9470e9b57a7fc9e441a75b52",
+     "pr": 79104,
+     "hours_before": 19.9,
+     "title": "Rust: Update safe crates to 2024 Edition (#79104)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "afbce6a6d20558b55a991f48e7f44003aa3ddffa",
+   "group": "revert",
+   "pr": null,
+   "time": 1773941663,
+   "title": "Revert \"ci: add node-stream test coverage workflow (#89861)\"",
+   "files": 2,
+   "target": "058d950b15be9f6631703c53fd4f782ca5f859a9",
+   "same_files": [
+    {
+     "sha": "058d950b15be9f6631703c53fd4f782ca5f859a9",
+     "pr": 89861,
+     "hours_before": 1.9,
+     "title": "ci: add node-stream test coverage workflow (#89861)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "439279c2d4443de8add8e7927242b9d61a60423c",
+   "group": "revert",
+   "pr": 83819,
+   "time": 1757968699,
+   "title": "Revert \"Turbopack: Remove matchers.reload() call on each request\" (#83819)",
+   "files": 2,
+   "target": "bf46a6fad745f702b2ec093683035d9d4b43b979",
+   "same_files": [
+    {
+     "sha": "bf46a6fad745f702b2ec093683035d9d4b43b979",
+     "pr": 83720,
+     "hours_before": 10.8,
+     "title": "Turbopack: Remove matchers.reload() call on each request (#83720)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c2edfabcddb4f8980d59ece6ea8354dd71d6a7b5",
+   "group": "revert",
+   "pr": 95336,
+   "time": 1782878838,
+   "title": "Revert \"[ci] Move some test suites back to x86-64 runners to reduce pressure on our currently-limited pool of arm runners (#95332)\" (#95336)",
+   "files": 1,
+   "target": "792f746339dab94eb81778e458815288b23b6285",
+   "same_files": [
+    {
+     "sha": "792f746339dab94eb81778e458815288b23b6285",
+     "pr": 95332,
+     "hours_before": 1.4,
+     "title": "[ci] Move some test suites back to x86-64 runners to reduce pressure on our currently-limited pool of arm runners (#95332)"
+    },
+    {
+     "sha": "38bd101b1068dcb53da4dc78f84021ac45690366",
+     "pr": 94870,
+     "hours_before": 11.2,
+     "title": "[ci] Migrate build_and_test and pull_request_stats to use arm64 runners (#94870)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7b2c80e24ab4609041bd9b2f31a2bc76e3ebca01",
+   "group": "revert",
+   "pr": 89073,
+   "time": 1769472154,
+   "title": "Revert \"Fix react-loadable-manifest chunk hash mismatch by preserving async loader mapping\" (#89073)",
+   "files": 15,
+   "target": "e78d35b35d527b1c8ebb7d5c18d5e223e1cfd37b",
+   "same_files": [
+    {
+     "sha": "b690af094678622f03670348e627d6f9f53ff036",
+     "pr": 88967,
+     "hours_before": 3.3,
+     "title": "Reapply \"[turbopack] Add bundling support for worker_threads\" (#88725) (#88967)"
+    },
+    {
+     "sha": "e78d35b35d527b1c8ebb7d5c18d5e223e1cfd37b",
+     "pr": 88775,
+     "hours_before": 11.5,
+     "title": "Fix react-loadable-manifest chunk hash mismatch by preserving async loader mapping (#88775)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "d6d439c6871068b69e5aa46b153582bc7f7e518e",
+   "group": "revert",
+   "pr": 94459,
+   "time": 1780577502,
+   "title": "Revert \"Keep the dev React debug channel on Node streams end to end\" (#94459)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8c809215bfbd287d3406ccb552c02e210e7cb853",
+     "pr": 94433,
+     "hours_before": 3.4,
+     "title": "Keep the dev React debug channel on Node streams end to end (#94433)"
+    },
+    {
+     "sha": "1e63384321becd0962581dfd7eadcd11fa4da290",
+     "pr": 94442,
+     "hours_before": 9.6,
+     "title": "[App Shells] staged shell rendering during build (#94442)"
+    },
+    {
+     "sha": "aafc3630d7b9ef22e86e53a262387f33f013a0cf",
+     "pr": 94441,
+     "hours_before": 11.1,
+     "title": "[App Shells] staged shell rendering in cached navs (#94441)"
+    },
+    {
+     "sha": "cbb9a85b859b1863e209c2ce402057917824776d",
+     "pr": 93801,
+     "hours_before": 14.0,
+     "title": "[App Shells] App shells in runtime prefetches (#93801)"
+    },
+    {
+     "sha": "7644b7e50962280b20b874c6c99e49ac86f05288",
+     "pr": 94436,
+     "hours_before": 14.5,
+     "title": "Ensure aborting has the same inputs as render (#94436)"
+    },
+    {
+     "sha": "fd5f4e102c4312abd919265ea35bea811dbde0bf",
+     "pr": 94438,
+     "hours_before": 17.2,
+     "title": "[CC] add shell stages (#94438)"
+    },
+    {
+     "sha": "02953dc208ca611e16a2026979b84131f5baf0a9",
+     "pr": 94430,
+     "hours_before": 20.7,
+     "title": "refactor: indicate which stage is the last stage in staged prerenders (#94430)"
+    },
+    {
+     "sha": "006096cb75c24a5346050237ea85d36af07511ea",
+     "pr": 94365,
+     "hours_before": 24.5,
+     "title": "fix: build hangs if sync IO aborts before root chunk is flushed (#94365)"
+    },
+    {
+     "sha": "2ac8c6778ef8d6fd7f996956cf7670f38b829761",
+     "pr": 94349,
+     "hours_before": 24.9,
+     "title": "refactor: make stage advancing logic more generic (#94349)"
+    },
+    {
+     "sha": "8bb6aa9708fb3e4a816e74108d4c6599915af80c",
+     "pr": 94347,
+     "hours_before": 41.3,
+     "title": "Delay Node Fizz piping until after render task (#94347)"
+    },
+    {
+     "sha": "459ae1b0e442e0154d587a6a3813b781a944f2cb",
+     "pr": 94345,
+     "hours_before": 47.0,
+     "title": "refactor: use named arguments for StagedRenderingController (#94345)"
+    }
+   ],
+   "same_files_total": 11
+  },
+  {
+   "sha": "b08e16b21a2d2a634134469977c58c6a628d1f53",
+   "group": "revert",
+   "pr": 88942,
+   "time": 1769167357,
+   "title": "Revert \"[prebuilt-skew-protection] feat: adding in automatic deploymentId\" (#88942)",
+   "files": 28,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7282ce6759ea2373b2060e0720abe8983e1a87ae",
+     "pr": 88496,
+     "hours_before": 14.3,
+     "title": "[prebuilt-skew-protection] feat: adding in automatic deploymentId (#88496)"
+    },
+    {
+     "sha": "092458fd6a84bd0cf1b6fa7eb814bcb13f4e6637",
+     "pr": 88509,
+     "hours_before": 16.6,
+     "title": "feat: implement LRU cache with invocation ID scoping for minimal mode response cache (#88509)"
+    },
+    {
+     "sha": "6632b909eadb9d20bfb63e86e7a4cdfdf6825c96",
+     "pr": 88866,
+     "hours_before": 18.9,
+     "title": "Remove `deploymentId` from App Router `RenderOptsPartial` (#88866)"
+    },
+    {
+     "sha": "37ac3974db79adc7d8da7923f09df6d1509986e4",
+     "pr": 88857,
+     "hours_before": 24.2,
+     "title": "stabilize browser log forward options (#88857)"
+    },
+    {
+     "sha": "c986bcccf166a89861bbaecd69823baf3e8a2b40",
+     "pr": 88556,
+     "hours_before": 42.6,
+     "title": "fix: preserve cache behavior for PPR fallback shells with root params (#88556)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "251d1fec82b652aa0d354cb906ec8fc4cfac6308",
+   "group": "revert",
+   "pr": 77771,
+   "time": 1743680146,
+   "title": "Revert \"Docs: Recommend inline `use server` and update examples\" (#77771)",
+   "files": 18,
+   "target": "d9d3f73fbc8abdfebd28f053cdbd325e3733d7da",
+   "same_files": [
+    {
+     "sha": "d9d3f73fbc8abdfebd28f053cdbd325e3733d7da",
+     "pr": 77770,
+     "hours_before": 0.5,
+     "title": "Docs: Recommend inline `use server` and update examples (#77770)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

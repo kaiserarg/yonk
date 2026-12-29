@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!--
+    Yonk plugin listing icon, 1024x1024. Two branches (ours, theirs) join
+    into one: a merge that reads as a "Y". Rendered to icon.png by
+    render-icon.sh. No text, no fonts, nothing fetched.
+  -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a1f2c"/>
+      <stop offset="1" stop-color="#0e1118"/>
+    </linearGradient>
+    <linearGradient id="stem" gradientUnits="userSpaceOnUse" x1="476" y1="0" x2="548" y2="0">
+      <stop offset="0" stop-color="#7ad67e"/>
+      <stop offset="1" stop-color="#5cc8d6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
+  <rect x="6" y="6" width="1012" height="1012" rx="218" fill="none" stroke="#2c3346" stroke-width="12"/>
+
+  <!-- ours (left) and theirs (right) join at the centre -->
+  <path d="M300 240 C300 420 512 440 512 560" fill="none" stroke="#7ad67e" stroke-width="72" stroke-linecap="round"/>
+  <path d="M724 240 C724 420 512 440 512 560" fill="none" stroke="#5cc8d6" stroke-width="72" stroke-linecap="round"/>
+  <!-- the merged result -->
+  <path d="M512 560 L512 790" fill="none" stroke="url(#stem)" stroke-width="72" stroke-linecap="round"/>
+
+  <circle cx="300" cy="240" r="70" fill="#0e1118" stroke="#7ad67e" stroke-width="36"/>
+  <circle cx="724" cy="240" r="70" fill="#0e1118" stroke="#5cc8d6" stroke-width="36"/>
+  <circle cx="512" cy="790" r="86" fill="#f2f4f8"/>
+  <path d="M470 792 L500 822 L556 760" fill="none" stroke="#10131b" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

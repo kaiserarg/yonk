@@ -1,0 +1,73 @@
+name: False conflict
+description: Yonk should have merged this. It reported a conflict on changes that don't really collide.
+title: "false conflict: "
+labels: ["false-conflict"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Yonk merges function by function, so changes to different entities
+        (functions, classes, imports) should merge cleanly. If it raised a
+        conflict where the two sides don't really collide, show us the inputs.
+        Small inputs are best: they become a test fixture.
+
+        If the merge was clean but wrong, or Yonk crashed, use "Bug report".
+  - type: input
+    id: path
+    attributes:
+      label: File path
+      description: The file's path in the repo (Git's %P). Yonk picks the language from its extension.
+      placeholder: src/handlers.py
+    validations:
+      required: true
+  - type: textarea
+    id: base
+    attributes:
+      label: Base (common ancestor)
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: ours
+    attributes:
+      label: Ours (current branch)
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: theirs
+    attributes:
+      label: Theirs (branch being merged in)
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Yonk's output
+      description: The result with the conflict markers Yonk wrote.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected merge
+      description: The clean result you expected.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why should this merge cleanly?
+      description: For example "ours edits foo(), theirs adds bar() right below it".
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Yonk version
+      description: Output of `yonk --version`, or the commit you built from.
+    validations:
+      required: true

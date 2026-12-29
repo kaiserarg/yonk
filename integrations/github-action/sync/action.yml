@@ -1,0 +1,96 @@
+# Yonk sync: keep open agent PRs conflict-free as main moves. On each push to
+# the base branch, re-merge it into every open PR labelled `yonk-sync` with
+# Yonk's function-level merge (`yonk sync-pr`), run `yonk check`, and push the
+# merge commit only when it is clean and the check passes. Never force-pushes.
+# Fork PRs are skipped. On a conflict nothing is pushed and the PR gets one
+# comment listing the conflicted files (updated in place on later runs, and
+# deleted once a later run merges the PR cleanly).
+#
+#   on:
+#     push:
+#       branches: [main]
+#   permissions:
+#     contents: write          # push the merge commits
+#     pull-requests: write     # the conflict comment
+#   concurrency: yonk-sync
+#   jobs:
+#     sync:
+#       runs-on: ubuntu-latest
+#       steps:
+#         - uses: actions/checkout@v4
+#           with:
+#             fetch-depth: 0
+#             # Pushes made with the default GITHUB_TOKEN don't start CI on
+#             # the PR; pass a PAT or GitHub App token here if they should.
+#             # The default token also can't push a merge that changes
+#             # .github/workflows (that PR is then skipped with a warning).
+#             # token: ${{ secrets.YONK_SYNC_TOKEN }}
+#         - uses: kaiserarg/yonk/integrations/github-action/sync@main
+#
+# The loop lives in sync.sh (bash, jq, gh); the merge in `yonk sync-pr`.
+name: Yonk sync
+description: Re-merge the base branch into labelled PRs with Yonk's function-level merge; push only clean, checked merges.
+branding:
+  icon: git-merge
+  color: purple
+
+inputs:
+  label:
+    description: Only open PRs with this label are synced.
+    required: false
+    default: yonk-sync
+  github-token:
+    description: "Token for listing PRs and commenting. Needs `pull-requests: write`. Pushes use the checkout's credentials."
+    required: false
+    default: ${{ github.token }}
+  version:
+    description: Yonk release to install (e.g. 0.2.0), or `latest`.
+    required: false
+    default: latest
+  yonk-path:
+    description: Use this yonk binary instead of installing a release.
+    required: false
+    default: ""
+  working-directory:
+    description: The repository checkout.
+    required: false
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    - name: Install yonk
+      id: install
+      shell: bash
+      env:
+        YONK_PATH: ${{ inputs.yonk-path }}
+        YONK_VERSION: ${{ inputs.version }}
+        INSTALL_SH: ${{ github.action_path }}/../../../install.sh
+      run: |
+        set -euo pipefail
+        if [ -n "$YONK_PATH" ]; then
+          bin=$(cd "$(dirname "$YONK_PATH")" && pwd)/$(basename "$YONK_PATH")
+        else
+          export YONK_INSTALL_DIR="$RUNNER_TEMP/yonk-bin"
+          sh "$INSTALL_SH"
+          bin="$YONK_INSTALL_DIR/yonk"
+        fi
+        "$bin" --version
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
+
+    - name: Committer identity
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        git config user.name >/dev/null || git config user.name "yonk-sync[bot]"
+        git config user.email >/dev/null || git config user.email "yonk-sync@users.noreply.github.com"
+
+    - name: Sync labelled PRs
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        YONK: ${{ steps.install.outputs.bin }}
+        LABEL: ${{ inputs.label }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        SYNC_SH: ${{ github.action_path }}/sync.sh
+      run: bash "$SYNC_SH"

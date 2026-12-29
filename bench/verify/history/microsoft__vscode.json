@@ -1,0 +1,10 @@
+{
+  "name": "microsoft/vscode",
+  "head": "6fe227983f68a2701f50dec21349805b388c7958",
+  "config_sha256": "7a7b5dad8ecc1a569ee19aa2c8288e9523bb1e0343fd58d7551cc32133253325",
+  "yonk_version": "yonk 0.0.1",
+  "yonk_commit": "abb08b52ad1356d73b00fea686a133b5821456d2",
+  "variance": [],
+  "seconds": 660.1,
+  "error": "timed out after 10 minutes, at commit 1 of 50"
+}

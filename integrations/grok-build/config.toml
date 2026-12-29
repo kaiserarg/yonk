@@ -1,0 +1,4 @@
+# Yonk MCP server for Grok Build. Merge into the project's .grok/config.toml.
+[mcp_servers.yonk]
+command = "yonk"
+args = ["mcp"]

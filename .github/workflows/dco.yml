@@ -1,0 +1,38 @@
+name: DCO
+
+# Pull requests from forks: every commit needs a `Signed-off-by` line from its
+# author (https://developercertificate.org). Branches in this repository are
+# not checked, so maintainers and automation are never blocked. The script runs
+# from the base commit and only reads the pull request's commits, never its files.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dco-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  dco:
+    name: commits are signed off
+    if: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the sign-offs
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --quiet origin "refs/pull/${PR}/head"
+          bash .github/scripts/dco.sh "$BASE" "$HEAD"

@@ -1,0 +1,22 @@
+{
+  "id": "py-delete-vs-new-use",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "semantic-break",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: one agent deletes an unused deprecated function, the other starts using it from a new module",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "cleanup",
+      "prompt": "Delete the deprecated legacy_total() from orders.py; nothing in the repository calls it.",
+      "fake": "agents/cleanup.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "invoice",
+      "prompt": "Add invoice.py with invoice_line(lines) returning 'Amount due: <total>' using orders.legacy_total, and a test in test_invoice.py.",
+      "fake": "agents/invoice.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

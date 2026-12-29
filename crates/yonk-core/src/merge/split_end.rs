@@ -1,0 +1,514 @@
+use super::{block_of, family, Entity, EntityChange, EntityKind, HashMap, HashSet};
+use crate::{parse::parse_entities, Language};
+
+/// When the first entity after a class changes, its closer needs a stable
+/// key across versions. Otherwise two independent additions can each carry it.
+pub(super) fn split_ends(versions: [&[Entity]; 3]) -> HashSet<String> {
+    let mut repeated = HashSet::new();
+    let [(base_classes, base), (ours_classes, ours), (theirs_classes, theirs)] =
+        versions.map(|version| {
+            let mut classes = HashSet::new();
+            let mut followers = HashMap::new();
+            let mut seen = HashSet::new();
+            let mut named = version
+                .iter()
+                .filter(|e| e.kind != EntityKind::Interstitial)
+                .peekable();
+            while let Some(class) = named.next() {
+                if class.kind != EntityKind::Class {
+                    continue;
+                }
+                let name = family(&class.name);
+                classes.insert(name);
+                if !seen.insert(name) || name != class.name {
+                    repeated.insert(name);
+                    continue;
+                }
+                let prefix = format!("{name}.");
+                let mut members = false;
+                while named
+                    .next_if(|e| e.kind == EntityKind::Method && e.name.starts_with(&prefix))
+                    .is_some()
+                {
+                    members = true;
+                }
+                if members {
+                    let next = named.peek().map(|e| (e.kind, e.name.as_str()));
+                    followers.insert(name, next);
+                }
+            }
+            (classes, followers)
+        });
+    // A one-sided change to a base class's follower needs the original anchors
+    // for moves and deleted-parent checks. Competing additions after a base
+    // class need a shared end, and classes added on one or both sides need
+    // their own end so their closer never goes into the shared `$` trailer.
+    let mut out: HashSet<String> = base
+        .into_iter()
+        .filter_map(|(name, before)| {
+            let changed = |after: &Option<_>| after.is_some() && *after != before;
+            (!repeated.contains(name) && changed(ours.get(name)?) && changed(theirs.get(name)?))
+                .then(|| name.to_owned())
+        })
+        .collect();
+    for (classes, followers) in [(&ours_classes, &ours), (&theirs_classes, &theirs)] {
+        // Skip sides missing a base class: an added-looking name there can be
+        // that base class renamed, whose closer still matches base's `$`.
+        if !base_classes.iter().all(|c| classes.contains(c)) {
+            continue;
+        }
+        for &name in followers.keys() {
+            if !repeated.contains(name) && !base_classes.contains(name) {
+                out.insert(name.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// A final inner suite can share a gap with the outer suite's closer.
+/// Keep the outer line separate so an added outer case can land between
+/// them. Only split complete suite closer lines at the top-level boundary.
+pub(super) fn outer_closer<'a>(
+    owner: &'a str,
+    ends: &HashSet<String>,
+    next: Option<&Entity>,
+    gap: &str,
+) -> Option<(&'a str, usize)> {
+    let (root, _) = owner.split_once('.')?;
+    if !ends.contains(root) || next.is_some_and(|e| e.name.starts_with(&format!("{root}."))) {
+        return None;
+    }
+    let (inner, outer) = gap.trim_end().rsplit_once('\n')?;
+    let closer = |line: &str| matches!(line.trim(), "})" | "});");
+    (closer(outer) && closer(inner.lines().next_back()?)).then_some((root, inner.len() + 1))
+}
+
+/// Containers by kind and full name: the `#n` keeps repeated `impl K` blocks
+/// apart.
+pub(super) type Containers = HashSet<(EntityKind, String)>;
+
+/// The containers whose closer starts on the line their last member ends on
+/// (`}}`, `});});`). Units can't split a line, so that closer is part of the
+/// member's unit there, not a unit of its own.
+pub(super) fn shared_closers(entities: &[Entity], src: &str) -> Containers {
+    let mut out = HashSet::new();
+    for (i, pair) in entities.windows(2).enumerate() {
+        let [member, gap] = pair else { continue };
+        if member.kind != EntityKind::Method || gap.kind != EntityKind::Interstitial {
+            continue;
+        }
+        let before = gap.span.start.checked_sub(1);
+        let mid_line = before
+            .and_then(|at| src.as_bytes().get(at))
+            .is_some_and(|&b| b != b'\n');
+        let line = src
+            .get(gap.span.clone())
+            .and_then(|text| text.lines().next())
+            .unwrap_or_default();
+        let closers = line.contains('}')
+            && line
+                .chars()
+                .all(|c| c.is_whitespace() || "})];,".contains(c));
+        if !mid_line || !closers {
+            continue;
+        }
+        let Some((owner, _)) = family(&member.name).rsplit_once('.') else {
+            continue;
+        };
+        // Members don't carry their block's `#n`: it is the nearest one above.
+        let block = entities
+            .iter()
+            .take(i)
+            .rfind(|e| container(e) && family(&e.name) == owner);
+        out.extend(block.map(|e| (e.kind, e.name.clone())));
+    }
+    out
+}
+
+/// Whether a nested block ending in `}}` is one whole member in one version
+/// (the parser can't split its members) and, emptied, only its header line in
+/// another: its closer is then in the member there and after it here.
+pub(super) fn member_closer_moved(versions: [(&[Entity], &str); 3]) -> bool {
+    let mut headers = HashSet::new();
+    let mut joined = HashSet::new();
+    for (entities, src) in versions {
+        for e in entities.iter().filter(|e| e.kind == EntityKind::Method) {
+            let text = src.get(e.span.clone()).unwrap_or_default().trim_end();
+            if text.ends_with('{') {
+                headers.insert(family(&e.name));
+            } else if text.ends_with('}') {
+                let last = text.lines().next_back().unwrap_or_default();
+                if last.matches('}').count() > 1
+                    && last.chars().all(|c| c == '}' || c.is_whitespace())
+                {
+                    joined.insert(family(&e.name));
+                }
+            }
+        }
+    }
+    !headers.is_disjoint(&joined)
+}
+
+/// The top-level classes (Rust: `impl`, `mod` and `trait` blocks too) whose
+/// closer leads a later unit of this version, by index in `units`. Until
+/// that unit is emitted the class is still open, so a top-level unit without
+/// the closer would land inside it (bead yonk-tksjh).
+pub(super) fn open_containers(units: &[Entity], src: &str) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    for (i, class) in units.iter().enumerate() {
+        if class.kind != EntityKind::Class || block_of(class).is_some() {
+            continue;
+        }
+        let after = units.get(i + 1..).unwrap_or_default();
+        let members = after
+            .iter()
+            .take_while(|e| e.kind == EntityKind::Method)
+            .count();
+        let text = |e: &Entity| src.get(e.span.clone()).unwrap_or_default();
+        // Without members, only a header split off its closer is open.
+        let open = members > 0 || text(class).trim_end().ends_with('{');
+        if open
+            && after
+                .get(members)
+                .is_some_and(|e| leads_with_closer(text(e)))
+        {
+            out.insert(i);
+        }
+    }
+    out
+}
+
+/// Whether the first non-blank line of `text` starts with a closing bracket.
+pub(super) fn leads_with_closer(text: &str) -> bool {
+    text.trim_start().starts_with(['}', ')', ']'])
+}
+
+/// How many levels of nested blocks [`doubled`] looks into.
+const DOUBLED_DEPTH: usize = 8;
+
+/// Whether `merged`, one unit's line merge, holds a definition twice, with
+/// the same text, that neither side holds as often. When a side also edits the
+/// member before a function both sides added, the line diffs can line up on
+/// different closers, and the merge then inserts that function twice.
+pub(super) fn doubled(lang: Language, sides: [&str; 2], merged: &str) -> bool {
+    doubled_within(lang, sides, merged, DOUBLED_DEPTH)
+}
+
+fn doubled_within(lang: Language, sides: [&str; 2], merged: &str, depth: usize) -> bool {
+    // Parse only if some line of code is there more often than on each side.
+    fn lines(text: &str) -> HashMap<&str, usize> {
+        let mut out = HashMap::new();
+        for line in text.lines().map(str::trim) {
+            if line.contains(char::is_alphanumeric) {
+                *out.entry(line).or_insert(0) += 1;
+            }
+        }
+        out
+    }
+    let counts = sides.map(lines);
+    let more = |(line, n): (&str, usize)| {
+        n > 1
+            && counts
+                .iter()
+                .all(|c| c.get(line).is_some_and(|&side| side < n))
+    };
+    if depth == 0 || !lines(merged).into_iter().any(more) {
+        return false;
+    }
+    // The definitions by name and text, and the text of each member.
+    fn definitions(lang: Language, text: &str) -> Option<HashMap<(String, &str), usize>> {
+        let mut out = HashMap::new();
+        for e in parse_entities(lang, text).ok()? {
+            if matches!(
+                e.kind,
+                EntityKind::Function | EntityKind::Method | EntityKind::Class | EntityKind::Type
+            ) {
+                let code = text.get(e.span.clone())?.trim();
+                *out.entry((family(&e.name).to_owned(), code)).or_insert(0) += 1;
+            }
+        }
+        Some(out)
+    }
+    let (Some(ours), Some(theirs), Some(result)) = (
+        definitions(lang, sides[0]),
+        definitions(lang, sides[1]),
+        definitions(lang, merged),
+    ) else {
+        return false;
+    };
+    if result.iter().any(|(key, &n)| {
+        n > 1
+            && [&ours, &theirs]
+                .iter()
+                .all(|side| side.get(key).is_some_and(|&s| s < n))
+    }) {
+        return true;
+    }
+    // A nested block is one member here: look into it too.
+    let only = |side: &HashMap<(String, &str), usize>, name: &str| {
+        let mut found = side.keys().filter(|(n, _)| n == name);
+        let (_, text) = found.next()?;
+        found.next().is_none().then(|| (*text).to_owned())
+    };
+    result.keys().any(|(name, text)| {
+        text.len() < merged.trim().len()
+            && only(&ours, name)
+                .zip(only(&theirs, name))
+                .is_some_and(|(o, t)| doubled_within(lang, [&o, &t], text, depth - 1))
+    })
+}
+
+fn container(e: &Entity) -> bool {
+    !matches!(e.kind, EntityKind::Method | EntityKind::Interstitial)
+}
+
+/// Whether a container's closer shares its last member's line in one version
+/// and not in another that has the container (`shared`: [`shared_closers`] of
+/// base, ours and theirs). The closer is then in different units, and what a
+/// side adds after the container can land before it (bead yonk-6epq). So it
+/// can when a side deletes a container with a shared closer.
+pub(super) fn closer_line_changed(
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    shared: &[Containers; 3],
+) -> bool {
+    if shared.iter().all(HashSet::is_empty) {
+        return false;
+    }
+    let changed = changes
+        .iter()
+        .filter(|c| c.kind != EntityKind::Interstitial)
+        .any(|c| {
+            // Each version's own name: a side may have renamed the container.
+            let mut present = [c.base, c.ours.index, c.theirs.index]
+                .into_iter()
+                .zip(units)
+                .zip(shared)
+                .filter_map(|((at, units), shared)| {
+                    let unit = units.get(at?)?;
+                    Some(shared.contains(&(unit.kind, unit.name.clone())))
+                });
+            let first = present.next();
+            // Without a deleted block, the closer of the one before it is in
+            // another unit too.
+            let deleted = c.ours.index.is_none() || c.theirs.index.is_none();
+            present.any(|s| Some(s) != first)
+                || (c.base.is_some() && deleted && first == Some(true))
+        });
+    changed || repeated_closer_changed(units, shared)
+}
+
+/// [`closer_line_changed`] for repeated containers (two `impl K` blocks).
+/// Their headers are alike, so the matcher may pair an emptied block with
+/// none and hide the change: compare them by position instead.
+fn repeated_closer_changed(units: [&[Entity]; 3], shared: &[Containers; 3]) -> bool {
+    let mut blocks: HashMap<(EntityKind, &str), [Vec<bool>; 3]> = HashMap::new();
+    for (v, (units, shared)) in units.into_iter().zip(shared).enumerate() {
+        for e in units.iter().filter(|e| container(e)) {
+            let flags = blocks.entry((e.kind, family(&e.name))).or_default();
+            if let Some(flags) = flags.get_mut(v) {
+                flags.push(shared.contains(&(e.kind, e.name.clone())));
+            }
+        }
+    }
+    blocks.values().any(|flags| {
+        // With one layout everywhere, no closer can have moved.
+        let mixed = flags.iter().flatten().any(|s| *s) && flags.iter().flatten().any(|s| !*s);
+        let [base, ours, theirs] = flags;
+        mixed && flags.iter().any(|f| f.len() > 1) && (base != ours || base != theirs)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doubled_definitions() {
+        let file = |outer: &str, fns: &[&str]| {
+            let body: String = fns
+                .iter()
+                .map(|f| format!("    fn {f}() {{\n      run({f}_x);\n    }}\n"))
+                .collect();
+            match outer {
+                "" => format!("  mod K {{\n{body}  }}\n"),
+                outer => format!("mod {outer} {{\n  mod K {{\n{body}  }}\n}}\n"),
+            }
+        };
+        // (what, enclosing mod, ours, theirs, merged, doubled)
+        type Fns = &'static [&'static str];
+        let cases: [(&str, &str, Fns, Fns, Fns, bool); 6] = [
+            ("once", "", &["a", "b"], &["a", "b"], &["a", "b"], false),
+            (
+                "twice",
+                "",
+                &["a", "b"],
+                &["a", "b"],
+                &["a", "b", "b"],
+                true,
+            ),
+            (
+                "nested",
+                "J",
+                &["a", "b"],
+                &["a", "b"],
+                &["a", "b", "b"],
+                true,
+            ),
+            (
+                "a side has two",
+                "",
+                &["b", "b"],
+                &["b"],
+                &["b", "b"],
+                false,
+            ),
+            (
+                "one side only",
+                "",
+                &["a", "b"],
+                &["a"],
+                &["a", "b", "b"],
+                false,
+            ),
+            ("empty", "", &[], &[], &[], false),
+        ];
+        let rust = Language::from_path(std::path::Path::new("k.rs")).unwrap();
+        for (what, outer, ours, theirs, merged, want) in cases {
+            let [o, t, m] = [ours, theirs, merged].map(|fns| file(outer, fns));
+            assert_eq!(doubled(rust, [&o, &t], &m), want, "{what}");
+        }
+        // The same statement added at two places in one function is fine.
+        let one = "fn f() {\n  log();\n  a();\n}\n";
+        let two = "fn f() {\n  log();\n  a();\n  log();\n}\n";
+        assert!(!doubled(rust, [one, one], two));
+        assert!(!doubled(rust, ["fn f(", "}}"], "\0 fn f( \n fn f("));
+    }
+
+    #[test]
+    fn shared_closers_by_layout() {
+        let suite = "describe('K', function () {\n  it('a', function () {\n    f();\n  });\n  \
+                     it('b', function () {\n    g();\n  });});\n";
+        let cases = [
+            ("joined", "k.rs", "mod K {\n  fn a() {\n  }}\n", true),
+            ("spaced", "k.rs", "mod K {\n  fn a() {\n  } }\n", true),
+            ("crlf", "k.rs", "mod K {\r\n  fn a() {\r\n  }}\r\n", true),
+            (
+                "no final newline",
+                "k.rs",
+                "mod K {\n  fn a() {\n  }}",
+                true,
+            ),
+            (
+                "trailing semicolon",
+                "k.ts",
+                "class K {\n  a() {\n  }};\n",
+                true,
+            ),
+            // A suite is split only if each case owns its lines, so this one
+            // is a single statement.
+            ("suite", "k.js", suite, false),
+            ("own line", "k.rs", "mod K {\n  fn a() {\n  }\n}\n", false),
+            (
+                "own line, crlf",
+                "k.rs",
+                "mod K {\r\n  fn a() {\r\n  }\r\n}\r\n",
+                false,
+            ),
+            (
+                "own line, no final newline",
+                "k.rs",
+                "mod K {\n  fn a() {\n  }\n}",
+                false,
+            ),
+            ("no member", "k.rs", "mod K {\n}\n", false),
+        ];
+        for (what, path, src, want) in cases {
+            let lang = Language::from_path(std::path::Path::new(path)).unwrap();
+            let entities = parse_entities(lang, src).unwrap();
+            let got = shared_closers(&entities, src);
+            assert_eq!(got.len(), usize::from(want), "{what}: {got:?} {entities:?}");
+            for (kind, name) in &got {
+                assert!(
+                    entities.iter().any(|e| e.kind == *kind && e.name == *name),
+                    "{what}: {name} {entities:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn open_containers_by_layout() {
+        let cases: [(&str, &str, &str, &[&str]); 11] = [
+            ("empty", "k.rs", "impl K {\n}\nfn f() {\n}\n", &["K"]),
+            ("blank line", "k.rs", "impl K {\n}\n\nfn f() {\n}\n", &["K"]),
+            ("crlf", "k.rs", "impl K {\r\n}\r\nfn f() {\r\n}\r\n", &["K"]),
+            (
+                "members",
+                "k.rs",
+                "impl K {\n  fn a() {\n  }\n}\nfn f() {\n}\n",
+                &["K"],
+            ),
+            (
+                "two",
+                "k.rs",
+                "impl K {\n}\nmod L {\n}\nfn f() {\n}\n",
+                &["K", "L"],
+            ),
+            ("one line", "k.rs", "impl K {}\nfn f() {\n}\n", &[]),
+            (
+                "joined",
+                "k.rs",
+                "mod K {\n  fn a() {\n  }}\nfn f() {\n}\n",
+                &[],
+            ),
+            ("end of file", "k.rs", "fn f() {\n}\nimpl K {\n}\n", &["K"]),
+            ("no final newline", "k.rs", "impl K {\n}", &["K"]),
+            (
+                "typescript",
+                "k.ts",
+                "class K {\n}\nfunction f() {\n}\n",
+                &["K"],
+            ),
+            (
+                "python",
+                "k.py",
+                "class K:\n    def a(self):\n        pass\n\n\ndef f():\n    pass\n",
+                &[],
+            ),
+        ];
+        for (what, path, src, want) in cases {
+            let lang = Language::from_path(std::path::Path::new(path)).unwrap();
+            let entities = parse_entities(lang, src).unwrap();
+            let units = super::super::units(entities, src, true, None, &HashSet::new());
+            let mut got: Vec<_> = open_containers(&units, src)
+                .into_iter()
+                .map(|i| units[i].name.as_str())
+                .collect();
+            got.sort_unstable();
+            assert_eq!(got, want, "{what}: {units:?}");
+        }
+    }
+
+    #[test]
+    fn shared_closers_tell_repeated_blocks_apart() {
+        let joined = "impl K {\n  fn a() {\n  }}\n";
+        let own = "impl K {\n  fn b() {\n  }\n}\n";
+        let empty = "impl K {\n}\n";
+        let cases: [(&str, [&str; 2], &[&str]); 5] = [
+            ("both", [joined, joined], &["K", "K#2"]),
+            ("first", [joined, own], &["K"]),
+            ("second", [own, joined], &["K#2"]),
+            ("first emptied", [empty, joined], &["K#2"]),
+            ("second emptied", [joined, empty], &["K"]),
+        ];
+        let lang = Language::from_path(std::path::Path::new("k.rs")).unwrap();
+        for (what, blocks, want) in cases {
+            let src = format!("struct K;\n{}", blocks.concat());
+            let got = shared_closers(&parse_entities(lang, &src).unwrap(), &src);
+            let want = want.iter().map(|n| (EntityKind::Class, (*n).to_owned()));
+            assert_eq!(got, want.collect(), "{what}");
+        }
+    }
+}

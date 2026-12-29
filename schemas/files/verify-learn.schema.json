@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk verify --learn --report",
+  "description": "The file `yonk verify --learn --report <file>` writes: what the selection would have skipped, and the failures it would have missed, in a run of every test. Holds no source code, runner output or environment.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "base", "head", "mode", "reason", "selected", "total_tests", "selected_seconds", "skipped_seconds", "unattributed_seconds", "rerun_seconds", "yonk_seconds", "saved_seconds", "slower_seconds", "missed", "flaky"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/verify-learn" },
+    "schema_version": { "const": 1 },
+    "base": { "type": "string", "description": "The merge base commit." },
+    "head": { "type": "string", "description": "The commit `HEAD` is at. Uncommitted changes are part of the diff too." },
+    "mode": { "enum": ["selected", "full", "none"], "description": "What `yonk verify` would have run: only the selected tests, every test (see `reason`), or nothing." },
+    "reason": { "type": ["string", "null"] },
+    "selected": { "type": "integer", "minimum": 0, "description": "Test files the selection has (all of them in full mode)." },
+    "total_tests": { "type": "integer", "minimum": 0 },
+    "selected_seconds": { "type": "number", "minimum": 0, "description": "Time of the commands `yonk verify` would have run." },
+    "skipped_seconds": { "type": "number", "minimum": 0, "description": "Time of the tests it would have left out." },
+    "unattributed_seconds": { "type": "number", "minimum": 0, "description": "Time of test commands that could not be split into selected and skipped tests. No saving is claimed for it." },
+    "rerun_seconds": { "type": "number", "minimum": 0, "description": "Time of whole suites that ran again because a part of them failed. Their result decides the exit status. In none of the other times." },
+    "yonk_seconds": { "type": "number", "minimum": 0, "description": "Yonk's own time, up to the first test." },
+    "saved_seconds": { "type": "number", "minimum": 0, "description": "`skipped_seconds` minus `yonk_seconds`, or 0 if that is negative." },
+    "slower_seconds": { "type": "number", "minimum": 0, "description": "`yonk_seconds` minus `skipped_seconds`, or 0 if that is negative: how much slower the selection would have been." },
+    "missed": {
+      "type": "array",
+      "description": "Failures the selection would have missed, including those seen when a part of a suite ran by itself, even if the whole suite then passed, and selected tests that passed by themselves but failed in the whole suite.",
+      "items": { "$ref": "#/$defs/failure" }
+    },
+    "flaky": {
+      "type": "array",
+      "description": "Failures the selection would not have shown, of tests that the recorded history already called flaky, including those seen when a part of a suite ran by itself. They still fail the run, unless the whole suite then passed.",
+      "items": { "$ref": "#/$defs/failure" }
+    }
+  },
+  "$defs": {
+    "failure": {
+      "type": "object",
+      "required": ["id", "runner", "dir"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": ["string", "null"], "description": "The test id, as `yonk verify --list` prints it. Null: a failing command that can't be tied to one test, so a possible miss." },
+        "runner": { "enum": ["vitest", "jest", "bun", "pytest", "go", "cargo", "mvn", "gradle"] },
+        "dir": { "type": "string", "description": "The repo-relative directory the command ran in (`.` is the root)." }
+      }
+    }
+  }
+}

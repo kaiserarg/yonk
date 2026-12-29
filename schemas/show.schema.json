@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk show --json",
+  "description": "One line of JSON on stdout after `yonk show <path>::<name> --json`: one entity's source and 1-based line range.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "path", "name", "kind", "start", "end", "text"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/show" },
+    "schema_version": { "const": 1 },
+    "path": { "type": "string" },
+    "name": { "type": "string" },
+    "display": { "type": "string", "description": "Only when it differs from the key: the name as printed, e.g. a TS/JS test suite or case with its key's escapes undone (`describe('.send(body)')`). `show` accepts either." },
+    "kind": { "enum": ["fn", "class", "interface", "enum", "method", "field", "member", "suite", "case", "type", "const", "import", "stmt", "other"] },
+    "start": { "type": "integer", "minimum": 1 },
+    "end": { "type": "integer", "minimum": 1 },
+    "text": { "type": "string" },
+    "callers": { "type": "array", "description": "Only with --with-callers: entities in the same file that use it.", "items": { "type": "string" } }
+  }
+}

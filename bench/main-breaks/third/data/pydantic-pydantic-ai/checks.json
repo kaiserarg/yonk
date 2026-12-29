@@ -1,0 +1,217 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "pydantic/pydantic-ai",
+ "yonk": "2f5a90bf4e018ad05d7191e4a5245ffadae8ba27",
+ "breaks": [
+  {
+   "candidate": "a64dc1496e57d247c29d5b2679ac3ba838d77e58",
+   "merge": "cad6cd2a9ca053e32610c4dff17792158dbbc040",
+   "pr": 980,
+   "kind": "squash",
+   "base": "1e8673cb219767cc94c925a57a9346d2bf2f433f",
+   "head": "365f44154dc912f4e1a068b8fd833f3478b13b89",
+   "merge_base": "196d9183fffa1c1246a023a9a9d7e9d96856763a",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 102,
+   "findings": [
+    {
+     "path": "pydantic_graph/pydantic_graph/graph.py",
+     "kind": "both-edited",
+     "symbol": "Graph.iter",
+     "side": null,
+     "message": "both sides edited `Graph.iter`; the combined change was never seen by either side, review it",
+     "line": 176
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "38bf50ac55fdd7cb91ecc964e8288df2d0406a19",
+   "merge": "24baca87f553758308294d872d68e82e67efec16",
+   "pr": 10063,
+   "kind": "squash",
+   "base": "18a7211d0b79dfcd9554f85384d0db24b9ba8f0e",
+   "head": "73a441da6c9ee0b050a9ff9fc35c84bd78cd22be",
+   "merge_base": "c0f6aad37b5aa30de7d74efa1e8ff2d24233f630",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 142,
+   "findings": [],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "0061657f90235063c279dcaaa61ab04984b4a2dc",
+   "status": "ok",
+   "exit": 0,
+   "files": 146,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fd3468a88b6de4d0ca0caa3586f002e58c45637c",
+   "status": "ok",
+   "exit": 0,
+   "files": 21,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cd99fbc21959731de84807724c997430115ce65e",
+   "status": "ok",
+   "exit": 0,
+   "files": 261,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "78e153af1c15d0c982b4c99451c9b95fc501e8f0",
+   "status": "ok",
+   "exit": 0,
+   "files": 12,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "21fc4c9b12bcfe0d97277815ed3780bb04cfc439",
+   "status": "ok",
+   "exit": 0,
+   "files": 816,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "52aced1d27dca2c598bdfbb0b5ab4c6f128a68ba",
+   "status": "ok",
+   "exit": 0,
+   "files": 392,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0798599006f3174c3bb43d17f23faab609ae31ac",
+   "status": "ok",
+   "exit": 0,
+   "files": 2,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "728887708077111118e3e59a153b85913b761016",
+   "status": "ok",
+   "exit": 0,
+   "files": 79,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2f0af094c3b6704b907a81cc48acda456c559add",
+   "status": "ok",
+   "exit": 0,
+   "files": 911,
+   "findings": [
+    {
+     "path": "pydantic_ai_slim/pydantic_ai/_function_schema.py",
+     "kind": "both-edited",
+     "symbol": "function_schema",
+     "side": null,
+     "message": "both sides edited `function_schema`; the combined change was never seen by either side, review it",
+     "line": 41
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "d5801e62cbf2bc9457e1ff579b56d4ed65bb648d",
+   "status": "ok",
+   "exit": 0,
+   "files": 27,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "86fe4a8be4ee9011391c8afd39f736d6b3a740ff",
+   "status": "ok",
+   "exit": 0,
+   "files": 184,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2a20f137aa5c9e84c7ec4c3a806a20778b6fcd80",
+   "status": "ok",
+   "exit": 0,
+   "files": 227,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "df1c053805672a304c19164d98512e5dfd7fc15b",
+   "status": "ok",
+   "exit": 0,
+   "files": 9,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a3479289b23866c73f669817e493dfab1de4235e",
+   "status": "ok",
+   "exit": 0,
+   "files": 26,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "bd14c5aff175f6ace7601fb45f214248a9b720fe",
+   "status": "ok",
+   "exit": 0,
+   "files": 128,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0dd31e0881295cfb3df286f5ff01de85537573e5",
+   "status": "ok",
+   "exit": 0,
+   "files": 79,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "77dd16c9e96fee6ee166b9b25674517e5268dec2",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e81cbd9902950a0bdc3956eefe46400718a51f05",
+   "status": "ok",
+   "exit": 0,
+   "files": 97,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4a119b89c731c4d86a3c3ea2f97dadf822855504",
+   "status": "ok",
+   "exit": 0,
+   "files": 13,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

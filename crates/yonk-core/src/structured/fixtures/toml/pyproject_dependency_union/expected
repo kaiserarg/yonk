@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "demo"
+version = "0.3.0"
+dependencies = [
+    "requests>=2.31",
+    "rich>=13",
+    # HTTP/2 client for the sync job
+    "httpx>=0.27",
+    "pydantic>=2",
+    "typer>=0.12",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.5",
+    "mypy>=1.10",
+]

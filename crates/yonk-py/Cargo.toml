@@ -1,0 +1,26 @@
+[package]
+name = "yonk-py"
+description = "Python bindings for yonk-core (published on PyPI as yonk-core, imported as `yonk`)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "yonk_py"
+# cdylib for the Python extension module (maturin), rlib for the Rust tests.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Off by default so `cargo build/test --workspace` needs no Python toolchain;
+# maturin turns it on (see pyproject.toml).
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.30", optional = true, features = ["abi3-py39"] }
+yonk-core.workspace = true
+
+[lints]
+workspace = true

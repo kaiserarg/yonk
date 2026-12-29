@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+## [Unreleased]
+
+### Added
+
+- Dark mode
+
+## [1.2.1] - 2024-01-20
+
+### Fixed
+
+- Crash on startup
+
+## [1.2.0] - 2024-01-10
+
+### Fixed
+
+- Crash on empty input
+
+## [1.1.0] - 2023-12-01
+
+### Added
+
+- Export to CSV
+
+[Unreleased]: https://github.com/acme/app/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/acme/app/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/acme/app/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/acme/app/releases/tag/v1.1.0

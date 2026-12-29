@@ -1,0 +1,2 @@
+nestjs/nest merge f0c95c8 (https://github.com/nestjs/nest/commit/f0c95c8d8a8c1db2486cc60aa6c8617dbde0c238), file packages/common/test/pipes/file/file-type.validator.spec.ts: git merged it cleanly, Yonk 0.0.1 left a conflict (benchmark of 2026-12-12). expected.ts is git's merge (ort) result.
+expect: clean

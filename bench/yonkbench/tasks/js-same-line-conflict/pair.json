@@ -1,0 +1,49 @@
+{
+  "id": "js-same-line-conflict",
+  "kind": "cooperbench",
+  "language": "javascript",
+  "source": "synthetic mock pair: both agents change the same return value: a true conflict in both modes",
+  "check": "node --test",
+  "agents": [
+    {
+      "id": "twenty",
+      "prompt": "Change maxItems() in limits.mjs to return 20.",
+      "edits": [
+        {
+          "file": "limits.mjs",
+          "sub": "^  return \\d+;$",
+          "with": "  return 20;"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "fifty",
+      "prompt": "Change maxItems() in limits.mjs to return 50.",
+      "edits": [
+        {
+          "file": "limits.mjs",
+          "sub": "^  return \\d+;$",
+          "with": "  return 50;"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

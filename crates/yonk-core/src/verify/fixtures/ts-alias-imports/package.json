@@ -1,0 +1,6 @@
+{
+  "name": "app",
+  "private": true,
+  "imports": { "#lib/*": { "types": "./src/lib/*.ts", "default": "./src/lib/*.ts" } },
+  "devDependencies": { "vitest": "^3.0.0" }
+}

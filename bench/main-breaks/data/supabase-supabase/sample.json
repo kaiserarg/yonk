@@ -1,0 +1,253 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "supabase/supabase",
+ "pool": 10547,
+ "merges": [
+  {
+   "merge": "fd8f75e578bca427d3e1aefdf9076ef9aa24ec33",
+   "pr": 52508,
+   "kind": "squash",
+   "base": "632989957b27b357d7c29aa57693b4923e1e3db4",
+   "head": "e319a7a88403d8c1de7156c9a553b03af0cd07b8",
+   "merge_base": "9b1ddcab936415d8abe0539d4203506f3081c5dd",
+   "title": "fix(www): restore /features/* pages in sitemap after Next 16.4 adapter build (#52508)",
+   "same_tree": true
+  },
+  {
+   "merge": "3cc3f1b5d8a2c751af68df9b8f494333c7957fde",
+   "pr": 31259,
+   "kind": "squash",
+   "base": "05e06673b4d17e31166a5bdaea71081a0b1f73ca",
+   "head": "a565f96ffb02b1800de79c7265fc1db65bc02672",
+   "merge_base": "da52ba3245c1e3114dc798db8587ee93b0693759",
+   "title": "fix: increase snippet limit within folders (#31259)",
+   "same_tree": true
+  },
+  {
+   "merge": "458368c61cb0d8991199c7c141edfbe0c6638f08",
+   "pr": 40727,
+   "kind": "squash",
+   "base": "9ade84df764d618ac7bbf85744b48c00ce7916b7",
+   "head": "31ca80f335440661a6c61a268f451b5c180c0511",
+   "merge_base": "af5ad5ac4756f7203025f99e18fb3acfb52cbaec",
+   "title": "Update humans.txt (#40727)",
+   "same_tree": true
+  },
+  {
+   "merge": "461c1c17835597d957087ed1c7493c91e1c952f6",
+   "pr": 45851,
+   "kind": "squash",
+   "base": "39f1358f085a9d460f516bdaab07d48313bdaadc",
+   "head": "885ffd25e9286c04c60416007f3b3b4da2d26d2b",
+   "merge_base": "36152cb7fea467fc28fa7f6962fff60be144e5a0",
+   "title": "fix(studio): encode special characters in trigger/function cross-link search params (#45851)",
+   "same_tree": true
+  },
+  {
+   "merge": "33e716c68439ef81d028b9b773f40159f8510ebf",
+   "pr": 39819,
+   "kind": "squash",
+   "base": "7ad5891e45707d487818871b22ebba9086c6a8f5",
+   "head": "a1cd6531e70ba37f710c3ff79ba5898f7cfed655",
+   "merge_base": "3b8b20b038fdf9969afd09c74a606ae21d0c4be6",
+   "title": "fix(support form): bug with log snapshot (#39819)",
+   "same_tree": true
+  },
+  {
+   "merge": "396358c7cbccf998df72a7d225d0c7c32b73ce57",
+   "pr": 53097,
+   "kind": "squash",
+   "base": "b1f49edc3b6b9621141a9ecd7475b1c7e76a1412",
+   "head": "dd2634679c26e90125c22d06f6a7104bc07e3913",
+   "merge_base": "597d1ce56ee7905bc1717a94c58a4db8ddcaf2f6",
+   "title": "chore(docs,www) - added, deleted, redirected URLs (#53097)",
+   "same_tree": true
+  },
+  {
+   "merge": "682931e6c86fe262a453648eb8c4cd27b646c62f",
+   "pr": 42892,
+   "kind": "squash",
+   "base": "6ce7bd08859093d9283e75c573249b386a0866fd",
+   "head": "8d98605d60139991409b58c3d557aeca68375600",
+   "merge_base": "86f62a2f15d4563f991ecbc5ed817add4c9a0bb7",
+   "title": "fix: Bump resizable package and fix minor issues (#42892)",
+   "same_tree": true
+  },
+  {
+   "merge": "0e92a9574cc7389ee4fdfd67a44293e8b4885646",
+   "pr": 48519,
+   "kind": "squash",
+   "base": "fc5e03f9e3b0cf3ba97f1a6a1a5164748f14a1bd",
+   "head": "e030e6e5d921234e9e4ea5090fcd4c09b448e068",
+   "merge_base": "d1e7c403ac0cb2cc0cbfd45e2c691c6e46565835",
+   "title": "Joshen/fe 3932 support branching conversations (#48519)",
+   "same_tree": true
+  },
+  {
+   "merge": "6e91494b16983d005f3b3c60d6baba5d85c10425",
+   "pr": 35424,
+   "kind": "squash",
+   "base": "31aad403de6a5d1f7c3ed6266593a84bbd920026",
+   "head": "2aed9f019c6c44f57cebbc7c36f66d3ca0679809",
+   "merge_base": "fe60571754ae51e3026236850d4a043841d2175a",
+   "title": "Add coveralls integration (#35424)",
+   "same_tree": true
+  },
+  {
+   "merge": "5a9e33bfab7dfd635963788c21e993860f48b777",
+   "pr": 47552,
+   "kind": "squash",
+   "base": "950bde56c65b333db7440ea7f3e092078e68d189",
+   "head": "83e295f0923939cd79888470330fd38481986d2d",
+   "merge_base": "fb02182e863809c133e33d68dbdb181d301cbfaf",
+   "title": "docs(wrappers): add doc link for MongoDB wrapper (#47552)",
+   "same_tree": true
+  },
+  {
+   "merge": "0383f7562bbd123a0752ad9e5ef2cefcb7e31f25",
+   "pr": 34711,
+   "kind": "squash",
+   "base": "21cd562f40927c99fe3a5466cef2a54deb9be53d",
+   "head": "0025e319996d3c2d020c871b815c22e128bc1d22",
+   "merge_base": "48da3abc184b919f6104a47fa87feec96baf2d10",
+   "title": "More specific query key (#34711)",
+   "same_tree": true
+  },
+  {
+   "merge": "adf7d06de8ab30063758e1a5086453243f1eb306",
+   "pr": 42372,
+   "kind": "squash",
+   "base": "d6a356b599f83f494b9a50c232590ee7361e100a",
+   "head": "dca329963de7c9948c2dd727ec5cf45656c4c006",
+   "merge_base": "b0b7db6b782f5c780639c0ccc14f3bb501a39d40",
+   "title": "Update PrivateLink blog post OG image (#42372)",
+   "same_tree": true
+  },
+  {
+   "merge": "e5bc7d8fa157f32d553da22930dfe1cd3b605d37",
+   "pr": 51554,
+   "kind": "squash",
+   "base": "6f45cf8f63fddde708ff25a5f3d19b33b6cf5cee",
+   "head": "32d24199c32fb7678c4234dffcbfadb33ef141f5",
+   "merge_base": "64a6aa908594975646d157def9e7a74940634d8f",
+   "title": "chore(studio): ship fullscreen pricing panel, remove plan presentation experiment (#51554)",
+   "same_tree": true
+  },
+  {
+   "merge": "6a6d2cb1cfbf7aeb32f1829ce5110ca478274e26",
+   "pr": 41251,
+   "kind": "squash",
+   "base": "263730a8b8bb76924a8911cbee6df0693ce4e291",
+   "head": "ddfc12aa5bedc4d69c61260c111cfd0a796dcdaf",
+   "merge_base": "3d6be390a66eb9b87700e5095664a35e0193115c",
+   "title": "docs: Fix typo in API introduction documentation (#41251)",
+   "same_tree": true
+  },
+  {
+   "merge": "d1f54cd4111a2ac46a568c9c00a809a72ef37870",
+   "pr": 42680,
+   "kind": "squash",
+   "base": "0005d3742dc600b969f42234920dafcd34673cb5",
+   "head": "4ef59c21b0badcad5035f089291c2e8b4169e6d6",
+   "merge_base": "bf460922909997364b747eb004065d769a475e8c",
+   "title": "fix(studio): resolve layout shift on account preferences page (#42680)",
+   "same_tree": true
+  },
+  {
+   "merge": "038e68b77750c02fd5318811b9b6dc0f15f4d32a",
+   "pr": 52332,
+   "kind": "squash",
+   "base": "e79496d5cfda79d040b160cd2f4d49dc15d29287",
+   "head": "4f3267a1f8e8e0eb98f7984d9d95706a66d3e513",
+   "merge_base": "092b8ff5187197b46dba8a96cad45ff077ef7f3e",
+   "title": "docs: unify pooler guidance across the docs (#52332)",
+   "same_tree": true
+  },
+  {
+   "merge": "73081ea7b84ce3eecb5afd5efe1abbdf099da76e",
+   "pr": 51924,
+   "kind": "squash",
+   "base": "090e5bceff3ddce48eac5880ee3e7d9e28a7204c",
+   "head": "84453a9c1166a33bccd13aff2b9d5858b50f56c5",
+   "merge_base": "f4b2401831174722442423c4d5ea8d56c8e145c4",
+   "title": "test(studio): stop PipelineCreationFlow tests timing out on slow runners (#51924)",
+   "same_tree": true
+  },
+  {
+   "merge": "7880c2f079b4a37c59069a26d39feefc41feff3c",
+   "pr": 50453,
+   "kind": "squash",
+   "base": "c15b0836d8e03b2807bf04bd772a2ae0dbc108f6",
+   "head": "c19883ff5ee05946169af1664a2ff5a82aa97723",
+   "merge_base": "7e9c483625a8a3bcb5a20488c1f27096b3fd7c00",
+   "title": "fix(studio): explorer chat and notebook layout refinements (#50453)",
+   "same_tree": true
+  },
+  {
+   "merge": "94bc3f8d074307c90c1cf78c50ac5b2a1b48162f",
+   "pr": 48537,
+   "kind": "squash",
+   "base": "5c5d7bcc6389088210d5db37fc031c4d65f8f50d",
+   "head": "96f138a728ef5aab8e8a514965a123e7f3667c77",
+   "merge_base": "73c9dbfa529478aaa2c09c18a9d355b30115873c",
+   "title": "docs(csharp): add C# snippets (#48537)",
+   "same_tree": true
+  },
+  {
+   "merge": "60b51d74d53c788d120b6dd656f137828a8cc9e3",
+   "pr": 52215,
+   "kind": "squash",
+   "base": "5a98369a85124c50713c0b5d6b034d99f027d8b5",
+   "head": "a1d816ff7d2c23cf69d02d97b8d16fe636735f1a",
+   "merge_base": "2f548a69a356282323cdec59bd73a09de3903ca1",
+   "title": "Audit existing unit tests + Remove redundant ones (#52215)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "e79adc4a42c5020fc6c2ba74a3f6c9af57fb4ba5",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "24fdbdd201b48eedd60259bc19f8021fae715edb",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d0769de174a619293a9155b9c92e6a3cf8d631d3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7ba53fa546f21ce2d3bcc2feab4d6a1dd63a9d1e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "ccf84da96894714963d70f956d7c9267edfd9aa0",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d59711effd5d0061b10358852c9b4c94832bb09b",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2f1ad03640d23006d7ba8f4b6e60da936b800ae2",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "55f5676d66bf8222e23ea08db5ca0c2817932929",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d3d3b967e3b011e939298a2b17d7c9f6f89994b2",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "472ef2d0628805249c46039555b4d53f1f40e02c",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2fd66161ea133b1eac051d5e2ae839ee8658f8c5",
+   "reason": "main had not moved"
+  }
+ ]
+}

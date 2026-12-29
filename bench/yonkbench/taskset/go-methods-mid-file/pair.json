@@ -1,0 +1,22 @@
+{
+  "id": "go-methods-mid-file",
+  "kind": "cooperbench",
+  "language": "go",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents add a method right after the same existing method, in the middle of the file",
+  "check": "go test ./...",
+  "agents": [
+    {
+      "id": "add",
+      "prompt": "Add a method Add(k int) to Counter in counter.go, next to Inc(). Add a test in add_test.go.",
+      "fake": "agents/add.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "reset",
+      "prompt": "Add a method Reset() to Counter in counter.go, next to Inc(). Add a test in reset_test.go.",
+      "fake": "agents/reset.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

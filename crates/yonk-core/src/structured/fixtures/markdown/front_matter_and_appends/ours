@@ -1,0 +1,24 @@
+---
+title: Guide
+tags: [a, b]
+---
+
+# Guide
+
+## Setup
+
+### Linux
+
+apt install x
+
+### macOS
+
+brew install x
+
+## Use
+
+Run it.
+
+## Uninstall
+
+Remove it.

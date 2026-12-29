@@ -1,0 +1,1074 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "langfuse/langfuse",
+ "head": "6e96cfb3bb70f01f0e02550ae960cca9917d9f4b",
+ "first_parent_commits": 8584,
+ "matched": {
+  "repair": 20,
+  "revert": 28
+ },
+ "dropped": {
+  "old_target": 2,
+  "nothing_in_window": 9
+ },
+ "repair": [
+  {
+   "sha": "158100bd8878d9dd430d75f19661cc5269f54e4e",
+   "group": "repair",
+   "pr": 15038,
+   "time": 1783945976,
+   "title": "chore(web): typecheck test files in CI and fix latent test type errors (#15038)",
+   "files": 100,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3f631e42440ed5fafb77dc7702a75adcd4f66963",
+     "pr": 14920,
+     "hours_before": 3.4,
+     "title": "fix(audit-log): Include userId in in-app agent api-key audit logs (#14920)"
+    },
+    {
+     "sha": "0f9ad883b6adb89e935ee706f4c663188bf526ae",
+     "pr": 14997,
+     "hours_before": 3.4,
+     "title": "fix(agent): Improve UX around rate-limiting (#14997)"
+    },
+    {
+     "sha": "ca08001f1fc9d49e7b80016cdcbc24b8add3407c",
+     "pr": 15022,
+     "hours_before": 4.3,
+     "title": "chore(deps): bump opentelemetry/propagator-jaeger to 2.9.0 (#15022)"
+    },
+    {
+     "sha": "8b146af8b749e7e8a5a53176fd780f22fb9fe599",
+     "pr": 14992,
+     "hours_before": 4.4,
+     "title": "feat(evals): add contract-aware autocomplete to the code evaluator editor (#14992)"
+    },
+    {
+     "sha": "c2d6d396607da658a667f40dd7283701435c634e",
+     "pr": 14938,
+     "hours_before": 4.3,
+     "title": "feat(monitors): enable monitors for self-hosted deployments with events writes (#14938)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "7c090ab2db1a81f9ce1ef956c4329860ade38092",
+   "group": "repair",
+   "pr": 14777,
+   "time": 1783090871,
+   "title": "fix(search-bar): unbreak web build — type error in observedMetadataStore test (LFE-10666) (#14777)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "479f82c2ff75db137d70590910d8bbaa46d04068",
+     "pr": 14771,
+     "hours_before": 0.4,
+     "title": "feat(search-bar): suggest observed metadata keys with types (LFE-10666) (#14771)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c923b5c768ab154238cefbc3b8ee8c1b9110a97a",
+   "group": "repair",
+   "pr": 9795,
+   "time": 1760643333,
+   "title": "fix: clear lint error (#9795)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4904478c97225b5e5e603ac269698d199c196b54",
+     "pr": 9793,
+     "hours_before": 1.8,
+     "title": "fix(trace-ui): panel min width (#9793)"
+    },
+    {
+     "sha": "69915ae39251c4b984db208a442987c2d763cbbd",
+     "pr": 9757,
+     "hours_before": 4.6,
+     "title": "fix(trace-ui): store trace tree width in local storage (#9757)"
+    },
+    {
+     "sha": "5fd2919f99fbb5292a31952d6b7c6b86617f091a",
+     "pr": 9747,
+     "hours_before": 27.8,
+     "title": "fix(trace-ui): make it work on small screens (#9747)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "45b3fe6eefd46cd5242bf0c946d713ac75709c8a",
+   "group": "repair",
+   "pr": 15031,
+   "time": 1783937175,
+   "title": "fix(web): resolve test-file type errors failing the production next build typecheck (#15031)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3f631e42440ed5fafb77dc7702a75adcd4f66963",
+     "pr": 14920,
+     "hours_before": 1.0,
+     "title": "fix(audit-log): Include userId in in-app agent api-key audit logs (#14920)"
+    },
+    {
+     "sha": "8b146af8b749e7e8a5a53176fd780f22fb9fe599",
+     "pr": 14992,
+     "hours_before": 1.9,
+     "title": "feat(evals): add contract-aware autocomplete to the code evaluator editor (#14992)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "689ddd7a6af831e52488d8aacff2a340b6c772c4",
+   "group": "repair",
+   "pr": 14682,
+   "time": 1782910650,
+   "title": "fix(chart-library): fix main typecheck in prepareTimeAxis test (LFE-10602) (#14682)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "26002a9ec4087649e89734f829021884ef530fe5",
+     "pr": 14670,
+     "hours_before": 1.1,
+     "title": "fix(experiments): thin x-axis ticks so long-name charts stop smearing (LFE-10583) (#14670)"
+    },
+    {
+     "sha": "e88146ff1675b3af230fd057f317d1c8881a6b52",
+     "pr": 14618,
+     "hours_before": 27.5,
+     "title": "feat(dashboard): chart polish, hover interactivity, and cross-chart sync (LFE-10549) (#14618)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c54ec81f2149de029e5477047560377d7a2ec6ff",
+   "group": "repair",
+   "pr": 10351,
+   "time": 1762827704,
+   "title": "fix(support-sidebar): prevent rerender of main content on-open of sidebar (#10351)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ce04e9eb91d427c7cf8246640fcb5f4f34d48847",
+     "pr": 10347,
+     "hours_before": 0.4,
+     "title": "fix(ui): main content scrolling should not bounce (#10347)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1b986aec8fd24f5cdbcbf6451d81e7ab0fc9e314",
+   "group": "repair",
+   "pr": 17503,
+   "time": 1789543111,
+   "title": "fix(ai-gateway): retain build revision in runtime image (#17503)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d0092797ffee154664eb991b63c148328a0309e4",
+     "pr": 17490,
+     "hours_before": 14.4,
+     "title": "feat(ai-gateway): add operational logs, traces, and metrics (#17490)"
+    },
+    {
+     "sha": "6adfa3f75d49f74e9de381b6659ff74af27c4fbc",
+     "pr": 17470,
+     "hours_before": 17.8,
+     "title": "feat(ai-gateway): upload finalized generations to Langfuse (#17470)"
+    },
+    {
+     "sha": "af8f4f192355a53374ee9d9db84770d08e23098f",
+     "pr": 17442,
+     "hours_before": 21.9,
+     "title": "feat(ai-gateway): capture Responses facts in debug logs (#17442)"
+    },
+    {
+     "sha": "30c8ac9231b3361f7b521d596a4cb742f9ee97c1",
+     "pr": 17440,
+     "hours_before": 39.4,
+     "title": "chore(ai-gateway): Cache rust builds (#17440)"
+    },
+    {
+     "sha": "45f520827a2d1bc300392a5b5c7fc10c94f65801",
+     "pr": 17352,
+     "hours_before": 42.4,
+     "title": "feat(ai-gateway): relay authenticated OpenAI Responses requests (#17352)"
+    },
+    {
+     "sha": "a180d76a7a6cf485a9496a95348944edac2f69cb",
+     "pr": 17432,
+     "hours_before": 43.0,
+     "title": "fix(ai-gateway): avoid local development port conflicts (#17432)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "c8ca4c7374a05125f928264561ec484d3ea7f0ad",
+   "group": "repair",
+   "pr": 14380,
+   "time": 1781817613,
+   "title": "fix(deps): pin types/nodemailer to v7 to unbreak next-auth typecheck (#14380)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ff18fa615d439d60b296777be0ee20a2dbe72438",
+     "pr": 14372,
+     "hours_before": 4.2,
+     "title": "chore(deps): bump vitest to 4.1.8 (#14372)"
+    },
+    {
+     "sha": "ad854598f53e3cb3b6c90fa2ed9e1c27961eb415",
+     "pr": 14279,
+     "hours_before": 8.9,
+     "title": "chore(web): Setup storybook interaction tests (#14279)"
+    },
+    {
+     "sha": "cfffc02110b556902e2bbc06667e41074e83f97b",
+     "pr": 14305,
+     "hours_before": 11.5,
+     "title": "chore(deps): bump nodemailer to v8 (#14305)"
+    },
+    {
+     "sha": "80a5f14cbf40c65d452dead9188c096d9e4fcd34",
+     "pr": 14327,
+     "hours_before": 13.6,
+     "title": "chore(deps): bump otel core and related to 0.219.0 (#14327)"
+    },
+    {
+     "sha": "382bb51d3a9ed418cdaea287b2f8ea76f363b5df",
+     "pr": 14319,
+     "hours_before": 35.3,
+     "title": "chore(deps): bump babelcore 7.29.6 (#14319)"
+    },
+    {
+     "sha": "68d7dded0446ee60a3ca58114fd47ba641e3bdeb",
+     "pr": 14318,
+     "hours_before": 35.4,
+     "title": "chore(deps): bump dompurify to 3.4.9 (#14318)"
+    },
+    {
+     "sha": "041b526eee2ef1e6a703015901483a3d3c71bd93",
+     "pr": 14317,
+     "hours_before": 35.5,
+     "title": "chore(deps): bump js-yaml 4.2.0 (#14317)"
+    },
+    {
+     "sha": "d8872dc47b60de527143d0b81e6850517ea5f399",
+     "pr": 14316,
+     "hours_before": 36.4,
+     "title": "chore(deps): bump protobufjs to 7.6.3 (#14316)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "cab55a8c9986860a2e4b6e65eedd717c09e2f5dc",
+   "group": "repair",
+   "pr": 16235,
+   "time": 1787237570,
+   "title": "fix(ci): fix the Weekly CI runtime analyst workflow end-to-end (#16235)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "63f55776f78f07e1dfab89c799ec557e3e5e8e84",
+     "pr": 16245,
+     "hours_before": 29.5,
+     "title": "chore(deps): bump pnpm to 11.22.0 (#16245)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2e4b3196e07db63d2c68cfd38522535874be01eb",
+   "group": "repair",
+   "pr": 17008,
+   "time": 1788431900,
+   "title": "fix(ci): auto run ci on GHA security PRs (#17008)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c8207ff584d520ae0db9a5b5f0f37380af7497b6",
+     "pr": 16999,
+     "hours_before": 0.8,
+     "title": "chore(ci): move to setup v2 action (#16999)"
+    },
+    {
+     "sha": "13a1af8f75d151623a6eaacd9a83a74b8ffeb170",
+     "pr": 16875,
+     "hours_before": 26.6,
+     "title": "chore(ci): run gh actions security analysis (#16875)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "db51d861840a77ed1ad8141bc387fddb695b2b43",
+   "group": "repair",
+   "pr": 12437,
+   "time": 1772816545,
+   "title": "fix(ci): docker build connect (#12437)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "464ee1224ebe277f4faf983049d85764500ed29f",
+     "pr": 12443,
+     "hours_before": 1.1,
+     "title": "chore: show logs when docker build fails (#12443)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2e4af8a83867300688123c312e276a6a76808b41",
+   "group": "repair",
+   "pr": 20267,
+   "time": 1794913657,
+   "title": "fix(ci): run typecheck in parallel with lint (#20267)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e8e4eac4e8c4aa81149ae638f3a11ac2c57a4369",
+     "pr": 20262,
+     "hours_before": 0.4,
+     "title": "fix(check): include module files in formatting checks (#20262)"
+    },
+    {
+     "sha": "ca5d33eb703792844afc7c0aef958bb1767d104b",
+     "pr": 20349,
+     "hours_before": 0.4,
+     "title": "ci(e2e): save the Next.js build cache from main only and share it with e2e-server-tests (#20349)"
+    },
+    {
+     "sha": "d95222f436add116d724537439d9c57efb73e24d",
+     "pr": 20268,
+     "hours_before": 16.0,
+     "title": "fix(ci): preserve first failures and select live provider checks (#20268)"
+    },
+    {
+     "sha": "82bf9dad3005eebe8a333e8b361d5cba9c36cc73",
+     "pr": 20250,
+     "hours_before": 40.3,
+     "title": "chore(ci): migrate prettier to oxfmt (#20250)"
+    }
+   ],
+   "same_files_total": 4
+  }
+ ],
+ "revert": [
+  {
+   "sha": "cc85ed214ad4fdd232ee25a1e9f56f32b10496d9",
+   "group": "revert",
+   "pr": 14944,
+   "time": 1783602343,
+   "title": "revert(evals): remove eval prompt_cache_key feature (#14944)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8656297db63745b9150e65dd69684cc78e26ffd6",
+     "pr": 14905,
+     "hours_before": 1.0,
+     "title": "perf(worker): skip metadata on eval trace prefetch unless filtered on (#14905)"
+    },
+    {
+     "sha": "2c7f86d4e0584e61e3667a176b2d37cdd18c442e",
+     "pr": 14854,
+     "hours_before": 3.3,
+     "title": "chore(fetch-llm-completion): add remaining AI SDK adapters (#14854)"
+    },
+    {
+     "sha": "5ffe8d3a543fcef0af4c6dc4621e3bc084aeffe2",
+     "pr": 14742,
+     "hours_before": 19.7,
+     "title": "feat(worker): add eval prompt cache key for open ai calls (#14742)"
+    },
+    {
+     "sha": "2fa3ff420aa3bfdab0cb604dcc905e84e5824969",
+     "pr": 14876,
+     "hours_before": 28.1,
+     "title": "fix(llm): forward caller abort signal in secureLlmFetch (#14876)"
+    },
+    {
+     "sha": "b1a3a9a1d97b4efe506c783ecd7e45f757af4ac6",
+     "pr": 14835,
+     "hours_before": 46.0,
+     "title": "fix(evals): fail closed on internal eval targets at eval execution time (#14835)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "d56e06d6c9166b25e2ce4021cbba0535f6766529",
+   "group": "revert",
+   "pr": null,
+   "time": 1744290279,
+   "title": "Revert \"fix: access all replicas to create dataset score metrics (#6407) (#6416)\"",
+   "files": 1,
+   "target": "a3b407ac9280484232f5c197181b05ae7fdfb94f",
+   "same_files": [
+    {
+     "sha": "a3b407ac9280484232f5c197181b05ae7fdfb94f",
+     "pr": 6407,
+     "hours_before": 3.6,
+     "title": "fix: access all replicas to create dataset score metrics (#6407)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "21210296637a0539d2b28b794fa7427c1eabd2ef",
+   "group": "revert",
+   "pr": 12930,
+   "time": 1775005789,
+   "title": "revert(redis): add command and socket timeouts  (#12930)",
+   "files": 35,
+   "target": "1463ddc1aaf82e1dc3d70b4532ed4938a0a684f8",
+   "same_files": [
+    {
+     "sha": "1463ddc1aaf82e1dc3d70b4532ed4938a0a684f8",
+     "pr": 12574,
+     "hours_before": 13.2,
+     "title": "feat(redis): add command and socket timeouts for fail-fast behavior during outages (#12574)"
+    },
+    {
+     "sha": "07e1a8715c2615787c82ae2a565e334911614206",
+     "pr": 12891,
+     "hours_before": 35.2,
+     "title": "feat: LANGFUSE_TRACE_DELETE_SKIP_PROJECT_IDS -> LANGFUSE_DELETE_SKIP_PROJECT_IDS now also applies to score deletions (#12891)"
+    },
+    {
+     "sha": "6c11c651d21ca05f1a53c8f64fcf89f363b5c8c2",
+     "pr": 12886,
+     "hours_before": 37.4,
+     "title": "feat(public-api): apply trace-equivalent rate limits to score deletions (#12886)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "a2cbcbc58580a8dd642c60ea1300a3158cd9da17",
+   "group": "revert",
+   "pr": 6612,
+   "time": 1745587765,
+   "title": "Revert \"perf: race byId queries for traces and observations (#6555)\" (#6612)",
+   "files": 2,
+   "target": "591fb98afb85ed559784959b81a8f68925c0101d",
+   "same_files": [
+    {
+     "sha": "3ec5476c042705148cacac8642eedc0595686924",
+     "pr": 6604,
+     "hours_before": 5.3,
+     "title": "perf(api-traces): increase byId size limit to 5MB (#6604)"
+    },
+    {
+     "sha": "8c46c79e4f5fc76f5fa3181cddeb1dafc0cd6507",
+     "pr": 6593,
+     "hours_before": 21.5,
+     "title": "perf: reduce optimistic lookback for byid queries (#6593)"
+    },
+    {
+     "sha": "231ee5873c6ba69adc1fbea33c6bfa62512dc5b6",
+     "pr": 6592,
+     "hours_before": 23.1,
+     "title": "perf(public-api-traces): raise early error if observations are too large (#6592)"
+    },
+    {
+     "sha": "591fb98afb85ed559784959b81a8f68925c0101d",
+     "pr": 6555,
+     "hours_before": 27.5,
+     "title": "perf: race byId queries for traces and observations (#6555)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "903a0eaa40b076c0fdebfbb81460c3bbabd0d9b6",
+   "group": "revert",
+   "pr": 14416,
+   "time": 1781881731,
+   "title": "revert(slack): remove Marketplace install-then-link flow (#14416)",
+   "files": 14,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7383c0787df1367eb7fa48c079db8333ad1cb890",
+     "pr": 14400,
+     "hours_before": 1.1,
+     "title": "feat(worker): blob export raw-passthrough path (LFE-10402) (#14400)"
+    },
+    {
+     "sha": "00a54b1f2b2958599f191bdc99d9a285579a8346",
+     "pr": 14397,
+     "hours_before": 3.3,
+     "title": "fix(slack): prepend basePath to OAuth callback redirects (#14397)"
+    },
+    {
+     "sha": "cee3cac641a4cb2a4a63ec85087207576f170665",
+     "pr": 14350,
+     "hours_before": 4.0,
+     "title": "feat(slack): add Slack marketplace install flow (#14350)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "f964009483c719176b29c057474d2da586e9345c",
+   "group": "revert",
+   "pr": 18449,
+   "time": 1791456950,
+   "title": "Revert \"feat(docker): build FIPS images on Iron Bank Alpine instead of UBI 9\" (#18449)",
+   "files": 13,
+   "target": "3d680c019ddaec28770db53082b58c1ec3dbeff5",
+   "same_files": [
+    {
+     "sha": "68afc60c90d8a22307ffa48c680dbc5e118bf92e",
+     "pr": 18158,
+     "hours_before": 1.8,
+     "title": "feat(blob-storage): Google Cloud Storage export target (service account key or ADC) (#18158)"
+    },
+    {
+     "sha": "3d680c019ddaec28770db53082b58c1ec3dbeff5",
+     "pr": 18425,
+     "hours_before": 3.3,
+     "title": "feat(docker): build FIPS images on Iron Bank Alpine instead of UBI 9 (#18425)"
+    },
+    {
+     "sha": "ef983a07f981bd94e05640815fe26a461754e2bb",
+     "pr": 18286,
+     "hours_before": 15.6,
+     "title": "test(e2e): stop the sign-in helper from failing silently (#18286)"
+    },
+    {
+     "sha": "5cebf7ed3fb8feb7ab9b7cfc4aaf62f18dd7131d",
+     "pr": 17952,
+     "hours_before": 19.3,
+     "title": "feat(rbac): resolve API-key authorization from SystemRoleAssignments (#17952)"
+    },
+    {
+     "sha": "baf39e247ae8b9f8d0c40383e9b4dfeab27817da",
+     "pr": null,
+     "hours_before": 25.6,
+     "title": "Merge branch 'main' of https://github.com/langfuse/langfuse into lfe-16691-blob-storage-export-validate-silently-falls-back-to-auto"
+    },
+    {
+     "sha": "ed6bc2962ec9775141e5b62c761abcbba92d7bba",
+     "pr": 18334,
+     "hours_before": 44.5,
+     "title": "chore(ci): pause OSS release image publishing (#18334)"
+    },
+    {
+     "sha": "a8f548c332767dd77b84e2cc13fa8ad389c6f0a5",
+     "pr": 18320,
+     "hours_before": 45.3,
+     "title": "feat: add external media storage integration (#18320)"
+    },
+    {
+     "sha": "3fed0dadc5d4d17f465fbd01b18f41f3cf232aff",
+     "pr": 17664,
+     "hours_before": 46.2,
+     "title": "feat(topics): classify traces into buckets (#17664)"
+    },
+    {
+     "sha": "9f95462f94a75d4521dbe07130821b6f86194cc4",
+     "pr": 18008,
+     "hours_before": 46.9,
+     "title": "chore(export): track backfill state on export integrations and tag staleness (#18008)"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "5a661a3c5e51f34fce674f75e74640926e7387e9",
+   "group": "revert",
+   "pr": 14736,
+   "time": 1783009235,
+   "title": "revert: peek comfortable defaults (#14716) — prod crash (LFE-10640) (#14736)",
+   "files": 4,
+   "target": "db9ee72f81834baebcf78f993948f150034a4009",
+   "same_files": [
+    {
+     "sha": "db9ee72f81834baebcf78f993948f150034a4009",
+     "pr": 14716,
+     "hours_before": 1.6,
+     "title": "fix(trace): comfortable peek defaults, unify inner-split persistence (LFE-10601) (#14716)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "53726d58bf45034a56231f7aa04e06e660d8d98c",
+   "group": "revert",
+   "pr": null,
+   "time": 1758142494,
+   "title": "Revert \"chore: update fern python generator (#9203)\"",
+   "files": 2,
+   "target": "63feb943a432be6823020bc4359b0e08a4325279",
+   "same_files": [
+    {
+     "sha": "63feb943a432be6823020bc4359b0e08a4325279",
+     "pr": 9203,
+     "hours_before": 0.6,
+     "title": "chore: update fern python generator (#9203)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "72d7a99ff2477e5e5392d0d8f0bdc7940c9c2223",
+   "group": "revert",
+   "pr": 9592,
+   "time": 1759917231,
+   "title": "revert: filter sidebar (#9592)",
+   "files": 31,
+   "target": "09f709627aee7f83547ba906c33e075586da696a",
+   "same_files": [
+    {
+     "sha": "dee644d8cb7d35bf7fbc36e1f129649ea208c6c9",
+     "pr": 9492,
+     "hours_before": 1.6,
+     "title": "feat: Enable advanced filtering in public API traces endpoint (LFE-3810) (#9492)"
+    },
+    {
+     "sha": "d3388aac23c51accae83c87344a47c509f9fd098",
+     "pr": 9589,
+     "hours_before": 11.3,
+     "title": "chore: add filter options for sessions and remove traces final (#9589)"
+    },
+    {
+     "sha": "09f709627aee7f83547ba906c33e075586da696a",
+     "pr": 9583,
+     "hours_before": 15.7,
+     "title": "fix: score filter UI issues (#9583)"
+    },
+    {
+     "sha": "3290a3381ed6910f994434228fd2578870c15365",
+     "pr": 9577,
+     "hours_before": 16.7,
+     "title": "fix: restore missing sessions view filters (#9577)"
+    },
+    {
+     "sha": "e0568b0c5e6f940b896aa75df12353313bd4dff7",
+     "pr": 9575,
+     "hours_before": 18.6,
+     "title": "fix: empty trace names breaking filter options (#9575)"
+    },
+    {
+     "sha": "689dc16307512ff506efb683e6cf0f1fe536b766",
+     "pr": 9561,
+     "hours_before": 20.4,
+     "title": "feat: introduce sidebar filtering UI (#9561)"
+    },
+    {
+     "sha": "f2c764c1d7e2ab28c4b0c4ea7a725fb03313f657",
+     "pr": 9491,
+     "hours_before": 46.1,
+     "title": "feat(dataset-compare-view-ui): make cell more digestable (#9491)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "4ff398eda089b470b798bda595d679af0c579240",
+   "group": "revert",
+   "pr": 13155,
+   "time": 1776162296,
+   "title": "revert: ci: harden + monitor GH actions with zizmor (#13048) (#13155)",
+   "files": 17,
+   "target": "818fd3b16ebc30aeddabdfacacedb434cfc7adef",
+   "same_files": [
+    {
+     "sha": "818fd3b16ebc30aeddabdfacacedb434cfc7adef",
+     "pr": 13048,
+     "hours_before": 2.0,
+     "title": "ci: harden + monitor GH actions with zizmor (#13048)"
+    },
+    {
+     "sha": "073cd30cc17d768df3aed734a33402ae72348e03",
+     "pr": 13114,
+     "hours_before": 24.8,
+     "title": "ci(deps): bump the github-actions group across 1 directory with 16 updates (#13114)"
+    },
+    {
+     "sha": "9c6e749c973228db4f2a8af230aad5318e6b6b56",
+     "pr": 13098,
+     "hours_before": 27.2,
+     "title": "feat(web): add support for AWS Bedrock API Keys (Bearer Tokens) (#13098)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "21b3ce3c829f125bfe817dee1710e6b247bf6bcd",
+   "group": "revert",
+   "pr": 8459,
+   "time": 1754926242,
+   "title": "Revert \"perf: stream new records to clickhouse in writer (#8421)\" (#8459)",
+   "files": 2,
+   "target": "b35583056ba1112ae6c7c8f8606426ec8e447ea1",
+   "same_files": [
+    {
+     "sha": "b35583056ba1112ae6c7c8f8606426ec8e447ea1",
+     "pr": 8421,
+     "hours_before": 7.1,
+     "title": "perf: stream new records to clickhouse in writer (#8421)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b989d8ffdf8cc07b0aa3af2a27ef6bb1600e55ce",
+   "group": "revert",
+   "pr": null,
+   "time": 1761726661,
+   "title": "Revert \"chore: don't run llm tests unless required to avoid throttling on CI (#10035)\"",
+   "files": 1,
+   "target": "8216277c973358217ca42d5808b1c5edcb467191",
+   "same_files": [
+    {
+     "sha": "00eb279970c81fcc43c66262f7392fe39f99a4c2",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"fix(ci): always run llm tests if on tagged release (#10072)\""
+    },
+    {
+     "sha": "6629a984af89d5de833f5482f1c8fcba7f70ebed",
+     "pr": 10072,
+     "hours_before": 15.6,
+     "title": "fix(ci): always run llm tests if on tagged release (#10072)"
+    },
+    {
+     "sha": "8216277c973358217ca42d5808b1c5edcb467191",
+     "pr": 10035,
+     "hours_before": 42.5,
+     "title": "chore: don't run llm tests unless required to avoid throttling on CI (#10035)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "f9ee134e3e7f0ba189f447711384c8a07fdd2d30",
+   "group": "revert",
+   "pr": null,
+   "time": 1769606113,
+   "title": "Revert \"chore: force sequential consistency for dual write (#11764)\"",
+   "files": 1,
+   "target": "6860a0beba5d3443f6fca00f49899a284e163a2e",
+   "same_files": [
+    {
+     "sha": "6860a0beba5d3443f6fca00f49899a284e163a2e",
+     "pr": 11764,
+     "hours_before": 0.3,
+     "title": "chore: force sequential consistency for dual write (#11764)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7af6082f883ebc232b777ec0fc169fe3db9a67ae",
+   "group": "revert",
+   "pr": 11097,
+   "time": 1765547417,
+   "title": "Revert \"chore: read from versioned implementation\" (#11097)",
+   "files": 1,
+   "target": "3f59a1018d739936f52f96cba5df327adcc2274e",
+   "same_files": [
+    {
+     "sha": "3f59a1018d739936f52f96cba5df327adcc2274e",
+     "pr": 11056,
+     "hours_before": 1.8,
+     "title": "chore: read from versioned implementation (#11056)"
+    },
+    {
+     "sha": "fe1f11e10fb7d67120955d21ca17e7f209bfcd53",
+     "pr": 11034,
+     "hours_before": 46.8,
+     "title": "feat: add update_parallel_mode CH option passthrough (#11034)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9ce4e3ca2f2c3a1f93fc3a502fb2072bbcbe95dd",
+   "group": "revert",
+   "pr": 16123,
+   "time": 1786699200,
+   "title": "Revert \"docs: fix grammar in README (set up, drop-in, Alpine Linux)\" (#16123)",
+   "files": 1,
+   "target": "fd5abe1eb35aed06d465e96e4f2d2865bb4b13dd",
+   "same_files": [
+    {
+     "sha": "fd5abe1eb35aed06d465e96e4f2d2865bb4b13dd",
+     "pr": 16119,
+     "hours_before": 0.0,
+     "title": "docs: fix grammar in README (set up, drop-in, Alpine Linux) (#16119)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5437beec485206ccb28d8626c3a67ba4ceddba39",
+   "group": "revert",
+   "pr": 5717,
+   "time": 1740503666,
+   "title": "Revert \"fix: return nulls for left-joins for correct session durations (#5697)\" (#5717)",
+   "files": 2,
+   "target": "ce967bac12403022ed9bba48f0d57da3b81a28da",
+   "same_files": [
+    {
+     "sha": "ce967bac12403022ed9bba48f0d57da3b81a28da",
+     "pr": 5697,
+     "hours_before": 25.3,
+     "title": "fix: return nulls for left-joins for correct session durations (#5697)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7fd8c03aca3d7739a0678b9455eaeacdc07869eb",
+   "group": "revert",
+   "pr": null,
+   "time": 1739469793,
+   "title": "Revert \"chore: add clickhouse tags to queries (#5535)\"",
+   "files": 17,
+   "target": "95d67d65d7db6ac311641717a575583a9d4ac3fc",
+   "same_files": [
+    {
+     "sha": "95d67d65d7db6ac311641717a575583a9d4ac3fc",
+     "pr": 5535,
+     "hours_before": 2.1,
+     "title": "chore: add clickhouse tags to queries (#5535)"
+    },
+    {
+     "sha": "9bf5b829a7460ef1ee8f2591d44f1b778c8b34e4",
+     "pr": 5509,
+     "hours_before": 25.0,
+     "title": "fix: delete event files from s3 after retention period end (#5509)"
+    },
+    {
+     "sha": "9f21b1044fc79d4ccb4acc9f5cde6e6bd6d026ca",
+     "pr": 5506,
+     "hours_before": 26.4,
+     "title": "chore: upgrade dd-trace-js (#5506)"
+    },
+    {
+     "sha": "030e759c0dbcf3b75c655e04a19e2b0d5b7cdeee",
+     "pr": 5504,
+     "hours_before": 27.9,
+     "title": "fix: delete media and event files from S3 on project delete (#5504)"
+    },
+    {
+     "sha": "90a0b67ea290122ec9f3079627e52a24170fe19e",
+     "pr": 5501,
+     "hours_before": 29.3,
+     "title": "chore: propagate otel trace context to clickhouse spans (#5501)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "a047f4e8cbbc3361f35c5f760f850f1da717728b",
+   "group": "revert",
+   "pr": 10421,
+   "time": 1762950192,
+   "title": "Revert \"fix(ui): remove 2nd scrollbar\" (#10421)",
+   "files": 1,
+   "target": "eeb09d2db7cd0ddd83517aecef69351b9d0b7e92",
+   "same_files": [
+    {
+     "sha": "eeb09d2db7cd0ddd83517aecef69351b9d0b7e92",
+     "pr": 10399,
+     "hours_before": 2.7,
+     "title": "fix(ui): remove 2nd scrollbar (#10399)"
+    },
+    {
+     "sha": "8c62dacbe359d19dfea8e98bd5ab9f0bfca6784b",
+     "pr": 10360,
+     "hours_before": 29.7,
+     "title": "fix(ui): background on non-authenticated pages (#10360)"
+    },
+    {
+     "sha": "c54ec81f2149de029e5477047560377d7a2ec6ff",
+     "pr": 10351,
+     "hours_before": 34.0,
+     "title": "fix(support-sidebar): prevent rerender of main content on-open of sidebar (#10351)"
+    },
+    {
+     "sha": "ce04e9eb91d427c7cf8246640fcb5f4f34d48847",
+     "pr": 10347,
+     "hours_before": 34.4,
+     "title": "fix(ui): main content scrolling should not bounce (#10347)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "e585c3d371a4b121c13cf71a3b1a582ee6c24fea",
+   "group": "revert",
+   "pr": 15335,
+   "time": 1784752061,
+   "title": "revert(deploy): remove ECS task_arn DD_TAGS tagging (LFE-11028) (#15335)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "194134086f44ad5fc66ad327599f85c04811fede",
+     "pr": 15286,
+     "hours_before": 9.8,
+     "title": "chore(deploy): tag dd-trace telemetry with ECS task_arn via DD_TAGS (LFE-11028) (#15286)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9bf326db4f9ede8b9f36b75e4265f6f14a43c296",
+   "group": "revert",
+   "pr": 13043,
+   "time": 1775661991,
+   "title": "Revert \"fix(dataset-items): update current dataset item versions in upsert function\" (#13043)",
+   "files": 1,
+   "target": "c393c64a401dbae9e41dff47e3e87ebbc0882844",
+   "same_files": [
+    {
+     "sha": "c393c64a401dbae9e41dff47e3e87ebbc0882844",
+     "pr": 13034,
+     "hours_before": 1.7,
+     "title": "fix(dataset-items): update current dataset item versions in upsert function (#13034)"
+    },
+    {
+     "sha": "02d6486f1060598e3c7f3a75256e1c2593d8bb5c",
+     "pr": 13029,
+     "hours_before": 3.7,
+     "title": "chore(dataset-items): patch API on version collision (#13029)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e14f8587afb6361e6f946035c27e18abece47d01",
+   "group": "revert",
+   "pr": 5127,
+   "time": 1737407064,
+   "title": "revert: ask for github star during onboarding (#5127)",
+   "files": 2,
+   "target": "ed743c1f761485ee229eafcc510bdf1556d8294d",
+   "same_files": [
+    {
+     "sha": "ed743c1f761485ee229eafcc510bdf1556d8294d",
+     "pr": 5125,
+     "hours_before": 1.6,
+     "title": "feat(onboarding): add GitHub star prompt with badge (#5125)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "92b80626c05ee49167f99cadd5f42124848b8856",
+   "group": "revert",
+   "pr": 19742,
+   "time": 1793827280,
+   "title": "revert: cap resolved prompt size during dependency resolution (#19631) (#19742)",
+   "files": 2,
+   "target": "7d83af70e1069af296d2a9ed268c729335109522",
+   "same_files": [
+    {
+     "sha": "7d83af70e1069af296d2a9ed268c729335109522",
+     "pr": 19631,
+     "hours_before": 31.5,
+     "title": "fix(prompts): cap resolved prompt size during dependency resolution (#19631)"
+    },
+    {
+     "sha": "763a8488e499f1fc250ab836aec068e6507eae9a",
+     "pr": 19227,
+     "hours_before": 33.0,
+     "title": "refactor: Remove intra-module barrels (#19227)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "00eb279970c81fcc43c66262f7392fe39f99a4c2",
+   "group": "revert",
+   "pr": null,
+   "time": 1761726652,
+   "title": "Revert \"fix(ci): always run llm tests if on tagged release (#10072)\"",
+   "files": 1,
+   "target": "6629a984af89d5de833f5482f1c8fcba7f70ebed",
+   "same_files": [
+    {
+     "sha": "6629a984af89d5de833f5482f1c8fcba7f70ebed",
+     "pr": 10072,
+     "hours_before": 15.6,
+     "title": "fix(ci): always run llm tests if on tagged release (#10072)"
+    },
+    {
+     "sha": "8216277c973358217ca42d5808b1c5edcb467191",
+     "pr": 10035,
+     "hours_before": 42.5,
+     "title": "chore: don't run llm tests unless required to avoid throttling on CI (#10035)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "ef950ae3810e8ca243914d698b57cb01f0043409",
+   "group": "revert",
+   "pr": 8853,
+   "time": 1756752822,
+   "title": "Revert \"chore: upgrade to nextjs v15\" (#8853)",
+   "files": 29,
+   "target": "c24ac641e06b17d44dc79893bc4fc62a6b30cb6c",
+   "same_files": [
+    {
+     "sha": "79762e8eb0ae428cbb7cddc435b75428a955b5e5",
+     "pr": null,
+     "hours_before": 3.2,
+     "title": "chore: release v3.106.2"
+    },
+    {
+     "sha": "c24ac641e06b17d44dc79893bc4fc62a6b30cb6c",
+     "pr": 8795,
+     "hours_before": 3.8,
+     "title": "chore: upgrade to nextjs v15 (#8795)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8e30694214622c965c3451e5009909bff97bc93b",
+   "group": "revert",
+   "pr": 13049,
+   "time": 1775723893,
+   "title": "Revert \"chore: optional docker setup in Codex setup/maintenance scripts\" (#13049)",
+   "files": 2,
+   "target": "0d20d9de2b9b366aaf6128ee758c15f338e0c2a9",
+   "same_files": [
+    {
+     "sha": "0d20d9de2b9b366aaf6128ee758c15f338e0c2a9",
+     "pr": 13035,
+     "hours_before": 15.6,
+     "title": "chore: optional docker setup in Codex setup/maintenance scripts (#13035)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

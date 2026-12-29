@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk outline --json",
+  "description": "One line of JSON on stdout after `yonk outline <paths>... --json`: each file's entities with 1-based line ranges, members nested under their class.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/outline" },
+    "schema_version": { "const": 1 },
+    "files": { "type": "array", "items": { "$ref": "#/$defs/file" } }
+  },
+  "$defs": {
+    "file": {
+      "type": "object",
+      "required": ["path", "language", "lines", "entities"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "language": { "type": ["string", "null"], "description": "Null for an unsupported language." },
+        "lines": { "type": "integer", "minimum": 0 },
+        "error": { "type": "string", "description": "Only when there is no outline: `unsupported language` or the parse error." },
+        "entities": { "type": "array", "items": { "$ref": "#/$defs/entity" } }
+      }
+    },
+    "entity": {
+      "type": "object",
+      "required": ["kind", "name", "start", "end"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "$ref": "#/$defs/kind" },
+        "name": { "type": "string", "description": "Members as `Class.member`." },
+        "display": { "type": "string", "description": "Only when it differs from the key: the name as printed, e.g. a TS/JS test suite or case with its key's escapes undone (`describe('.send(body)')`). `show` accepts either." },
+        "start": { "type": "integer", "minimum": 1 },
+        "end": { "type": "integer", "minimum": 1 },
+        "members": { "type": "array", "description": "Only when non-empty.", "items": { "$ref": "#/$defs/entity" } }
+      }
+    },
+    "kind": { "enum": ["fn", "class", "interface", "enum", "method", "field", "member", "suite", "case", "type", "const", "import", "stmt", "other"] }
+  }
+}

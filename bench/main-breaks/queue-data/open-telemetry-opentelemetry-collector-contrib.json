@@ -1,0 +1,1315 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "open-telemetry/opentelemetry-collector-contrib",
+ "yonk": "b095838d43d4d5988a0a8195090879b6b1a3dede",
+ "real": [
+  {
+   "start": "3b591cff845462175bee1ab5e8e6394dd2f84f08",
+   "heads": [
+    "15db7dc1c0a5854241efbd92590a97ce0e447f0d",
+    "1c8fec8aa18edd948545e58635db064f8b59896b"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3ad65148c86a3772eb0dacc98a60a8107221e073"
+     },
+     "output": [
+      "landed #1 as da9d2f3b10",
+      "landed #2 as 56d70d9d20",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "da9d2f3b10b1c7016328f5bbbb116a1e6e89d507",
+       "base": "3b591cff845462175bee1ab5e8e6394dd2f84f08"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "56d70d9d20358ac496eda2f5def165d14502b496",
+       "base": "da9d2f3b10b1c7016328f5bbbb116a1e6e89d507"
+      }
+     ],
+     "left": [],
+     "final": "56d70d9d20358ac496eda2f5def165d14502b496",
+     "final_tree": "3ad65148c86a3772eb0dacc98a60a8107221e073",
+     "checks": [],
+     "seconds": 130
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3ad65148c86a3772eb0dacc98a60a8107221e073"
+     },
+     "output": [
+      "landed #2 as d1a55e2fa4",
+      "landed #1 as d5970d500d",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "d1a55e2fa4363c0fe4e0cec54f795f03773babb5",
+       "base": "3b591cff845462175bee1ab5e8e6394dd2f84f08"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "d5970d500df00e52cf449ab9e4bdb9dfb6b9e153",
+       "base": "d1a55e2fa4363c0fe4e0cec54f795f03773babb5"
+      }
+     ],
+     "left": [],
+     "final": "d5970d500df00e52cf449ab9e4bdb9dfb6b9e153",
+     "final_tree": "3ad65148c86a3772eb0dacc98a60a8107221e073",
+     "checks": [],
+     "seconds": 123
+    }
+   ],
+   "check_now": {
+    "base": "24e1b6e3d4290db4dd68d91b8a43d27357f094a2",
+    "status": "ok",
+    "exit": 0,
+    "files": 3141,
+    "findings": [
+     {
+      "path": "processor/tailsamplingprocessor/processor.go",
+      "kind": "both-edited",
+      "symbol": "tailSamplingSpanProcessor.processTrace",
+      "side": null,
+      "message": "both sides edited `tailSamplingSpanProcessor.processTrace`; the combined change was never seen by either side, review it",
+      "line": 579
+     },
+     {
+      "path": "processor/tailsamplingprocessor/processor.go",
+      "kind": "both-edited",
+      "symbol": "tailSamplingSpanProcessor.samplingPolicyOnTick",
+      "side": null,
+      "message": "both sides edited `tailSamplingSpanProcessor.samplingPolicyOnTick`; the combined change was never seen by either side, review it",
+      "line": 542
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "488a12f31790920f8d8974dbbbff98a103450b02"
+  },
+  {
+   "start": "73a2fbc182f4929dc0cb7c2de9e3572770aa6014",
+   "heads": [
+    "4a1a491da308c1b7bfe597901f2c7d1e5d50ec0d",
+    "496d2016f7daf702a00b11f9c3de1e28bc829c33"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "a521e63018c940c2e4fcd6eea75794a06e60311a"
+     },
+     "output": [
+      "landed #1 as dd5c293081",
+      "ejected #2: yonk check: 1 finding(s), first: `NewIsRootSpanFactoryNew` was renamed or deleted by theirs, but ours added 3 uses of it that the merge kept (clashes with PR #1)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "dd5c2930816d9070248137ad241737dce2325f92",
+       "base": "73a2fbc182f4929dc0cb7c2de9e3572770aa6014"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: `NewIsRootSpanFactoryNew` was renamed or deleted by theirs, but ours added 3 uses of it that the merge kept (clashes with PR #1)"
+      }
+     ],
+     "left": [],
+     "final": "dd5c2930816d9070248137ad241737dce2325f92",
+     "final_tree": "9ace99406d214ed146a432bd15dd9713275e5403",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "dd5c2930816d9070248137ad241737dce2325f92",
+        "status": "ok",
+        "exit": 2,
+        "files": 138,
+        "findings": [
+         {
+          "path": "pkg/ottl/ottlfuncs/func_is_root_span_test.go",
+          "kind": "broken-reference",
+          "symbol": "NewIsRootSpanFactoryNew",
+          "side": "theirs",
+          "message": "`NewIsRootSpanFactoryNew` was renamed or deleted by theirs, but ours added 3 uses of it that the merge kept",
+          "line": 49
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "73a2fbc182f4929dc0cb7c2de9e3572770aa6014",
+        "status": "ok",
+        "exit": 0,
+        "files": 15,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 6
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "a521e63018c940c2e4fcd6eea75794a06e60311a"
+     },
+     "output": [
+      "landed #2 as 87087cb3e4",
+      "ejected #1: yonk check: 1 finding(s), first: `NewIsRootSpanFactoryNew` was renamed or deleted by ours, but theirs added 3 uses of it that the merge kept (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "87087cb3e47cc2a3a593982fdd13f37c06ded3ca",
+       "base": "73a2fbc182f4929dc0cb7c2de9e3572770aa6014"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 1 finding(s), first: `NewIsRootSpanFactoryNew` was renamed or deleted by ours, but theirs added 3 uses of it that the merge kept (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "87087cb3e47cc2a3a593982fdd13f37c06ded3ca",
+     "final_tree": "fa1b73d7c23dbd35a833141caf5fa798119d3495",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "87087cb3e47cc2a3a593982fdd13f37c06ded3ca",
+        "status": "ok",
+        "exit": 2,
+        "files": 138,
+        "findings": [
+         {
+          "path": "pkg/ottl/ottlfuncs/func_is_root_span_test.go",
+          "kind": "broken-reference",
+          "symbol": "NewIsRootSpanFactoryNew",
+          "side": "ours",
+          "message": "`NewIsRootSpanFactoryNew` was renamed or deleted by ours, but theirs added 3 uses of it that the merge kept",
+          "line": 49
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "73a2fbc182f4929dc0cb7c2de9e3572770aa6014",
+        "status": "ok",
+        "exit": 0,
+        "files": 130,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 7
+    }
+   ],
+   "check_now": {
+    "base": "489a35a76d8825bf018892f6be11856cf7925d6a",
+    "status": "ok",
+    "exit": 2,
+    "files": 138,
+    "findings": [
+     {
+      "path": "pkg/ottl/ottlfuncs/func_is_root_span_test.go",
+      "kind": "broken-reference",
+      "symbol": "NewIsRootSpanFactoryNew",
+      "side": "theirs",
+      "message": "`NewIsRootSpanFactoryNew` was renamed or deleted by theirs, but ours added 3 uses of it that the merge kept",
+      "line": 49
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "dbb4bd456583047ce754156ba3ee277e956c5544"
+  },
+  {
+   "start": "676f0b3f170d402b25100e48ef116aa20f7f2932",
+   "heads": [
+    "dba873c9ffef88d79a9f3fcfee19648ff5c4a902",
+    "1db34ab15d4accf256b6f9d6db1418d845a6ec7c"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "510d414db402d4b88c152c1622dbf90daf818136"
+     },
+     "output": [
+      "landed #1 as 0f20400533",
+      "ejected #2: yonk check: 1 finding(s), first: ours removed the embedded `sync.Mutex` of `TraceData`, but theirs uses `Lock`, `Unlock` on it, which the merge kept (clashes with PR #1)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "0f2040053309e27d5f9a5f3c922c49aea35d65a1",
+       "base": "676f0b3f170d402b25100e48ef116aa20f7f2932"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: ours removed the embedded `sync.Mutex` of `TraceData`, but theirs uses `Lock`, `Unlock` on it, which the merge kept (clashes with PR #1)"
+      }
+     ],
+     "left": [],
+     "final": "0f2040053309e27d5f9a5f3c922c49aea35d65a1",
+     "final_tree": "0b176503f9914d2b7fa66fe1b462ca352ce5bd9b",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "0f2040053309e27d5f9a5f3c922c49aea35d65a1",
+        "status": "ok",
+        "exit": 2,
+        "files": 200,
+        "findings": [
+         {
+          "path": "processor/tailsamplingprocessor/internal/sampling/bytes_limiting.go",
+          "kind": "broken-reference",
+          "symbol": "TraceData.Lock",
+          "side": "ours",
+          "message": "ours removed the embedded `sync.Mutex` of `TraceData`, but theirs uses `Lock`, `Unlock` on it, which the merge kept",
+          "line": 63
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "676f0b3f170d402b25100e48ef116aa20f7f2932",
+        "status": "ok",
+        "exit": 0,
+        "files": 176,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 10
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "510d414db402d4b88c152c1622dbf90daf818136"
+     },
+     "output": [
+      "landed #2 as 330ef5b57e",
+      "ejected #1: yonk check: 1 finding(s), first: theirs removed the embedded `sync.Mutex` of `TraceData`, but ours uses `Lock`, `Unlock` on it, which the merge kept (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "330ef5b57e7515a51030491064dc175a85f40026",
+       "base": "676f0b3f170d402b25100e48ef116aa20f7f2932"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 1 finding(s), first: theirs removed the embedded `sync.Mutex` of `TraceData`, but ours uses `Lock`, `Unlock` on it, which the merge kept (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "330ef5b57e7515a51030491064dc175a85f40026",
+     "final_tree": "500426bd03e930c30230e570ac0b3f643fea5809",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "330ef5b57e7515a51030491064dc175a85f40026",
+        "status": "ok",
+        "exit": 2,
+        "files": 151,
+        "findings": [
+         {
+          "path": "processor/tailsamplingprocessor/internal/sampling/bytes_limiting.go",
+          "kind": "broken-reference",
+          "symbol": "TraceData.Lock",
+          "side": "theirs",
+          "message": "theirs removed the embedded `sync.Mutex` of `TraceData`, but ours uses `Lock`, `Unlock` on it, which the merge kept",
+          "line": 63
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "676f0b3f170d402b25100e48ef116aa20f7f2932",
+        "status": "ok",
+        "exit": 0,
+        "files": 145,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 8
+    }
+   ],
+   "check_now": {
+    "base": "478e34bc96a71ebb2371474bad4130b94876422f",
+    "status": "ok",
+    "exit": 2,
+    "files": 225,
+    "findings": [
+     {
+      "path": "processor/tailsamplingprocessor/internal/sampling/bytes_limiting.go",
+      "kind": "broken-reference",
+      "symbol": "TraceData.Lock",
+      "side": "ours",
+      "message": "ours removed the embedded `sync.Mutex` of `TraceData`, but theirs uses `Lock`, `Unlock` on it, which the merge kept",
+      "line": 63
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "2ea82d958cf06b196e80d5513f4a17adb1a36ee2"
+  },
+  {
+   "start": "7621965b7d58a3514ca1147e11dca74e844eba44",
+   "heads": [
+    "e6ffc151b4a8c049a26bc61f796453aa1b6b0f9a",
+    "10055d2c30b1d139310658a68fc7e15d1c5075b3"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "ff8a5107b9145ade21c46f4cedaffb0ea31074e5"
+     },
+     "output": [
+      "landed #1 as 58d1ee9ddb",
+      "ejected #2: yonk check: 4 finding(s), first: `TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept (clashes with PR #1)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "58d1ee9ddb806b7befc2ec12a0be5d58df0a9146",
+       "base": "7621965b7d58a3514ca1147e11dca74e844eba44"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 4 finding(s), first: `TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept (clashes with PR #1)"
+      }
+     ],
+     "left": [],
+     "final": "58d1ee9ddb806b7befc2ec12a0be5d58df0a9146",
+     "final_tree": "b7a78bd3495d743391fcb38624eaeb4ee2cd434b",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "58d1ee9ddb806b7befc2ec12a0be5d58df0a9146",
+        "status": "ok",
+        "exit": 2,
+        "files": 768,
+        "findings": [
+         {
+          "path": "exporter/coralogixexporter/logs_client_test.go",
+          "kind": "broken-reference",
+          "symbol": "TLSSetting",
+          "side": "ours",
+          "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+          "line": 386
+         },
+         {
+          "path": "exporter/coralogixexporter/metrics_client_test.go",
+          "kind": "broken-reference",
+          "symbol": "TLSSetting",
+          "side": "ours",
+          "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+          "line": 405
+         },
+         {
+          "path": "exporter/coralogixexporter/profiles_client_test.go",
+          "kind": "broken-reference",
+          "symbol": "TLSSetting",
+          "side": "ours",
+          "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+          "line": 402
+         },
+         {
+          "path": "exporter/coralogixexporter/traces_client_test.go",
+          "kind": "broken-reference",
+          "symbol": "TLSSetting",
+          "side": "ours",
+          "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+          "line": 390
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "7621965b7d58a3514ca1147e11dca74e844eba44",
+        "status": "ok",
+        "exit": 0,
+        "files": 160,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 13
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "ff8a5107b9145ade21c46f4cedaffb0ea31074e5"
+     },
+     "output": [
+      "landed #2 as abd89c38dd",
+      "ejected #1: yonk check: 4 finding(s), first: `TLSSetting` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "abd89c38ddb06c14d311562173d9f0c85cf06056",
+       "base": "7621965b7d58a3514ca1147e11dca74e844eba44"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 4 finding(s), first: `TLSSetting` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "abd89c38ddb06c14d311562173d9f0c85cf06056",
+     "final_tree": "b7affc6046360320add20486d2cb690c52af3962",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "abd89c38ddb06c14d311562173d9f0c85cf06056",
+        "status": "ok",
+        "exit": 2,
+        "files": 730,
+        "findings": [
+         {
+          "path": "exporter/coralogixexporter/logs_client_test.go",
+          "kind": "broken-reference",
+          "symbol": "TLSSetting",
+          "side": "theirs",
+          "message": "`TLSSetting` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+          "line": 386
+         },
+         {
+          "path": "exporter/coralogixexporter/metrics_client_test.go",
+          "kind": "broken-reference",
+          "symbol": "TLSSetting",
+          "side": "theirs",
+          "message": "`TLSSetting` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+          "line": 405
+         },
+         {
+          "path": "exporter/coralogixexporter/profiles_client_test.go",
+          "kind": "broken-reference",
+          "symbol": "TLSSetting",
+          "side": "theirs",
+          "message": "`TLSSetting` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+          "line": 402
+         },
+         {
+          "path": "exporter/coralogixexporter/traces_client_test.go",
+          "kind": "broken-reference",
+          "symbol": "TLSSetting",
+          "side": "theirs",
+          "message": "`TLSSetting` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+          "line": 390
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "7621965b7d58a3514ca1147e11dca74e844eba44",
+        "status": "ok",
+        "exit": 0,
+        "files": 730,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 12
+    }
+   ],
+   "check_now": {
+    "base": "7a9a39050ab00a3cd9939fc279ca55a877fbee2d",
+    "status": "ok",
+    "exit": 2,
+    "files": 794,
+    "findings": [
+     {
+      "path": "exporter/coralogixexporter/logs_client_test.go",
+      "kind": "broken-reference",
+      "symbol": "TLSSetting",
+      "side": "ours",
+      "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+      "line": 386
+     },
+     {
+      "path": "exporter/coralogixexporter/metrics_client_test.go",
+      "kind": "broken-reference",
+      "symbol": "TLSSetting",
+      "side": "ours",
+      "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+      "line": 405
+     },
+     {
+      "path": "exporter/coralogixexporter/profiles_client_test.go",
+      "kind": "broken-reference",
+      "symbol": "TLSSetting",
+      "side": "ours",
+      "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+      "line": 402
+     },
+     {
+      "path": "exporter/coralogixexporter/traces_client_test.go",
+      "kind": "broken-reference",
+      "symbol": "TLSSetting",
+      "side": "ours",
+      "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+      "line": 390
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "07a9611f4b814f5f267d33f76f71758f559c1365"
+  },
+  {
+   "start": "6c9433476fe02b26af037694dcaf812170af7854",
+   "heads": [
+    "f8438102d5aa74c7a36d093f0472bf0984368479",
+    "dffc17a15ed4c5aa9e5078751c25f351249ccae9"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "52ce3460ca218165fc26efe99816a5ff545512c8"
+     },
+     "output": [
+      "landed #1 #2 as 15130185f2",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "15130185f296ca4c31f54175eff78755da57014f",
+       "base": "6c9433476fe02b26af037694dcaf812170af7854"
+      }
+     ],
+     "left": [],
+     "final": "15130185f296ca4c31f54175eff78755da57014f",
+     "final_tree": "52ce3460ca218165fc26efe99816a5ff545512c8",
+     "checks": [],
+     "seconds": 7
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "52ce3460ca218165fc26efe99816a5ff545512c8"
+     },
+     "output": [
+      "landed #2 #1 as 2e34c8a972",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2,
+        1
+       ],
+       "commit": "2e34c8a9720094c7caf71d09b4bf061b086bfb3a",
+       "base": "6c9433476fe02b26af037694dcaf812170af7854"
+      }
+     ],
+     "left": [],
+     "final": "2e34c8a9720094c7caf71d09b4bf061b086bfb3a",
+     "final_tree": "52ce3460ca218165fc26efe99816a5ff545512c8",
+     "checks": [],
+     "seconds": 4
+    }
+   ],
+   "check_now": {
+    "base": "620cb89f3f81c3dc4e457d0d14ab8f6a6a06189f",
+    "status": "ok",
+    "exit": 0,
+    "files": 753,
+    "findings": [],
+    "conflicts": []
+   },
+   "id": "765ed69d45e1220dfedb7ebdad8df5d09c9e73a5"
+  }
+ ],
+ "ordinary": [
+  {
+   "start": "57691c7d8cc2988413bc194bfee2c0e7fa63008d",
+   "heads": [
+    "e0a37b027b4f42cef53ac9c86f4e60472f7cbeb3",
+    "5a19dd152c9f389c1e71028c1a9ae93db1b53b2d"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "5c525a074f774ad621e93d3b54f6d800569a23b6"
+     },
+     "output": [
+      "landed #1 #2 as a4a628ca64",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "a4a628ca648e4e61a3c4765d330dcd02ddea42e9",
+       "base": "57691c7d8cc2988413bc194bfee2c0e7fa63008d"
+      }
+     ],
+     "left": [],
+     "final": "a4a628ca648e4e61a3c4765d330dcd02ddea42e9",
+     "final_tree": "5c525a074f774ad621e93d3b54f6d800569a23b6",
+     "checks": [],
+     "seconds": 3
+    }
+   ],
+   "id": "59f4abc07be48cb40a33265af811acbd0721b3ab"
+  },
+  {
+   "start": "bc57aa7a800f5f4fe95a1f80b3d998d0b605678c",
+   "heads": [
+    "dcdc2a99a805dd1cb14c81eaf87ab1644089c6da",
+    "e2f12a2e52b65702ad8f37d3134da1ee945eef0b"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "ff07d0cf9158b5b0db74468d097935f099595edb"
+     },
+     "output": [
+      "landed #1 #2 as a1a76bf157",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "a1a76bf1577bd1ff23434661d60bcf5f81e14b61",
+       "base": "bc57aa7a800f5f4fe95a1f80b3d998d0b605678c"
+      }
+     ],
+     "left": [],
+     "final": "a1a76bf1577bd1ff23434661d60bcf5f81e14b61",
+     "final_tree": "ff07d0cf9158b5b0db74468d097935f099595edb",
+     "checks": [],
+     "seconds": 3
+    }
+   ],
+   "id": "1450817c66b2f01fc4103598ab2473b135e73912"
+  },
+  {
+   "start": "0cb610d250822088b58404bcaa6236b3a6994072",
+   "heads": [
+    "2a21a4369d08f95690c284ff9e997d9ae9f1c15c",
+    "3d3cceb723b56c850160ed3f14968ca00dd0c857"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "8e78684c1e58aecceec7d3022c163eab69a7f673"
+     },
+     "output": [
+      "landed #1 #2 as c1a8afe5b6",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "c1a8afe5b6343f7962d4b599ce8ee461d550e0e8",
+       "base": "0cb610d250822088b58404bcaa6236b3a6994072"
+      }
+     ],
+     "left": [],
+     "final": "c1a8afe5b6343f7962d4b599ce8ee461d550e0e8",
+     "final_tree": "8e78684c1e58aecceec7d3022c163eab69a7f673",
+     "checks": [],
+     "seconds": 3
+    }
+   ],
+   "id": "13ba396daeab84152542086a9af9fbafd9a025b8"
+  },
+  {
+   "start": "c27b4bd7ffeb644e2ac140f59c6ee05e85e64203",
+   "heads": [
+    "c11af196d3fb24a0af0f25266476a028b72cc074",
+    "722be8a0373c940164b8c723a34968a18466e657"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3732d78dfd93d47f866c02af5ebfe0710ac773b9"
+     },
+     "output": [
+      "landed #1 #2 as c59fbeb2d5",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "c59fbeb2d5457325b3be1cd012ae170a3f9615de",
+       "base": "c27b4bd7ffeb644e2ac140f59c6ee05e85e64203"
+      }
+     ],
+     "left": [],
+     "final": "c59fbeb2d5457325b3be1cd012ae170a3f9615de",
+     "final_tree": "3732d78dfd93d47f866c02af5ebfe0710ac773b9",
+     "checks": [],
+     "seconds": 7
+    }
+   ],
+   "id": "e3474d7103f8ce90b5c0edb6cda19330bc14a95c"
+  },
+  {
+   "start": "e07d6672048ef46cf4f1e1c71be13eb724529ebd",
+   "heads": [
+    "189969e731ef3fec1fa7dd6a7ca1b1b3ac2a7058",
+    "a1600b980132d664d06f0383acef3e8bb0d97336"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "178ab534b0919794f4ce8f77e5a7f4d3a1c182ff"
+     },
+     "output": [
+      "landed #1 #2 as 893cec2fca",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "893cec2fcafa30fc52ef01c104f00c19c09ccc4e",
+       "base": "e07d6672048ef46cf4f1e1c71be13eb724529ebd"
+      }
+     ],
+     "left": [],
+     "final": "893cec2fcafa30fc52ef01c104f00c19c09ccc4e",
+     "final_tree": "178ab534b0919794f4ce8f77e5a7f4d3a1c182ff",
+     "checks": [],
+     "seconds": 2
+    }
+   ],
+   "id": "c967e0ce6c99aa2d69be6c5058f52776b0dc7e43"
+  },
+  {
+   "start": "5fea8a2175e9a86c61bb43fb048d2de0aea2d9ac",
+   "heads": [
+    "5c2cd8a1d417c3b14b6418262674b0d1ac4f5f63",
+    "7eddd68586fcf50943fb10d0bef4efd488a2cb07"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "0f7f299d5bcd393a019728b39d217382493ebbf1"
+     },
+     "output": [
+      "landed #1 #2 as 517804d274",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "517804d2744a6798cf6283e5f52b7d98420b886a",
+       "base": "5fea8a2175e9a86c61bb43fb048d2de0aea2d9ac"
+      }
+     ],
+     "left": [],
+     "final": "517804d2744a6798cf6283e5f52b7d98420b886a",
+     "final_tree": "0f7f299d5bcd393a019728b39d217382493ebbf1",
+     "checks": [],
+     "seconds": 2
+    }
+   ],
+   "id": "4c43203859a89af73021f5777f82f496f35b1159"
+  },
+  {
+   "start": "c0725f95278871481be27f8152e7dd1535beb97e",
+   "heads": [
+    "88ed4f18918242ef8ab6f1039b0f3536c01c4aca",
+    "d322b7468e60d770d737d2f49d5b80e612ceac61"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "29c3dc843a78b232b14c609c94f3c96759eb3099"
+     },
+     "output": [
+      "landed #1 #2 as b09a3b80cf",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "b09a3b80cf189383754e843316c648c1d0d5ca3d",
+       "base": "c0725f95278871481be27f8152e7dd1535beb97e"
+      }
+     ],
+     "left": [],
+     "final": "b09a3b80cf189383754e843316c648c1d0d5ca3d",
+     "final_tree": "29c3dc843a78b232b14c609c94f3c96759eb3099",
+     "checks": [],
+     "seconds": 2
+    }
+   ],
+   "id": "4e7f0eff8012ff217d9a389ae5060268521e034c"
+  },
+  {
+   "start": "dfff5ef7eb2219f23e7df005b965b704a9ad3df5",
+   "heads": [
+    "a1995366a0d402271c9ee2ad5ba94a1cc2d3d3a9",
+    "b5780045400f9c534a5abf79d0833892c055abbd"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "41f0713f7dcbc5c8ca9be18792e5a0d5939e4cd0"
+     },
+     "output": [
+      "landed #1 #2 as 6dcf35880c",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "6dcf35880c7fc4d65c3528cce0e3e2a9df67d321",
+       "base": "dfff5ef7eb2219f23e7df005b965b704a9ad3df5"
+      }
+     ],
+     "left": [],
+     "final": "6dcf35880c7fc4d65c3528cce0e3e2a9df67d321",
+     "final_tree": "41f0713f7dcbc5c8ca9be18792e5a0d5939e4cd0",
+     "checks": [],
+     "seconds": 2
+    }
+   ],
+   "id": "eb7bd76bc09bb0b984980570d34216ad6fbbd47d"
+  },
+  {
+   "start": "ffbf97db80661a559f28b76fcc6b09f8a66b8de9",
+   "heads": [
+    "fa21b56aabbff411d5c6ae2fb556dae48fa4d72c",
+    "1206b8a450e1a3b4014811c9823b47b00db4aeae"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "a108a18b79ce0f6afffa52c78711aac9931db6dd"
+     },
+     "output": [
+      "landed #1 #2 as 614eba455e",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "614eba455e9f40dc28e94e03b997b1e304c044ff",
+       "base": "ffbf97db80661a559f28b76fcc6b09f8a66b8de9"
+      }
+     ],
+     "left": [],
+     "final": "614eba455e9f40dc28e94e03b997b1e304c044ff",
+     "final_tree": "a108a18b79ce0f6afffa52c78711aac9931db6dd",
+     "checks": [],
+     "seconds": 95
+    }
+   ],
+   "id": "25fcc7b31ba6cd377fedfffc5c5392c243958119"
+  },
+  {
+   "start": "61cc72c29788d2b887db8bd2717eadbee26283db",
+   "heads": [
+    "adbd65ed00ff447a96ce9bdce1320424e5bb420d",
+    "76c457e2b2c21df052a7cc6b17e5fa4ff714d943"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "094e8ccd45c92f86bd08c31697c1b016d001c154"
+     },
+     "output": [
+      "landed #1 #2 as cf7f6b98a4",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "cf7f6b98a4be785e7d712bcb3bebc26142bf7387",
+       "base": "61cc72c29788d2b887db8bd2717eadbee26283db"
+      }
+     ],
+     "left": [],
+     "final": "cf7f6b98a4be785e7d712bcb3bebc26142bf7387",
+     "final_tree": "094e8ccd45c92f86bd08c31697c1b016d001c154",
+     "checks": [],
+     "seconds": 4
+    }
+   ],
+   "id": "cd4a481872e931058f4e0ab3bbc254c0caafd3fa"
+  }
+ ]
+}

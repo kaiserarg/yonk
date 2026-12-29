@@ -1,0 +1,6 @@
+yonk-runner {{ .Chart.AppVersion }} runs `yonk ci` every {{ .Values.runner.interval }}s in the checkout on PVC {{ .Values.repo.existingClaim }} (mounted at /work, writable by uid 10001).
+{{- if .Values.networkPolicy.enabled }}
+All ingress{{ if not .Values.networkPolicy.egress }} and egress{{ end }} is denied by NetworkPolicy {{ include "yonk-runner.fullname" . }}-isolate.
+{{- end }}
+
+Logs: kubectl logs -n {{ .Release.Namespace }} deploy/{{ include "yonk-runner.fullname" . }} -f

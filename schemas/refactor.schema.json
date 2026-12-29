@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk refactor --json",
+  "description": "One line of JSON on stdout after `yonk refactor --json` (and the result of the MCP tool `refactor`): the operation as recorded, its `Yonk-Refactor:` trailer line, and the files rewritten (with a unified diff each under --dry-run). A refused refactor has ok false, the reason in `error`, and no files.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "ok", "op", "summary", "trailer", "dry_run", "commit", "files", "error"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/refactor" },
+    "schema_version": { "const": 1 },
+    "ok": { "type": "boolean", "description": "false when the refactor was refused (nothing written; exit 1)." },
+    "op": { "$ref": "#/$defs/op" },
+    "summary": { "type": "string", "description": "One line, e.g. `rename src/lib.ts::foo -> bar`." },
+    "trailer": { "type": ["string", "null"], "description": "The `Yonk-Refactor: {...}` line to put in the commit message; null when refused." },
+    "dry_run": { "type": "boolean" },
+    "commit": { "type": ["string", "null"], "description": "The commit made with --commit." },
+    "files": { "type": "array", "items": { "$ref": "#/$defs/file" } },
+    "error": { "type": ["string", "null"], "description": "Why the refactor was refused." }
+  },
+  "$defs": {
+    "op": {
+      "type": "object",
+      "required": ["op", "file", "symbol"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "enum": ["rename", "signature"] },
+        "file": { "type": "string", "description": "The defining file, repository-relative." },
+        "symbol": { "type": "string" },
+        "to": { "type": "string", "description": "rename: the new name." },
+        "changes": { "type": "array", "items": { "$ref": "#/$defs/change" } }
+      }
+    },
+    "change": {
+      "type": "object",
+      "required": ["change"],
+      "additionalProperties": false,
+      "properties": {
+        "change": { "enum": ["add", "remove", "move"] },
+        "index": { "type": "integer", "minimum": 0 },
+        "param": { "type": "string" },
+        "arg": { "type": "string" },
+        "name": { "type": "string", "description": "remove: the parameter's name, from the definition." },
+        "from": { "type": "integer", "minimum": 0 },
+        "to": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": ["path", "edits", "diff"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "edits": { "type": "integer", "minimum": 0, "description": "Places rewritten." },
+        "diff": { "type": ["string", "null"], "description": "With --dry-run: the unified diff." }
+      }
+    }
+  }
+}

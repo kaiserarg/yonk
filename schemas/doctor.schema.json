@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk doctor --json",
+  "description": "One JSON document on stdout after `yonk doctor --json`: each install check in a fixed order (git-repo, driver, attributes, version, jj), its status and a one-line fix (null when ok). Exit 0 when no check fails, 1 otherwise.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "checks"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/doctor" },
+    "schema_version": { "const": 1 },
+    "checks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/check" }
+    }
+  },
+  "$defs": {
+    "check": {
+      "type": "object",
+      "required": ["check", "status", "detail", "fix"],
+      "additionalProperties": false,
+      "properties": {
+        "check": { "enum": ["git-repo", "driver", "attributes", "version", "jj"] },
+        "status": { "enum": ["ok", "warn", "fail"] },
+        "detail": { "type": "string" },
+        "fix": { "type": ["string", "null"], "description": "A one-line fix, usually `run yonk setup`; null when the check is ok." }
+      }
+    }
+  }
+}

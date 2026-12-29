@@ -1,0 +1,59 @@
+# Tests the yonk-cli npm wrapper (npm/: the bin/yonk.js shim and
+# scripts/stage.mjs) with `node --test npm/test/*.test.mjs`. Pure Node, no
+# Rust build, so it takes seconds.
+#
+# Matrix: Node 18 (the minimum npm/README.md promises) and 22 on Linux, plus
+# Node 22 on Windows and macOS, where the shim's platform lookup (bin/yonk.exe,
+# darwin-arm64) really runs. The glob is expanded by bash on every OS, because
+# Node 18's --test takes no glob and PowerShell doesn't expand one.
+#
+# Kept as its own workflow (not a job in ci.yml) so it doesn't collide with
+# other edits to ci.yml and stays out of queue-merge's needs.
+# Runner budget: it runs on main after a change lands, not on agent/** pushes;
+# the merge train already gates every batch on fmt, clippy and the full tests.
+# Cargo.toml is watched because stage.mjs reads the
+# workspace version from it.
+name: npm
+
+on:
+  pull_request:
+    paths:
+      - "npm/**"
+      - "Cargo.toml"
+      - ".github/workflows/npm.yml"
+  push:
+    branches: [main]
+    paths:
+      - "npm/**"
+      - "Cargo.toml"
+      - ".github/workflows/npm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-test:
+    name: npm node tests (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: "18" }
+          - { os: ubuntu-latest, node: "22" }
+          - { os: windows-latest, node: "22" }
+          - { os: macos-latest, node: "22" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: node --test
+        shell: bash
+        run: node --test npm/test/*.test.mjs

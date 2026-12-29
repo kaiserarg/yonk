@@ -1,0 +1,37 @@
+{
+  "id": "py-rename-vs-new-caller",
+  "kind": "cooperbench",
+  "language": "python",
+  "source": "synthetic self-test pair: a semantic break; one agent renames a function, the other adds a caller of the old name in another file",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "rename",
+      "prompt": "Rename net() in prices.py to net_price() and update every caller.",
+      "fake": "agents/rename.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "summary",
+      "prompt": "Add a module summary.py with a function total_net(grosses) that returns the sum of net() over the list, using prices.net, and a test for it in test_summary.py.",
+      "fake": "agents/summary.sh",
+      "fake_delay": 0.3
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    }
+  }
+}

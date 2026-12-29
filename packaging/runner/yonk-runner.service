@@ -1,0 +1,42 @@
+# systemd unit for the self-hosted Yonk runner (bare metal or VM).
+# install-runner.sh puts it at /etc/systemd/system/yonk-runner.service.
+# Settings live in /etc/yonk-runner/env (YONK_REPO, YONK_CI_ARGS,
+# YONK_RUNNER_INTERVAL). See packaging/runner/README.md.
+[Unit]
+Description=Yonk self-hosted runner (yonk ci)
+Documentation=https://github.com/kaiserarg/yonk/tree/main/packaging/runner
+After=local-fs.target
+
+[Service]
+Type=simple
+User=yonk
+Group=yonk
+Environment=YONK_REPO=/var/lib/yonk-runner/repo
+Environment=YONK_RUNNER_INTERVAL=60
+EnvironmentFile=-/etc/yonk-runner/env
+ExecStartPre=/usr/local/bin/yonk-runner --check
+ExecStart=/usr/local/bin/yonk-runner
+Restart=on-failure
+RestartSec=10
+StateDirectory=yonk-runner
+WorkingDirectory=/var/lib/yonk-runner
+
+# Keep data on this machine: no network at all. If your `yonk ci` config must
+# reach an internal host, replace IPAddressDeny with IPAddressAllow=<that host>
+# in a drop-in (systemctl edit yonk-runner).
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

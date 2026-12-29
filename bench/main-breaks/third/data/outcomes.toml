@@ -1,0 +1,62 @@
+# What `yonk check` did with each break of verdicts.toml, written after the runs.
+# flagged: a finding other than both-edited names the actual break; an unrelated one
+# does not count. conflict: yonk leaves the breaking file in conflict. catchable (kept
+# breaks that were missed): a check could find it without new false alarms.
+
+[[break]]
+candidate = "336e752eae69a50669cfd83c3f9299e146f01376"
+flagged = true
+conflict = false
+why = "names both removed fields and the lines that still read them. Two more findings, about stepId in the dashboard, are not about the break"
+
+[[break]]
+candidate = "c29e741d9cb62193fc0569dacf29c6e62e63f847"
+flagged = false
+conflict = false
+why = "the method still exists and takes the same arguments; it only gives a warning now, which this repo's test settings turn into an error"
+catchable = false
+catchable_why = "legal code; whether a warning is an error stands in the settings of the tests, and most new uses of a deprecated method break nothing"
+
+[[break]]
+candidate = "a64dc1496e57d247c29d5b2679ac3ba838d77e58"
+flagged = false
+conflict = false
+why = "the use is Python code inside a Markdown file, which yonk does not read as code"
+catchable = false
+catchable_why = "needs code blocks in documents to be parsed, and a check that a plain with is used on an async context manager"
+
+[[break]]
+candidate = "38bf50ac55fdd7cb91ecc964e8288df2d0406a19"
+flagged = false
+conflict = false
+why = "a rule about tests that the repo's own test plugin enforces"
+
+[[break]]
+candidate = "f3fe893c53d20681232700eb67f89f7478c2fa4e"
+flagged = false
+conflict = false
+why = "a lint rule"
+
+[[break]]
+candidate = "c307c442f03c40893f972a82b09fb29f01523340"
+flagged = false
+conflict = true
+why = "yonk leaves the file in conflict where git merges it cleanly, so the pull request could not merge unseen"
+
+[[break]]
+candidate = "80b29cc0a7b8dc75447a6e2607c2fff7487b268d"
+flagged = false
+conflict = false
+why = "a generated snapshot"
+
+[[break]]
+candidate = "db6fccbd5d492548a0ef6f9ecb87abb4bade9711"
+flagged = false
+conflict = false
+why = "a generated snapshot"
+
+[[break]]
+candidate = "12105229e37cfedebbb2132d51ae74b1404dc7bb"
+flagged = false
+conflict = true
+why = "yonk leaves the file in conflict where git merges it cleanly, so the pull request could not merge unseen"

@@ -1,0 +1,511 @@
+{
+  "timestamp": "20261216T133353Z",
+  "yonk_main": "e712f819",
+  "limit": 300,
+  "git": "2.54",
+  "parallel": "one repo; yonk bench --jobs defaults to the 12 CPUs on Mac (Apple M6, another worker building concurrently), so seconds are not comparable",
+  "notes": [
+    "Bead yonk-52zh: prometheus/prometheus alone at its pinned commit (d1b193ef81), newest 300 merges, `bench/run.sh --why --only prometheus/prometheus --limit 300 --yonk target/release/yonk` on main e712f819 (release build), which includes the string-list rule of yonk-bfca (a24a6437, merge/same_statement/string_list.rs) and header-merge + body-start insert (e2c4288b, PR #27). Compare with prometheus in 20261214T110444Z (main 33d2563c, same setup).",
+    "Removed 9 of 34 (110444Z: 6), added 0, caught breaks 0. Code files: removed 6 of 22 (3), still conflicted 16 (19). The 3 new removals are the two yonk-bfca cmd/prometheus/main.go string-list merges (170b88946182 and 85782d1300bc, both matching the human merge byte-for-byte) plus 656a8880c958 promql/engine.go from e2c4288b (matches human ignoring one blank line, matches_human_ws). same_entity_both_sides drops 17 to 14; delete_vs_edit (1) and crossfile_kept (1) are unchanged.",
+    "Human resolution: files_compared 9 (110444Z: 6), matches_human 4 (2), matches_human_ws 1 (0), differs_from_human 4 (4). False clean candidates: 4, identical and pre-existing (170b88946182 docs/feature_flags.md, f6beddd492fd promql/parser/ast.go, 636ead7947cf go.sum and web/ui/package.json). See docs/BENCHMARK.md, 2026-12-16 (bead yonk-52zh)."
+  ],
+  "generated_at": "2026-12-16T13:54:28+00:00",
+  "jobs": null,
+  "repos": [
+    {
+      "added": 0,
+      "caught_breaks": 0,
+      "clean_merges_refused": 0,
+      "code": {
+        "caught_breaks": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 6,
+        "git_conflicts": 22,
+        "yonk_conflicts": 16
+      },
+      "commit": "d1b193ef81573662daefb7d03f52f08eb9f25d11",
+      "differs_from_human_commits": [],
+      "git_conflicts": 34,
+      "head": "d1b193ef81",
+      "human": {
+        "differences": {
+          "content": 3,
+          "human_only_edit": 0,
+          "order_only": 1,
+          "whitespace_only": 1
+        },
+        "differs_from_human": 4,
+        "false_clean_candidates": [
+          {
+            "class": "order_only",
+            "commit": "170b88946182615cbab922221b32f61b99addbd6",
+            "path": "docs/feature_flags.md"
+          },
+          {
+            "class": "content",
+            "commit": "f6beddd492fd04a7285c7ffd8b38aa818d8b5287",
+            "path": "promql/parser/ast.go"
+          },
+          {
+            "class": "content",
+            "commit": "636ead7947cf06ecc6a577296136de61f5389feb",
+            "path": "go.sum"
+          },
+          {
+            "class": "content",
+            "commit": "636ead7947cf06ecc6a577296136de61f5389feb",
+            "path": "web/ui/package.json"
+          }
+        ],
+        "files_compared": 9,
+        "matches_human": 4,
+        "matches_human_ws": 1
+      },
+      "language": "go",
+      "max_merges": 500,
+      "merges": 300,
+      "name": "prometheus/prometheus",
+      "removed": 9,
+      "removed_by_bump": 0,
+      "repo": "prometheus/prometheus",
+      "seconds": 1234.1,
+      "status": "ok",
+      "summary": {
+        "by_file": {
+          "changelog": [
+            {
+              "added": 0,
+              "file": "CHANGELOG.md",
+              "git_conflicts": 1,
+              "removed": 0
+            }
+          ],
+          "code": [
+            {
+              "added": 0,
+              "file": "main.go",
+              "git_conflicts": 4,
+              "removed": 2
+            },
+            {
+              "added": 0,
+              "file": "client.go",
+              "git_conflicts": 3,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "features_test.go",
+              "git_conflicts": 2,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "alertmanager.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "ast.go",
+              "git_conflicts": 1,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "db_test.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "durations.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "engine.go",
+              "git_conflicts": 1,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "engine_test.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "features.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "functions.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "generated_parser.y.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "lex.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "main_test.go",
+              "git_conflicts": 1,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "printer.go",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "unquoted_utf8_test.go",
+              "git_conflicts": 1,
+              "removed": 0
+            }
+          ],
+          "config": [
+            {
+              "added": 0,
+              "file": "features.json",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "go.mod",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "package.json",
+              "git_conflicts": 1,
+              "removed": 1
+            }
+          ],
+          "docs": [
+            {
+              "added": 0,
+              "file": "prometheus.md",
+              "git_conflicts": 4,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "basics.md",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "feature_flags.md",
+              "git_conflicts": 1,
+              "removed": 1
+            }
+          ],
+          "lockfile": [
+            {
+              "added": 0,
+              "file": "go.sum",
+              "git_conflicts": 1,
+              "removed": 1
+            }
+          ],
+          "other": [
+            {
+              "added": 0,
+              "file": "generated_parser.y",
+              "git_conflicts": 1,
+              "removed": 0
+            }
+          ]
+        },
+        "by_kind": {
+          "changelog": {
+            "added": 0,
+            "git_conflicts": 1,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "code": {
+            "added": 0,
+            "git_conflicts": 22,
+            "removed": 6,
+            "removed_by_bump": 0
+          },
+          "config": {
+            "added": 0,
+            "git_conflicts": 3,
+            "removed": 1,
+            "removed_by_bump": 0
+          },
+          "docs": {
+            "added": 0,
+            "git_conflicts": 6,
+            "removed": 1,
+            "removed_by_bump": 0
+          },
+          "lockfile": {
+            "added": 0,
+            "git_conflicts": 1,
+            "removed": 1,
+            "removed_by_bump": 0
+          },
+          "other": {
+            "added": 0,
+            "git_conflicts": 1,
+            "removed": 0,
+            "removed_by_bump": 0
+          }
+        },
+        "caught_breaks": 0,
+        "clean_diffs": 0,
+        "clean_diffs_git_matches_human": 0,
+        "clean_diffs_yonk_matches_human": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 9,
+        "conflicts_removed_percent": 26.4,
+        "crossfile_caught": 1,
+        "crossfile_findings": 0,
+        "crossfile_flagged": 0,
+        "differs_from_human": 0,
+        "git_conflict_lines": 914,
+        "git_conflicted_merges": 8,
+        "git_conflicts": 34,
+        "git_hunks": 59,
+        "matches_human": 1,
+        "merges": 300,
+        "removed_by_bump": 0,
+        "removed_differ_human": 5,
+        "removed_flagged": 0,
+        "removed_match_human": 4,
+        "skipped": 0,
+        "validation_rejected": 1,
+        "yonk_conflict_lines": 501,
+        "yonk_conflict_lines_git_markerless": 0,
+        "yonk_conflicted_merges": 7,
+        "yonk_conflicts": 25,
+        "yonk_hunks": 42,
+        "yonk_hunks_git_markerless": 0
+      },
+      "url": "https://github.com/prometheus/prometheus",
+      "why": {
+        "code": {
+          "counts": {
+            "caught_break": 0,
+            "crossfile_kept": 1,
+            "delete_vs_change": 0,
+            "delete_vs_edit": 1,
+            "other": 0,
+            "overridden_attribute": 0,
+            "parse_error": 0,
+            "repo_attribute": 0,
+            "same_entity_both_sides": 14,
+            "structured_clash": 0,
+            "toplevel_region": 0,
+            "unsupported_file": 0
+          },
+          "examples": {
+            "caught_break": [],
+            "crossfile_kept": [
+              {
+                "commit": "f6beddd492fd04a7285c7ffd8b38aa818d8b5287",
+                "detail": "promql/parser/printer.go::VectorSelector.String",
+                "path": "cmd/prometheus/features_test.go"
+              }
+            ],
+            "delete_vs_change": [],
+            "delete_vs_edit": [
+              {
+                "commit": "636ead7947cf06ecc6a577296136de61f5389feb",
+                "detail": null,
+                "path": "tsdb/agent/db_test.go"
+              }
+            ],
+            "other": [],
+            "overridden_attribute": [],
+            "parse_error": [],
+            "repo_attribute": [],
+            "same_entity_both_sides": [
+              {
+                "commit": "6bb984de52e77c46f6ec6d677ae7e279213a6e5d",
+                "detail": null,
+                "path": "promql/durations.go"
+              },
+              {
+                "commit": "f6beddd492fd04a7285c7ffd8b38aa818d8b5287",
+                "detail": null,
+                "path": "cmd/prometheus/main.go"
+              },
+              {
+                "commit": "f6beddd492fd04a7285c7ffd8b38aa818d8b5287",
+                "detail": null,
+                "path": "cmd/promtool/main.go"
+              }
+            ],
+            "structured_clash": [],
+            "toplevel_region": [],
+            "unsupported_file": []
+          },
+          "files": 16
+        },
+        "counts": {
+          "caught_break": 0,
+          "crossfile_kept": 1,
+          "delete_vs_change": 0,
+          "delete_vs_edit": 1,
+          "other": 0,
+          "overridden_attribute": 0,
+          "parse_error": 0,
+          "repo_attribute": 0,
+          "same_entity_both_sides": 14,
+          "structured_clash": 8,
+          "toplevel_region": 0,
+          "unsupported_file": 1
+        },
+        "files": 25
+      }
+    }
+  ],
+  "totals": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "code_caught_breaks": 0,
+    "code_clean_merges_refused": 0,
+    "code_conflicts_added": 0,
+    "code_conflicts_removed": 6,
+    "code_conflicts_removed_percent": 27.2,
+    "code_git_conflicts": 22,
+    "code_yonk_conflicts": 16,
+    "conflicts_removed": 9,
+    "conflicts_removed_percent": 26.4,
+    "differs_from_human": 0,
+    "git_conflicted_merges": 8,
+    "git_conflicts": 34,
+    "human": {
+      "differences": {
+        "content": 3,
+        "human_only_edit": 0,
+        "order_only": 1,
+        "whitespace_only": 1
+      },
+      "differences_repos": 1,
+      "differs_from_human": 4,
+      "files_compared": 9,
+      "matches_human": 4,
+      "matches_human_ws": 1,
+      "repos": 1
+    },
+    "matches_human": 1,
+    "merges": 300,
+    "repos_run": 1,
+    "repos_selected": 1,
+    "seconds": 1234.1,
+    "skipped": 0,
+    "why": {
+      "code": {
+        "counts": {
+          "caught_break": 0,
+          "crossfile_kept": 1,
+          "delete_vs_change": 0,
+          "delete_vs_edit": 1,
+          "other": 0,
+          "overridden_attribute": 0,
+          "parse_error": 0,
+          "repo_attribute": 0,
+          "same_entity_both_sides": 14,
+          "structured_clash": 0,
+          "toplevel_region": 0,
+          "unsupported_file": 0
+        },
+        "examples": {
+          "caught_break": [],
+          "crossfile_kept": [
+            {
+              "commit": "f6beddd492fd04a7285c7ffd8b38aa818d8b5287",
+              "detail": "promql/parser/printer.go::VectorSelector.String",
+              "path": "cmd/prometheus/features_test.go",
+              "repo": "prometheus/prometheus"
+            }
+          ],
+          "delete_vs_change": [],
+          "delete_vs_edit": [
+            {
+              "commit": "636ead7947cf06ecc6a577296136de61f5389feb",
+              "detail": null,
+              "path": "tsdb/agent/db_test.go",
+              "repo": "prometheus/prometheus"
+            }
+          ],
+          "other": [],
+          "overridden_attribute": [],
+          "parse_error": [],
+          "repo_attribute": [],
+          "same_entity_both_sides": [
+            {
+              "commit": "6bb984de52e77c46f6ec6d677ae7e279213a6e5d",
+              "detail": null,
+              "path": "promql/durations.go",
+              "repo": "prometheus/prometheus"
+            },
+            {
+              "commit": "f6beddd492fd04a7285c7ffd8b38aa818d8b5287",
+              "detail": null,
+              "path": "cmd/prometheus/main.go",
+              "repo": "prometheus/prometheus"
+            },
+            {
+              "commit": "f6beddd492fd04a7285c7ffd8b38aa818d8b5287",
+              "detail": null,
+              "path": "cmd/promtool/main.go",
+              "repo": "prometheus/prometheus"
+            }
+          ],
+          "structured_clash": [],
+          "toplevel_region": [],
+          "unsupported_file": []
+        },
+        "files": 16,
+        "fixable": 14,
+        "real": 1
+      },
+      "counts": {
+        "caught_break": 0,
+        "crossfile_kept": 1,
+        "delete_vs_change": 0,
+        "delete_vs_edit": 1,
+        "other": 0,
+        "overridden_attribute": 0,
+        "parse_error": 0,
+        "repo_attribute": 0,
+        "same_entity_both_sides": 14,
+        "structured_clash": 8,
+        "toplevel_region": 0,
+        "unsupported_file": 1
+      },
+      "files": 25,
+      "repos": 1
+    },
+    "yonk_conflicted_merges": 7,
+    "yonk_conflicts": 25
+  },
+  "version": 1,
+  "yonk_version": "yonk 0.0.1"
+}

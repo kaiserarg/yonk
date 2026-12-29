@@ -1,0 +1,1209 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "ray-project/ray",
+ "yonk": "c76e7e264e2fafde7a7ff71ef38db51110efe8dc",
+ "real": [
+  {
+   "start": "e371643f507c7ab887938d7e9aed2e4406889f3f",
+   "heads": [
+    "31e20222740434fcd0f5e29c68c71f60858903f7",
+    "d966b0bd073dc1de5ccca924a19ac81235ceba4a"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "4f07748145bdf98191e7484b49a4480b39c2a130"
+     },
+     "output": [
+      "landed #1 as 8de9f8cd0a",
+      "ejected #2: PR #2 conflicts with main: python/ray/dashboard/modules/aggregator/tests/test_aggregator_agent.py",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "8de9f8cd0a16643b9eb2342bdea553b2d10fb011",
+       "base": "e371643f507c7ab887938d7e9aed2e4406889f3f"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "PR #2 conflicts with main: python/ray/dashboard/modules/aggregator/tests/test_aggregator_agent.py"
+      }
+     ],
+     "left": [],
+     "final": "8de9f8cd0a16643b9eb2342bdea553b2d10fb011",
+     "final_tree": "eae915f49bbc7e50bb8f6f4157cfd2bbd812e52a",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "8de9f8cd0a16643b9eb2342bdea553b2d10fb011",
+        "status": "ok",
+        "exit": 0,
+        "files": 69,
+        "findings": [],
+        "conflicts": [
+         "python/ray/dashboard/modules/aggregator/tests/test_aggregator_agent.py"
+        ]
+       },
+       "start": {
+        "base": "e371643f507c7ab887938d7e9aed2e4406889f3f",
+        "status": "ok",
+        "exit": 0,
+        "files": 63,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 14
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "4f07748145bdf98191e7484b49a4480b39c2a130"
+     },
+     "output": [
+      "landed #2 as 926e5b4ab7",
+      "ejected #1: PR #1 conflicts with main: python/ray/dashboard/modules/aggregator/tests/test_aggregator_agent.py",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "926e5b4ab7b05f6a9a8709a6c8d177dea0006913",
+       "base": "e371643f507c7ab887938d7e9aed2e4406889f3f"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "PR #1 conflicts with main: python/ray/dashboard/modules/aggregator/tests/test_aggregator_agent.py"
+      }
+     ],
+     "left": [],
+     "final": "926e5b4ab7b05f6a9a8709a6c8d177dea0006913",
+     "final_tree": "f7f1620bd3b7feaae81e2ddde48a45d098d3a6a4",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "926e5b4ab7b05f6a9a8709a6c8d177dea0006913",
+        "status": "ok",
+        "exit": 0,
+        "files": 88,
+        "findings": [],
+        "conflicts": [
+         "python/ray/dashboard/modules/aggregator/tests/test_aggregator_agent.py"
+        ]
+       },
+       "start": {
+        "base": "e371643f507c7ab887938d7e9aed2e4406889f3f",
+        "status": "ok",
+        "exit": 0,
+        "files": 66,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 5
+    }
+   ],
+   "check_now": {
+    "base": "9b03427e24fac31a0de4edb29bbbffa22a9b8176",
+    "status": "ok",
+    "exit": 0,
+    "files": 129,
+    "findings": [],
+    "conflicts": [
+     "python/ray/dashboard/modules/aggregator/tests/test_aggregator_agent.py"
+    ]
+   },
+   "id": "70f6501316eef87f7f121ee000b220d394423750"
+  },
+  {
+   "start": "cf3f3ed51c3ae1e2c191a4ddcde09a5d726b8517",
+   "heads": [
+    "8d158276b20b7f47e5267ae9c99fbfbe4d6dae9b",
+    "acb04cc931717e88a9ad17b2e834247f09504c62"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "d3c3441a7046202accaa940c00ab940ddebe2931"
+     },
+     "output": [
+      "landed #1 as 67e767fd3f",
+      "ejected #2: PR #2 conflicts with main: python/ray/data/_internal/stats.py",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "67e767fd3ff01b84da4326bd1430bff2beae563b",
+       "base": "cf3f3ed51c3ae1e2c191a4ddcde09a5d726b8517"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "PR #2 conflicts with main: python/ray/data/_internal/stats.py"
+      }
+     ],
+     "left": [],
+     "final": "67e767fd3ff01b84da4326bd1430bff2beae563b",
+     "final_tree": "da0cae850ed65985c76db046721a086fe975f6d2",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "67e767fd3ff01b84da4326bd1430bff2beae563b",
+        "status": "ok",
+        "exit": 0,
+        "files": 211,
+        "findings": [],
+        "conflicts": [
+         "python/ray/data/_internal/stats.py"
+        ]
+       },
+       "start": {
+        "base": "cf3f3ed51c3ae1e2c191a4ddcde09a5d726b8517",
+        "status": "ok",
+        "exit": 0,
+        "files": 210,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 16
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "d3c3441a7046202accaa940c00ab940ddebe2931"
+     },
+     "output": [
+      "landed #2 as 4e31a3c10b",
+      "ejected #1: PR #1 conflicts with main: python/ray/data/_internal/stats.py",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "4e31a3c10b1e0730d4be065c568747cae390d616",
+       "base": "cf3f3ed51c3ae1e2c191a4ddcde09a5d726b8517"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "PR #1 conflicts with main: python/ray/data/_internal/stats.py"
+      }
+     ],
+     "left": [],
+     "final": "4e31a3c10b1e0730d4be065c568747cae390d616",
+     "final_tree": "7f5a694575271057bcfd9b330ad1c0a9a70d5eca",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "4e31a3c10b1e0730d4be065c568747cae390d616",
+        "status": "ok",
+        "exit": 0,
+        "files": 352,
+        "findings": [],
+        "conflicts": [
+         "python/ray/data/_internal/stats.py"
+        ]
+       },
+       "start": {
+        "base": "cf3f3ed51c3ae1e2c191a4ddcde09a5d726b8517",
+        "status": "ok",
+        "exit": 0,
+        "files": 350,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 17
+    }
+   ],
+   "check_now": {
+    "base": "e68a83dd183f49f1d792c07fe2e99cc1f30b9eed",
+    "status": "ok",
+    "exit": 0,
+    "files": 286,
+    "findings": [],
+    "conflicts": [
+     "python/ray/data/_internal/stats.py"
+    ]
+   },
+   "id": "ced7913f0a7101e88cd48fd6ed06cbcac2ec6528"
+  },
+  {
+   "start": "1a48e7318442d038f2c43d22da3b580fa643b8d1",
+   "heads": [
+    "1240a8c6f0e43f8f8252cc72783e596f1cd1bd4e",
+    "c4c0deadc834cad8aeadc70ebcd04c2132ea5f5d"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "18573d6add1487d340fb2cc5e91007ffd5b011ea"
+     },
+     "output": [
+      "landed #1 as 539a2257e5",
+      "ejected #2: yonk check: 1 finding(s), first: theirs moved `authentication_test_utils` out of `ray.tests`, but ours added an import of it from there (clashes with PR #1)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "539a2257e56fb6fa2c262d0ee8f3dc63945a2944",
+       "base": "1a48e7318442d038f2c43d22da3b580fa643b8d1"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: theirs moved `authentication_test_utils` out of `ray.tests`, but ours added an import of it from there (clashes with PR #1)"
+      }
+     ],
+     "left": [],
+     "final": "539a2257e56fb6fa2c262d0ee8f3dc63945a2944",
+     "final_tree": "69ba1afe97e6912f89aa6c66f9b693747633c337",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "539a2257e56fb6fa2c262d0ee8f3dc63945a2944",
+        "status": "ok",
+        "exit": 2,
+        "files": 11,
+        "findings": [
+         {
+          "path": "python/ray/tests/test_grpc_authentication_server_interceptor.py",
+          "kind": "broken-reference",
+          "symbol": "authentication_test_utils",
+          "side": "theirs",
+          "message": "theirs moved `authentication_test_utils` out of `ray.tests`, but ours added an import of it from there",
+          "line": 15
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "1a48e7318442d038f2c43d22da3b580fa643b8d1",
+        "status": "ok",
+        "exit": 0,
+        "files": 7,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 7
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "18573d6add1487d340fb2cc5e91007ffd5b011ea"
+     },
+     "output": [
+      "landed #2 as f927404b7a",
+      "ejected #1: yonk check: 1 finding(s), first: ours moved `authentication_test_utils` out of `ray.tests`, but theirs added an import of it from there (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "f927404b7abae86d22effd37611f9b9d96bd8d47",
+       "base": "1a48e7318442d038f2c43d22da3b580fa643b8d1"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 1 finding(s), first: ours moved `authentication_test_utils` out of `ray.tests`, but theirs added an import of it from there (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "f927404b7abae86d22effd37611f9b9d96bd8d47",
+     "final_tree": "99c0733b6c9b166f588a0cad8b98b14faf5f9667",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "f927404b7abae86d22effd37611f9b9d96bd8d47",
+        "status": "ok",
+        "exit": 2,
+        "files": 11,
+        "findings": [
+         {
+          "path": "python/ray/tests/test_grpc_authentication_server_interceptor.py",
+          "kind": "broken-reference",
+          "symbol": "authentication_test_utils",
+          "side": "ours",
+          "message": "ours moved `authentication_test_utils` out of `ray.tests`, but theirs added an import of it from there",
+          "line": 15
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "1a48e7318442d038f2c43d22da3b580fa643b8d1",
+        "status": "ok",
+        "exit": 0,
+        "files": 5,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 3
+    }
+   ],
+   "check_now": {
+    "base": "3d29c4ccc9182c44d3cfab08fb561cb7db74eea8",
+    "status": "ok",
+    "exit": 2,
+    "files": 11,
+    "findings": [
+     {
+      "path": "python/ray/tests/test_grpc_authentication_server_interceptor.py",
+      "kind": "broken-reference",
+      "symbol": "authentication_test_utils",
+      "side": "theirs",
+      "message": "theirs moved `authentication_test_utils` out of `ray.tests`, but ours added an import of it from there",
+      "line": 15
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "9dcb67dc9ff20d9b9ae29875bb610273ba4149ed"
+  },
+  {
+   "start": "d46f4d0162e1eeabe6d2b9162060bd0cdabf47b4",
+   "heads": [
+    "dc711a0649819834dc329071fa91e15f1274b62a",
+    "0f38e4cb84aa3320cf603b0661fe53029a79a6bd"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "926ff0d07a0b33ee28af0f1caf6afc09977dce64"
+     },
+     "output": [
+      "landed #1 as 0ead8b0c77",
+      "landed #2 as 29a1873d19",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "0ead8b0c77fd6a1673c50cb365cacc398898b53c",
+       "base": "d46f4d0162e1eeabe6d2b9162060bd0cdabf47b4"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "29a1873d19323a212dca290502b0afac31064338",
+       "base": "0ead8b0c77fd6a1673c50cb365cacc398898b53c"
+      }
+     ],
+     "left": [],
+     "final": "29a1873d19323a212dca290502b0afac31064338",
+     "final_tree": "926ff0d07a0b33ee28af0f1caf6afc09977dce64",
+     "checks": [],
+     "seconds": 26
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "926ff0d07a0b33ee28af0f1caf6afc09977dce64"
+     },
+     "output": [
+      "landed #2 as 0f4457e48b",
+      "landed #1 as 8c37f58faa",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "0f4457e48bc51e231a2eb465449c74bb88c5a282",
+       "base": "d46f4d0162e1eeabe6d2b9162060bd0cdabf47b4"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "8c37f58faa415876d200a575701be0809bcefdba",
+       "base": "0f4457e48bc51e231a2eb465449c74bb88c5a282"
+      }
+     ],
+     "left": [],
+     "final": "8c37f58faa415876d200a575701be0809bcefdba",
+     "final_tree": "926ff0d07a0b33ee28af0f1caf6afc09977dce64",
+     "checks": [],
+     "seconds": 23
+    }
+   ],
+   "check_now": {
+    "base": "d4413c51b47d98378245bd07ed9987d6dae30fee",
+    "status": "ok",
+    "exit": 0,
+    "files": 896,
+    "findings": [],
+    "conflicts": []
+   },
+   "id": "9b48f8ffa0a82c18918b3138848b48986de0e47b"
+  },
+  {
+   "start": "219fb674f1d44efe60b33bf034645ba9b96ca354",
+   "heads": [
+    "fd331b4b30171f1bce22b97161d35ee1d6fc4406",
+    "42022f2ea813fbc367aab259421b492d3a1fa3aa"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "60bf9e29d0f706d30cd9602015af31bb89340caa"
+     },
+     "output": [
+      "landed #1 as f8aa5d70e7",
+      "landed #2 as 375c5a9248",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "f8aa5d70e71a0a6ac0f3188f2584f6839cded4f5",
+       "base": "219fb674f1d44efe60b33bf034645ba9b96ca354"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "375c5a9248fe22c5455a41509128344b891ecaa7",
+       "base": "f8aa5d70e71a0a6ac0f3188f2584f6839cded4f5"
+      }
+     ],
+     "left": [],
+     "final": "375c5a9248fe22c5455a41509128344b891ecaa7",
+     "final_tree": "60bf9e29d0f706d30cd9602015af31bb89340caa",
+     "checks": [],
+     "seconds": 9
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "60bf9e29d0f706d30cd9602015af31bb89340caa"
+     },
+     "output": [
+      "landed #2 as 5ede0a7cd3",
+      "landed #1 as df474316c1",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "5ede0a7cd3b4afa9b2b1b80da9a96364b084f1a6",
+       "base": "219fb674f1d44efe60b33bf034645ba9b96ca354"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "df474316c1e97db89d6fa26a4010f0c4b6e9ae3c",
+       "base": "5ede0a7cd3b4afa9b2b1b80da9a96364b084f1a6"
+      }
+     ],
+     "left": [],
+     "final": "df474316c1e97db89d6fa26a4010f0c4b6e9ae3c",
+     "final_tree": "60bf9e29d0f706d30cd9602015af31bb89340caa",
+     "checks": [],
+     "seconds": 7
+    }
+   ],
+   "check_now": {
+    "base": "d549fdb3f74d62b62e3ab06e22241ab53723ed00",
+    "status": "ok",
+    "exit": 0,
+    "files": 426,
+    "findings": [
+     {
+      "path": "python/ray/dashboard/modules/metrics/dashboards/data_dashboard_panels.py",
+      "kind": "both-edited",
+      "symbol": "DATA_GRAFANA_ROWS",
+      "side": null,
+      "message": "both sides edited `DATA_GRAFANA_ROWS`; the combined change was never seen by either side, review it",
+      "line": 1280
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "e882d2d9e365fb8542565653adffa27edb25fc46"
+  }
+ ],
+ "ordinary": [
+  {
+   "start": "cc972fde4e7e1bbe74c852773efe25ac2187abf2",
+   "heads": [
+    "683ad33eae163aaa797bd088da74751cb97721d4",
+    "34c49a417fc5dd8719e7cbd876924ae70da84c2f"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "9db2f904f88906904fd8820d2e09e57209889e2c"
+     },
+     "output": [
+      "landed #1 #2 as b2d4776425",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "b2d4776425ad9bca9692bf3e477131729bd4d3c7",
+       "base": "cc972fde4e7e1bbe74c852773efe25ac2187abf2"
+      }
+     ],
+     "left": [],
+     "final": "b2d4776425ad9bca9692bf3e477131729bd4d3c7",
+     "final_tree": "9db2f904f88906904fd8820d2e09e57209889e2c",
+     "checks": [],
+     "seconds": 11
+    }
+   ],
+   "id": "7beea563a67fa6c9685643db0735aae4a9da8028"
+  },
+  {
+   "start": "2fc71936bf68891ee485ab7d45a9db8c697af34b",
+   "heads": [
+    "6cbe29d1dcdb93f9a84d16187572fb3950ff6d36",
+    "d5a1d48613ae452d822c4ebcba6354da2bbbb78c"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "95a0b582630e82444a2f6e6de14faf86b56a20dd"
+     },
+     "output": [
+      "landed #1 #2 as b01f1472be",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "b01f1472be6f03802fd7fa30b1a8157ed901bfad",
+       "base": "2fc71936bf68891ee485ab7d45a9db8c697af34b"
+      }
+     ],
+     "left": [],
+     "final": "b01f1472be6f03802fd7fa30b1a8157ed901bfad",
+     "final_tree": "95a0b582630e82444a2f6e6de14faf86b56a20dd",
+     "checks": [],
+     "seconds": 4
+    }
+   ],
+   "id": "d6d50a35eb6f8225662372762ae5e8158911203c"
+  },
+  {
+   "start": "d496ea87808706333703be6ff25ecc9472330fd5",
+   "heads": [
+    "15393edbe72f5079279d3a0e46b72adc7496cdfc",
+    "27cc79d416da1ecd4d68a9c1d7b9c9063a991976"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "7462df2128dece82a17da80ec2e480a35cada615"
+     },
+     "output": [
+      "landed #1 #2 as fc112b51f1",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "fc112b51f12276a38aa00584dc6425912cb14a48",
+       "base": "d496ea87808706333703be6ff25ecc9472330fd5"
+      }
+     ],
+     "left": [],
+     "final": "fc112b51f12276a38aa00584dc6425912cb14a48",
+     "final_tree": "7462df2128dece82a17da80ec2e480a35cada615",
+     "checks": [],
+     "seconds": 3
+    }
+   ],
+   "id": "ad8f30291137efce9e463fb23e6821f4c7c74a9c"
+  },
+  {
+   "start": "89ba773a11d61b556e08610dadb48057ea11e9e8",
+   "heads": [
+    "95a8dc5a93db4ce90bbc07c3a5923464cb79948f",
+    "549098eb463288c354baf36fbe5b10160287613c"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "cc690c83ebb834b4439cbdfff6f798ca002afcea"
+     },
+     "output": [
+      "landed #1 #2 as bc727eeeb3",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "bc727eeeb3afa9b7e03fa2d4d993d2df55ae732c",
+       "base": "89ba773a11d61b556e08610dadb48057ea11e9e8"
+      }
+     ],
+     "left": [],
+     "final": "bc727eeeb3afa9b7e03fa2d4d993d2df55ae732c",
+     "final_tree": "cc690c83ebb834b4439cbdfff6f798ca002afcea",
+     "checks": [],
+     "seconds": 8
+    }
+   ],
+   "id": "a1c342f70a552ebad323d9cc7ad366568faeb1fc"
+  },
+  {
+   "start": "4bef6256266fde8ed19fa8393ff7362fde273df6",
+   "heads": [
+    "c5d5eae4479dc8bc0dc46c581a9242a7554976ba",
+    "f60fa227c69cdb9ac647f4cc260a9cc4339281e0"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "ddbf4bd2e70d1d09c4823f1148971f165435cc41"
+     },
+     "output": [
+      "landed #1 #2 as 99abceaf1f",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "99abceaf1fe1d3722441b1ef5c4ca66d33a2684e",
+       "base": "4bef6256266fde8ed19fa8393ff7362fde273df6"
+      }
+     ],
+     "left": [],
+     "final": "99abceaf1fe1d3722441b1ef5c4ca66d33a2684e",
+     "final_tree": "ddbf4bd2e70d1d09c4823f1148971f165435cc41",
+     "checks": [],
+     "seconds": 5
+    }
+   ],
+   "id": "4f05aa5f3709792381a2836dfe1076053bb66288"
+  },
+  {
+   "start": "4a5883e1e769d7b9dbfef03c6971a37ccafc4043",
+   "heads": [
+    "c5286a8e3af7108bfe2159c7c50639682be1ffba",
+    "f5d5b3c5b5d5c8da87ca39f966ce9e70999b630f"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "8aef85a9c53369cf8030be565e9dd0a20aab064d"
+     },
+     "output": [
+      "landed #1 #2 as 4e6e345a88",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "4e6e345a88b452c55e39a41330110ef188520a14",
+       "base": "4a5883e1e769d7b9dbfef03c6971a37ccafc4043"
+      }
+     ],
+     "left": [],
+     "final": "4e6e345a88b452c55e39a41330110ef188520a14",
+     "final_tree": "8aef85a9c53369cf8030be565e9dd0a20aab064d",
+     "checks": [],
+     "seconds": 5
+    }
+   ],
+   "id": "f87f04ed55a08a0ded44e8731383f9c7416999f4"
+  },
+  {
+   "start": "63276c7cba57695ded5c1363b401e699e4abe400",
+   "heads": [
+    "58cf8ed6762c6c04cdef0057bc11137ae60777bc",
+    "9f175dfead28fcbff199778477d0586b931a9ba8"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "89c62357c2ec17860512eb0edfa06e64018ecf90"
+     },
+     "output": [
+      "landed #1 #2 as 16ddbf0605",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "16ddbf060518d5660355ac6eea87a0709671f988",
+       "base": "63276c7cba57695ded5c1363b401e699e4abe400"
+      }
+     ],
+     "left": [],
+     "final": "16ddbf060518d5660355ac6eea87a0709671f988",
+     "final_tree": "89c62357c2ec17860512eb0edfa06e64018ecf90",
+     "checks": [],
+     "seconds": 11
+    }
+   ],
+   "id": "be4889928d3a396d7a1476d1bac3288dac72f9ab"
+  },
+  {
+   "start": "221a19395a836fada12ebb2bac7bff00a666faa5",
+   "heads": [
+    "4835851cba129c57e73db42b42f8fb312340075c",
+    "2bad71741d2af801e376d5366d7ccbd75ef4005b"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "7f7db51c8d465ebea4520e71c5a0ac8d4de79316"
+     },
+     "output": [
+      "landed #1 #2 as 927f45e464",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "927f45e464710d5adbeb6302fe5979f87f52bc7f",
+       "base": "221a19395a836fada12ebb2bac7bff00a666faa5"
+      }
+     ],
+     "left": [],
+     "final": "927f45e464710d5adbeb6302fe5979f87f52bc7f",
+     "final_tree": "7f7db51c8d465ebea4520e71c5a0ac8d4de79316",
+     "checks": [],
+     "seconds": 35
+    }
+   ],
+   "id": "2532941b5920ea70d273844ee4e7ade2a1dfa64a"
+  },
+  {
+   "start": "208970b5b399133a41557db8b16ad6832180e6b7",
+   "heads": [
+    "0bbd8fd22e0447ec66c12e67afc973e95523451b",
+    "4f79e6e47da84bb72764ebd16e080c0c9522ca4b"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "9364ae1b0e74d4b9e83a6f744038231e6f2fff00"
+     },
+     "output": [
+      "landed #1 #2 as 9f25ec53f0",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "9f25ec53f03458d133f7c42729722631aca0c2ab",
+       "base": "208970b5b399133a41557db8b16ad6832180e6b7"
+      }
+     ],
+     "left": [],
+     "final": "9f25ec53f03458d133f7c42729722631aca0c2ab",
+     "final_tree": "9364ae1b0e74d4b9e83a6f744038231e6f2fff00",
+     "checks": [],
+     "seconds": 5
+    }
+   ],
+   "id": "0905c77db5acd286a6ba84a907c60ad2b15416dd"
+  },
+  {
+   "start": "3ab3a2a78b932a796e097f98d3a0aed65f51d4db",
+   "heads": [
+    "565c054bf2f8e6c2064b3876e75746382649f1d9",
+    "14610387fb3f1d1520dc3bdfecfa002754e6ac9b"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "4e925b55764f18bfdf2e48bb72ed6ac334127e4d"
+     },
+     "output": [
+      "landed #1 #2 as 904ef54c19",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "904ef54c196bae393de8ea1f171f044ac2364074",
+       "base": "3ab3a2a78b932a796e097f98d3a0aed65f51d4db"
+      }
+     ],
+     "left": [],
+     "final": "904ef54c196bae393de8ea1f171f044ac2364074",
+     "final_tree": "4e925b55764f18bfdf2e48bb72ed6ac334127e4d",
+     "checks": [],
+     "seconds": 14
+    }
+   ],
+   "id": "ff5b581e41405641000364bb546cf4920d56b9a4"
+  }
+ ]
+}

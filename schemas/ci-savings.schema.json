@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk ci savings --json",
+  "description": "One line of JSON on stdout after `yonk ci savings --json`: each GitHub Actions workflow's cost and what it caught, costliest first.",
+  "schema_version": 1,
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "days",
+    "every_hours",
+    "workflows",
+    "minutes",
+    "dollars",
+    "minutes_saved",
+    "dollars_saved",
+    "repeated_minutes",
+    "rounding_minutes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "yonk/ci-savings"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "days": {
+      "type": "number",
+      "minimum": 0,
+      "description": "The days the history covers."
+    },
+    "every_hours": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Hours between runs of a workflow with the advice `less`."
+    },
+    "workflows": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/workflow"
+      }
+    },
+    "minutes": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Billed minutes, estimated from a sample of each workflow's runs."
+    },
+    "dollars": {
+      "type": "number",
+      "minimum": 0,
+      "description": "At GitHub's list price."
+    },
+    "minutes_saved": {
+      "type": "number",
+      "minimum": 0
+    },
+    "dollars_saved": {
+      "type": "number",
+      "minimum": 0
+    },
+    "repeated_minutes": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Of the workflows that stay: spent on files the same workflow had already passed on."
+    },
+    "rounding_minutes": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Of the workflows that stay: billed but not used, because each job rounds up to a minute."
+    }
+  },
+  "$defs": {
+    "workflow": {
+      "type": "object",
+      "required": [
+        "workflow",
+        "runs",
+        "cancelled",
+        "failures",
+        "flaky",
+        "alone",
+        "minutes",
+        "dollars",
+        "advice",
+        "runs_after",
+        "minutes_saved",
+        "dollars_saved"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "workflow": {
+          "type": "string",
+          "description": "The workflow's file."
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Runs that were billed."
+        },
+        "cancelled": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failures": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Failed runs, without those that passed on the same commit in another run."
+        },
+        "flaky": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Runs that failed on a commit where another run of the workflow passed."
+        },
+        "alone": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Commits it failed on where no workflow that runs every time failed."
+        },
+        "minutes": {
+          "type": "number",
+          "minimum": 0
+        },
+        "dollars": {
+          "type": "number",
+          "minimum": 0
+        },
+        "advice": {
+          "enum": [
+            "less",
+            "keep",
+            "too-few",
+            "acts",
+            "event",
+            "unread",
+            "free",
+            "rare",
+            "not-per-push"
+          ]
+        },
+        "runs_after": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Runs left with the advice followed."
+        },
+        "minutes_saved": {
+          "type": "number",
+          "minimum": 0
+        },
+        "dollars_saved": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

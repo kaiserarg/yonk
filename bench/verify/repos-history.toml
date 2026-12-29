@@ -1,0 +1,72 @@
+# Repos for the `yonk verify --history 50` replay (bead yonk-z9wn5.4).
+# Written and committed before the first replay. Every saved result stores this
+# file's sha256, so a change here makes all of them stale.
+#
+# Selection rule: the 10 repos and commits of `bench/main-breaks/repos.toml`,
+# unchanged. This list was frozen for another question on 2026-12-24, before any
+# selection number existed. It holds 4 TypeScript, 3 Python and 3 Go repos, each
+# busy, with a permissive licence and a real test suite.
+#
+# No swaps: a repo with a poor result, an error or a timeout stays in the table.
+# `head` is the newest commit replayed; the replay follows first parents back.
+commits = 50
+
+[[repo]]
+name = "microsoft/vscode"
+lang = "ts"
+licence = "MIT"
+head = "6fe227983f68a2701f50dec21349805b388c7958"
+
+[[repo]]
+name = "vercel/next.js"
+lang = "ts"
+licence = "MIT"
+head = "f4e2a0146342763467ae273d4413cf6896e30f71"
+
+[[repo]]
+name = "backstage/backstage"
+lang = "ts"
+licence = "Apache-2.0"
+head = "c0844327254fe8386e500a28a1ebd3f93fabbee9"
+
+[[repo]]
+name = "supabase/supabase"
+lang = "ts"
+licence = "Apache-2.0"
+head = "2bf71395751145a14768f871608816fbf0c554b3"
+
+[[repo]]
+name = "home-assistant/core"
+lang = "python"
+licence = "Apache-2.0"
+head = "405d451f6e152405178ed2769cf8e83a4a22bde7"
+
+[[repo]]
+name = "apache/airflow"
+lang = "python"
+licence = "Apache-2.0"
+head = "ec2430922c36b3c63c79001a482f5b55aed28f7c"
+
+[[repo]]
+name = "mlflow/mlflow"
+lang = "python"
+licence = "Apache-2.0"
+head = "e47b8f21b7b065e0dfac84f6c82bc283ce7e3eb3"
+
+[[repo]]
+name = "kubernetes/kubernetes"
+lang = "go"
+licence = "Apache-2.0"
+head = "f5597849039484551ac478246d165f7dacd77bc2"
+
+[[repo]]
+name = "open-telemetry/opentelemetry-collector-contrib"
+lang = "go"
+licence = "Apache-2.0"
+head = "f74d34fe3057a45a4db66d402f8db6a1d4b50786"
+
+[[repo]]
+name = "temporalio/temporal"
+lang = "go"
+licence = "MIT"
+head = "3d5633b060526deb3c357ed5158a7518b1004c45"

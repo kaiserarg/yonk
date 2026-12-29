@@ -1,0 +1,70 @@
+version = 1
+revision = 3
+requires-python = ">=3.10"
+
+[[package]]
+name = "charset-normalizer"
+version = "3.4.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/charset-normalizer-3.4.2.tar.gz", hash = "sha256:charset-normalizer3.4.2", size = 1000 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/charset-normalizer-3.4.2-py3-none-any.whl", hash = "sha256:wcharset-normalizer3.4.2", size = 900 },
+]
+
+[[package]]
+name = "click"
+version = "8.2.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "colorama" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/click-8.2.1.tar.gz", hash = "sha256:click8.2.1", size = 1000 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/click-8.2.1-py3-none-any.whl", hash = "sha256:wclick8.2.1", size = 900 },
+]
+
+[[package]]
+name = "colorama"
+version = "0.4.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/colorama-0.4.6.tar.gz", hash = "sha256:colorama0.4.6", size = 1000 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/colorama-0.4.6-py3-none-any.whl", hash = "sha256:wcolorama0.4.6", size = 900 },
+]
+
+[[package]]
+name = "idna"
+version = "3.10"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/idna-3.10.tar.gz", hash = "sha256:idna3.10", size = 1000 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/idna-3.10-py3-none-any.whl", hash = "sha256:widna3.10", size = 900 },
+]
+
+[[package]]
+name = "itsdangerous"
+version = "2.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/itsdangerous-2.2.0.tar.gz", hash = "sha256:itsdangerous2.2.0", size = 1000 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/itsdangerous-2.2.0-py3-none-any.whl", hash = "sha256:witsdangerous2.2.0", size = 900 },
+]
+
+[[package]]
+name = "myapp"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "charset-normalizer" },
+    { name = "click" },
+    { name = "idna" },
+    { name = "itsdangerous" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "charset-normalizer", specifier = ">=1" },
+    { name = "click", specifier = ">=1" },
+    { name = "idna", specifier = ">=1" },
+    { name = "itsdangerous", specifier = ">=1" },
+]

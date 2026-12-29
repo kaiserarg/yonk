@@ -1,0 +1,352 @@
+[
+ {
+  "tool": "yonk",
+  "repo": "grafana/grafana",
+  "merge": "f25f78ec7bc3a90affb802f6ecd5e85ea19c4bb8",
+  "path": "public/app/features/logs/components/panel/InfiniteScroll.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "byte for byte the merge that landed",
+  "result_sha256": "2b84daa878cd0417ed36229a6bea3612b937850f77dda5f26babc43fb4ea4aca"
+ },
+ {
+  "tool": "yonk",
+  "repo": "grafana/grafana+pairs",
+  "merge": "0b2a486c19725eef034d3bd62ce6e0743d17f66a",
+  "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' import form and theirs' new import and draft tests, all there once; no use of the dropped name is left",
+  "result_sha256": "747bcfb717bc781f1ef38b8afd90e6c462e1bdcdb01cd3b54244f1ace4e26981"
+ },
+ {
+  "tool": "yonk",
+  "repo": "grafana/grafana+pairs",
+  "merge": "683498e9afd321e2ae29671047aff11638b40c32",
+  "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' import form and theirs' new import and draft tests, all there once; no use of the dropped name is left",
+  "result_sha256": "747bcfb717bc781f1ef38b8afd90e6c462e1bdcdb01cd3b54244f1ace4e26981"
+ },
+ {
+  "tool": "yonk",
+  "repo": "grafana/grafana+pairs",
+  "merge": "8011861474806a41debba3c260d302489ce9db27",
+  "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' import form and theirs' new import and draft tests, all there once; no use of the dropped name is left",
+  "result_sha256": "747bcfb717bc781f1ef38b8afd90e6c462e1bdcdb01cd3b54244f1ace4e26981"
+ },
+ {
+  "tool": "yonk",
+  "repo": "grafana/grafana+pairs",
+  "merge": "8e564fa118623d9098c01661acca5dd3c9852ca9",
+  "path": "pkg/storage/unified/resource/server.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' BookmarkFrequency and theirs' VectorBackend option are both there, and every call of newSearchServer has theirs' new argument",
+  "result_sha256": "65945dd3bf21e9fce580816fa10b4aa617ea01b2bd6d27a252c46c610a4bb91e"
+ },
+ {
+  "tool": "yonk",
+  "repo": "grafana/grafana+pairs",
+  "merge": "de628be19a6b2c539a233c40b95fe900721aea28",
+  "path": "pkg/services/featuremgmt/toggles_gen.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one new constant from each side, both there once with their comments",
+  "result_sha256": "25c0fda8ec68de58553de6cddfa7ada1cdd3f9881d7759397071cf950d2f5d5e"
+ },
+ {
+  "tool": "yonk",
+  "repo": "grafana/grafana+pairs",
+  "merge": "def47dd6142252fc73f7091d262d59601768a7c3",
+  "path": "public/app/core/components/AppChrome/ExtensionSidebar/extensionSidebarLayout.test.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "the names both sides add to one import are joined, and every new test of both sides is there once",
+  "result_sha256": "3c8daf1d8f464614480f02df76e892cfd444c3bbdb79c0c6c5c6edd29c88492b"
+ },
+ {
+  "tool": "yonk",
+  "repo": "grafana/grafana+pairs",
+  "merge": "def47dd6142252fc73f7091d262d59601768a7c3",
+  "path": "public/app/features/dashboard-scene/scene/DashboardScene.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' Composer mode and ours' lifecycle preview touch separate statements; every edit and import of both sides is there once",
+  "result_sha256": "35b8c973fa94a5dc071d34b90223ea51fc8884877bb4c2c392f24bd2bad9340a"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana",
+  "merge": "df66834304625f2b70beff09c2191c1262c58868",
+  "path": "public/app/features/explore/Logs/AdaptiveLogsIncludeDroppedLogs.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the file and one has more tests; byte for byte the merge that landed",
+  "result_sha256": "32f2fcdc7d32996d143bfe0d5fe151b3bd039ebde69ab832c06e0983a61f1d59"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana",
+  "merge": "f25f78ec7bc3a90affb802f6ecd5e85ea19c4bb8",
+  "path": "public/app/features/explore/Logs/Logs.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "both sides added the same tests and one has one more; byte for byte the merge that landed",
+  "result_sha256": "02e998ee20b92d0e6e6fc4b10d60bc50f695ef79a1148095011a4a2c4b30442a"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana",
+  "merge": "f25f78ec7bc3a90affb802f6ecd5e85ea19c4bb8",
+  "path": "public/app/features/logs/components/panel/InfiniteScroll.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "byte for byte the merge that landed",
+  "result_sha256": "2b84daa878cd0417ed36229a6bea3612b937850f77dda5f26babc43fb4ea4aca"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana+pairs",
+  "merge": "0b2a486c19725eef034d3bd62ce6e0743d17f66a",
+  "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' import form and theirs' new import and draft tests, all there once; no use of the dropped name is left",
+  "result_sha256": "747bcfb717bc781f1ef38b8afd90e6c462e1bdcdb01cd3b54244f1ace4e26981"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana+pairs",
+  "merge": "0f9401de3ab5a0901bf3b54c4c07ef98c5ef6274",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one new feature flag from each side in the same list, both there once and whole",
+  "result_sha256": "4510227e39ccb59a4c6e31aba254abb0ebbead3ce4fd0d058e3a66e6cdc32efd"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana+pairs",
+  "merge": "37e0497df80060a1718ec0cf1135eebf4ababa66",
+  "path": "packages/grafana-runtime/src/internal/openFeature/openfeature.gen.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one new flag constant and hook from each side, both there once in the generated order",
+  "result_sha256": "1d2a49580851dc0d7c69724568cff7f8e3021156a6e21c93e429c649546463f9"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana+pairs",
+  "merge": "37e0497df80060a1718ec0cf1135eebf4ababa66",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "four new feature flags from ours and one from theirs in the same list, all there once and whole",
+  "result_sha256": "2ce0e2a67dc0424ce54772fb5703bf8a0c525db62197d32ba0e729490f4dfd1d"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana+pairs",
+  "merge": "683498e9afd321e2ae29671047aff11638b40c32",
+  "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' import form and theirs' new import and draft tests, all there once; no use of the dropped name is left",
+  "result_sha256": "747bcfb717bc781f1ef38b8afd90e6c462e1bdcdb01cd3b54244f1ace4e26981"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana+pairs",
+  "merge": "8011861474806a41debba3c260d302489ce9db27",
+  "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' import form and theirs' new import and draft tests, all there once; no use of the dropped name is left",
+  "result_sha256": "747bcfb717bc781f1ef38b8afd90e6c462e1bdcdb01cd3b54244f1ace4e26981"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana+pairs",
+  "merge": "de628be19a6b2c539a233c40b95fe900721aea28",
+  "path": "packages/grafana-data/src/types/featureToggles.gen.ts",
+  "flagged": true,
+  "verdict": "right",
+  "reason": "one new optional flag from each side, both there once; yonk check flags meticulousAIRecorder as dropped, but the file declares it",
+  "result_sha256": "e166a0baba7a94d5f23e09edb987a1a83b4e6108aa7feede94a6258ac4fabb7f"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana+pairs",
+  "merge": "de628be19a6b2c539a233c40b95fe900721aea28",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one new feature flag from each side in the same list, both there once and whole",
+  "result_sha256": "f86d809d1c0b2770a1d4622ba029b685b0353de0f210cfb4c087f93872aace10"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana+pairs",
+  "merge": "de628be19a6b2c539a233c40b95fe900721aea28",
+  "path": "pkg/services/featuremgmt/toggles_gen.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one new constant from each side, both there once with their comments",
+  "result_sha256": "25c0fda8ec68de58553de6cddfa7ada1cdd3f9881d7759397071cf950d2f5d5e"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana+pairs",
+  "merge": "def47dd6142252fc73f7091d262d59601768a7c3",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one new feature flag from each side in the same list, both there once and whole",
+  "result_sha256": "c63dad6624c07e55d64aede84c8774f197ac32358c5355b7afdda2089eeb7633"
+ },
+ {
+  "tool": "weave",
+  "repo": "grafana/grafana+pairs",
+  "merge": "def47dd6142252fc73f7091d262d59601768a7c3",
+  "path": "public/app/features/dashboard-scene/scene/DashboardScene.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' Composer mode and ours' lifecycle preview touch separate statements; every edit and import of both sides is there once",
+  "result_sha256": "623fca7839c4fb546e059a1fa56fdf01b55841d5ab9de153862a573b4daf75f9"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana",
+  "merge": "f25f78ec7bc3a90affb802f6ecd5e85ea19c4bb8",
+  "path": "public/app/features/explore/Logs/Logs.test.tsx",
+  "flagged": true,
+  "verdict": "false_clean",
+  "reason": "the 11 tests both sides added are written twice, about 340 lines; the merge that landed has them once (flagged by yonk check)",
+  "result_sha256": "8c66193b15d13ee89ef3a20200d4ffdfe01dd6d286c0cc5d328ffd57715ac6ff"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "0b2a486c19725eef034d3bd62ce6e0743d17f66a",
+  "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' import form and theirs' new import and draft tests, all there once; no use of the dropped name is left",
+  "result_sha256": "747bcfb717bc781f1ef38b8afd90e6c462e1bdcdb01cd3b54244f1ace4e26981"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "0f9401de3ab5a0901bf3b54c4c07ef98c5ef6274",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one new feature flag from each side in the same list, both there once and whole",
+  "result_sha256": "329ecd93f545a3f6c38533ba14426e4c19bf7635630fdc7a360e0728f6b7dfa3"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "37e0497df80060a1718ec0cf1135eebf4ababa66",
+  "path": "packages/grafana-runtime/src/internal/openFeature/openfeature-types.gen.d.ts",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "the union has exactly the flag names of both sides, once each; only the layout is off, all 180 or so names stand on one line of a generated file",
+  "result_sha256": "4c22368c78f5e7de14c373a19080f04de69410d18c548fad5c860f473b773fec"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "37e0497df80060a1718ec0cf1135eebf4ababa66",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "four new feature flags from ours and one from theirs in the same list, all there once and whole",
+  "result_sha256": "2ce0e2a67dc0424ce54772fb5703bf8a0c525db62197d32ba0e729490f4dfd1d"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "37e0497df80060a1718ec0cf1135eebf4ababa66",
+  "path": "pkg/services/featuremgmt/toggles_gen.json",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one new flag object from each side, both there once; the JSON is valid",
+  "result_sha256": "5bb75062aab786f89b72db8819e9285711605c4c8a52de8797756b03a2683a5e"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "514156d1667820636ccb3fd71194e72c4444179d",
+  "path": "pkg/services/featuremgmt/toggles_gen.json",
+  "flagged": false,
+  "verdict": "false_clean",
+  "reason": "both sides added the flag flameGraph.tableNg with other timestamps, and the list now has it twice",
+  "result_sha256": "54fe3a17a07326735d1b66ed6bec8b16817835e9a05de62997b4505ec04be930"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "683498e9afd321e2ae29671047aff11638b40c32",
+  "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' import form and theirs' new import and draft tests, all there once; no use of the dropped name is left",
+  "result_sha256": "747bcfb717bc781f1ef38b8afd90e6c462e1bdcdb01cd3b54244f1ace4e26981"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "8011861474806a41debba3c260d302489ce9db27",
+  "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "ours' import form and theirs' new import and draft tests, all there once; no use of the dropped name is left",
+  "result_sha256": "747bcfb717bc781f1ef38b8afd90e6c462e1bdcdb01cd3b54244f1ace4e26981"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "8e564fa118623d9098c01661acca5dd3c9852ca9",
+  "path": "pkg/storage/unified/client.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "StorageMetrics of ours and VectorBackend of theirs are both passed on; only the gofmt alignment of one line is off",
+  "result_sha256": "3af636e79715fe869550f907ad40d1803a02690ed4ad09130228c89b631e060c"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "de628be19a6b2c539a233c40b95fe900721aea28",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one new feature flag from each side in the same list, both there once and whole",
+  "result_sha256": "f86d809d1c0b2770a1d4622ba029b685b0353de0f210cfb4c087f93872aace10"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "def47dd6142252fc73f7091d262d59601768a7c3",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "one new feature flag from each side in the same list, both there once and whole",
+  "result_sha256": "7563078e27cb10b80e773ab3b7b0bdb36aa764ceed889268c70d555b6bb86988"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "def47dd6142252fc73f7091d262d59601768a7c3",
+  "path": "public/app/features/dashboard-scene/scene/DashboardScene.tsx",
+  "flagged": false,
+  "verdict": "right",
+  "reason": "theirs' Composer mode and ours' lifecycle preview touch separate statements; every edit and import of both sides is there once",
+  "result_sha256": "35b8c973fa94a5dc071d34b90223ea51fc8884877bb4c2c392f24bd2bad9340a"
+ }
+]

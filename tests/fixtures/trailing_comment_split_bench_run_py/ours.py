@@ -1,0 +1,792 @@
+#!/usr/bin/env python3
+"""End-to-end benchmark (bead yonk-slg.68): time and tokens from merge to a
+green build, with plain git and with Yonk as the merge driver.
+
+Per-file merge speed (Yonk 6.6 ms against git's 2.1 ms) measures the wrong
+thing. What an agent pays is the whole job: merge, resolve what is left,
+build, read the failure if the build is red, fix, build again. This replays
+real merge commits and measures that job both ways.
+
+For each repo in a config (default `bench/e2e/repos.toml`), the newest
+`scan` two-parent merges of the pinned `head` are merged again, once with
+plain git and once with Yonk as the merge driver. A merge where either one
+leaves a conflict is a *case*. The human merge commit M is the ground
+truth: its build must be green (a red baseline skips the case). Then, for
+each mode (`git`, `yonk`):
+
+1. merge: `git merge --no-commit` of the second parent into the first,
+   timed (wall clock, `merge_s`);
+2. resolve: every file left unmerged is resolved with the human's answer
+   (M's version). Its token cost is what an agent pays to resolve it by hand,
+   the bench/tokens model (`bench/tokens/tokens.mjs`, `resolutionCost`):
+   read the conflict hunks with 3 lines of context, then one
+   search-and-replace tool call per hunk whose old_string is the hunk with
+   its markers and whose new_string is M's text for that hunk. A conflict
+   with no markers (modify/delete, binary) costs one `git checkout` command;
+3. build: the repo's `build` commands, timed (`build_s`);
+4. a red build means a clean merge was wrong. The agent reads the build
+   output (last 60 lines) and `git diff` against M for the files that still
+   differ, and writes the fix (one edit per diff hunk); the files are set
+   to M's version and the build runs again (`fix_s`).
+
+`time_to_green_s` = merge + builds, with no agent think time (the tokens
+stand for that). `tokens` = resolve + read failure + fix. A case is a
+*caught break* when git's clean result builds red and Yonk's builds green
+(Yonk conflicted on the file git merged wrong, and the human answer went
+in). A case where Yonk's build is red and git's is green is a
+*Yonk break* (a false clean merge, the worst bug) and is reported first.
+
+The per-case metric lives in `measure_mode` and `case_record`; real-agent
+YonkBench (yonk-61c1) can reuse `Mode`/`summarize` with measured tokens in
+place of the model.
+
+    python3 -I bench/e2e/run.py [--config FILE] [--only NAME,..] [--work DIR]
+        [--yonk PATH] [--out FILE] [--markdown FILE] [--cases N] [--scan N]
+    python3 -I bench/e2e/run.py --render bench/e2e/results.json
+
+Tokens: with `bench/tokens/node_modules` installed (`npm ci` there) the
+counts use o200k_base, as bench/tokens does; otherwise the estimate is
+bytes / 4 (yonk's own budget convention). The JSON names which one ran.
+
+Only cloning and the repos' `setup` commands (go mod download, pip
+install) touch the network; a repo entry with `path` instead of `url` runs
+on a local repository, which is how the offline smoke test works. Python
+3.11+ standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+DEFAULT_TIMEOUT = 900
+BUILD_TAIL_LINES = 60
+CONTEXT = 3
+MODES = ("git", "yonk")
+
+# ---------------------------------------------------------------------------
+# Token model (pure; unit-tested).
+
+
+def estimate_tokens(s: str) -> int:
+    """yonk's budget convention: 1 token ~ 4 bytes."""
+    if not s:
+        return 0
+    return (len(s.encode("utf-8")) + 3) // 4
+
+
+class Tokenizer:
+    """Counts tokens with o200k_base through node and bench/tokens'
+    node_modules when they are installed, else `estimate_tokens`."""
+
+    def __init__(self, force_estimate: bool = False):
+        self.name = "bytes/4"
+        self._proc: Optional[subprocess.Popen] = None
+        mods = ROOT / "bench" / "tokens" / "node_modules" / "js-tiktoken"
+        if force_estimate or not mods.is_dir() or not shutil.which("node"):
+            return
+        script = (
+            "const {Tiktoken}=require('js-tiktoken/lite');"
+            "const o=require('js-tiktoken/ranks/o200k_base');"
+            "const e=new Tiktoken(o.default||o);"
+            "const rl=require('readline').createInterface({input:process.stdin});"
+            "rl.on('line',l=>{const s=JSON.parse(l);"
+            "process.stdout.write(String(s?e.encode(s,'all').length:0)+'\\n')});"
+        )
+        try:
+            self._proc = subprocess.Popen(
+                ["node", "-e", script],
+                cwd=ROOT / "bench" / "tokens",
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            if self.count("probe") <= 0:
+                raise OSError("tokenizer answered 0")
+            self.name = "o200k_base"
+        except (OSError, ValueError):
+            self.close()
+            self._proc = None
+            self.name = "bytes/4"
+
+    def count(self, s: str) -> int:
+        if self._proc is None or self._proc.stdin is None or self._proc.stdout is None:
+            return estimate_tokens(s)
+        try:
+            self._proc.stdin.write(json.dumps(s) + "\n")
+            self._proc.stdin.flush()
+            return int(self._proc.stdout.readline())
+        except (OSError, ValueError) as e:
+            raise BenchError(f"the o200k tokenizer (node) stopped: {e}") from e
+
+    def close(self) -> None:
+        if self._proc is not None:
+            try:
+                if self._proc.stdin:
+                    self._proc.stdin.close()
+                self._proc.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                self._proc.kill()
+            finally:
+                if self._proc.stdout:
+                    self._proc.stdout.close()
+
+
+@dataclass
+class Block:
+    start: int  # line index of `<<<<<<<`
+    end: int  # line index of `>>>>>>>`
+
+
+def conflict_blocks(text: str) -> Tuple[List[str], List[Block]]:
+    """The conflict blocks of a file with git (or Yonk) conflict markers, as
+    bench/tokens/tokens.mjs `conflictBlocks` finds them."""
+    lines = text.split("\n")
+    blocks: List[Block] = []
+    i = 0
+    while i < len(lines):
+        if not lines[i].startswith("<<<<<<<"):
+            i += 1
+            continue
+        mid = end = -1
+        for j in range(i + 1, len(lines)):
+            if lines[j].startswith("=======") and mid < 0:
+                mid = j
+            elif lines[j].startswith(">>>>>>>") and mid >= 0:
+                end = j
+                break
+        if end < 0:
+            break
+        blocks.append(Block(i, end))
+        i = end + 1
+    return lines, blocks
+
+
+def _find_seq(hay: List[str], needle: List[str], start: int) -> int:
+    """Index of the first occurrence of `needle` in `hay` at or after
+    `start`, or -1. An empty needle matches at `start`."""
+    if not needle:
+        return start
+    n = len(needle)
+    for i in range(start, len(hay) - n + 1):
+        if hay[i : i + n] == needle:
+            return i
+    return -1
+
+
+def answers_for(lines: List[str], blocks: List[Block], answer: List[str]) -> List[str]:
+    """M's text for each conflict block, in order: the lines of `answer`
+    between the block's unchanged context above and below (up to 3 lines
+    each side, stopping at a neighbouring block). The search walks forward
+    through the answer from where the previous block's answer ended, so a
+    common context line (a blank line, a `}`) matches next to the block, not
+    the first one in the file. Context that is not found falls back to fewer
+    lines, then to the answer's rest (above) or end (below)."""
+    out: List[str] = []
+    cursor = 0
+    prev_end = -1
+    for k, b in enumerate(blocks):
+        next_start = blocks[k + 1].start if k + 1 < len(blocks) else len(lines)
+        lo = -1
+        for n in range(min(CONTEXT, b.start - prev_end - 1), 0, -1):
+            i = _find_seq(answer, lines[b.start - n : b.start], cursor)
+            if i >= 0:
+                lo = i + n
+                break
+        if lo < 0:
+            lo = cursor
+        hi = -1
+        for n in range(min(CONTEXT, next_start - b.end - 1), 0, -1):
+            i = _find_seq(answer, lines[b.end + 1 : b.end + 1 + n], lo)
+            if i >= 0:
+                hi = i
+                break
+        if hi < 0:
+            hi = len(answer)
+        out.append("\n".join(answer[lo:hi]))
+        cursor = hi
+        prev_end = b.end
+    return out
+
+
+def resolution_tokens(path: str, conflicted: str, answer: str, count: Callable[[str], int]) -> Dict[str, int]:
+    """What an agent pays to resolve one conflicted file to `answer` by hand
+    (bench/tokens' model): read the hunks with 3 lines of context, then one
+    search-and-replace per hunk."""
+    lines, blocks = conflict_blocks(conflicted)
+    if not blocks:
+        cmd = json.dumps({"command": f"git checkout --theirs -- {shlex.quote(path)}"})
+        return {"hunks": 0, "read": 0, "write": count(cmd)}
+    hunks = [
+        "\n".join(lines[max(0, b.start - CONTEXT) : min(len(lines), b.end + CONTEXT + 1)])
+        for b in blocks
+    ]
+    read = count("\n...\n".join(hunks))
+    write = 0
+    for b, new in zip(blocks, answers_for(lines, blocks, answer.split("\n"))):
+        call = {
+            "file_path": path,
+            "old_string": "\n".join(lines[b.start : b.end + 1]),
+            "new_string": new,
+        }
+        write += count(json.dumps(call))
+    return {"hunks": len(blocks), "read": read, "write": write}
+
+
+def diff_hunk_count(diff: str) -> int:
+    return sum(1 for l in diff.split("\n") if l.startswith("@@"))
+
+
+def fix_tokens(build_output: str, diff: str, count: Callable[[str], int]) -> Dict[str, int]:
+    """What an agent pays after a red build: read the failure (last
+    BUILD_TAIL_LINES lines) and the diff against the right answer, then
+    write one edit per diff hunk (the edits carry the diff's text, so the
+    write is the diff's size)."""
+    tail = "\n".join(build_output.rstrip("\n").split("\n")[-BUILD_TAIL_LINES:])
+    return {"read": count(tail) + count(diff), "write": count(diff), "hunks": diff_hunk_count(diff)}
+
+
+# ---------------------------------------------------------------------------
+# Records and summaries (pure; unit-tested).
+
+
+@dataclass
+class Mode:
+    """One mode's job on one merge: merge, resolve, build (and fix)."""
+
+    conflicted_files: int = 0
+    conflict_hunks: int = 0
+    merge_s: float = 0.0
+    build_s: float = 0.0
+    fix_s: float = 0.0
+    first_build_green: bool = True
+    green: bool = True
+    resolve_tokens: int = 0
+    fix_tokens: int = 0
+    # Files that still differ from M once the conflicts took M's answer: the
+    # clean part of the merge chose otherwise than the human (wrong, or an
+    # edit the human made in the merge commit itself), whatever the build says.
+    differs_from_human: List[str] = field(default_factory=list)
+
+    @property
+    def time_to_green_s(self) -> float:
+        return self.merge_s + self.build_s + self.fix_s
+
+    @property
+    def tokens(self) -> int:
+        return self.resolve_tokens + self.fix_tokens
+
+    def to_json(self) -> Dict[str, Any]:
+        d = asdict(self)
+        d["time_to_green_s"] = round(self.time_to_green_s, 3)
+        d["tokens"] = self.tokens
+        for k in ("merge_s", "build_s", "fix_s"):
+            d[k] = round(d[k], 3)
+        return d
+
+
+def case_record(repo: str, commit: str, git: Mode, yonk: Mode, baseline_s: float) -> Dict[str, Any]:
+    return {
+        "repo": repo,
+        "commit": commit[:12],
+        "baseline_build_s": round(baseline_s, 3),
+        "git": git.to_json(),
+        "yonk": yonk.to_json(),
+        # Yonk must have conflicted where git merged cleanly: a green build
+        # alone could be a flaky one.
+        "caught_break": (not git.first_build_green) and yonk.first_build_green and yonk.conflicted_files > 0,
+        "yonk_break": (not yonk.first_build_green) and git.first_build_green,
+    }
+
+
+def _median(xs: Sequence[float]) -> Optional[float]:
+    return round(statistics.median(xs), 3) if xs else None
+
+
+def summarize(cases: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Totals and medians over case records, both ways, plus breaks."""
+    out: Dict[str, Any] = {"cases": len(cases)}
+    for m in MODES:
+        ttg = [c[m]["time_to_green_s"] for c in cases]
+        tok = [c[m]["tokens"] for c in cases]
+        out[m] = {
+            "median_time_to_green_s": _median(ttg),
+            "total_time_to_green_s": round(sum(ttg), 3),
+            "median_tokens": _median(tok),
+            "total_tokens": sum(tok),
+            "conflicted_files": sum(c[m]["conflicted_files"] for c in cases),
+            "conflict_hunks": sum(c[m]["conflict_hunks"] for c in cases),
+            "merges_conflicted": sum(1 for c in cases if c[m]["conflicted_files"]),
+            "red_first_builds": sum(1 for c in cases if not c[m]["first_build_green"]),
+            "never_green": sum(1 for c in cases if not c[m]["green"]),
+        }
+    out["caught_breaks"] = sum(1 for c in cases if c["caught_break"])
+    out["yonk_breaks"] = sum(1 for c in cases if c["yonk_break"])
+    g, y = out["git"]["total_tokens"], out["yonk"]["total_tokens"]
+    out["tokens_saved_pct"] = round(100.0 * (g - y) / g, 1) if g else None
+    gt, yt = out["git"]["total_time_to_green_s"], out["yonk"]["total_time_to_green_s"]
+    out["time_saved_pct"] = round(100.0 * (gt - yt) / gt, 1) if gt else None
+    return out
+
+
+def render_markdown(doc: Dict[str, Any]) -> str:
+    """The docs/BENCHMARK.md tables for a results document."""
+    rows = [("all repos", doc["summary"])] + [(r["name"], r["summary"]) for r in doc["repos"]]
+    out = [
+        f"Tokens: {doc['tokenizer']}. Cases: merges where git or Yonk left a conflict and the human merge builds green.",
+        "",
+        "| Repo | Cases | Median time to green, git / Yonk (s) | Total time, git / Yonk (s) | Median tokens, git / Yonk | Total tokens, git / Yonk | Tokens saved | Red first builds, git / Yonk | Caught breaks | Yonk breaks |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+
+    def f(x: Any) -> str:
+        if x is None:
+            return "n/a"
+        if isinstance(x, float):
+            return f"{x:,.2f}".rstrip("0").rstrip(".") if x % 1 else f"{int(x):,}"
+        return f"{x:,}"
+
+    for name, s in rows:
+        g, y = s["git"], s["yonk"]
+        saved = "n/a" if s["tokens_saved_pct"] is None else f"{s['tokens_saved_pct']}%"
+        out.append(
+            f"| {name} | {s['cases']} | {f(g['median_time_to_green_s'])} / {f(y['median_time_to_green_s'])}"
+            f" | {f(g['total_time_to_green_s'])} / {f(y['total_time_to_green_s'])}"
+            f" | {f(g['median_tokens'])} / {f(y['median_tokens'])}"
+            f" | {f(g['total_tokens'])} / {f(y['total_tokens'])} | {saved}"
+            f" | {g['red_first_builds']} / {y['red_first_builds']} | {s['caught_breaks']} | {s['yonk_breaks']} |"
+        )
+    skipped = [r for r in doc["repos"] if r.get("skipped")]
+    if skipped:
+        out.append("")
+    for r in skipped:
+        n = sum(r["skipped"].values())
+        why = ", ".join(f"{k} {v}" for k, v in sorted(r["skipped"].items()))
+        out.append(f"- {r['name']}: {n} merge{'s' if n != 1 else ''} skipped ({why}).")
+    return "\n".join(out) + "\n"
+
+
+def combine(docs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """One results document from several runs (say, one per repo): repos
+    joined in order, the summary recomputed over all their cases."""
+    if not docs:
+        raise BenchError("nothing to combine")
+    for d in docs:
+        if d.get("schema") != "yonk-e2e-bench/1":
+            raise BenchError(f"not an e2e results document: schema {d.get('schema')!r}")
+    if len({d["tokenizer"] for d in docs}) > 1:
+        raise BenchError("the runs used different tokenizers")
+    repos = [r for d in docs for r in d["repos"]]
+    out = dict(docs[-1])
+    out["yonk"] = sorted({d["yonk"] for d in docs})[0] if len({d["yonk"] for d in docs}) == 1 else [d["yonk"] for d in docs]
+    out["repos"] = repos
+    out["summary"] = summarize([c for r in repos for c in r["cases"]])
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Running (git, builds).
+
+
+class BenchError(Exception):
+    pass
+
+
+def git_env() -> Dict[str, str]:
+    env = dict(os.environ)
+    # Neither the user's global config (a `merge.yonk.driver`, hooks) nor
+    # their attributes may leak into either mode.
+    env.update(
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_TERMINAL_PROMPT="0",
+        YONK_STATS="0",
+        GIT_AUTHOR_NAME="yonk-bench",
+        GIT_AUTHOR_EMAIL="bench@yonk.invalid",
+        GIT_COMMITTER_NAME="yonk-bench",
+        GIT_COMMITTER_EMAIL="bench@yonk.invalid",
+    )
+    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(k, None)
+    return env
+
+
+def git(cwd: Path, *args: str, check: bool = True, env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
+    r = subprocess.run(
+        ["git", *args], cwd=cwd, capture_output=True, text=True, env=env or git_env(), errors="replace"
+    )
+    if check and r.returncode != 0:
+        raise BenchError(f"git {' '.join(args)} in {cwd}: {r.stderr.strip()}")
+    return r
+
+
+@dataclass
+class RepoCfg:
+    name: str
+    url: Optional[str]
+    path: Optional[str]
+    head: str
+    build: List[str]
+    setup: List[str]
+    scan: int
+    cases: int
+    timeout: int
+    env: Dict[str, str]
+
+
+def load_config(path: Path) -> List[RepoCfg]:
+    try:
+        raw = tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise BenchError(f"{path}: {e}") from e
+    repos = []
+    for i, r in enumerate(raw.get("repo", [])):
+        if not isinstance(r, dict) or not r.get("name") or not (r.get("url") or r.get("path")):
+            raise BenchError(f"{path}: repo[{i}] needs `name` and `url` or `path`")
+        build = r.get("build")
+        if not isinstance(build, list) or not build or not all(isinstance(c, str) for c in build):
+            raise BenchError(f"{path}: repo {r['name']}: `build` must be a non-empty list of commands")
+        p = r.get("path")
+        if p and not os.path.isabs(p):
+            p = str((path.parent / p).resolve())
+        repos.append(
+            RepoCfg(
+                name=r["name"],
+                url=r.get("url"),
+                path=p,
+                head=r.get("head", "HEAD"),
+                build=build,
+                setup=list(r.get("setup", [])),
+                scan=int(r.get("scan", 200)),
+                cases=int(r.get("cases", 10)),
+                timeout=int(r.get("timeout", DEFAULT_TIMEOUT)),
+                env=dict(r.get("env", {})),
+            )
+        )
+    return repos
+
+
+def yonk_attributes(yonk: str) -> str:
+    """The attribute lines `yonk setup` writes, read from a dry run in a
+    scratch repository so this stays in step with the binary."""
+    with tempfile.TemporaryDirectory(prefix="yonk-e2e-attr-") as d:
+        git(Path(d), "init", "-q")
+        r = subprocess.run([yonk, "setup", "--no-merge-check"], cwd=d, capture_output=True, text=True, env=git_env())
+        attrs = Path(d) / ".gitattributes"
+        if r.returncode != 0 or not attrs.is_file():
+            raise BenchError(f"`yonk setup` failed: {r.stderr.strip()}")
+        return "".join(l + "\n" for l in attrs.read_text().splitlines() if "merge=yonk" in l)
+
+
+class Runner:
+    def __init__(self, cfg: RepoCfg, src: Path, work: Path, yonk: str, tok: Tokenizer, log: Callable[[str], None]):
+        self.cfg, self.src, self.work, self.yonk, self.tok, self.log = cfg, src, work, yonk, tok, log
+        self.clones: Dict[str, Path] = {}
+        self.env = git_env()
+        for k, v in cfg.env.items():
+            self.env[k] = v.replace("{clone}", str(work / "build"))
+
+    def prepare(self) -> None:
+        """One scratch clone per mode (shared objects), plus one for builds:
+        builds always run in the same directory, so build caches (go's,
+        node_modules) are reused and timings compare like with like."""
+        for m in (*MODES, "build"):
+            d = self.work / m
+            if d.exists():
+                shutil.rmtree(d)
+            git(self.work, "clone", "-q", "--shared", "--no-checkout", str(self.src), str(d))
+            git(d, "config", "core.hooksPath", os.devnull)
+            git(d, "config", "rerere.enabled", "false")
+            self.clones[m] = d
+        y = self.clones["yonk"]
+        git(y, "config", "merge.yonk.driver", f"{shlex.quote(self.yonk)} merge --marker-size %L %O %A %B %P")
+        git(y, "config", "merge.yonk.name", "yonk")
+        # info/attributes outranks the repo's own .gitattributes.
+        (y / ".git" / "info").mkdir(parents=True, exist_ok=True)
+        (y / ".git" / "info" / "attributes").write_text(yonk_attributes(self.yonk))
+        b = self.clones["build"]
+        git(b, "checkout", "-q", "--detach", self.cfg.head)
+        for cmd in self.cfg.setup:
+            self.log(f"  setup: {cmd}")
+            r = subprocess.run(cmd, shell=True, cwd=b, env=self.env, capture_output=True, text=True)
+            if r.returncode != 0:
+                raise BenchError(f"setup `{cmd}` failed: {r.stderr.strip()[-500:]}")
+
+    def candidates(self) -> List[str]:
+        r = git(self.src, "rev-list", "--merges", "--max-parents=2", f"--max-count={self.cfg.scan}", self.cfg.head)
+        return [l for l in r.stdout.split("\n") if l]
+
+    # -- one mode -----------------------------------------------------------
+
+    def merge(self, mode: str, commit: str) -> Tuple[float, List[str], bool]:
+        """Merge M^2 into M^1 in `mode`'s clone. Returns wall time, the
+        unmerged paths, and whether git ran at all (False: an error that is
+        not a conflict)."""
+        d = self.clones[mode]
+        git(d, "reset", "-q", "--hard")
+        git(d, "checkout", "-q", "-f", "--detach", f"{commit}^1")
+        git(d, "clean", "-qfdx")
+        t = time.perf_counter()
+        r = git(d, "merge", "--no-commit", "--no-ff", "-q", f"{commit}^2", check=False, env=self.env)
+        dt = time.perf_counter() - t
+        un = git(d, "diff", "--name-only", "--diff-filter=U", "-z").stdout.split("\0")
+        unmerged = sorted(p for p in un if p)
+        ok = r.returncode == 0 or bool(unmerged)
+        return dt, unmerged, ok
+
+    def resolve(self, mode: str, commit: str, unmerged: List[str], m: Mode) -> None:
+        d = self.clones[mode]
+        for p in unmerged:
+            f = d / p
+            try:
+                text = f.read_text() if f.is_file() else ""
+            except UnicodeDecodeError:
+                text = ""
+            ans = git(d, "show", f"{commit}:{p}", check=False)
+            cost = resolution_tokens(p, text, ans.stdout if ans.returncode == 0 else "", self.tok.count)
+            m.conflict_hunks += cost["hunks"]
+            m.resolve_tokens += cost["read"] + cost["write"]
+        self.take_answer(d, commit, unmerged)
+
+    def take_answer(self, d: Path, commit: str, paths: List[str]) -> None:
+        """Set `paths` to M's version (removing the ones M deleted)."""
+        in_m = set(git(d, "ls-tree", "-r", "--name-only", "-z", commit, "--", *paths).stdout.split("\0")) if paths else set()
+        keep = [p for p in paths if p in in_m]
+        gone = [p for p in paths if p not in in_m]
+        for i in range(0, len(keep), 200):
+            git(d, "checkout", commit, "--", *keep[i : i + 200])
+        for p in gone:
+            git(d, "rm", "-q", "-f", "--ignore-unmatch", "--", p)
+
+    def differs_from(self, mode: str, commit: str) -> List[str]:
+        d = self.clones[mode]
+        git(d, "add", "-A")
+        out = git(d, "diff", "--cached", "--no-renames", "--name-only", "-z", commit).stdout.split("\0")
+        return sorted(p for p in out if p)
+
+    def build(self, tree_of: Optional[str], commit: str) -> Tuple[bool, float, str]:
+        """Put the build clone at `commit` with `tree_of`'s working tree (a
+        mode clone; None: the commit itself) and run the build commands."""
+        b = self.clones["build"]
+        git(b, "checkout", "-q", "-f", "--detach", commit)
+        git(b, "clean", "-qfd")  # keep ignored files: build caches, venvs
+        if tree_of is not None:
+            src = self.clones[tree_of]
+            for p in self.differs_from(tree_of, commit):
+                s, t = src / p, b / p
+                if s.exists() or s.is_symlink():
+                    t.parent.mkdir(parents=True, exist_ok=True)
+                    if t.exists() or t.is_symlink():
+                        t.unlink() if not t.is_dir() or t.is_symlink() else shutil.rmtree(t)
+                    shutil.copy2(s, t, follow_symlinks=False)
+                elif t.exists() or t.is_symlink():
+                    t.unlink() if not t.is_dir() or t.is_symlink() else shutil.rmtree(t)
+        t0 = time.perf_counter()
+        out: List[str] = []
+        ok = True
+        for cmd in self.cfg.build:
+            cmd = cmd.replace("{yonk}", shlex.quote(self.yonk)).replace("{base}", f"{commit}^1")
+            try:
+                r = subprocess.run(
+                    cmd, shell=True, cwd=b, env=self.env, capture_output=True, text=True,
+                    timeout=self.cfg.timeout, errors="replace",
+                )
+            except subprocess.TimeoutExpired:
+                out.append(f"timeout after {self.cfg.timeout}s: {cmd}")
+                ok = False
+                break
+            out.append(r.stdout + r.stderr)
+            if r.returncode != 0:
+                ok = False
+                break
+        return ok, time.perf_counter() - t0, "\n".join(out)
+
+    def measure_mode(self, mode: str, commit: str, merge_s: float, unmerged: List[str]) -> Mode:
+        m = Mode(conflicted_files=len(unmerged), merge_s=merge_s)
+        self.resolve(mode, commit, unmerged, m)
+        m.differs_from_human = self.differs_from(mode, commit)
+        ok, dt, out = self.build(mode, commit)
+        m.build_s, m.first_build_green, m.green = dt, ok, ok
+        if not ok:
+            d = self.clones[mode]
+            diff = git(d, "diff", "--cached", "--no-renames", commit, "-R", "--", *m.differs_from_human).stdout if m.differs_from_human else ""
+            cost = fix_tokens(out, diff, self.tok.count)
+            m.fix_tokens = cost["read"] + cost["write"]
+            self.take_answer(d, commit, m.differs_from_human)
+            ok, dt, _ = self.build(mode, commit)
+            m.fix_s, m.green = dt, ok
+        return m
+
+
+def run_repo(cfg: RepoCfg, work: Path, yonk: str, tok: Tokenizer, log: Callable[[str], None], fresh: bool) -> Dict[str, Any]:
+    work.mkdir(parents=True, exist_ok=True)
+    if cfg.path:
+        src = Path(cfg.path)
+    else:
+        src = work / "src"
+        if fresh and src.exists():
+            shutil.rmtree(src)
+        if not src.exists():
+            log(f"  cloning {cfg.url}")
+            git(work, "clone", "-q", "--no-checkout", cfg.url or "", str(src))
+        if git(src, "cat-file", "-e", f"{cfg.head}^{{commit}}", check=False).returncode != 0:
+            git(src, "fetch", "-q", "origin", cfg.head)
+    run = Runner(cfg, src, work / "w", yonk, tok, log)
+    (work / "w").mkdir(exist_ok=True)
+    run.prepare()
+    cases: List[Dict[str, Any]] = []
+    skipped: Dict[str, int] = {}
+
+    def skip(why: str) -> None:
+        skipped[why] = skipped.get(why, 0) + 1
+
+    for commit in run.candidates():
+        if len(cases) >= cfg.cases:
+            break
+        merged = {}
+        for mode in MODES:
+            merged[mode] = run.merge(mode, commit)
+        if not all(ok for _, _, ok in merged.values()):
+            skip("merge error")
+            continue
+        if not merged["git"][1] and not merged["yonk"][1]:
+            continue  # clean both ways: not a case
+        ok, base_s, out = run.build(None, commit)
+        if not ok:
+            skip("human merge builds red")
+            last = next((l for l in reversed(out.strip().split("\n")) if l.strip()), "")
+            log(f"  {commit[:12]}: human merge builds red, skipped: {last[:200]}")
+            continue
+        # Alternate which mode builds first, so neither always gets the
+        # build cache the other just warmed.
+        order = MODES if len(cases) % 2 == 0 else MODES[::-1]
+        modes = {mode: run.measure_mode(mode, commit, merged[mode][0], merged[mode][1]) for mode in order}
+        rec = case_record(cfg.name, commit, modes["git"], modes["yonk"], base_s)
+        cases.append(rec)
+        log(
+            f"  {commit[:12]}: git {rec['git']['conflicted_files']} conflicted, {rec['git']['tokens']} tok,"
+            f" {rec['git']['time_to_green_s']}s; yonk {rec['yonk']['conflicted_files']} conflicted,"
+            f" {rec['yonk']['tokens']} tok, {rec['yonk']['time_to_green_s']}s"
+            + ("; CAUGHT BREAK" if rec["caught_break"] else "")
+            + ("; YONK BREAK" if rec["yonk_break"] else "")
+        )
+    return {"name": cfg.name, "head": cfg.head, "build": cfg.build, "cases": cases, "skipped": skipped, "summary": summarize(cases)}
+
+
+def find_yonk(arg: Optional[str]) -> str:
+    cand = arg or os.environ.get("YONK_BIN")
+    if not cand:
+        builds = [ROOT / "target" / p / "yonk" for p in ("release", "debug")]
+        builds = [b for b in builds if b.is_file()]
+        if builds:
+            cand = str(max(builds, key=lambda b: b.stat().st_mtime))
+        else:
+            cand = shutil.which("yonk")
+    if not cand or not Path(cand).is_file():
+        raise BenchError("no yonk binary: pass --yonk, set YONK_BIN or run cargo build")
+    return os.path.abspath(cand)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--config", type=Path, default=HERE / "repos.toml")
+    ap.add_argument("--only", help="comma-separated repo names")
+    ap.add_argument("--work", type=Path, default=Path(tempfile.gettempdir()) / "yonk-e2e-bench")
+    ap.add_argument("--yonk")
+    ap.add_argument("--out", type=Path)
+    ap.add_argument("--markdown", type=Path)
+    ap.add_argument("--cases", type=int, help="override every repo's `cases`")
+    ap.add_argument("--scan", type=int, help="override every repo's `scan`")
+    ap.add_argument("--estimate-tokens", action="store_true", help="bytes/4 even when the tokenizer is installed")
+    ap.add_argument("--fresh", action="store_true", help="re-clone instead of reusing clones under --work")
+    ap.add_argument("--render", type=Path, help="print the markdown table for a results file and exit")
+    ap.add_argument("--combine", type=Path, nargs="+", metavar="RUN.json",
+                    help="join several results files (one per repo run) into one, written to --out")
+    ap.add_argument("-q", "--quiet", action="store_true")
+    a = ap.parse_args(argv)
+
+    def log(msg: str) -> None:
+        if not a.quiet:
+            print(msg, file=sys.stderr, flush=True)
+
+    try:
+        if a.render:
+            print(render_markdown(json.loads(a.render.read_text())), end="")
+            return 0
+        if a.combine:
+            doc = combine([json.loads(p.read_text()) for p in a.combine])
+            text = json.dumps(doc, indent=2) + "\n"
+            if a.out:
+                a.out.write_text(text)
+            else:
+                sys.stdout.write(text)
+            if a.markdown:
+                a.markdown.write_text(render_markdown(doc))
+            return 0
+        repos = load_config(a.config)
+        if a.only:
+            want = set(a.only.split(","))
+            repos = [r for r in repos if r.name in want]
+            if not repos:
+                raise BenchError(f"no repo named {a.only} in {a.config}")
+        yonk = find_yonk(a.yonk)
+        ver = subprocess.run([yonk, "--version"], capture_output=True, text=True).stdout.strip()
+        tok = Tokenizer(force_estimate=a.estimate_tokens)
+        results = []
+        try:
+            for cfg in repos:
+                if a.cases is not None:
+                    cfg.cases = a.cases
+                if a.scan is not None:
+                    cfg.scan = a.scan
+                log(f"{cfg.name}:")
+                try:
+                    results.append(run_repo(cfg, a.work / re.sub(r"[^A-Za-z0-9._-]", "_", cfg.name), yonk, tok, log, a.fresh))
+                except BenchError as e:
+                    log(f"  {cfg.name}: {e}")
+                    results.append({"name": cfg.name, "error": str(e), "cases": [], "skipped": {}, "summary": summarize([])})
+        finally:
+            tok.close()
+        all_cases = [c for r in results for c in r["cases"]]
+        doc = {
+            "schema": "yonk-e2e-bench/1",
+            "yonk": ver,
+            "yonk_commit": git(ROOT, "describe", "--always", "--dirty", check=False).stdout.strip() or None,
+            "tokenizer": tok.name,
+            "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "summary": summarize(all_cases),
+            "repos": results,
+        }
+        text = json.dumps(doc, indent=2) + "\n"
+        if a.out:
+            a.out.parent.mkdir(parents=True, exist_ok=True)
+            a.out.write_text(text)
+        else:
+            sys.stdout.write(text)
+        md = render_markdown(doc)
+        if a.markdown:
+            a.markdown.write_text(md)
+        log(md)
+        return 1 if doc["summary"]["yonk_breaks"] else 0
+    except BenchError as e:
+        print(f"bench/e2e: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

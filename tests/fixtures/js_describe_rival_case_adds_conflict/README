@@ -1,0 +1,2 @@
+expressjs/express merge dde1f7d6e8d8 (https://github.com/expressjs/express/commit/dde1f7d6e8d8058edb8c95c8a75a5a58444369de), file test/res.clearCookie.js: one side adds tests that clearCookie honours expires/maxAge, the other makes it ignore them and tests that. git conflicts; Yonk kept both rival sets cleanly (bead yonk-qj2l).
+expect: conflict

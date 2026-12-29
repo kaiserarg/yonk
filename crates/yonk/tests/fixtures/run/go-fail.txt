@@ -1,0 +1,8 @@
+--- FAIL: TestAddNegative (0.00s)
+    calc_test.go:15: Add(-2, -2) = -4, want -5
+--- FAIL: TestTable (0.00s)
+    --- FAIL: TestTable/two (0.00s)
+        calc_test.go:23: got 4, want 5
+FAIL
+FAIL	example.com/calc	0.007s
+FAIL

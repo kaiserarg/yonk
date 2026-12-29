@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "search_replace|write|edit|apply_patch|Edit|MultiEdit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "yonk dupes --from-hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

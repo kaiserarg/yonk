@@ -1,0 +1,14 @@
+{
+  "conversation_id": "conv-1",
+  "generation_id": "gen-1",
+  "model": "claude-sonnet-4",
+  "hook_event_name": "preToolUse",
+  "cursor_version": "2.1.0",
+  "workspace_roots": ["{{ROOT}}"],
+  "user_email": null,
+  "transcript_path": null,
+  "tool_name": "Shell",
+  "tool_use_id": "tool-7",
+  "cwd": "{{ROOT}}",
+  "tool_input": { "command": "rm src/a.ts", "cwd": "{{ROOT}}", "timeout": 30000 }
+}

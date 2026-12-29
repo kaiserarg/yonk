@@ -1,0 +1,126 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "pingcap/tidb",
+ "head": "fba6dd2aa6988ead62d87dee551af7296095573d",
+ "first_parent_commits": 3931,
+ "matched": {
+  "repair": 10,
+  "revert": 4
+ },
+ "dropped": {
+  "old_target": 1,
+  "nothing_in_window": 7
+ },
+ "repair": [
+  {
+   "sha": "06463e25465cc1684c14bd19dfe49f18e834b291",
+   "group": "repair",
+   "pr": 63352,
+   "time": 1756909986,
+   "title": "test: fix next-gen CI failure cases (#63352)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c2b9dd0b0e032769bfef03e1569b0f6670250c37",
+     "pr": 63333,
+     "hours_before": 25.4,
+     "title": "sem: add tidb_cloud_storage_uri to SEM hidden variable list (#63333)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "fb627a3fa28e44b803866a8eaefb2b57656295b4",
+   "group": "repair",
+   "pr": 61275,
+   "time": 1748013685,
+   "title": "planner: fix new index join build forget to convert cop to root when prop require rootTaskType (#61275)",
+   "files": 13,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3ceec5f0089086b9fc17b66956ffe77bde44ee35",
+     "pr": 61263,
+     "hours_before": 29.8,
+     "title": "planner: remove empty push down filter in the explain (#61263)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2bd14176d4aa185f2b6f88cb506b4b8cc754a18d",
+   "group": "repair",
+   "pr": 61481,
+   "time": 1749019988,
+   "title": "build: fix build tags for some make target (#61481)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cb961050fcaca57516639c020fabd7f4a4309dda",
+     "pr": 61453,
+     "hours_before": 27.0,
+     "title": "planner: add tpch Q4 for bench daily (#61453)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d91b5fb14874e41b7c2e82f75a35f97f1ec0c9d3",
+   "group": "repair",
+   "pr": 64370,
+   "time": 1762750643,
+   "title": "br: fix build error on mac (#64370)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b8630593c15c2e7fa901682bf0cc9e61ab600be9",
+     "pr": 64371,
+     "hours_before": 2.7,
+     "title": "dumpling: use GO variable when building (#64371)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "e97ceeed02d625e08de05c8d7348b8e427f309cc",
+   "group": "revert",
+   "pr": 61160,
+   "time": 1747627882,
+   "title": "Revert \"OWNERS: Auto Sync OWNERS files from community membership\" (#61160)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0d948432fa798c31a94dde87438e9a1b4eded34f",
+     "pr": 61158,
+     "hours_before": 36.0,
+     "title": "OWNERS: Auto Sync OWNERS files from community membership (#61158)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bd07e09981df42775f7b3169c89d7f979a1e5032",
+   "group": "revert",
+   "pr": 58292,
+   "time": 1734351081,
+   "title": "Revert \"infoschema: change sieve Get() function Mutex to RWMutex\" (#58292)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9dfb87cb52dde8bb83fe443922a7ee07e724bfc3",
+     "pr": 58243,
+     "hours_before": 8.2,
+     "title": "infoschema: change sieve Get() function Mutex to RWMutex (#58243)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

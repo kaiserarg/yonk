@@ -1,0 +1,55 @@
+{
+  "id": "js-adjacent-additions",
+  "kind": "cooperbench",
+  "language": "javascript",
+  "source": "synthetic mock pair: two agents each add an exported function at the end of the same ES module",
+  "check": "node --test",
+  "agents": [
+    {
+      "id": "lower",
+      "prompt": "Add an exported function lower(s) to strings.mjs and a test in lower.test.mjs.",
+      "edits": [
+        {
+          "file": "strings.mjs",
+          "append": "\nexport function lower(s) {\n  return s.toLowerCase();\n}\n"
+        },
+        {
+          "file": "lower.test.mjs",
+          "write": "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { lower } from \"./strings.mjs\";\n\ntest(\"lower\", () => {\n  assert.equal(lower(\"A\"), \"a\");\n});\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "capitalize",
+      "prompt": "Add an exported function capitalize(s) to strings.mjs and a test in capitalize.test.mjs.",
+      "edits": [
+        {
+          "file": "strings.mjs",
+          "append": "\nexport function capitalize(s) {\n  return s.charAt(0).toUpperCase() + s.slice(1);\n}\n"
+        },
+        {
+          "file": "capitalize.test.mjs",
+          "write": "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { capitalize } from \"./strings.mjs\";\n\ntest(\"capitalize\", () => {\n  assert.equal(capitalize(\"ab\"), \"Ab\");\n});\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

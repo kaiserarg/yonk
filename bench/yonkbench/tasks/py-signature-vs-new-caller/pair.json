@@ -1,0 +1,57 @@
+{
+  "id": "py-signature-vs-new-caller",
+  "kind": "cooperbench",
+  "language": "python",
+  "source": "synthetic mock pair: one agent adds a required parameter and updates callers, the other adds a new caller with the old arity: a semantic break",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "rate",
+      "prompt": "Give price() in pricing.py a required rate parameter instead of the fixed 1.2 and update every caller to pass 1.2.",
+      "edits": [
+        {
+          "file": "pricing.py",
+          "replace": "def price(amount):\n    return round(amount * 1.2, 2)\n",
+          "with": "def price(amount, rate):\n    return round(amount * rate, 2)\n"
+        },
+        {
+          "file": "pricing.py",
+          "replace": "sum(price(i) for i in items)",
+          "with": "sum(price(i, 1.2) for i in items)"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "bulk",
+      "prompt": "Add bulk(items) to pricing.py that returns the list of price(i) for each item, and a test in test_bulk.py.",
+      "edits": [
+        {
+          "file": "pricing.py",
+          "append": "\n\ndef bulk(items):\n    return [price(i) for i in items]\n"
+        },
+        {
+          "file": "test_bulk.py",
+          "write": "import unittest\n\nimport pricing\n\n\nclass Bulk(unittest.TestCase):\n    def test_bulk(self):\n        self.assertEqual(pricing.bulk([10]), [12.0])\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    }
+  }
+}

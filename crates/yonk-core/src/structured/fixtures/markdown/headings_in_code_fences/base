@@ -1,0 +1,16 @@
+# Scripts
+
+## Build
+
+```bash
+# build everything
+make all
+```
+
+## Test
+
+~~~python
+# not a heading
+## nor this
+run()
+~~~

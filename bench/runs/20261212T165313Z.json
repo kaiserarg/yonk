@@ -1,0 +1,620 @@
+{
+  "timestamp": "20261212T165313Z",
+  "yonk_main": "479aada",
+  "limit": 300,
+  "parallel": "5 repos at once on 4 CPUs (yonk bench still has no --jobs flag on main; bead yonk-5nv)",
+  "git": "2.43",
+  "notes": [
+    "nest pinned to bfebc75880 (same HEAD as the previous run); other repos unchanged upstream",
+    "bench now routes lockfiles and changelogs to Yonk, so removed jumps mostly from History.md/CHANGES.rst and package-lock.json; removed_code is the like-for-like number (previous run: 21, all code)",
+    "nest yonk_conflict_lines grew 3519 -> 9141: nest marks package-lock.json -merge (git leaves a 0-line binary conflict) but the replay routes it to Yonk, which writes ~6k marker lines on 5d1b19bca65c. Measurement artifact, not a new conflict",
+    "config_files (bead yonk-clig): by_kind.config split by file name, every GitHub Actions workflow counted as .github/workflows/*. From a rerun (2026-12-13, main c66e4052 plus yonk bench's new by_file) of the same pinned HEADs with --limit 300; its by_kind.config equals this run's in every repo"
+  ],
+  "repos": [
+    {
+      "repo": "expressjs/express",
+      "head": "43fca52d28",
+      "merges": 300,
+      "git_conflicts": 350,
+      "removed": 85,
+      "added": 0,
+      "removed_code": 12,
+      "git_merges_conflicted": 85,
+      "yonk_merges_conflicted": 82,
+      "git_conflict_lines": 34128,
+      "yonk_conflict_lines": 9344,
+      "clean_diffs": 1,
+      "removed_match_human": 27,
+      "removed_differ_human": 58,
+      "validation_rejected": 3,
+      "removed_flagged": 0,
+      "by_kind": {
+        "code": {
+          "git_conflicts": 176,
+          "removed": 12,
+          "added": 0
+        },
+        "lockfile": {
+          "git_conflicts": 0,
+          "removed": 0,
+          "added": 0
+        },
+        "changelog": {
+          "git_conflicts": 75,
+          "removed": 72,
+          "added": 0
+        },
+        "config": {
+          "git_conflicts": 88,
+          "removed": 1,
+          "added": 0
+        },
+        "docs": {
+          "git_conflicts": 6,
+          "removed": 0,
+          "added": 0
+        },
+        "other": {
+          "git_conflicts": 5,
+          "removed": 0,
+          "added": 0
+        }
+      },
+      "config_files": [
+        {
+          "file": "package.json",
+          "git_conflicts": 78,
+          "removed": 1,
+          "added": 0
+        },
+        {
+          "file": ".github/workflows/*",
+          "git_conflicts": 4,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": ".npmignore",
+          "git_conflicts": 2,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": ".travis.yml",
+          "git_conflicts": 2,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": "appveyor.yml",
+          "git_conflicts": 2,
+          "removed": 0,
+          "added": 0
+        }
+      ],
+      "wall_s": 248,
+      "skipped": 0,
+      "merges_with_removed_conflicts": [
+        "c96c690dc087",
+        "6415f7035b36",
+        "60fb1d2acd7f",
+        "e9f9aaeebd13",
+        "318fd4b543ff",
+        "c7d528cdc00c",
+        "121fe9982b62",
+        "302a6152b4f6",
+        "62e12fe7105b",
+        "19c8d64855d8",
+        "c319fe260ade",
+        "e5dbb0cb4e3a",
+        "501e24e0a941",
+        "bcbb9d56c57a",
+        "1dbfee66235c",
+        "7cafdb5824a1",
+        "9848645a8e2d",
+        "b309b873f115",
+        "1f906d4ffbb2",
+        "3d2ecdd5fabf",
+        "f90e04533491",
+        "62d5c385759b",
+        "40f4ac3cb3d6",
+        "cd6df7699dba",
+        "f6ec710534e2",
+        "531f024e486c",
+        "a9ef9e13fb91",
+        "c73d7650b5c7",
+        "8a5ecd3d8934",
+        "82689d68cf39",
+        "b809498cf8ce",
+        "4aa2801054c6",
+        "e3e41a111846",
+        "2262a1890088",
+        "ab6c1895042e",
+        "ccc45a74f89b",
+        "2c5ed88c9024",
+        "6aa4a450ed2e",
+        "b8c8ecebb710",
+        "0300b61fdd76",
+        "b2518fe1353c",
+        "916a75cf19b4",
+        "3dca53499565",
+        "a3115882d481",
+        "20635d03fcc1",
+        "7fb7bcc0f757",
+        "9eafaa23d829",
+        "668013239274",
+        "59cb99e9be82",
+        "e05a52078a34",
+        "cca88a7c47fd",
+        "19abf7684bfa",
+        "d8237b976b64",
+        "454c4b235001",
+        "8e63521f6886",
+        "f34944c539f3",
+        "4ea6f21b02fd",
+        "bcee7303547f",
+        "8a15f83d72b2",
+        "d91bf81c3108",
+        "3ffceff3ed35",
+        "e799c0fb7b31",
+        "898dcfac8b77",
+        "9bf1247716c1",
+        "402ec83157db",
+        "db4448dda88f",
+        "3fbab91231ee",
+        "db4a061ed624",
+        "097cd0c242de",
+        "35c50601bdd6",
+        "2901bd6916f9",
+        "66b38b58bc17",
+        "26802a689cbd"
+      ],
+      "merges_with_added_conflicts": [],
+      "false_clean_suspects": []
+    },
+    {
+      "repo": "pallets/flask",
+      "head": "49943b5a94",
+      "merges": 300,
+      "git_conflicts": 78,
+      "removed": 6,
+      "added": 0,
+      "removed_code": 0,
+      "git_merges_conflicted": 27,
+      "yonk_merges_conflicted": 26,
+      "git_conflict_lines": 6326,
+      "yonk_conflict_lines": 6082,
+      "clean_diffs": 0,
+      "removed_match_human": 6,
+      "removed_differ_human": 0,
+      "validation_rejected": 0,
+      "removed_flagged": 0,
+      "by_kind": {
+        "code": {
+          "git_conflicts": 14,
+          "removed": 0,
+          "added": 0
+        },
+        "lockfile": {
+          "git_conflicts": 9,
+          "removed": 0,
+          "added": 0
+        },
+        "changelog": {
+          "git_conflicts": 6,
+          "removed": 6,
+          "added": 0
+        },
+        "config": {
+          "git_conflicts": 31,
+          "removed": 0,
+          "added": 0
+        },
+        "docs": {
+          "git_conflicts": 18,
+          "removed": 0,
+          "added": 0
+        },
+        "other": {
+          "git_conflicts": 0,
+          "removed": 0,
+          "added": 0
+        }
+      },
+      "config_files": [
+        {
+          "file": ".github/workflows/*",
+          "git_conflicts": 15,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": ".pre-commit-config.yaml",
+          "git_conflicts": 6,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": "pyproject.toml",
+          "git_conflicts": 6,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": "dependabot.yml",
+          "git_conflicts": 2,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": "setup.cfg",
+          "git_conflicts": 1,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": "tox.ini",
+          "git_conflicts": 1,
+          "removed": 0,
+          "added": 0
+        }
+      ],
+      "wall_s": 143,
+      "skipped": 0,
+      "merges_with_removed_conflicts": [
+        "daca74d93a0e",
+        "330123258e8c",
+        "6b054f8f3876",
+        "97c830190ff8",
+        "7ee9ceb71e86",
+        "7464e17c5e61"
+      ],
+      "merges_with_added_conflicts": [],
+      "false_clean_suspects": []
+    },
+    {
+      "repo": "chartjs/Chart.js",
+      "head": "027cc91d6e",
+      "merges": 300,
+      "git_conflicts": 47,
+      "removed": 0,
+      "added": 0,
+      "removed_code": 0,
+      "git_merges_conflicted": 14,
+      "yonk_merges_conflicted": 14,
+      "git_conflict_lines": 2634,
+      "yonk_conflict_lines": 2540,
+      "clean_diffs": 0,
+      "removed_match_human": 0,
+      "removed_differ_human": 0,
+      "validation_rejected": 0,
+      "removed_flagged": 0,
+      "by_kind": {
+        "code": {
+          "git_conflicts": 32,
+          "removed": 0,
+          "added": 0
+        },
+        "lockfile": {
+          "git_conflicts": 0,
+          "removed": 0,
+          "added": 0
+        },
+        "changelog": {
+          "git_conflicts": 0,
+          "removed": 0,
+          "added": 0
+        },
+        "config": {
+          "git_conflicts": 3,
+          "removed": 0,
+          "added": 0
+        },
+        "docs": {
+          "git_conflicts": 12,
+          "removed": 0,
+          "added": 0
+        },
+        "other": {
+          "git_conflicts": 0,
+          "removed": 0,
+          "added": 0
+        }
+      },
+      "config_files": [
+        {
+          "file": ".gitignore",
+          "git_conflicts": 1,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": "bower.json",
+          "git_conflicts": 1,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": "package.json",
+          "git_conflicts": 1,
+          "removed": 0,
+          "added": 0
+        }
+      ],
+      "wall_s": 122,
+      "skipped": 0,
+      "merges_with_removed_conflicts": [],
+      "merges_with_added_conflicts": [],
+      "false_clean_suspects": []
+    },
+    {
+      "repo": "nestjs/nest",
+      "head": "bfebc75880",
+      "merges": 300,
+      "git_conflicts": 128,
+      "removed": 59,
+      "added": 0,
+      "removed_code": 4,
+      "git_merges_conflicted": 59,
+      "yonk_merges_conflicted": 3,
+      "git_conflict_lines": 3795,
+      "yonk_conflict_lines": 9141,
+      "clean_diffs": 0,
+      "removed_match_human": 54,
+      "removed_differ_human": 5,
+      "validation_rejected": 0,
+      "removed_flagged": 0,
+      "by_kind": {
+        "code": {
+          "git_conflicts": 27,
+          "removed": 4,
+          "added": 0
+        },
+        "lockfile": {
+          "git_conflicts": 56,
+          "removed": 55,
+          "added": 0
+        },
+        "changelog": {
+          "git_conflicts": 0,
+          "removed": 0,
+          "added": 0
+        },
+        "config": {
+          "git_conflicts": 44,
+          "removed": 0,
+          "added": 0
+        },
+        "docs": {
+          "git_conflicts": 1,
+          "removed": 0,
+          "added": 0
+        },
+        "other": {
+          "git_conflicts": 0,
+          "removed": 0,
+          "added": 0
+        }
+      },
+      "config_files": [
+        {
+          "file": "package.json",
+          "git_conflicts": 42,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": "lerna.json",
+          "git_conflicts": 2,
+          "removed": 0,
+          "added": 0
+        }
+      ],
+      "wall_s": 313,
+      "skipped": 0,
+      "merges_with_removed_conflicts": [
+        "e3337210c3a6",
+        "8f2d169be5ff",
+        "e145484264d8",
+        "1f9292f3c9ab",
+        "d6536e98062a",
+        "efa145f67689",
+        "61b035108adf",
+        "1aa730df95d5",
+        "5d1b19bca65c",
+        "da28539b2ee1",
+        "f95edc557b6a",
+        "07641b44b21e",
+        "f57b38d8f6ed",
+        "bac7b27d2bc2",
+        "d58010d3e43a",
+        "19cabcd3ecb4",
+        "f06cc31fe2de",
+        "4e3b42d9280b",
+        "484116412e0f",
+        "20ad6fd000dc",
+        "6ec0e2783d15",
+        "d8ee0143bdd7",
+        "17ae72675be6",
+        "7e6e313f882a",
+        "e825a1e819c9",
+        "aab773ebd1e2",
+        "98ddb3c2c9e9",
+        "315118756269",
+        "0be05b7f8c68",
+        "6bedfc76d62d",
+        "b24bd298bd2d",
+        "a855a4f0259b",
+        "177148a6a720",
+        "d4ff19977333",
+        "034ea53fef87",
+        "8bfdabda7404",
+        "e8eb1bc8fd38",
+        "2c80462e261c",
+        "1b4d293d278b",
+        "973ac17e3c72",
+        "5367c403d272",
+        "b32f687b46a7",
+        "402a1e6c1034",
+        "88934983bd6f",
+        "305d2e236909",
+        "99cdfe539148",
+        "c7d78525b143",
+        "c0c9b7d337bc",
+        "7589091d550e",
+        "54862173606c",
+        "f23f93374eff",
+        "eb0386667cea",
+        "b5742607ab12",
+        "56efa044689d",
+        "abb824e8c2d3",
+        "4cd9a7aa1f3a",
+        "6226a9bbaa47"
+      ],
+      "merges_with_added_conflicts": [],
+      "false_clean_suspects": []
+    },
+    {
+      "repo": "prometheus/prometheus",
+      "head": "d1b193ef81",
+      "merges": 300,
+      "git_conflicts": 34,
+      "removed": 5,
+      "added": 0,
+      "removed_code": 3,
+      "git_merges_conflicted": 8,
+      "yonk_merges_conflicted": 7,
+      "git_conflict_lines": 914,
+      "yonk_conflict_lines": 800,
+      "clean_diffs": 0,
+      "removed_match_human": 2,
+      "removed_differ_human": 3,
+      "validation_rejected": 0,
+      "removed_flagged": 0,
+      "by_kind": {
+        "code": {
+          "git_conflicts": 22,
+          "removed": 3,
+          "added": 0
+        },
+        "lockfile": {
+          "git_conflicts": 1,
+          "removed": 1,
+          "added": 0
+        },
+        "changelog": {
+          "git_conflicts": 1,
+          "removed": 0,
+          "added": 0
+        },
+        "config": {
+          "git_conflicts": 3,
+          "removed": 1,
+          "added": 0
+        },
+        "docs": {
+          "git_conflicts": 6,
+          "removed": 0,
+          "added": 0
+        },
+        "other": {
+          "git_conflicts": 1,
+          "removed": 0,
+          "added": 0
+        }
+      },
+      "config_files": [
+        {
+          "file": "features.json",
+          "git_conflicts": 1,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": "go.mod",
+          "git_conflicts": 1,
+          "removed": 0,
+          "added": 0
+        },
+        {
+          "file": "package.json",
+          "git_conflicts": 1,
+          "removed": 1,
+          "added": 0
+        }
+      ],
+      "wall_s": 391,
+      "skipped": 0,
+      "merges_with_removed_conflicts": [
+        "85782d1300bc",
+        "f6beddd492fd",
+        "636ead7947cf",
+        "29946d1eb06e"
+      ],
+      "merges_with_added_conflicts": [],
+      "false_clean_suspects": []
+    }
+  ],
+  "totals": {
+    "merges": 1500,
+    "git_conflicts": 637,
+    "removed": 155,
+    "added": 0,
+    "removed_code": 19,
+    "git_merges_conflicted": 193,
+    "yonk_merges_conflicted": 132,
+    "git_conflict_lines": 47797,
+    "yonk_conflict_lines": 27907
+  },
+  "false_clean_merges_known": [
+    {
+      "repo": "expressjs/express",
+      "commit": "c319fe260ade",
+      "file": "lib/application.js",
+      "bead": "yonk-slg.13",
+      "status": "FIXED on 479aada: validation rejects it, file conflicts"
+    },
+    {
+      "repo": "prometheus/prometheus",
+      "commit": "f6beddd492fd",
+      "file": "cmd/prometheus/features_test.go",
+      "bead": "yonk-slg.14",
+      "status": "cross-file; still merges clean on 479aada and yonk check does not flag it (removed_flagged=0)"
+    },
+    {
+      "repo": "nestjs/nest",
+      "commit": "5d1b19bca65c",
+      "file": "packages/microservices/test/server/server-redis.spec.ts",
+      "bead": "(prev run)",
+      "status": "FIXED on 479aada: conflicts like git"
+    },
+    {
+      "repo": "expressjs/express",
+      "commit": "62e12fe7105b, 302a6152b4f6",
+      "file": "lib/express.js",
+      "bead": "new (this run)",
+      "status": "NEW: ours deletes the top-level [...].forEach(...) removed-middleware block; theirs edits it (to ;[...]) and adds an exports.x line just above. Yonk keeps the theirs block (deleted code resurrected) and reports clean; git conflicts. Minimal repro: /mnt/project-files/bench/repro-delete-vs-modify-anon-stmt/"
+    }
+  ],
+  "removed_conflict_review": {
+    "notes": [
+      "express History.md (72 removed, ~50 differ from human): the human edits the release header in the merge commit itself (up to 4.19.2 vs 4.19.1); benign",
+      "flask CHANGES.rst: 6 removed, all match human",
+      "nest package-lock.json: 55 removed, 54 match human; 8f2d169be5ff differs only where the human regenerated the lock",
+      "prometheus 636ead7947cf go.sum keeps extra hashes from both sides (benign, go mod tidy prunes); web/ui/package.json: the human left a duplicate key, Yonk did not",
+      "express code files c96c690dc087, 501e24e0a941, 531f024e486c, 4aa2801054c6, 9bf1247716c1, c319fe260ade utils.js, 62e12fe7105b utils.js: blank lines / require order / unused require; benign",
+      "nest 5d1b19bca65c router-*.ts: SSE_ABORT_CONTROLLER import on its own line; benign",
+      "clean_diffs: express f6ec710534e2 lib/request.js is the known }; split (yonk-slg.15, open)",
+      "nest code removals 7 -> 4: server-redis (false clean, now fixed) plus 2 benign removals (lazy-module-loader.spec.ts, listeners-metadata-explorer.spec.ts) now conflict; side effect of the fix, not filed"
+    ]
+  },
+  "previous": "/mnt/project-files/bench/latest.json (20261212T125118Z, 7adab79)",
+  "delta": {
+    "removed_total": 134,
+    "removed_code": -2,
+    "added": -2,
+    "false_clean_new": 1,
+    "false_clean_fixed": 2,
+    "yonk_merges_conflicted": -59
+  }
+}

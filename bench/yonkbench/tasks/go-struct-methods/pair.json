@@ -1,0 +1,47 @@
+{
+  "id": "go-struct-methods",
+  "kind": "cooperbench",
+  "language": "go",
+  "source": "synthetic mock pair: two agents each add a method to the same struct type",
+  "check": "GOTOOLCHAIN=local GOPROXY=off go vet ./...",
+  "agents": [
+    {
+      "id": "pop",
+      "prompt": "Add a Pop() (int, bool) method to Stack in stack.go.",
+      "edits": [
+        {
+          "file": "stack.go",
+          "append": "\nfunc (s *Stack) Pop() (int, bool) {\n\tif len(s.items) == 0 {\n\t\treturn 0, false\n\t}\n\tx := s.items[len(s.items)-1]\n\ts.items = s.items[:len(s.items)-1]\n\treturn x, true\n}\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "len",
+      "prompt": "Add a Len() int method to Stack in stack.go.",
+      "edits": [
+        {
+          "file": "stack.go",
+          "append": "\nfunc (s *Stack) Len() int {\n\treturn len(s.items)\n}\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

@@ -1,0 +1,4 @@
+{
+  // As most app templates set it.
+  "compilerOptions": { "paths": { "@/*": ["./src/*"] } },
+}

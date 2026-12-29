@@ -1,0 +1,594 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "temporalio/temporal",
+ "head": "3d5633b060526deb3c357ed5158a7518b1004c45",
+ "first_parent_commits": 3432,
+ "matched": {
+  "repair": 9,
+  "revert": 35
+ },
+ "dropped": {
+  "old_target": 15,
+  "nothing_in_window": 7
+ },
+ "repair": [
+  {
+   "sha": "a1d8c7249e8d4097d8903129fbb1f7432eb6773e",
+   "group": "repair",
+   "pr": 8738,
+   "time": 1764712134,
+   "title": "Fix feature tests CI (#8738)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d3f19af9c1a50964fc61163335da28ec767a5e3f",
+     "pr": 8681,
+     "hours_before": 3.5,
+     "title": "[Pause] Reject queries when workflow is paused (#8681)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3e01afd894bf1aa75c9d8ce2d8102364a0ea5158",
+   "group": "repair",
+   "pr": 10891,
+   "time": 1782841811,
+   "title": "Remove root node from updated node list (#10891)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0526ccbe85dd82f6018feb43350fbbe99ebf4c8b",
+     "pr": 10770,
+     "hours_before": 21.9,
+     "title": "Skip persistence if node is clean (#10770)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "899a0fbdb644c4c11d0dffa7bbd16433c59fef68",
+   "group": "repair",
+   "pr": 8802,
+   "time": 1765495853,
+   "title": "Fix unit test compile (#8802)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5ab79219a40dd2974767e104f57c78dfe7918354",
+     "pr": 8618,
+     "hours_before": 4.5,
+     "title": "Encapsulate replication related ns config into replication resolver (#8618)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "baa033892586df799bb48ceb03d947ac87c35a13",
+   "group": "repair",
+   "pr": 11747,
+   "time": 1787593577,
+   "title": "Fix build break (#11747)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fc7b395f6358a13e8899323ceb173aaf431a238e",
+     "pr": 11685,
+     "hours_before": 2.1,
+     "title": "Make Nexus link warnings aggregatable (#11685)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "280a0349228c432c892824069c9ddbb33b6086da",
+   "group": "repair",
+   "pr": 10480,
+   "time": 1780371965,
+   "title": "test: fix TestContinueAsNewWithDelayStart build after parallelsuite migration (#10480)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ed67aadf612b42d50347bb0bf3ec397229046984",
+     "pr": 10435,
+     "hours_before": 2.1,
+     "title": "test: verify server honors delay-start on continue-as-new (#10435)"
+    },
+    {
+     "sha": "281ae1fcf103dd60364123660776f40cd0c3fcca",
+     "pr": 10450,
+     "hours_before": 9.6,
+     "title": "Migrate continue_as_new_test.go (#10450)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ],
+ "revert": [
+  {
+   "sha": "20a622863ace7de99fb51879712d65075837838f",
+   "group": "revert",
+   "pr": 8731,
+   "time": 1764638496,
+   "title": "Revert \"Add implementation of CHASM List/Count Executions (#8662)\" (#8731)",
+   "files": 63,
+   "target": "513ac7a9d663efaadf434795bb9c47d497bb5a7a",
+   "same_files": [
+    {
+     "sha": "0990bd84664a4c5b8e372f8d76f9cb7e7e2fb26f",
+     "pr": 8547,
+     "hours_before": 0.8,
+     "title": "CHASM: Track node size changes (#8547)"
+    },
+    {
+     "sha": "513ac7a9d663efaadf434795bb9c47d497bb5a7a",
+     "pr": 8662,
+     "hours_before": 2.2,
+     "title": "Add implementation of CHASM List/Count Executions (#8662)"
+    },
+    {
+     "sha": "63a2849a02779057772a5446afaef267ea9eb7bb",
+     "pr": 8715,
+     "hours_before": 6.1,
+     "title": "Emit error log if deregistered search attribute in chasm vis task (#8715)"
+    },
+    {
+     "sha": "b096c97f6d20d37521304261926ceeafddada8ea",
+     "pr": 8694,
+     "hours_before": 6.2,
+     "title": "Hook up CHASM Scheduler to Frontend handler (#8694)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "f770139613a9919fa617c8d7bb1f43d72de0db72",
+   "group": "revert",
+   "pr": 7554,
+   "time": 1743608737,
+   "title": "Reverts Start Workflow Action metering change (#7554)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2b610f14144227005b979e253bf5fb89e5c09133",
+     "pr": 7552,
+     "hours_before": 17.8,
+     "title": "Emits billable action metric for UpdateWorkflowExecutionOptions; fixes action metric for StartWorkflowExecution (#7552)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cfa186b0b647f561d60611eb7f54438ec93ee906",
+   "group": "revert",
+   "pr": 8876,
+   "time": 1766157387,
+   "title": "Revert \"remove verbose logging in worker deployment workflow (#8874)\" (#8876)",
+   "files": 1,
+   "target": "16172e7cbc5fdf9cd8f98589ec2600d8fadd96d8",
+   "same_files": [
+    {
+     "sha": "16172e7cbc5fdf9cd8f98589ec2600d8fadd96d8",
+     "pr": 8874,
+     "hours_before": 14.3,
+     "title": "remove verbose logging in worker deployment workflow (#8874)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b98f0797e572dbd5c8d3509279ecc4f0ab8b21a9",
+   "group": "revert",
+   "pr": 9072,
+   "time": 1768680785,
+   "title": "Revert Nexus schedule to start and start to close timeouts (with fixes) (#9033) (#9072)",
+   "files": 17,
+   "target": "58449b9d804bdbfba32b38b2f5b3201e6753c4e8",
+   "same_files": [
+    {
+     "sha": "41a579fce132b77ba70747c9c508c2c7e09f1777",
+     "pr": 8769,
+     "hours_before": 26.2,
+     "title": "Fix TemporalReportedProblems SA application for buffered events (#8769)"
+    },
+    {
+     "sha": "58449b9d804bdbfba32b38b2f5b3201e6753c4e8",
+     "pr": 9033,
+     "hours_before": 43.1,
+     "title": "Nexus schedule to start and start to close timeouts (with fixes) (#9033)"
+    },
+    {
+     "sha": "3212fe291c5427c97f822690a62faa91cad39c20",
+     "pr": 9039,
+     "hours_before": 46.3,
+     "title": "Revert \"Nexus caller timeouts (#9010)\" (#9039)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "bd19bc6059c2088e5b83d71a72e2539211de4350",
+   "group": "revert",
+   "pr": 9322,
+   "time": 1771012167,
+   "title": "Revert \"Include transient and speculative WFT events in GetWorkflowExecutionHistoryResponse\" (#9322)",
+   "files": 25,
+   "target": "aad69c365b6e7f857a302970fe70b9c0ea9c1c04",
+   "same_files": [
+    {
+     "sha": "aad69c365b6e7f857a302970fe70b9c0ea9c1c04",
+     "pr": 9138,
+     "hours_before": 0.7,
+     "title": "Include transient and speculative WFT events in GetWorkflowExecutionHistoryResponse (#9138)"
+    },
+    {
+     "sha": "4668ca5e2f57d42579a7e238390f5cb081712fee",
+     "pr": 9147,
+     "hours_before": 20.3,
+     "title": "[Worker-Versioning improvement]: Activate \"Drained/Inactive\" versions  (#9147)"
+    },
+    {
+     "sha": "35c0f318ef2ea5313e2fee53c60a6b65e439cf83",
+     "pr": 9250,
+     "hours_before": 37.9,
+     "title": "Do not reset WFT attempt for Deployment Version transition (#9250)"
+    },
+    {
+     "sha": "e23830cf7dd98ebc6352659482e858f9e528ddc3",
+     "pr": 9239,
+     "hours_before": 42.1,
+     "title": "Set TargetVersionChanged instead of SuggestCaN when TargetVersionChanged (#9239)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "3928d94d45c8ceec5b4536f3719e8837e21179a7",
+   "group": "revert",
+   "pr": 12025,
+   "time": 1789098252,
+   "title": "Revert \"Don’t check partition counts if scaler is disabled\" (#12025)",
+   "files": 3,
+   "target": "75ae80f9cdb9957363b4ad106b5c79397cd8f5ec",
+   "same_files": [
+    {
+     "sha": "75ae80f9cdb9957363b4ad106b5c79397cd8f5ec",
+     "pr": 12022,
+     "hours_before": 1.3,
+     "title": "Don't check partition counts if scaler is disabled (#12022)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "351efc374e0f01f0008e24ce2ac56cb9462b628c",
+   "group": "revert",
+   "pr": 8745,
+   "time": 1764799200,
+   "title": "Revert \"Revert \"Add implementation of CHASM List/Count Executions (#8… (#8745)",
+   "files": 64,
+   "target": "20a622863ace7de99fb51879712d65075837838f",
+   "same_files": [
+    {
+     "sha": "eae84df807a6a37a0a7fdf0edb52ca1bc6bd18c6",
+     "pr": 8747,
+     "hours_before": 1.8,
+     "title": "Make the enableChasm flag per-NS instead of global (#8747)"
+    },
+    {
+     "sha": "adf63d086443537f6ab313f66aa530c63c96e186",
+     "pr": 8717,
+     "hours_before": 25.3,
+     "title": "Metrics for the size of the header field (#8717)"
+    },
+    {
+     "sha": "20a622863ace7de99fb51879712d65075837838f",
+     "pr": 8731,
+     "hours_before": 44.6,
+     "title": "Revert \"Add implementation of CHASM List/Count Executions (#8662)\" (#8731)"
+    },
+    {
+     "sha": "0990bd84664a4c5b8e372f8d76f9cb7e7e2fb26f",
+     "pr": 8547,
+     "hours_before": 45.5,
+     "title": "CHASM: Track node size changes (#8547)"
+    },
+    {
+     "sha": "513ac7a9d663efaadf434795bb9c47d497bb5a7a",
+     "pr": 8662,
+     "hours_before": 46.8,
+     "title": "Add implementation of CHASM List/Count Executions (#8662)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "5ff0650a70f57de28fc91a6f817905d29d54bc40",
+   "group": "revert",
+   "pr": 7024,
+   "time": 1734725666,
+   "title": "Revert \"Nexus: Delete state machine on terminal state -- Part 3 (#6984)\" (#7024)",
+   "files": 9,
+   "target": "d89f51451b15bc6d4cd1f13f93180cb44bd7c953",
+   "same_files": [
+    {
+     "sha": "4c3e3971cb434d892ca4eb0803f5147739e0274e",
+     "pr": 7021,
+     "hours_before": 5.8,
+     "title": "Enable Nexus by default (#7021)"
+    },
+    {
+     "sha": "d89f51451b15bc6d4cd1f13f93180cb44bd7c953",
+     "pr": 6984,
+     "hours_before": 42.7,
+     "title": "Nexus: Delete state machine on terminal state -- Part 3 (#6984)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9ba6533e99971a432439def665c9ecd4f0253985",
+   "group": "revert",
+   "pr": 8127,
+   "time": 1753988458,
+   "title": "Revert \"Remove unused CloseTime field in delete visibility logic\" (#8127)",
+   "files": 15,
+   "target": "d4aeae916ac2aacb0509004d80209dd07235ae9e",
+   "same_files": [
+    {
+     "sha": "d4aeae916ac2aacb0509004d80209dd07235ae9e",
+     "pr": 8117,
+     "hours_before": 24.4,
+     "title": "Remove unused CloseTime field in delete visibility logic (#8117)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8baf2c38e695bf9473adf38c7a2ab41d3ca433d3",
+   "group": "revert",
+   "pr": 13157,
+   "time": 1795031562,
+   "title": "Revert \"Add search attribute alias to field mapping to Namespace Deta… (#13157)",
+   "files": 24,
+   "target": "392c9c44bffb653cb1a24dc21a850e360e5c6cec",
+   "same_files": [
+    {
+     "sha": "148a5e99edbcab97684815916824fcae0ec622f5",
+     "pr": 13144,
+     "hours_before": 19.6,
+     "title": "Verify Nexus task (#13144)"
+    },
+    {
+     "sha": "392c9c44bffb653cb1a24dc21a850e360e5c6cec",
+     "pr": 8634,
+     "hours_before": 24.4,
+     "title": "Add search attribute alias to field mapping to Namespace Detail for ElasticSearch (#8634)"
+    },
+    {
+     "sha": "3bbfa0bbc0d27645e5ce813e4c64d8b03645f568",
+     "pr": 12954,
+     "hours_before": 43.6,
+     "title": "Standardize link validation on an injected links.Validator (#12954)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "d69beadf18bdbeb036f67f248773d25b08e15a9f",
+   "group": "revert",
+   "pr": 10043,
+   "time": 1776977654,
+   "title": "Revert \"Only consider a history host unhealthy in the health check if it has been gone more than 10 seconds (#9986)\" (#10043)",
+   "files": 5,
+   "target": "a7cc3d7a0ac2c369c2bceb5dbf2fe50638fd0f7b",
+   "same_files": [
+    {
+     "sha": "562d26fc8335b44dbb7791c076651e41fad8b6d8",
+     "pr": 9778,
+     "hours_before": 6.2,
+     "title": "Skip reactivation signals for current/ramping/draining versions (#9778)"
+    },
+    {
+     "sha": "4da89bcd2c0d3d5a26fdf679e53185be1f5d5819",
+     "pr": 9739,
+     "hours_before": 23.0,
+     "title": "Skip most metadata updates on append tasks in Cassandra (#9739)"
+    },
+    {
+     "sha": "a7cc3d7a0ac2c369c2bceb5dbf2fe50638fd0f7b",
+     "pr": 9986,
+     "hours_before": 27.7,
+     "title": "Only consider a history host unhealthy in the health check if it has been gone more than 10 seconds (#9986)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "635ef3658937ede78d53fe6d866fde14f82c4312",
+   "group": "revert",
+   "pr": 12290,
+   "time": 1790717680,
+   "title": "Revert \"Defaults standalone nexus operations to enabled.\" (#12290)",
+   "files": 3,
+   "target": "90ec3d57b50cc30373c598860d673d587d2acca2",
+   "same_files": [
+    {
+     "sha": "90ec3d57b50cc30373c598860d673d587d2acca2",
+     "pr": 12280,
+     "hours_before": 1.8,
+     "title": "Defaults standalone nexus operations to enabled. (#12280)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "000a5ade5d1effa07b02486548728bde82c9dc1e",
+   "group": "revert",
+   "pr": 10363,
+   "time": 1779474091,
+   "title": "Revert \"Ensure Handover state is removed during replication (#10207)\" (#10363)",
+   "files": 7,
+   "target": "0386366e1580d2932972eed7c8647dca933b4019",
+   "same_files": [
+    {
+     "sha": "c61e64110e095cc02baf3a3e244b46bff9218379",
+     "pr": 10351,
+     "hours_before": 1.4,
+     "title": "add better logs to include namespace (#10351)"
+    },
+    {
+     "sha": "0386366e1580d2932972eed7c8647dca933b4019",
+     "pr": 10207,
+     "hours_before": 18.9,
+     "title": "Ensure Handover state is removed during replication (#10207)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c0bbd997a63f304ce31c8fb08ac0b5fc2408cf0d",
+   "group": "revert",
+   "pr": 7705,
+   "time": 1746219329,
+   "title": "Revert generating RequestIdReference links (#7705)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cf8bc96ed761b9644f7d3547def2f47eed4808c2",
+     "pr": 7686,
+     "hours_before": 15.7,
+     "title": "Populate RetryPolicy in PollActivityTaskQueueResponse (#7686)"
+    },
+    {
+     "sha": "91893f10641bae49f8181235c5e93f61a3c826a8",
+     "pr": 7689,
+     "hours_before": 19.1,
+     "title": "Remove license header from every file (#7689)"
+    },
+    {
+     "sha": "4890b119d0a3b2f973f37e02946fbfd973e4d49d",
+     "pr": 7697,
+     "hours_before": 19.6,
+     "title": "Handle links in Nexus callbacks (#7697)"
+    },
+    {
+     "sha": "d37b6d031c0551269889ed22c2f67c25a78e8c57",
+     "pr": 7695,
+     "hours_before": 20.0,
+     "title": "Return workflow status from start (#7695)"
+    },
+    {
+     "sha": "fbc24435ee17029dc107cb82a87cefa9ff57116f",
+     "pr": 7674,
+     "hours_before": 20.6,
+     "title": "Generate link in start workflow API (#7674)"
+    },
+    {
+     "sha": "db6ad25974e35c3710b43faf68be3f39272c356c",
+     "pr": 7673,
+     "hours_before": 21.0,
+     "title": "Generate Nexus completion link based on request ID (#7673)"
+    },
+    {
+     "sha": "bb507313febe5a2cb509f5aa46918d9587b086f4",
+     "pr": 7694,
+     "hours_before": 24.1,
+     "title": "Fix NPE in Start Workflow (#7694)"
+    },
+    {
+     "sha": "7e7876a5cb19294c8e5953cd8262c09a2887ca60",
+     "pr": 7491,
+     "hours_before": 25.2,
+     "title": "Add event ID to RequestIDInfo (#7491)"
+    },
+    {
+     "sha": "645fa5f17cf0fbb036fa29c3e81b9e4d43d4c3e9",
+     "pr": 7685,
+     "hours_before": 44.5,
+     "title": "Status in StartWorkflowExecutionResponse (#7685)"
+    },
+    {
+     "sha": "88abf1c4650d03731368eeb2de3c9c9c44f1f6be",
+     "pr": 7683,
+     "hours_before": 45.1,
+     "title": "add child workflow task if not scheduled (#7683)"
+    },
+    {
+     "sha": "c1c45d3d2ecfd77c3b0bd924ee4380f71e09d582",
+     "pr": 7668,
+     "hours_before": 45.7,
+     "title": "update workflow task only when the task is updated (#7668)"
+    }
+   ],
+   "same_files_total": 11
+  },
+  {
+   "sha": "b4f84685378da0f805561d34c3eb40c2ed58002f",
+   "group": "revert",
+   "pr": 10765,
+   "time": 1781808169,
+   "title": "Revert worker-heavy suites to legacy mode (#10765)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7d781641da3c345f7e2a24f166a9906f88e66aeb",
+     "pr": 10708,
+     "hours_before": 46.7,
+     "title": "Block schedule rollback on workflow sentinel (#10708)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bbf656a5b02b48ca3f4a092e1744cac4b217d5eb",
+   "group": "revert",
+   "pr": 10838,
+   "time": 1782427015,
+   "title": "Revert PR 10815 (#10838)",
+   "files": 53,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8868e726a7e747eb5c9280bc2079f0497d44b405",
+     "pr": 10795,
+     "hours_before": 44.8,
+     "title": "Apply lint fixes for CGS (#10795)"
+    },
+    {
+     "sha": "862f9d9d7cf0c06408fbff1f28fd30f5e33d21c4",
+     "pr": 10815,
+     "hours_before": 47.5,
+     "title": "Add unit tests for replication logic (#10815)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6f4ed0624c0ff15c7285fbb48e51c649ac718844",
+   "group": "revert",
+   "pr": 8526,
+   "time": 1761234651,
+   "title": "Revert \"Remove timeouts during activity retry (#8509)\" (#8526)",
+   "files": 2,
+   "target": "051fb08de71368f202c717292828d514d47d207c",
+   "same_files": [
+    {
+     "sha": "051fb08de71368f202c717292828d514d47d207c",
+     "pr": 8509,
+     "hours_before": 42.1,
+     "title": "Remove timeouts during activity retry (#8509)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

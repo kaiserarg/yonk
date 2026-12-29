@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk bench tokens --json",
+  "description": "One JSON document after `yonk bench tokens --json [REPO...]`: the tokens an agent spends on the same jobs (status, log -20, a recent commit's diff, orient, a conflict read and resolve) with git and with yonk, per repo, and the per-session cost of each agent harness (`per_session`, bench/footprint.rs). Method: docs/AGENT_TOKENS.md.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "yonk_version", "method", "repos"],
+  "properties": {
+    "schema": { "const": "yonk/bench-tokens" },
+    "schema_version": { "const": 1 },
+    "yonk_version": { "type": "string" },
+    "method": { "type": "string" },
+    "repos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["repo", "commit", "scenarios"],
+        "properties": {
+          "repo": { "type": "string" },
+          "commit": { "type": "string" },
+          "scenarios": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "git", "yonk"],
+              "properties": {
+                "name": { "type": "string" },
+                "git": { "$ref": "#/$defs/side" },
+                "yonk": { "$ref": "#/$defs/side" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "per_session": {
+      "description": "What each harness loads every session after `yonk init --agent --harness <h>` (always) and when its skill triggers (on_trigger).",
+      "type": "object",
+      "required": ["cap_bytes", "harnesses"],
+      "properties": {
+        "cap_bytes": { "type": "integer", "minimum": 0 },
+        "harnesses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["harness", "always", "on_trigger"],
+            "properties": {
+              "harness": { "type": "string" },
+              "always": { "$ref": "#/$defs/loaded" },
+              "on_trigger": { "$ref": "#/$defs/loaded" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "loaded": {
+      "type": "object",
+      "required": ["bytes", "tokens", "parts"],
+      "properties": {
+        "bytes": { "type": "integer", "minimum": 0 },
+        "tokens": { "type": "integer", "minimum": 0 },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["what", "source", "bytes"],
+            "properties": {
+              "what": { "type": "string" },
+              "source": { "type": "string" },
+              "bytes": { "type": "integer", "minimum": 0 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "side": {
+      "type": "object",
+      "required": ["commands", "bytes", "tokens"],
+      "properties": {
+        "commands": { "type": "array", "items": { "type": "string" } },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "tokens": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

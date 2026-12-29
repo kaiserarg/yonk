@@ -1,0 +1,4133 @@
+# One entry per candidate read, in reading order; judged by hand from the commits.
+# Written and committed before any `yonk check` run. two_changes = true marks the
+# candidates where two changes clashed only with a lint rule, a dependency list or a
+# generated file: they keep that cause and count only in the wider number.
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "158100bd8878d9dd430d75f19661cc5269f54e4e"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "adds type checks for test files to CI, a follow-up to an earlier repair"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "7c090ab2db1a81f9ce1ef956c4329860ade38092"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a new test did not type-check; CI skips the type check of test files, so only the production build saw it"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "c923b5c768ab154238cefbc3b8ee8c1b9110a97a"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a hook without its lint suppression, from one change to the trace view"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "45b3fe6eefd46cd5242bf0c946d713ac75709c8a"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "two unrelated test files each failed the type check on their own; CI did not check test files"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "689ddd7a6af831e52488d8aacff2a340b6c772c4"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change widened a type and left a test in its own branch that adds to it; CI did not check test files"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "c54ec81f2149de029e5477047560377d7a2ec6ff"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "fixes needless rendering of the page; the title only matches \"main content\""
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "1b986aec8fd24f5cdbcbf6451d81e7ab0fc9e314"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "keeps the build number in the image"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "c8ca4c7374a05125f928264561ec484d3ea7f0ad"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a dependency update brought types that another dependency cannot use"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "cab55a8c9986860a2e4b6e65eedd717c09e2f5dc"
+group = "repair"
+round = 1
+cause = "config"
+reason = "budget and timeout of a scheduled CI job"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "2e4b3196e07db63d2c68cfd38522535874be01eb"
+group = "repair"
+round = 1
+cause = "config"
+reason = "lets CI run on pull requests made by a bot"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "db51d861840a77ed1ad8141bc387fddb695b2b43"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the Docker job of CI could not reach its services"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "2e4af8a83867300688123c312e276a6a76808b41"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "splits a CI job in two to make it faster"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "cc85ed214ad4fdd232ee25a1e9f56f32b10496d9"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "removes one feature a day after it landed"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "d56e06d6c9166b25e2ce4021cbba0535f6766529"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "21210296637a0539d2b28b794fa7427c1eabd2ef"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "a2cbcbc58580a8dd642c60ea1300a3158cd9da17"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "903a0eaa40b076c0fdebfbb81460c3bbabd0d9b6"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "removes an install flow the same day; no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "03f47045f338dcb6ac45b1ac1d6279a78be2b118"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a migration to another organisation and lint settings that did not cover the moved folder"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "38e5b7c26b39eeefed3127112ecbf9f5813c0052"
+group = "repair"
+round = 1
+cause = "config"
+reason = "CI paths after folders were moved"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "a702270e8568a228d7717c6a0e107f6c9be02aa1"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "import order in one commit pushed to main"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "82486434b3706b14926063c10af814cce9e1f819"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a build script used shell commands that Windows lacks"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "8caf37600bae3eeae42a923495d9b71efa534fa5"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change imported types from a path the test build cannot load"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "80f67c3c89ee54f8d24243a933d0da1dd8b5b61d"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "clears old lint warnings"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "8f0978111fd5acc1187ae06b472b93c53db36021"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "the bundled runtime needs a newer processor than some hosts have"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "aff78bda7c04e6f64ef95ad7eb98b961b0053cbf"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a build script did not work on Windows"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "b8a65a446a9396c5ddbaa1a75e5c0a1993d37460"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "clears old lint warnings"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "095385b985893b3f8a29219c50e45e84f1d2f90c"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change broke a lint rule in a new view"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "e685ebfd04bad252ec9b260c9ef8cc9b9554cd90"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a file watcher crashed on short Windows paths"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "f676f2be78b5c324a24f15e0fa252276ec50eaf7"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the pre-commit hook dropped staged changes"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "eae28f1cee74c45bb880df88bd69758593ecaf92"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change to the transport left a result that may lack its content"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "e82597e069260b061b0f6945ff72a9630fbcaec4"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "cleans up types of the API handlers"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "b2a113a2a5da635edf0f250fdd0b8efccc631fd7"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "tests with shell quoting that fails on Windows"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "8fb7b94297db3c88b6724f3928809c65aae72b2f"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "bdb216c110ed934ea7c3f47d56b19c2b32e34d93"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "eef04542d24ce23748c34b3085167c8ba313cbc6"
+group = "revert"
+round = 1
+cause = "generated_file"
+reason = "restores the lock file after an unwanted change"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "9c8254cf9251f2f497e0512afad01d46e2cba253"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "changes a design decision back"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "852f307268720f76108f9ce809eecfcf4d418ba2"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "b0418dad35f13ebe5d5e22c59073503451cb0a6e"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a new version of the type checker reports more errors"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "aae5c911eaaedd46624fbea8eec5e84d6f8efc33"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a new version of a schema package has other types"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "269741b39804d80073b7b3b650f44369b3af2a0d"
+group = "repair"
+round = 1
+cause = "config"
+reason = "prepares types for a new React version"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "283c88d46c6126ef53b79841f915639c25615db4"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "clears old type errors so that a check can be turned on"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "6f453a12f4a7b71af5871e2055ab737e9b244842"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "clears old type errors"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "45623af2547378b91bf5f5d858f0798509013ae3"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "clears old type errors so that a check can be turned on"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "588ae5fe8b6305d68835fb6ff5c354a7980806ea"
+group = "repair"
+round = 1
+cause = "config"
+reason = "turns lint rules back on after code was moved"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "3bc522ec5fdc0a23e548ea760656920e0e893396"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change turned default exports into named ones; the second added default imports of two of them. The repair is the revert; this commit lands the change again with the right imports"
+first = "8a4f150b21bbd8980efeb04fa2b2a7c44154ceb9"
+second = "39382465cef631972b74cc696747615eb7ca5365"
+repair = "c90a30ba26e4ea95da4ae7e7e3526d80654f951d"
+file = "static/app/views/detectors/components/forms/mobileBuild/index.tsx"
+symbol = "FormContext"
+evidence_first = "no default import of FormContext or Section left"
+evidence_second = "both modules still have a default export"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "4fd2146aefbcb5480b0f2ff8eca51ab4c246f6bc"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change gave a callback an optional text argument and wrapped the buttons that call it; the second added a button that passes the callback directly, so the click event becomes that argument"
+first = "d70a532434d78275acda9ca14c8d7e643fd2539b"
+second = "d098593b5aa6465c462636a541111cfaf8351835"
+repair = "4fd2146aefbcb5480b0f2ff8eca51ab4c246f6bc"
+file = "static/app/components/events/autofix/v3/codeChangesCard.tsx"
+symbol = "singleRunRerun.rerun"
+evidence_first = "both buttons call rerun() without an argument"
+evidence_second = "its new button passes rerun directly, and rerun takes no argument in that branch"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "d844f56c67201ca0a017c05e86674da8a2b88405"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a call of an analytics event; the second made dataset a required field of that event"
+first = "9eb9a3a09d3bfd8dde2efaafa10d427f0e0feea8"
+second = "190b8a49ba7e60e8bc986646441837d22a04561f"
+repair = "d844f56c67201ca0a017c05e86674da8a2b88405"
+file = "static/app/views/dashboards/widgetCard/useWidgetChartLayers.tsx"
+symbol = "explore.confidence.layer_toggled"
+evidence_first = "the event type has no dataset field there, and the new call matches it"
+evidence_second = "the call from the dashboards is not in the branch"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "2902a5db09c05e9863d8978655389378d6d1ec08"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "moves a page to another address; the title only matches \"builds content\""
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "e2f1f1b56995614ce597d51f98921b7c98ad531b"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change renamed a query attribute, in the code and its tests; the second added a test that uses the old attribute"
+first = "e8928422c29b73f92da56252b42c5bda59e2d584"
+second = "b07d949f92896525f326a82ec184c92468130dfc"
+repair = "e2f1f1b56995614ce597d51f98921b7c98ad531b"
+file = "static/app/utils/discover/fields.spec.tsx"
+symbol = "tags[score.ratio.lcp,number]"
+evidence_first = "no score.ratio.lcp,number left in the test or in the code it reads"
+evidence_second = "the code in the branch still uses score.ratio.lcp,number"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "a00270ad6dfe4beb9637e21582ad163c3284cfe3"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "limits slow regular expressions"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "5e276392bf87dca499b815990f006e8c9901ec9d"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "both changes added the same key to one object literal, in different places; TypeScript rejects the duplicate"
+first = "e78d86d327c4ee19651478c92c1dc97bfb23d8d7"
+second = "7783aee2a80f5b0fe084147beccdbb36539ba876"
+repair = "5e276392bf87dca499b815990f006e8c9901ec9d"
+file = "static/app/gettingStartedDocs/react-native/react-native.tsx"
+symbol = "profilingOnboarding"
+evidence_first = "has the key profilingOnboarding once"
+evidence_second = "has the key once, with another value"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "fe8b5a70192403089d8cb1b8a7662602748c4ff2"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a wrong path in a CI job"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "ad84f53387adc8c4223b6fe61745a8bb86cb85df"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "4218ab8d7dc068155262e262cf7c1b20da7528f1"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "8a0a9a00cf5ba9d5a31e2ba5d74c8d42ebe0ba31"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "c841d5a2e48a981fb1e3a9629bdbbebdbed0dbab"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "2c6061732914b4eab5beb232736d3d0e86db8933"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "4d0a03b0a5651704cc283cf15e6c618873c2eea4"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a new version of a dependency does not build on some systems"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "30321a59a99887b4d2a6cbf1abad58d238982d5f"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change turned the struct Store into an interface and moved its methods to StoreImpl; the second added a method to the struct Store and a call of it"
+first = "961211b21a2e002e5863343b3042cc45b530e7cb"
+second = "40a9f7162aafa59d659fcdea972f542ef3dee377"
+repair = "30321a59a99887b4d2a6cbf1abad58d238982d5f"
+file = "pkg/services/authz/rbac/store/store.go"
+symbol = "Store.GetFolders"
+evidence_first = "no method with a *Store receiver left"
+evidence_second = "Store is still a struct, and GetFolders is a method of it"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "4386085aa9a1f7c3c2b723835ea63815a66169c5"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "lint errors of the commit just before it"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "d553da53371cf9d1abffe984aef97c2ea3c4dbf6"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change gave a function another parameter; the second added a test that calls it without"
+first = "41075c37e613f815513b21856a570fbfd5f7247b"
+second = "2d545184948c83372d8bd9dfedb6c1d7a43e1146"
+repair = "d553da53371cf9d1abffe984aef97c2ea3c4dbf6"
+file = "pkg/services/apiserver/searchroutes/searchroutes_test.go"
+symbol = "Build"
+evidence_first = "every call passes the new parameter; the notebooks test is not there"
+evidence_second = "Build takes one switch, as the new test passes"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "de50c5a497a4c085462c5fb7cab5da1c438579f4"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change moved a field of a struct into a struct it embeds; the second added tests that set the field in the old place"
+first = "d15e1ad8d06b3092f358d7965122593d296fc3e1"
+second = "c93fd3ee9eb652cc2afbc72f6c4ad341828ebe92"
+repair = "de50c5a497a4c085462c5fb7cab5da1c438579f4"
+file = "pkg/services/ngalert/notifier/crypto_test.go"
+symbol = "alertmanagerCrypto.secrets"
+evidence_first = "the test file is not there; nothing sets the field on alertmanagerCrypto"
+evidence_second = "secrets is still a field of alertmanagerCrypto, as the new tests set it"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "9927298e12f3ccf24cee1f44af58ae02e0e6a0dc"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added tests that use a type; the second moved that type to another package"
+first = "7e0f33dc5320dbfc0510ff8c8c53f45fd338a835"
+second = "46c8a51c7fdc1fe294ff7857d377b69c948721d5"
+repair = "9927298e12f3ccf24cee1f44af58ae02e0e6a0dc"
+file = "pkg/registry/apps/alerting/rules/recordingrule/legacy_storage_dryrun_test.go"
+symbol = "rulestore.GroupDelta"
+evidence_first = "the type is still in the store package that the new tests import"
+evidence_second = "no use of rulestore.GroupDelta left; the new tests are not in the branch"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "46d07a97f84118e6cf018f000ab869db03ef00b4"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the first change made CI reject unused files in the whole code base; the second removed the last use of a file"
+two_changes = true
+first = "f0ac804eabf56b6fca930f9c0f8242b0b7ac0d7b"
+second = "cc684569ec622ca9c735d7898c2852a9559b0976"
+repair = "46d07a97f84118e6cf018f000ab869db03ef00b4"
+file = "public/app/features/dashboard/dashgrid/DashboardPanel.tsx"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "d6b5a146a363c87c45fc7e4d2ad64178e38aeabf"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "changes how failed connections are reported"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "5c53d33c8e15dff51e537b61dd4638665fde825d"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "formatting of one change"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "2365a206812a85b221f82422aff6efd8dab8375e"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the first change added a lint rule on type imports; the second added a file that breaks it"
+two_changes = true
+first = "b10025b40d21c047176f1f4384fddc165211e5e8"
+second = "e84330a28e25dabcf480c8736097ea2b0c969597"
+repair = "2365a206812a85b221f82422aff6efd8dab8375e"
+file = "public/app/features/dashboard-scene/v2schema/dashboardSchemaFetcher.test.ts"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "a31939edc93cadbd3e39343d78b4ffec177335f3"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "clears old lint suppressions"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "688e07bda32e9811a8463d7206cd79d7715ec4f9"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a CI job ran on a machine type without its tool"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "d90f4ad9741a20a4c98072face7ea19c84b4510a"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "code that loads later called a function before it was ready"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "7426ddff94860fd22300aa08b3d6bdc3e215e37a"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a new version of a dependency does not compile on 32-bit systems"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "f8fc3d2db23f7146ff4a36d65b34fc1b16f66c94"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the first change updated the Go linter, which reports more; the second added code of the kind it reports"
+two_changes = true
+first = "757be6365af3bfae9ae3e8e6834721d4bc576766"
+second = "42dd2336b9b17fd0d72ce3e1bbebb8526b3f3a23"
+repair = "f8fc3d2db23f7146ff4a36d65b34fc1b16f66c94"
+file = "pkg/services/accesscontrol/resourcepermissions/api.go"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "868aabeac21ac8d61c69c701faed7b66e6ff6b69"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "bd5c83bc11d880a77751c8b27730ec2fd041a0ec"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "05f685937195ce9ab8123abe934ae911582cb1b4"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "c8278a88c25bf182ccf92dca4162f2237176d8ac"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "abac53bd0a8df19626524e319e6ebf3091bb56c6"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "brings back a change that had been reverted"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "9918c7bc4117fd35456916daa4c7bcc77e35b0ee"
+group = "repair"
+round = 1
+cause = "flaky_test"
+reason = "a baseline update that sometimes needs a second run"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "41ced9aa7609379f87be6694aae28c7f1d02c515"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "fixes the timing report of builds"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "296001557af25b267a611980f367f11b4d4bfbae"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "makes watching large solutions faster"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "63a2365d9e432abc00568407087ffc82f5609cb5"
+group = "repair"
+round = 1
+cause = "config"
+reason = "settings of the release build"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "677e0f31edeef20c9bb89fd1fb52ff1165a876ef"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "fixes spelling and adds the lint rule for it"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "123f8efb914f1d0c9408bad00e39c0df2150c359"
+group = "repair"
+round = 1
+cause = "generated_file"
+reason = "the first change stored test baselines in which the noLib option has no effect; the second made the option work"
+two_changes = true
+first = "87b1d82df978f0f5e7217e040b0665755514b05d"
+second = "35f27d3144b32107b4c84e0bb7705573e802f821"
+repair = "123f8efb914f1d0c9408bad00e39c0df2150c359"
+file = "testdata/baselines/reference/submodule/compiler/awaitedTypeNoLib.symbols"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "2fdc423d994a341225f2de6a6d4aaf11662dba8c"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "lint errors in a test that only runs on macOS"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "abb4f59e295397642409f15fae3f8fb8302ee935"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "changes a helper to match the original project"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "b328a8fea26716ce9b4dd53a0a9f01ca2dc88bb6"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "undoes part of one change to type checks"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "2437fa43e85103d2a18e8e41e1a2a994d0708ccf"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "62844250978675f651e65ba468aa423c81f97e21"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "microsoft/typescript-go"
+sha = "75f9ba95bfd701742e278844df4fab0377325085"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "d248db1cacb50785bb886b6fa2ed0fed429e2d90"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the Docker build after new base images and a new package manager"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "60e78a4fec467313eab24b875359edba5eb4a7cb"
+group = "repair"
+round = 1
+cause = "config"
+reason = "wrong outputs in the Docker workflow"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "8259b5f5c68847ca8254f253533b8197ffaea6c2"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the type check ran before the packages it needs were built"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "af25a0e7eb24c8d44cb30ea9747857a5abb3a069"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a release script did not encode package names"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "d9e4474133e7e2b616366861144c02f7a4c0c81c"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a build command matched too many scripts"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "a0585d84ba49c9206fa2d4aacaa4ae5e6322f3e6"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "adds alerts for CI failures"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "e776bcf6ea8eb13644af2a558fdb31aaadcfef2d"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change exported a type as a value"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "8b54333739d0c7e8622539dfa06039ecd0fb6754"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a lint plugin now reads package.json too"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "daba5946549120da2eea4680961bcf9a1202258e"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a feature of the agent builder"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "b10effb3fc9efa55c1cb10019305eee69c9fb9aa"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a fault in the package manager broke the Docker build"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "a7792684a6e4828bb06e8ba4a0d0ec3c67c6cf7e"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change left a parameter without a type"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "e36572e582cd6013519a9022883a261cf368d2d5"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "returns more build errors at once to the assistant"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "5b78e8b655452adea7dd0a7199480f2cf773bd35"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a feature of the evaluation tool"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "918bcddb4f2144f668f39b912d137ae242375eee"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a build script did not work on Windows"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "d3ead6805981140decf7f26ccda40cc9c1248356"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "fixes where the editor shows lint messages"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "d17a15ef9a560a0b0d7b327e247e1a7635316d04"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "4e2682af62b9fe68d35a32913369a4babe36f82e"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "bb9bec3ba419d46450122411839f20cd614db920"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "51c867fb668c3ed84dd75f5dec8f2b980bf7052c"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "790a8da6afac9c13356cda6b263088f3b3e1f222"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "3ec7170ff191a89eb494677a04013a0872fe84fe"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change added a CUDA-only file to every build, which fails on ROCm"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "71557a5f7c221b63759a0d87c0b175b1bab243e6"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "clears old type errors in one more folder"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "bb87d227d4b964abb2a966cdf9194f3d376d9bbe"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a new model called an abstract constructor"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "c4df37dfcc7f72ca41cd43801a468526ecf99a2b"
+group = "repair"
+round = 1
+cause = "config"
+reason = "build steps of a Docker image"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "062f1a2d706cfb631521461f6a7ad533cf69a4a8"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "another signature in a newer CUDA version"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "2454b5a4f0c4c65109fff40e9c60e94bc0245bd2"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "clears old type errors in more models"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "3682e33f9ff9d8baade6112a8e75a77da898f504"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "fixes the cache of compiled graphs"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "0edc0cd52b68d293250157226abdf631e52a53a3"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a new test needs a package that CI does not have"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "248e76c4dfbe89a6604d58b15111f278a698183a"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "fixes a comment"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "191826ec612dc6648b176ed4e94c3e6e551e9c09"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a new kernel uses an instruction that older devices lack"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "2b8a5495a88a9a44a9d92e8c4f4aae3b55b6b74b"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "clears old type errors in more models"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "01220ce89a332a4105c0031933c5079036ceefa0"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "stand-ins for a missing package lacked names that the code reads"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "83bae4923f65a7508ba600fbfcecb8022577df1b"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "clears old type errors in more tests"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "7721ef1786c49ec3738db5e61821183ee969d2a2"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "removing the old CPU engine left tests and code that need it"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "c6cd5ca3d3294f62bf5fad25ada8192ba39249b9"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change to a kernel does not compile on ROCm"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "ba53da60bb1aeec200d05101936a5474ee46c4eb"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "27edd2aeb410e3126655ca76ef3fd32913ca52fa"
+group = "revert"
+round = 1
+cause = "config"
+reason = "a new base image is taken back"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "ca7a2d5f28eac9621474563cdda0e08596222755"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "998e2d91f84e2b30dc40c8543b879d4e412d6f14"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "2e7c89e7084d686014672332f5f32c0aa7b1c6ba"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "f2e1d4abbf45e21773fab74d66896fb8aa4e17d0"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "images without a newline at the end"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "0391745e23281b6ce27d6621cfb0fd0577a88cfe"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the first change added a build target in the wrong order; the second made the formatter check those files"
+two_changes = true
+first = "e8cebe3971e6c31f96936265c7167343b7ea40f1"
+second = "43b42b58f7b94bf8adb68cd7224b645fc2ff0145"
+repair = "0391745e23281b6ce27d6621cfb0fd0577a88cfe"
+file = "src/ray/gcs/gcs_server/BUILD.bazel"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "b03a8b1d9188a26138a01b0b2d559117acca4e7d"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change broke the code for systems without cgroups"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "c2ecc14b38950a0d39e22c5a39d1e79fe6b35c66"
+group = "repair"
+round = 1
+cause = "config"
+reason = "relative paths in a CI script"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "34f0c5735a83fb0aa78748853a60e118226b24f4"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "an outside example was renamed and the docs still linked to the old name"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "fbe1528b3158460ca18bc03a374e7803fcf5ae96"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a fixed machine type in build files broke the arm64 build"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "276034382ee80c087ac4e76a01beede4e6088131"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "an example used a docs directive in a way that is not allowed"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "c0d7e8404d5d48e051d398625e6a176e005e7303"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change moved a function and missed the imports inside strings that tests run"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "8e02bce74ed2e6810174a0f5697830a752c45e01"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a function that Windows does not have"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "bdd75934398eec4cf8b8ff6f4d6c4e62e18bcee2"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "images without a newline and spaces at line ends"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "93d9dd5c978fce8054e046160928544600c0d714"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "one change broke the code for systems other than Linux"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "70f6501316eef87f7f121ee000b220d394423750"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a test that builds a message; the second renamed that message type"
+first = "9d37814eff9750233143a3905bd8dddbc9302eda"
+second = "bbbe9ef08a896d6512f750e8b6aaf489b0a77dd5"
+repair = "70f6501316eef87f7f121ee000b220d394423750"
+file = "python/ray/dashboard/modules/aggregator/tests/test_aggregator_agent.py"
+symbol = "AddEventRequest"
+evidence_first = "the message is still called AddEventRequest, in the .proto file and in every test"
+evidence_second = "every use says AddEventsRequest; the new test is not in the branch"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "1cba51a5d5dfdeba22fee5103aabd4f046ff88e2"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a build tool was compiled without a compiler on its path"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "59aad1997bb649785ffd98f72b9ca9286b340b5b"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a model without a chat template, on machines the test could not get"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "6d0a650a4a464fb7768c2a834c1e5668b5defe96"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the first change added a test file with unsorted imports; the second made the linter check the whole code base"
+two_changes = true
+first = "3d082299e531741f619f29ec54e90f6b607686fe"
+second = "7dab7772685ff5fa0eaed8a19c0719f90e84bc4f"
+repair = "6d0a650a4a464fb7768c2a834c1e5668b5defe96"
+file = "python/ray/_common/tests/test_deprecation.py"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "ced7913f0a7101e88cd48fd6ed06cbcac2ec6528"
+group = "revert"
+round = 1
+cause = "two_changes"
+reason = "the first change replaced a method by two others; the second added calls of the old one"
+first = "9a3741e250ff04b1e08d98c0ce65e9bb3000816b"
+second = "7cb74e845b0a8edebed8d7e5d0c441474eab1a6e"
+repair = "ced7913f0a7101e88cd48fd6ed06cbcac2ec6528"
+file = "python/ray/data/_internal/stats.py"
+symbol = "StatsManager._stats_actor"
+evidence_first = "no call of _stats_actor() left in the file"
+evidence_second = "_stats_actor is still a method of the class"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "28ee6df8b716b9baa58b02c4a034f4eef26468ee"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "e14822a09fb2e7b0d76b466949fb206aaad7c3ad"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "removes a workaround that is no longer needed"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "f2088ded9a7c101d5c26dd187438ddd54003360d"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "bd692784b989db275e24c8d3a58e3222a1d41871"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "brings back a change that had been reverted"
+
+[[candidate]]
+repo = "pingcap/tidb"
+sha = "06463e25465cc1684c14bd19dfe49f18e834b291"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "tests that do not fit the new kernel type"
+
+[[candidate]]
+repo = "pingcap/tidb"
+sha = "fb627a3fa28e44b803866a8eaefb2b57656295b4"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "fixes a fault in the query planner"
+
+[[candidate]]
+repo = "pingcap/tidb"
+sha = "2bd14176d4aa185f2b6f88cb506b4b8cc754a18d"
+group = "repair"
+round = 1
+cause = "config"
+reason = "build tags in the Makefile"
+
+[[candidate]]
+repo = "pingcap/tidb"
+sha = "d91b5fb14874e41b7c2e82f75a35f97f1ec0c9d3"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a build setting that does not work on macOS"
+
+[[candidate]]
+repo = "pingcap/tidb"
+sha = "e97ceeed02d625e08de05c8d7348b8e427f309cc"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "pingcap/tidb"
+sha = "bd07e09981df42775f7b3169c89d7f979a1e5032"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "one change to a lock caused a data race"
+
+[[candidate]]
+repo = "istio/istio"
+sha = "2eae57b36d1740f8e44e54c0efde07bfb9c706c5"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a new version of the linter"
+
+[[candidate]]
+repo = "istio/istio"
+sha = "de002accad8b6c8bc4978ce39b9278979ee3b9b9"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "istio/istio"
+sha = "5bcfdaceaca13cfbbd876d142ab069bb14731700"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "changes the behaviour of a setting back"
+
+[[candidate]]
+repo = "istio/istio"
+sha = "323f853b3c56a9b16615b35cfdc020775e9d85f8"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a test is skipped again; no reason given"
+
+[[candidate]]
+repo = "istio/istio"
+sha = "246c97f0347dd8d820a91a8ebdb9286eb3cacb62"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "istio/istio"
+sha = "28a3bb9fb18fe99ef74963187534c2a8727db049"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "f964009483c719176b29c057474d2da586e9345c"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "5a661a3c5e51f34fce674f75e74640926e7387e9"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "one change crashed in production"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "53726d58bf45034a56231f7aa04e06e660d8d98c"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "72d7a99ff2477e5e5392d0d8f0bdc7940c9c2223"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "takes back a new filter bar and its fixes; no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "4ff398eda089b470b798bda595d679af0c579240"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "c39a74048a96c42ed467a937b63afc3c2f3ab4e4"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a build script did not work on Windows"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "d6935623f9e2660ab7b3700176f4e16ab4ee191d"
+group = "repair"
+round = 2
+cause = "config"
+reason = "generated files were checked for format but not formatted"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "f3344b8d2be2897ff3575414edcea9fec619cbd7"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "restores a file that says who reviews what"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "fea8313695f72e8566bc1120f1402240af245f93"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "6da887754c9247d99c2921181fcf9c3f21a56b46"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "14ed98ae8729a17a2675e94383de3e06db8560a1"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "e0b90b2ea552a2b53ffd3bb4677aea17a01c6d64"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "d9712654f1485ca27412446353300ebd3598fdf2"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "clears old type errors"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "575c5493adde8881b78d9b51fb9739f1d4620f9b"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "clears old type errors so that a check can be turned on"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "f6a072c2d35af991dab9728781c1accf601c5ebb"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the first change set a fixed number of allowed lint violations per file; the second added one more"
+two_changes = true
+first = "1d0c69cb4d7bd2659512f411680ddc2ac4ba380c"
+second = "2dc3e28e52eb65bf27d2dcf909ca137c09eaf158"
+repair = "f6a072c2d35af991dab9728781c1accf601c5ebb"
+file = "tests/js/sentry-test/nuqsTestingAdapter.spec.tsx"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "971655528404953bf863ab65583dd4b7ab6e0148"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "changes how releases are sorted; the title only matches \"build number\""
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "d2feeec4aba9fdfc9f2377185142b08d0befe022"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "changes how exceptions are grouped; the title only matches \"type check\""
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "aeb4dbb1c61527a1afc4fead4bc0919d6aae7967"
+group = "repair"
+round = 2
+cause = "unclear"
+reason = "lands a reverted change again; its author did not know whether it had broken anything"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "4dd447dcc01c26486ec044bdb32965531106b4f9"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "clears old type errors"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "1c6c4b6fc31f931a6db6403fe4b7b2ef14cbc0db"
+group = "repair"
+round = 2
+cause = "config"
+reason = "turns a lint rule off for tests"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "28308e0bbb67f31dcb81ae446458e798f7d6aafa"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "two entries of an enum with one number; the branch of the second change already had the first, so its own tests ran with both"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "75921c10c6e1a8456bb4fe1567732643bb83899e"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change removed a colour name from the theme and every use of it; the second added uses of it"
+first = "2de66e0ad4493f6220355cc737bb241c8ef21367"
+second = "79909231058cc709ec3d831cf932209b2cc092f9"
+repair = "75921c10c6e1a8456bb4fe1567732643bb83899e"
+file = "static/app/components/events/autofix/v2/artifactCards.tsx"
+symbol = "theme.errorText"
+evidence_first = "no theme.errorText left in static/app"
+evidence_second = "the theme still has errorText"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "f2b66011229c1b509e38d319868a86e0b25e6023"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "changes the colour of a scroll bar; the title only matches \"main\""
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "d98f57b3d35f9eb4cb0125642c7c3b55dd25f73e"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "fixes a time measurement; the title only matches \"build\""
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "e3741db4c1edf9f412c6f44b068ff45b04f7b8c9"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "clears old type errors so that a check can be turned on"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "e44960b61bb705f42233277596a912c7db8e4446"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "changes what the activity feed reads; the title only matches \"Build\""
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "a0a90e5881f4a86fef5b90eb9d6e49c93abf8d02"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change gave the _if fields of a type one more part; the second added a page with fields in the old form"
+first = "c1b71531d1afb17f606f8f416b09ef67c3cb0a88"
+second = "95c6af2b65c96aae0ac5c1506420949c98e0a66e"
+repair = "a0a90e5881f4a86fef5b90eb9d6e49c93abf8d02"
+file = "static/app/views/insights/pages/frontend/newFrontendOverviewPage.tsx"
+symbol = "p50_if(span.duration,is_transaction,true)"
+evidence_first = "every _if field has the new part"
+evidence_second = "the type still has the old form"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "24fcc6443b0d1514064eecab94869dc26f475ca1"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "3fd785f73b7757a26440b860da7b32d19325ef30"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "811e6cc8c8fe43f174c84418b974ab4bb6cc4091"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "129f03da3bc1e9a013d7d731ab2b09e4550d2367"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "a0830002abb171950e6290b8ebaa61d50db29772"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "5cef2a02f705528010acf437af07c3625b75f769"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change added a test with a full stand-in for an interface; the second added three methods to that interface"
+first = "f937dfdcc641308db9e18a5650b9d0a41ae887ae"
+second = "baecb53262dc6eaf7531aeb883ac680645c40b43"
+repair = "5cef2a02f705528010acf437af07c3625b75f769"
+file = "public/app/features/manage-dashboards/import/components/ImportOverviewV2.test.tsx"
+symbol = "DashboardAPI.listDashboardHistory"
+evidence_first = "the interface has no listDashboardHistory, and the stand-in has every method it asks for"
+evidence_second = "the new test is not in the branch"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "25447ea93a36e23c063ab40c54049932d768e75a"
+group = "repair"
+round = 2
+cause = "generated_file"
+reason = "the lock file was out of date after several dependency updates"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "4d9bcc6c440acf82dfdd95ea27948f3c8180a700"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "5cceba527d95d9914e4af5817897c762158db5a2"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "6186aac5d4fc35f9b0bd64200ff4481d3aa2c456"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "8bea901306f12837cb5a7bf65730ae0d8c158230"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "1b59c82b747d002399983221a44cad42816e18d1"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "25cecafef79dcafca56a669c34f3ad307abc3006"
+group = "repair"
+round = 2
+cause = "config"
+reason = "types from another package were found by accident"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "b7c9d4e3b295921aff7086a068f6a54f2ebf48e8"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the Docker build after a new Node version"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "0b992c8ac1a5b6d4e4fff076fd71d916a38bc0ba"
+group = "repair"
+round = 2
+cause = "config"
+reason = "where evaluation runs are logged"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "b1c84f766783c1c5ff1092e88ca3c92cda0152ac"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a security fix from a private fork, landed without public CI, had type errors in its tests"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "595aae498c86beb64cd8dd0131f77f61e75aab15"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "fixes which layer is drawn on top; the title only matches \"main sidebar\""
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "32b42dd2f62e981c0ce2d271003e78de21934f2b"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a suppression of a type error that comes and goes stood on the wrong line"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "a74e5a67b846533ebd2fe2932ca34085a2848986"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a feature of the evaluation tool"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "6495e08c79217604df49ec3bf4f5dac0bad7e6fe"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the type check could not see the types of another package"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "af563c69b2b02598a52caef52a3de36f1e9a2cc0"
+group = "repair"
+round = 2
+cause = "config"
+reason = "how much history a CI step fetches"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "98534c6db9889d2d8c013359c4dc10f58f0c7c59"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "a dependency did not build with a new Node version"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "ed2a4903519dced3f4f6ea72c47c9e293a77e00c"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the type check could not see the types of another package"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "332d2df44e7504d0a5084a1423fe2cf3c1ca0648"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a feature of the assistant"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "29f7b128d47c5614ba367d92e4b7349261deda37"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "two versions of an HTTP library that do not fit together"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "57590e5e167f6e58196fb13a024227dee57d9310"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the type check could not see the types of another package"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "e2275fbd5867e141a57d7e92cc9a3d3cb9a33481"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a lint command did not work on Windows"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "a0176ae973eb7dbfdafbb27dc4ce9da5931f4b69"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "2fa24369f8401d991d8180dcf83a998a4f2959b9"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "efd0e7789d879188a1e64a07b47a8d20fd97129e"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change added a call of a test helper; the second gave that helper another required parameter"
+first = "bc5fdc1e6a718aec4b76b47b69ec5e7cb3c2412a"
+second = "0b272a6e01ab49274ce392dc1684d52143d5fd8e"
+repair = "efd0e7789d879188a1e64a07b47a8d20fd97129e"
+file = "tests/compile/correctness_e2e/test_sequence_parallel.py"
+symbol = "enable_prompt_embeds"
+evidence_first = "the helper has no parameter enable_prompt_embeds, and the new call matches it"
+evidence_second = "both calls pass the new parameter; the third call is not in the branch"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "5dd693122c51198345847f384648fc5ed6314157"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "clears old type errors in more tests"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "032d661d27db873ddd71ffb609c79c581b3f27b9"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "clears warnings of the docs build"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "4ecedd180649b78a45350f4d6e07aa5ea0ca3ad9"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "a new version of an outside package"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "055bd3978ededea015fb8f0cb6aa3cc48d84cde8"
+group = "repair"
+round = 2
+cause = "numeric_threshold"
+reason = "a test needed more memory than the machine has"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "21fa2c5a2a471b9c978a5a3b7208a4c7fe88cefa"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "clears old type errors in more models"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "0b1a8bb1f6386dd0b60105f63cf67337cb775a56"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change makes a lookup return less than a full hit; the second added a test that expects the full number"
+first = "a76df87db89bb87213f60cff817d5789796ee158"
+second = "70052fb924fbd633580308562d43b9df838ddf6d"
+repair = "0b1a8bb1f6386dd0b60105f63cf67337cb775a56"
+file = "tests/v1/kv_connector/unit/test_mooncake_store_worker.py"
+symbol = "lookup"
+evidence_first = "the new test is not there; its own tests expect the smaller number"
+evidence_second = "lookup still returns the full number"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "c4ed78b14f7f63cfa65722ad21deffe964441fd2"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "clears a compiler warning"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "aaaeda98dcc14af75cd5fbd26386751a0e8b79c9"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "tests kept a compiled result from an earlier test"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "1861ae8aae186d2796bb1deee3b8fc800b846bd0"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "lands a reverted change again with a fix"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "7a90549f7e1e40a6fd61854812bdd90b5dc290f1"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the first change updated the linter and turned on more rules; the second added a line they reject"
+two_changes = true
+first = "690364833e80156c32838de4726e9d5284659d4a"
+second = "b65f94500866d7277a0863baff4369888819091a"
+repair = "7a90549f7e1e40a6fd61854812bdd90b5dc290f1"
+file = "tests/models/multimodal/generation/test_common.py"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "7d6b03381e236e592eb814ab10b6ccfadaeed610"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "one change left a setting on for models that cannot use it"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "fc168c33f35e0610d41206e864b6bf90fe613f19"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a test skipped at the wrong moment on AMD machines"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "7368fadebd6c3f0c470d0e64b62cf6eea3b0987d"
+group = "repair"
+round = 2
+cause = "numeric_threshold"
+reason = "tests needed a machine with more memory"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "74e4bb1c5af5d809c48631df44eec13140c6ff4b"
+group = "repair"
+round = 2
+cause = "config"
+reason = "variables in a Dockerfile"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "6baeee70d1863fd512d1a96262763e1e9a0774f2"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "64192d562402a56dc1e3a2141cfe896a7f0b52e9"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "takes back a mask that gave wrong results"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "f4133ce4e5b1aece3df646d912e11b6e6acc51ae"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "227578480d71fc94ef46ca77fb69496412158d68"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "86dca07d9bfd9f892f820d2d9a45b102d1f4a096"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "takes back changes to tests that were not needed"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "1d48d38729f22df3803d0e5889ed9169e1012341"
+group = "repair"
+round = 2
+cause = "config"
+reason = "which files start which CI job"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "f8d5dbdffe962b46dd4cf2b7ba6f27396272ae4e"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "types that the Windows compiler rejects"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "2ef358afa67745176265f697b0a27abbae49233b"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "images without a newline at the end"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "9dcb67dc9ff20d9b9ae29875bb610273ba4149ed"
+group = "repair"
+round = 2
+cause = "two_changes"
+reason = "the first change added a test that imports a helper module; the second moved that module"
+first = "3d29c4ccc9182c44d3cfab08fb561cb7db74eea8"
+second = "bf595e32d049503f5c1931c5b477647a06d191c2"
+repair = "9dcb67dc9ff20d9b9ae29875bb610273ba4149ed"
+file = "python/ray/tests/test_grpc_authentication_server_interceptor.py"
+symbol = "ray.tests.authentication_test_utils"
+evidence_first = "the module is still in ray/tests, where the new test imports it"
+evidence_second = "every import uses the new place; the new test is not in the branch"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "3d7f8411e4106ecc99600d8273f2802db78e4917"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a spelling mistake in a script"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "aa0f6478073cad945af33e70885c5904101a8bc7"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a file without a newline at the end"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "b2355ec50e9c46360866870e3b5a3961d19a5c4a"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the first change added a build target that depends on a target; the second renamed that target"
+two_changes = true
+first = "6fdf2cfb821e228eb17147b6c100c5a75e2caa79"
+second = "1cb5d0fd190e71eecd96b5eca40e64f389d0539c"
+repair = "b2355ec50e9c46360866870e3b5a3961d19a5c4a"
+file = "src/ray/gcs/gcs_server/BUILD.bazel"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "5f581243fa2782e817835957648d28d180403d75"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a type that Windows does not have"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "c6d6a0ce784b1bc40bbf61735a1518101f10b705"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "a new version of a build tool does not work on macOS"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "ca6fe549ce97b3f517f1d6df8203d3fbe9f8348b"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "adds a check for links in the docs"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "19f9d8885582757737c491040b5e96d70a20ae2a"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "wrong sample code on a docs page; the title only matches \"main index page\""
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "b78a78037bb8730eaa480e09df2805da5712b0bf"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "spaces at the end of a line"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "afe4e6a7d32d7def4605d54e38baa5ebd96e99a5"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the first change stored a list of known docstring errors; the second fixed two of them, and the list must match exactly"
+two_changes = true
+first = "b4b6787abd4962e91c53d73b4fe57c4718348d3a"
+second = "79c8344c5c0987c5ed40cbb7ddb649b69b2447c1"
+repair = "afe4e6a7d32d7def4605d54e38baa5ebd96e99a5"
+file = "ci/lint/pydoclint-baseline.txt"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "e7889ae542bf0188610bc8b06d274cbf53790cbd"
+group = "repair"
+round = 2
+cause = "config"
+reason = "a compiler flag that Windows does not know"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "2330b6204606b86fd9f108105976c86247d72615"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "a newer compiler rejects two overloads"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "f89c0e581f1702b80b2023d789d94a0386997101"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "7756d89517f0d092bb923cb3b08362d4b3287a76"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "undoes part of one change to a wait call"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "cfa2eb99b9ba77ba38cf3c98eb050e870ae2c0d4"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "lands a reverted change again with a fix"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "92419304797a1b3123f2169cd50d6caad334a59f"
+group = "revert"
+round = 2
+cause = "single_bad_change"
+reason = "one change failed the lint check"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "ea84c1aacaa684ab1145a3bbb92e6493aa1a0c8f"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "istio/istio"
+sha = "493de2c4030e1e3d8a04a0edd7ba8202bca5c4de"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "removes debug output"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "21b3ce3c829f125bfe817dee1710e6b247bf6bcd"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "b989d8ffdf8cc07b0aa3af2a27ef6bb1600e55ce"
+group = "revert"
+round = 3
+cause = "config"
+reason = "takes back when CI runs some tests"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "f9ee134e3e7f0ba189f447711384c8a07fdd2d30"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "7af6082f883ebc232b777ec0fc169fe3db9a67ae"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "9ce4e3ca2f2c3a1f93fc3a502fb2072bbcbe95dd"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "ad1e35a4252a469ff0cf9ff6072fd4f59cd0dd67"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "34e52757fffc5adce2f8a2e2a4f08ad9cca308c6"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "131b24502377bbe598658bcfe5ea5b971d9e2820"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "f14542d61f0ac4be5ebb2cbe7f3634679e2e2588"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "12dbf1556bde549d998c11af17e5ff7a36e44eb3"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "6867ca916825e38593b1b3c9f4cb97e260270512"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "a new detector assumed that every value is a string"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "47382c246d631e89b8526fb94439772d9d43a74b"
+group = "repair"
+round = 3
+cause = "two_changes"
+reason = "the first change added a use of the random and logging modules; the second removed their imports with what had been the last uses. The repair is the revert; this commit lands the change again"
+first = "1ace6df9d4838d7385e31a96b35457767fd7f4ac"
+second = "27785a282a9c2c233024103ff9f71f0561a5471a"
+repair = "51eed24e9ae938ed8387f1e2c281f564848ebeaa"
+file = "src/sentry/hybridcloud/models/cacheversion.py"
+symbol = "random"
+evidence_first = "random and logger are imported, and both functions use them"
+evidence_second = "the two uses in the branch are gone together with the imports"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "4a82a4dcde55bf80abffb5ca755111cdb5b4c9eb"
+group = "repair"
+round = 3
+cause = "two_changes"
+reason = "the first change added a test that reads the raw output of a stand-in for the chart; the second made the stand-in print only values"
+first = "25645758ecc6b67a91b27128c6c9b48d9ac957f6"
+second = "4ae9830bfac0302366dbd28e9fcbcb3aeb414d3c"
+repair = "4a82a4dcde55bf80abffb5ca755111cdb5b4c9eb"
+file = "static/app/views/explore/spans/charts/index.spec.tsx"
+symbol = "\"value\":[0,0]"
+evidence_first = "the stand-in prints whole points, as the new test expects"
+evidence_second = "the new test is not in the branch"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "462f399c8155d3f9f733b8cd2527d33a51feaec0"
+group = "repair"
+round = 3
+cause = "config"
+reason = "the first change turned on strict type checks for all code; the second added a test that breaks them"
+two_changes = true
+first = "ae29b66fe41a4b1919f69f01a8918c3372a6adf7"
+second = "3a07a935ec58d7b39e53a91a3a094a9df35b38e6"
+repair = "462f399c8155d3f9f733b8cd2527d33a51feaec0"
+file = "tests/sentry/plugins/test_integration_repository.py"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "28ef2bd768c08da2a1a8615e432fec5f9bc03def"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "clears old lint warnings"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "203f0a10ee32451d2d95a84f9848e94db1ee58c2"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "fixes links on a page; the title only matches \"build pages\""
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "dd409432f676cb6dc26406c231ba4ab103e0b539"
+group = "repair"
+round = 3
+cause = "config"
+reason = "lint budgets had to match exactly, so two merges could make them stale"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "ff93e03eca467168c7a7b70e775ee39eaa44cdda"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "changes which build attributes can be searched"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "c61ba7d306122c832dca67d038a426f5bf10eb0a"
+group = "repair"
+round = 3
+cause = "config"
+reason = "an option of the type checker was turned on with violations left in its own branch"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "30ae70ae9be41b2a9f8961edf12f40cc0f520956"
+group = "repair"
+round = 3
+cause = "two_changes"
+reason = "the first change added a test that calls a helper; the second replaced that helper and all its uses"
+first = "0449c6cfeb684fb89cd33a13fc567f331393352e"
+second = "0210bfc1ba405d89bf35a724fc0e5ba86fdb6ab6"
+repair = "30ae70ae9be41b2a9f8961edf12f40cc0f520956"
+file = "tests/snuba/api/endpoints/test_organization_events_trace_metrics.py"
+symbol = "store_trace_metrics"
+evidence_first = "the helper store_trace_metrics still exists"
+evidence_second = "no use of store_trace_metrics left; the new test is not in the branch"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "f938d2d92e054d37cd8ce5e1d17489d28da428ef"
+group = "repair"
+round = 3
+cause = "config"
+reason = "the first change turned on strict type checks for all code; the second added tests that break them"
+two_changes = true
+first = "ae29b66fe41a4b1919f69f01a8918c3372a6adf7"
+second = "1c875a339d97495dbd263b63cf455ae482e434bf"
+repair = "f938d2d92e054d37cd8ce5e1d17489d28da428ef"
+file = "tests/sentry/sentry_apps/api/endpoints/test_sentry_app_authorizations.py"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "d493d88e9580d38631184f54f8122da5e00d7be4"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "clears old type errors so that a check can be turned on"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "ba5da8a777c43341fd19f2e48e49d202ff177a2d"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "fixes comparisons of builds; the title only matches \"Fix CI\""
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "18fb4bbe73ca88b04340adc4d5e6f1872e6ce80f"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "clears old type errors so that a check can be turned on"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "a247c2b0392f72568f0616bfd815631feab0be7e"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "removes a second main element from a page"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "ee3daf0314a9c0f3e17d7f5608a4ca2e31dca988"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "60ca730f94ca04b99ce18d0272c99c7b4c34a4a2"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "1f832b590f0f11cb6fd7232f7cccff3776707fcc"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "574cda2d0c5ca278d407b2a4f42d7fa524126845"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "0123b4a5cf77a79c3bcc3675173e4d8d653ded4a"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "ff3a2463fad5d509da798c74cdf34969190112d6"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "92cf578dc3263cb6d6f2df6793917c4dac6d57c5"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "759aa12d2bb0d1d6bddba1aef2487f9d5e862b11"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "3e3fa18118c1736b10b9eb93c13cd1f8846eda97"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "6fe0893630b01114a4b18dd4d8cc9d43d497f022"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "f31d33cd10894f7d28b2c3265efadf1ae9b8a1fe"
+group = "repair"
+round = 3
+cause = "two_changes"
+reason = "the first change moved a method out of a store; the second added a test that calls it on the store"
+first = "6717fb3ba1affe276ab5ca2a2e4d510a5e8194ba"
+second = "0fe2f4d1d01935a39343220a5faf89026ebb8498"
+repair = "f31d33cd10894f7d28b2c3265efadf1ae9b8a1fe"
+file = "packages/frontend/editor-ui/src/components/RunDataAi/RunDataAi.test.ts"
+symbol = "workflowsStore.setWorkflowExecutionData"
+evidence_first = "no call of the method on the store left"
+evidence_second = "the method is still in the store"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "d2e623e2050e20e6cc44cb0233958ff0186e1e1e"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "fixes when a button is active; the title only matches \"main button\""
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "8997c5baacee722b42db03fae52bc3281279e55e"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a feature of the evaluation tool"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "e67fac66f7c9e8c8798d705ef4660627d031c26f"
+group = "repair"
+round = 3
+cause = "flaky_test"
+reason = "a type check that only fails sometimes"
+
+[[candidate]]
+repo = "n8n-io/n8n"
+sha = "152310b7a0f1fb7fc1ccf41e37e2977bb2532e61"
+group = "repair"
+round = 3
+cause = "config"
+reason = "CI machines and actions of the main workflow"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "5f5664b3e4ff8046e26c36165a1294205cb429c5"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "sets better defaults on one kind of device"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "980796cd075cb8e2591352a725e8adb668152aab"
+group = "repair"
+round = 3
+cause = "flaky_test"
+reason = "parallel image builds shared one cache"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "3edf87d25fd0afcd0798c6cac5917631fde34054"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "a docstring that the docs build cannot read"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "b0b23a48d466712d18d390e73b62b169842f65e2"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "one change does not compile on older devices"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "d31a64712489d7c079fe48515c7ddd8a60bc0e71"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "one change broke the import on machines without the newest device"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "5206ab20ba7477e5457c2e64469590d548fa15e6"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "one change made two modules import each other"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "8d7aa9de718d55dd5e17846c6a88f3cd11c138d4"
+group = "repair"
+round = 3
+cause = "config"
+reason = "a package missing from the test image"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "730d0ac8b9678d64294ddc1e3431a27a50b5e42f"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "clears warnings of the docs build"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "ab5bbf5ae32bc438803ced4c2a021bb161e00050"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "one change needs a newer CUDA version than the build has"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "e94cfd51da5f07527bb6ce3305825ed2e61c5aca"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "fixes a fault for one model"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "1e330b1019b8739ede6454acb600cb8a9a7b5fff"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "clears old type errors in more tests"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "c9a9db0e023a03f7e2c40e43be302fb07512946a"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "clears a compiler warning"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "c488b928a736109cc0a0c824340b928a4f118b2f"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "one change does not compile on ROCm"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "638a872d77b51cc4c160e713a58a589671de3a0c"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "sets a value again after the platform changed it"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "35bae114a89e03e3dc6a6d2f758378e58938bffa"
+group = "repair"
+round = 3
+cause = "config"
+reason = "wrong options in a new CI script"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "f6137adbcbbdea8b5023a66480de921b558bef83"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "ac86bff8cb53939117a6a460af1a6c3fea829a56"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "9d61ade7f657833df27e43c4561455523c78c8fb"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "755492e37d7d7201d93f0effa200acac56601f38"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "916bd9204d4f895d7a6d93199d87a3fbe3e1546d"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "7849a322b5bd30b838ea8ec70cf059352958fdd0"
+group = "repair"
+round = 3
+cause = "numeric_threshold"
+reason = "two test suites grew past their time limit"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "95fc8e3f6f1383d62b12c5e60fe7c03e3fdd9da0"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "spaces at line ends"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "4242b5f040c38f10965ccff819e9c240c13e733d"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "code that the Windows compiler rejects"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "1aaf10919fe366ca7ebfc1dd7c5e8652dc2d8bc0"
+group = "repair"
+round = 3
+cause = "numeric_threshold"
+reason = "a test read a file too large for its machine"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "d1c665ee6bdfbbff334053df281f80f37181b9e3"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "one change refused a setting that is allowed"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "a4bc0fbb75d14307f9ad55356905615c8d4b03f4"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "one of the tests that needed their own cluster was not moved with the others"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "f2c28c1eabf0c2a795d950e822b23b60ec7813cf"
+group = "repair"
+round = 3
+cause = "config"
+reason = "image builds were pointed at a package index they could not reach"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "3362ef4c2d25f782a056ad35dd946d40ea72daf1"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "a space at the end of a line"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "6af61d4dd8a8cebc449f8c2308009838d8a98e6d"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "removes a build target that nothing uses"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "5195be51f484900f1ab385906a8592369032dbe2"
+group = "repair"
+round = 3
+cause = "config"
+reason = "the Windows build does not know a compiler flag"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "f045768a9f4bf746b0e5e5c7e4aeacb6a8888714"
+group = "repair"
+round = 3
+cause = "config"
+reason = "a compile command grew too long for Windows"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "79b85a5f99f4e7a953dcc674c11d3badac71e089"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "spaces at line ends"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "daf6c8647f18c98a70a578a6ee6162ddb5c70229"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "a new import runs code that fails in the docs build, where a package is replaced by a stand-in"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "2ab081bc3c1064ccd07c8b01f800b6887d090ab9"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "spaces at line ends"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "6e012e38a6958562ee105cde0a0dc93175604891"
+group = "repair"
+round = 3
+cause = "config"
+reason = "the build image had no default Python"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "dd80ce008c897e3229d6acdb5e18b5f9d460dffd"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "one change broke the release tests"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "20cd145092cfc94195a5bc14ef49a226e31cb58f"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "2651ca6bc960798be6a16b7def1c0d2d2af0d500"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "ca3fd6eb0d7d4e44186cb941686e9b7b4cb8fff2"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "one change made the Redis tests fail"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "e1673ac85620d39e89ebc8068c636c2dcdd63e41"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "5437beec485206ccb28d8626c3a67ba4ceddba39"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "7fd8c03aca3d7739a0678b9455eaeacdc07869eb"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "a047f4e8cbbc3361f35c5f760f850f1da717728b"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "e585c3d371a4b121c13cf71a3b1a582ee6c24fea"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "stops a tag that made monitoring expensive"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "9bf326db4f9ede8b9f36b75e4265f6f14a43c296"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "b54e2043fe31811a43381ffa7f016f731fa58533"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "499c7dfb9f61fe4877c69f4b4941ffd24b66a12d"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "d422ebbb27ba655973b2f72d809d79390d7beb29"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "9e802b11da9af3ffa51a2893aa7fc826ddc6bcf3"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "a3fa8cf7b909078720bea00cfaa7cdcc926b4048"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "dbe7c72d96d8bcbc07fff9b03264e7586932d2f3"
+group = "repair"
+round = 4
+cause = "config"
+reason = "the first change added a file; the second turned on a lint rule that the file breaks"
+two_changes = true
+first = "b3def8dd55059610338c310dea6479cbdc854b65"
+second = "87b1201dcbaae190cafb892daefdc68917129853"
+repair = "dbe7c72d96d8bcbc07fff9b03264e7586932d2f3"
+file = "tests/js/sentry-test/snapshots/snapshot.ts"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "1e7fa62698f071ba0ebde909d7ab799506a9f3a8"
+group = "repair"
+round = 4
+cause = "config"
+reason = "a CI job passed a comment that was too long"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "f39a2b585ccf49e8ae7e04959b3fe2b5e518a984"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "replaces several lists of names by the main one"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "35c756bc34fbf17c33a28eac57222b83cf3d9e4b"
+group = "repair"
+round = 4
+cause = "config"
+reason = "a CI step ran without its setup"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "5c36d2461dec511c38c37ca5b21362e0939d1d03"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "80b7ab546b15e17502b8e1bc52bea82f2de131e8"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "e27c45a4e5372a697b58cb24ff8e2d7deea74881"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "b4d529027ace2c4cef8e32c78634c27f135de780"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "2d22c3f6ff8b72fc9555021e6eeeb0f4e06da85b"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "cbf256120e955a17f517a183588b7536e54e3342"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "b3ed600bca1272a503e344a4c3d09a8ae7bac6f1"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "db924493f2510d2bea5d5a3a9884b267971e8fed"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "13a89d4ae3f1f4ccdb98edc9b42f3c35522d2dfa"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "12444eb52509869142fe73e5797fd27bd7487212"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "86d15bfd8d681a2ca2f3b2e550149a5ba3282ef1"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "one change does not compile on PowerPC"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "a3b86752fbcd2fb1a9adfe44634ac0d955228e2a"
+group = "repair"
+round = 4
+cause = "config"
+reason = "a CI job that notifies people"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "2e7035dd8cc2e6c907873462b4ac0bb9f08e0abb"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "one change calls code that the compiler of the model cannot follow"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "8ac3a4148796648d206a46144aa0dacea8977d55"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "one change gave some layers of a model the wrong settings"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "41f17bf2900611211f9a2145e11008f0c8cb45b8"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "clears warnings of the docs build"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "3c23ac840e758e7b4ff34752e25d9eac12e4a3da"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "an earlier repair of type errors left one behind"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "ab10d798555ee3611f82e71cbe573086fb92a4ed"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "one change moved a module and missed an import"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "9fc81ec765aa0daa6f704023c0f902a0da653b72"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "modules that import each other"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "006477e60b49babfca96352c7c648f10fff4a053"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "an unused variable that ROCm builds reject"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "cf0e7c7e550a3ae2f985307074d79d1943bec11f"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "docstrings that the docs build reads as links"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "16dc4052b004261b547fc50fe7b20e2d2fbf915d"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "a space at the end of a line"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "4a6b72c2ab9848af31d51d3105a1992b7d5a01dc"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "one change to a kernel does not compile"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "2f7024987e582b85b280909b87287668cd97c92f"
+group = "repair"
+round = 4
+cause = "config"
+reason = "the CPU job of CI did not clean up"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "e08a3a3fdbdb5408f904a237b31ff2447a336b2f"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "one change made a fast path fail in tests"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "622e6106a9e3d64fb4927e3d9dc6e4f5289d174c"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "one change does not compile on macOS"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "b26078235722a434d92fe90dcea2023a5ae7294a"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "1336a1ea244fa8bfd7e72751cabbdb5b68a0c11a"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "baec0d4de9d202a4d91b8df0c3f1c53a4ddb0a09"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "e945169207ac90e0da4f21f579f309b28caabe90"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "a0490be8f1f232ef1350234c899bc5159c1491cd"
+group = "revert"
+round = 4
+cause = "external_dependency"
+reason = "a new version of a library crashes on AMD machines"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "beea531f4f2333db57899e6e3689778867523063"
+group = "repair"
+round = 4
+cause = "external_dependency"
+reason = "a file on another project's website moved"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "a9088662c05ef1ba0dd742937bdef7302ad0f946"
+group = "repair"
+round = 4
+cause = "config"
+reason = "the first change turned import sorting on for a folder; the second changed an import out of order"
+two_changes = true
+first = "04c4a5405a76a36ea90777195a02fdfcc561eaf9"
+second = "23f4ed25675b19ecd6a8ce31d21303ada1e0c8c1"
+repair = "a9088662c05ef1ba0dd742937bdef7302ad0f946"
+file = "python/ray/data/tests/conftest.py"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "db416824ca073aea9592593d913742dcad28fecf"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "spaces at line ends"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "eb6e090ac5f37f8a81721c7fc3bdebba9565c98d"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "spaces at line ends"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "01060a5cb1e12fc582fcf9fb88e03ddaa835cbe5"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "spaces at line ends"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "79ccb40c90432fa4d782c462bc561ab3db17af0b"
+group = "repair"
+round = 4
+cause = "config"
+reason = "the first change added imports out of order; the second turned import sorting on for that folder"
+two_changes = true
+first = "fdb2462103d740220300289e8dfc242e3b4ac1aa"
+second = "96d7632709be13a284937f71a99486dcb17ba125"
+repair = "79ccb40c90432fa4d782c462bc561ab3db17af0b"
+file = "python/ray/_private/telemetry/open_telemetry_metric_recorder.py"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "8b2154148d530ee1ea96c36fd795cb8e613cc68e"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "one change used a variable that Windows builds do not have"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "24fac53c97f4facb5897e0165717d7643e85da42"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "fixes the type of a public method that users reported"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "412220e6f73e4324a676ed6fb664f85d93ed72a2"
+group = "repair"
+round = 4
+cause = "config"
+reason = "a wrong image name in a CI file"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "9b48f8ffa0a82c18918b3138848b48986de0e47b"
+group = "repair"
+round = 4
+cause = "two_changes"
+reason = "the first change renamed a message type and its class; the second added uses of the old names to a test"
+first = "75e6bbe0c4743e09ba3581b47c87bebe9a402dcf"
+second = "61df0c350723183a0d5f01f5776a9a61a9a34eb9"
+repair = "9b48f8ffa0a82c18918b3138848b48986de0e47b"
+file = "src/ray/observability/tests/ray_event_recorder_test.cc"
+symbol = "RayDriverJobExecutionEvent"
+evidence_first = "no use of the class RayDriverJobExecutionEvent left"
+evidence_second = "the class still has its old name"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "ffa560a9bd0383bb63d0ba039fcd91674821bffc"
+group = "repair"
+round = 4
+cause = "generated_file"
+reason = "the first change generated a lock file with a header; the second generates all of them without one"
+two_changes = true
+first = "f09600cc33da474443902790841ffb85f9cc1100"
+second = "e3c96739344a46ecff05ff6768c73298df53c21a"
+repair = "ffa560a9bd0383bb63d0ba039fcd91674821bffc"
+file = "release/ray_release/byod/llm_batch/llm_batch_single_node_benchmark_py311_cu128.lock"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "21275c4ec922bb5de73d3ff6046eb74f23f510bd"
+group = "revert"
+round = 4
+cause = "single_bad_change"
+reason = "one change broke a test that only runs after the merge"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "003f71ab142e79da93885ebd4db30e83b21059a5"
+group = "revert"
+round = 4
+cause = "single_bad_change"
+reason = "one change broke the Windows build"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "7c063b4456fbd4b7494d0c24a609e1f18676ec14"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "23aad02c773699575ffc63e1b83b348214a6b3bd"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "c6f98977baa0d13c20a91b6a6b49a7445b68303b"
+group = "revert"
+round = 4
+cause = "config"
+reason = "an install option broke the tests of the minimal install"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "e14f8587afb6361e6f946035c27e18abece47d01"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "92b80626c05ee49167f99cadd5f42124848b8856"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "00eb279970c81fcc43c66262f7392fe39f99a4c2"
+group = "revert"
+round = 5
+cause = "config"
+reason = "takes back when CI runs some tests"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "ef950ae3810e8ca243914d698b57cb01f0043409"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "langfuse/langfuse"
+sha = "8e30694214622c965c3451e5009909bff97bc93b"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "a9d5411bf07845b97d93e9a39334b059ef91e0b5"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "65a860e75e43b88075eab3d12347587044d20f37"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "8cc64f5e7e0fe8bcd43357f3e65901e0fbc32e48"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "f555b83c7c2726ddd5f0f58413cf6ca36166b528"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "860f544ab8b72bd0eb3d136ecbb3cf7267fd45af"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "9d858db4835a4275b1aa856c56e41b8e6ca58161"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "93ffa8f54bf3013027dde4188cfe9b9295c38a35"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "126ef08308bc6ac42f58bc55336a6e03499c42d0"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "9ae0626faaef9babeea41ab69e91ded9bdda40b4"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "054bffc3dd5f384622d0ab61daf4b47bde8fc071"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "4bb91a7846fc9b12583d378b9c5219fee0bc189f"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "9adf4e471ca0f4c90b1197c6a98673ebb90cdc51"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "bf53d278b7f90f78064e87f1bd3c41b0ee211767"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "5708ff00ba10d0c8be93f6a65e043ea8452f65cf"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "39c562a911a0a7dc3663223adbcd92cc33fb18be"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "4e4d017b6f70c729e7c78f74e4328a4ebca7b8ec"
+group = "repair"
+round = 5
+cause = "not_a_break"
+reason = "clears warnings of the docs build"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "377061d481f377d8e9b11a1951fdfcdc1159a72c"
+group = "repair"
+round = 5
+cause = "single_bad_change"
+reason = "one change removed a name that another module of the package imports"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "bbea1cefdd1a29b53355b1655f5d2ae343921f85"
+group = "repair"
+round = 5
+cause = "single_bad_change"
+reason = "one change removed a setting but left its command line option"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "2c64b4c1cc18bc25ff98f1835993d7545a8b394c"
+group = "repair"
+round = 5
+cause = "single_bad_change"
+reason = "one change gave wrong results in one setup"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "1eb3694521a67446ae23ce1e6dd04093e944a08e"
+group = "repair"
+round = 5
+cause = "not_a_break"
+reason = "clears two warnings of the docs build"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "c436239f8cd538cae01edb616f3ebd6c0e1460c4"
+group = "repair"
+round = 5
+cause = "numeric_threshold"
+reason = "tests needed a machine with more memory"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "275b43183c7253a45bd0214d165b0d5347de1ec6"
+group = "repair"
+round = 5
+cause = "not_a_break"
+reason = "clears old type errors in one more folder"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "143ee3b4c9eb7fd25b5343cf3d2621a0f1bfa7c7"
+group = "repair"
+round = 5
+cause = "two_changes"
+reason = "the first change added a model that imports a function; the second moved that function to another module"
+first = "dde9aca41cd3ccceb1ffa902933b6678a09c83ce"
+second = "9499c949be17a8a10ac4176a33843e82469d2ff5"
+repair = "143ee3b4c9eb7fd25b5343cf3d2621a0f1bfa7c7"
+file = "vllm/models/step5/nvidia/sparse_attention.py"
+symbol = "is_quantized_kv_cache"
+evidence_first = "the function is still in vllm.utils.torch_utils"
+evidence_second = "every import uses the new place; the new model is not in the branch"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "b77c7d327f2a463bb9ef8be36f30e920bc066502"
+group = "repair"
+round = 5
+cause = "not_a_break"
+reason = "frees memory that an import error kept"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "526927be94c63ee677840c9074754fb6fdbdf5a1"
+group = "repair"
+round = 5
+cause = "not_a_break"
+reason = "counts compiled graphs again"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "0a2c2dc3f14620de291e67d6d26fca72b09f5617"
+group = "repair"
+round = 5
+cause = "not_a_break"
+reason = "clears old type errors in one more folder"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "878fd5a16f349d9518f4a0121d28b3cd0d48b869"
+group = "repair"
+round = 5
+cause = "config"
+reason = "which tests run on AMD machines"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "b9e2903b89361a8650540100e120a4dcad6395b1"
+group = "repair"
+round = 5
+cause = "not_a_break"
+reason = "clears old type errors in more models"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "4013f3ad6ceafb063807a62c75bd6828e66913bf"
+group = "repair"
+round = 5
+cause = "config"
+reason = "running tests on another AMD machine"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "0283f303d8c6f19f670306c50dba00e897ae94f9"
+group = "repair"
+round = 5
+cause = "not_a_break"
+reason = "makes log messages the same"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "592e06f2ae115cbb0f7e2e1e776c255a3fe6c3c1"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "7cfd233538805f4a34607263a144bfb0f3943f32"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "66d433b94ffd215820c6c90d97ca0d511dc12143"
+group = "revert"
+round = 5
+cause = "not_a_break"
+reason = "sets old default values again"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "87e07a6b46fbd85725cd19bfa14b1387e90003cf"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "c7abff299021a9562dc8b50a82509dd2af28eddb"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "1138ef1f09e1be5fd9a662d82efd1f99a637cb06"
+group = "revert"
+round = 5
+cause = "flaky_test"
+reason = "two changes to one test made it fail at times"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "526127d87745d0160ee243bd9b36f0d3487648b2"
+group = "revert"
+round = 5
+cause = "single_bad_change"
+reason = "one change broke a logging test"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "fbd8cfa3a3fe19430db6d8dd437502c188e8bade"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "0e97d8cfe4cf2575d10ff8d060ecccff720ab0ea"
+group = "revert"
+round = 5
+cause = "single_bad_change"
+reason = "one change broke the macOS build"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "a9c1957361b326bf01e70b9615611380960e1e1f"
+group = "revert"
+round = 5
+cause = "config"
+reason = "new pre-commit checks failed on macOS"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "64c5e48edbc4067ef73c67835bc5d444c130c102"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "56a7b53ed92ab7899868085087b0113dd9e2f627"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "5f90018ab5c3e3187a20a8900aacb0c73a6e9464"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "4759586a17cb8310a3139440a710dc7759eb8097"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "cline/cline"
+sha = "53a46c309b1c45363e5d1e953ccd13d0df59c200"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "74d7f84f34cadb7bceaf74fc180d2636aa90d1e3"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "dae750e3743b9c8f870e77b88846312dae4f8587"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "7dc44bf776cd227dbafad3dd50086c933d6772b6"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "af6c57827c1f0a7b874b05a0c9623d2bfb198e4d"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "getsentry/sentry"
+sha = "9ffd4ca38b544a80d744ac8255fb9352345e1c7d"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "automatic revert without a reason"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "5dd0aa2c732b6052e6ee248f5b5f62c10bb80b76"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "d0eb9ec2626a5496b83c0b4934972fc3239655aa"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "224ca602040085fa795b0018d28b8e68053c1e76"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "29fe2df00a080ce5139cb083ff8e88f860f82904"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "grafana/grafana"
+sha = "43962369cd85576955e570b44fb5ed9d3ef626be"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "56669c1f293d5c53b6a19ddf2f78802fa9fff2c2"
+group = "repair"
+round = 6
+cause = "not_a_break"
+reason = "clears old type errors in one more folder"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "5225f1bacb907e3d7ec76e7f356c598468d229ec"
+group = "repair"
+round = 6
+cause = "not_a_break"
+reason = "clears old type errors in more tests"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "68e07d59161a8d268b773c181fab17994a7c5d0a"
+group = "repair"
+round = 6
+cause = "single_bad_change"
+reason = "one change needs a value that its tests did not set"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "15f40b20aadf27af43bdae38bf4644b82e21634f"
+group = "repair"
+round = 6
+cause = "not_a_break"
+reason = "makes compiling faster"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "7b44aad5db820f8914810ae9f238ffb871e86d44"
+group = "repair"
+round = 6
+cause = "not_a_break"
+reason = "clears old type errors in more models"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "2c9c07c85e56c799afffd5a671a8a0bace377a39"
+group = "repair"
+round = 6
+cause = "two_changes"
+reason = "the first change added a use of a public Rust module from another module; the second made that module private"
+first = "69fdaffbcd8cb406a9750685370a831fe8978a0a"
+second = "dac9e9a6401103384aaef307970bcfb7ceec50b4"
+repair = "2c9c07c85e56c799afffd5a671a8a0bace377a39"
+file = "rust/src/server/src/routes/tokenize/types.rs"
+symbol = "chat_completions::convert"
+evidence_first = "the module is still public"
+evidence_second = "the module is private, and nothing outside its parent uses it"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "322cb02872d806afcaaa7d0aac3fad7f304b7888"
+group = "repair"
+round = 6
+cause = "single_bad_change"
+reason = "tests import a library that AMD builds do not have"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "335dd77b09161c5d63139b4e7ae51bb9928305b1"
+group = "repair"
+round = 6
+cause = "config"
+reason = "the first change turned type checks on for a test folder; the second added a test there that breaks them"
+two_changes = true
+first = "83bae4923f65a7508ba600fbfcecb8022577df1b"
+second = "a17e79abde45715e79a00deb99ad34be49162231"
+repair = "335dd77b09161c5d63139b4e7ae51bb9928305b1"
+file = "tests/models/multimodal/processing/test_glm5next.py"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "b3f0a0a0df76dda92ec4b2c9335f77e84adad911"
+group = "repair"
+round = 6
+cause = "single_bad_change"
+reason = "a docstring that the docs build cannot read"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "e960ead0aa70362a57f205be831083b68c7a5bdb"
+group = "repair"
+round = 6
+cause = "not_a_break"
+reason = "clears old type errors in more models"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "1a4984520ed06560db66ae21bbb11362fe82d0bd"
+group = "repair"
+round = 6
+cause = "single_bad_change"
+reason = "an unused variable that ROCm builds reject"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "b3601da6e7feb2b2b522f38a8b0d95e590262b63"
+group = "repair"
+round = 6
+cause = "not_a_break"
+reason = "clears old type errors in one more folder"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "85199f9681af6656c3f61f982e826f61664eb2af"
+group = "repair"
+round = 6
+cause = "config"
+reason = "the first change added a call that a check forbids; the second added that call to the check"
+two_changes = true
+first = "9e19f8338b4098047175ca3119d5ae0368bcf24a"
+second = "53ec16a705f27dc72d5b824a5b7ccd490f235383"
+repair = "85199f9681af6656c3f61f982e826f61664eb2af"
+file = "tests/kernels/test_fused_recurrent_packed_decode.py"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "9e86352c606c61095029f156ae3e4ac2097cf7e5"
+group = "repair"
+round = 6
+cause = "external_dependency"
+reason = "a test needs a newer version of a library"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "82dc338ad609c9a91b0ae764c7961083784cd620"
+group = "repair"
+round = 6
+cause = "config"
+reason = "CI passed an option that a test no longer has"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "5f3e4b74474d4f2ad3e17334364a86d298ae2382"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "1f5d178e9cc02a49e9d734420b0c0afaff2fd7af"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "aa4eb0db78ec469438a7a18147b0372fe2eb7cf4"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "e38be640e6400d8a408bed614dc4d52ab66e4d7d"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "vllm-project/vllm"
+sha = "3d204dfdaaf09d67d49c7855630ef949754e0f8f"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "7a6e29e96b1fa33ad5ff45e37d6f4da7eadd822a"
+group = "revert"
+round = 6
+cause = "config"
+reason = "a new version of the build rules fails on Windows"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "e882d2d9e365fb8542565653adffa27edb25fc46"
+group = "revert"
+round = 6
+cause = "two_changes"
+reason = "both changes added dashboard panels with the numbers 78 and 79; a check at import wants each number once"
+first = "9ffdd7610ca03390fac42ae4ef9efce2717bd00e"
+second = "3663299f540d578a725f3a3a8abb3630af338b40"
+repair = "e882d2d9e365fb8542565653adffa27edb25fc46"
+file = "python/ray/dashboard/modules/metrics/dashboards/data_dashboard_panels.py"
+symbol = "Panel.id"
+evidence_first = "each panel number is used once"
+evidence_second = "each panel number is used once; the panels of the first change are not in the branch"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "83dd03ba6fc89099f85c7c76a07d866d2535dd8a"
+group = "revert"
+round = 6
+cause = "single_bad_change"
+reason = "one change broke all release tests"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "35213a7215aa7ba0ce99745dbf29f7c2f59f662b"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "no reason given"
+
+[[candidate]]
+repo = "ray-project/ray"
+sha = "f23510cf89575b99ee565543b83a0f871bc6295a"
+group = "revert"
+round = 6
+cause = "single_bad_change"
+reason = "one change printed schemas in another form than the docs tests expect"

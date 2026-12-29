@@ -1,0 +1,241 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "vercel/next.js",
+ "pool": 9905,
+ "merges": [
+  {
+   "merge": "f4932f357edf065537f69bc5ecb72d53281b5bff",
+   "pr": 85179,
+   "kind": "squash",
+   "base": "c16109f4df9f4af0cc72e38d35452d852d66cc47",
+   "head": "83802b207de42c508703751b0b85e8bae3724dee",
+   "merge_base": "782d04db1f7c62892a8b76374c07b639ac50c13f",
+   "title": "Assign name to hydration stream (#85179)",
+   "same_tree": true
+  },
+  {
+   "merge": "828221d0dfdf49c70c8b85b5c01f72730ef62539",
+   "pr": 83235,
+   "kind": "squash",
+   "base": "811db4b65e06e85a19497413209d0a1f5cecc153",
+   "head": "f8c453b209856cc4a63b47ec34d5ab9c2d10f862",
+   "merge_base": "15a056703ac94a9ec9c49dca41a4da034784f873",
+   "title": "Make FileSourceReference traced (#83235)",
+   "same_tree": true
+  },
+  {
+   "merge": "5e59617d5478080e392f6c2eee9fb7298e803b54",
+   "pr": 84619,
+   "kind": "squash",
+   "base": "9962fa563c34a471fc1817aefff60377d8800c45",
+   "head": "c5600e4ff544e9d927008c333ff7bdae03c11d52",
+   "merge_base": "52a26cdb0ccb8c27d1c484aa22c46d2c9332890e",
+   "title": "[mcp] change get-project-path to get-project-metadata (#84619)",
+   "same_tree": true
+  },
+  {
+   "merge": "40a51ed3591fa9818f69f9acb88edbb46d0c6391",
+   "pr": 77668,
+   "kind": "squash",
+   "base": "5221bd5d4ed15956e447e6277fdde32237772d72",
+   "head": "eb14bf0b182f37ef0cd34d3819ee02933f6bedc4",
+   "merge_base": "87f90ac1746bf0285d7dcb33ee2e1910e5f130bf",
+   "title": "build: Update `swc/core` npm package to `v1.11.24` (#77668)",
+   "same_tree": true
+  },
+  {
+   "merge": "2d37f0702c7ce8d5b21035dd48597d835e521f83",
+   "pr": 83456,
+   "kind": "squash",
+   "base": "24c714109226db72888a261082e60d8fb8229d6b",
+   "head": "ffcd1a9cfb9a9b012150a494bd0edcd70fd6f6e6",
+   "merge_base": "ede8d1b861378b4b8aa7ff77ad2cacd583d9b21d",
+   "title": "[turbopack] Simplify up and dowcasts (#83456)",
+   "same_tree": true
+  },
+  {
+   "merge": "808d2ba3e083930561fdd5071ffe0a78fa361da9",
+   "pr": 75058,
+   "kind": "squash",
+   "base": "6fcd42c938a0cd69485d1eb26903019a4878a385",
+   "head": "57b8bdbce1582bf78798888945724c86d42c0cc9",
+   "merge_base": "386a89b95515068d6678250a558bbbee1bcda38c",
+   "title": "error when output: export is used with intercepting routes (#75058)",
+   "same_tree": true
+  },
+  {
+   "merge": "115eff7201191fcc1d2f10bbc4c69f5359897311",
+   "pr": 81713,
+   "kind": "squash",
+   "base": "c3e6680bfd245d840d479ba3ba1d0b1a570a19b1",
+   "head": "29f5780d6fdf64e1d679dca5547072d050e6b1e7",
+   "merge_base": "4430409206e3d634dbc075253277e34912e24bcf",
+   "title": "Turbopack: Support string without options for next/mdx (#81713)",
+   "same_tree": true
+  },
+  {
+   "merge": "4e67ca6117b10691ca425c0275b91742c0124a74",
+   "pr": 80063,
+   "kind": "squash",
+   "base": "504bfbd253a749fbc3077b045c03bd0d64d9cdd7",
+   "head": "a5376eb0aa4eae5e2687f1776bd1017cf78262f1",
+   "merge_base": "1f0e536addb61a65ee432eaaf812d78903dfa919",
+   "title": "Turbopack Build: Implement regions for pages router (#80063)",
+   "same_tree": true
+  },
+  {
+   "merge": "b77356a67df6f78ee0a21be35aafe6e348ab33cb",
+   "pr": 78371,
+   "kind": "squash",
+   "base": "68e62be3cfe0c7ec647afd2a5dab89be01405adb",
+   "head": "d01ee349bb135f9e31c6b94412d79804839114f2",
+   "merge_base": "21d2a32d50164f877917c6c79dfc0e6686a5bb59",
+   "title": "Update Turbopack production test manifest (#78371)",
+   "same_tree": true
+  },
+  {
+   "merge": "640d7bc5097c2327d30f63a288d2afa2f488d518",
+   "pr": 84454,
+   "kind": "squash",
+   "base": "0f781a6a41a7823f7236ac34aedbabddda8a7cfd",
+   "head": "278a0547dbff76dcc7c76afc50169adc642c69a4",
+   "merge_base": "6b427544cfc2c3e1d853bb1038c057b0b20f2e30",
+   "title": "Turbopack: add manual worker count override (#84454)",
+   "same_tree": true
+  },
+  {
+   "merge": "f5f4ab6ae94fe730655215c281049ceca31852ff",
+   "pr": 97826,
+   "kind": "squash",
+   "base": "fcf66c377317ee43d5b22b9c60a6ed874704442e",
+   "head": "d11681687458d20ae07cb07e9709b746dca5585b",
+   "merge_base": "7dcf6c0a68d460d41fcf40f3347caa909746fb4a",
+   "title": "evals: judge behavior instead of matching source text (#97826)",
+   "same_tree": true
+  },
+  {
+   "merge": "5c8f6206b1b2454b3453ab78d45cff1ea28b4f26",
+   "pr": 79426,
+   "kind": "squash",
+   "base": "50ffa681fb4c2953983286e14f0f0d23731fc3ed",
+   "head": "1fb4fb8e74d077cbaf2b6e84131945a704c5bb2e",
+   "merge_base": "5f3868b284bbd9d1743cc4e9c4af37f441ff5f8e",
+   "title": "Revert \"[next-server] skip setting vary header for basic routes\" (#79426)",
+   "same_tree": true
+  },
+  {
+   "merge": "fc008727f0034eba395cafb7f4d68a6de3cac096",
+   "pr": 81080,
+   "kind": "squash",
+   "base": "bab9377990b9c437b176a6f2961e0edb3563d9e3",
+   "head": "8c96bcac495b6322ede1755455f29680fa61ac24",
+   "merge_base": "890c19fa2c16774eb1520ebdddb7584de575fbb1",
+   "title": "Turbopack: guard against more eventual consistency (#81080)",
+   "same_tree": true
+  },
+  {
+   "merge": "d9bcc4a6d354898dba75a1377087bd6a0da8491f",
+   "pr": 81566,
+   "kind": "squash",
+   "base": "fcfae6eba077e5eb67775eec7ddfbe647b4423e6",
+   "head": "a7f85b44a1a70023a69b2a91013e0db8158a7f9c",
+   "merge_base": "be7b3a64fab12ddb5bb233d384e062125c343306",
+   "title": "[Segment Cache] Fix isHeadPartial logic (#81566)",
+   "same_tree": true
+  },
+  {
+   "merge": "b14d9a42137ec666ec37489f8ebeccec4ef7f064",
+   "pr": 93273,
+   "kind": "squash",
+   "base": "5edf48238f2ea36051ed556207488f7168c97e7a",
+   "head": "68e3f4f20401232eddcc2eababc3fb4d732db237",
+   "merge_base": "dd0cae63e01534a9813437d40dd8b85cf33ebe05",
+   "title": "docs: fix code examples in getting-started guides (#93273)",
+   "same_tree": true
+  },
+  {
+   "merge": "3168c1a0282041aa1341d228af4e3d63ec1ccc0a",
+   "pr": 79428,
+   "kind": "squash",
+   "base": "3be2d66eca17789a165f77b169aae15f1dd29dc3",
+   "head": "25ca4b80f04bf57be5df51ee3fe9e12fa4dfb70c",
+   "merge_base": "d937203f39580391234fc565de567a1e41d22d60",
+   "title": "chore: update rspack to 1.3.12 (#79428)",
+   "same_tree": true
+  },
+  {
+   "merge": "bb964e4d5c2269af10dc4a92e026bb2d7aba3e76",
+   "pr": 84673,
+   "kind": "squash",
+   "base": "51f561bfc56d7af62a5802910d8e42206ae4bb74",
+   "head": "071699dd4e601adc6eeaa676111989de0e52c8e3",
+   "merge_base": "02172b334c4261e595e95a43e6725bbf6127638b",
+   "title": "fix: release next-rspack ci (#84673)",
+   "same_tree": true
+  },
+  {
+   "merge": "19a4c9097e316e773761242839e2f3e43fb7a772",
+   "pr": 101587,
+   "kind": "squash",
+   "base": "0dd0a5f660d9a1bba3dc69dbeec4ece9b2ff34e6",
+   "head": "089906133e8408dbb5ff40f6269695eae662d54d",
+   "merge_base": "0b75c813588940ec968f20ed3d16734e128036be",
+   "title": "Upgrade React from `e84e1492-20261031` to `1620f7b9-20261111` (#101587)",
+   "same_tree": true
+  },
+  {
+   "merge": "0e49bacbcc9722ecb409d0a9b7a6d3882136d5aa",
+   "pr": 74066,
+   "kind": "squash",
+   "base": "c4967b4fd733add19bbc1e60fbfceaeac82454e8",
+   "head": "c1192008b3e8e1806cfd71c91505a52a401e5a8d",
+   "merge_base": "747fe6094f5e766d729dee69907f7c94a5270d2f",
+   "title": "docs: Fix filename for Turbopack traces (#74066)",
+   "same_tree": true
+  },
+  {
+   "merge": "64e4ba70319bae55ae2bd3d06025dda6666f3daf",
+   "pr": 77630,
+   "kind": "squash",
+   "base": "fb8798a23b1bbb09051a54c2929262073abfde56",
+   "head": "8c178b40c8ff9dfe1d434daceef410fde7825c09",
+   "merge_base": "8040cf8728ccae4dfb28386ac07349be4de06793",
+   "title": "Turbopack build: Fix basepath test (#77630)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "953a8c9f1dd533c681bf684d97b2f248c93cc736",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0ab7847dc369cf572f7d796b0581b97e943b13a6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "136f6ea8f001e89628aed9caaa5961c6389fc458",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0b9512280c437883420134918838f873f1a4c1b7",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "ca7f57ee2de6e46828fa9bfba85a540a1bc74aaf",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "203fa9f321a92f3ccd18a86305ef6f02630df885",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "6020a8b1c0b5e8646a4082f2c892c5650ff86c6a",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b350da474b152281ec2da6e2f515634dfaed9aff",
+   "reason": "main had not moved"
+  }
+ ]
+}

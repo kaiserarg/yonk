@@ -1,0 +1,25 @@
+# Scripts
+
+## Build
+
+```bash
+# build everything
+make all
+```
+
+## Test
+
+~~~python
+# not a heading
+## nor this
+run(verbose=True)
+~~~
+
+## Lint
+
+````md
+# a markdown sample
+```
+nested
+```
+````

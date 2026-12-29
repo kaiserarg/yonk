@@ -1,0 +1,524 @@
+{
+  "timestamp": "20261214T152948Z",
+  "yonk_main": "56ff8bdc",
+  "limit": 300,
+  "git": "2.43",
+  "parallel": "one repo; yonk bench --jobs defaults to the 4 CPUs of a shared container (other workers building), so seconds are not comparable",
+  "notes": [
+    "Bead yonk-rctc: pallets/flask alone at its pinned commit, newest 300 merges, `bench/run.sh --why --only pallets/flask --limit 300` on main 56ff8bdc (release build), which includes the version-bump rule of yonk-slg.64 (merge/version.rs). Compare with flask in 20261214T110444Z (main 33d2563c, same setup).",
+    "Removed 23 of 78 (110444Z: 19), added 0. Code files: removed 5 of 14 (1). The 4 new removals are exactly the version-bump fixtures, all src/flask/__init__.py and all matching the human merge: 153433f61, 73739a29f, 97c830190, ed5b24041. removed_by_bump stays 12: it only counts structured (manifest) files, not this rule.",
+    "False clean candidates: 1, unchanged and pre-existing (6a2f545bfd8e src/flask/cli.py, also in 110444Z). See docs/BENCHMARK.md, 2026-12-14 (bead yonk-rctc)."
+  ],
+  "generated_at": "2026-12-14T15:29:48+00:00",
+  "jobs": null,
+  "repos": [
+    {
+      "added": 0,
+      "caught_breaks": 0,
+      "clean_merges_refused": 0,
+      "code": {
+        "caught_breaks": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 5,
+        "git_conflicts": 14,
+        "yonk_conflicts": 9
+      },
+      "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+      "differs_from_human_commits": [
+        "7464e17c5e61a480b65ecff611cd7bb16f80266b"
+      ],
+      "git_conflicts": 78,
+      "head": "49943b5a94",
+      "human": {
+        "differences": {
+          "content": 1,
+          "human_only_edit": 0,
+          "order_only": 0,
+          "whitespace_only": 1
+        },
+        "differs_from_human": 1,
+        "false_clean_candidates": [
+          {
+            "class": "content",
+            "commit": "6a2f545bfd8ed31e19066a299296917e034aca58",
+            "path": "src/flask/cli.py"
+          }
+        ],
+        "files_compared": 23,
+        "matches_human": 21,
+        "matches_human_ws": 1
+      },
+      "language": "python",
+      "max_merges": 500,
+      "merges": 300,
+      "name": "pallets/flask",
+      "removed": 23,
+      "removed_by_bump": 12,
+      "repo": "pallets/flask",
+      "seconds": 95.5,
+      "status": "ok",
+      "summary": {
+        "by_file": {
+          "changelog": [
+            {
+              "added": 0,
+              "file": "CHANGES.rst",
+              "git_conflicts": 6,
+              "removed": 6
+            }
+          ],
+          "code": [
+            {
+              "added": 0,
+              "file": "__init__.py",
+              "git_conflicts": 6,
+              "removed": 4
+            },
+            {
+              "added": 0,
+              "file": "app.py",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "cli.py",
+              "git_conflicts": 1,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "ctx.py",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "templating.py",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "test_basic.py",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "test_reqctx.py",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "testing.py",
+              "git_conflicts": 1,
+              "removed": 0
+            }
+          ],
+          "config": [
+            {
+              "added": 0,
+              "file": ".github/workflows/*",
+              "git_conflicts": 15,
+              "removed": 2
+            },
+            {
+              "added": 0,
+              "file": ".pre-commit-config.yaml",
+              "git_conflicts": 6,
+              "removed": 3
+            },
+            {
+              "added": 0,
+              "file": "pyproject.toml",
+              "git_conflicts": 6,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "dev.txt",
+              "git_conflicts": 4,
+              "removed": 2
+            },
+            {
+              "added": 0,
+              "file": "tests.txt",
+              "git_conflicts": 4,
+              "removed": 2
+            },
+            {
+              "added": 0,
+              "file": "docs.txt",
+              "git_conflicts": 3,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "typing.txt",
+              "git_conflicts": 3,
+              "removed": 2
+            },
+            {
+              "added": 0,
+              "file": "dependabot.yml",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "build.txt",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "setup.cfg",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "tests-pallets-min.txt",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "tox.ini",
+              "git_conflicts": 1,
+              "removed": 0
+            }
+          ],
+          "docs": [
+            {
+              "added": 0,
+              "file": "config.rst",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "templating.rst",
+              "git_conflicts": 1,
+              "removed": 0
+            }
+          ],
+          "lockfile": [
+            {
+              "added": 0,
+              "file": "uv.lock",
+              "git_conflicts": 9,
+              "removed": 0
+            }
+          ],
+          "other": []
+        },
+        "by_kind": {
+          "changelog": {
+            "added": 0,
+            "git_conflicts": 6,
+            "removed": 6,
+            "removed_by_bump": 0
+          },
+          "code": {
+            "added": 0,
+            "git_conflicts": 14,
+            "removed": 5,
+            "removed_by_bump": 0
+          },
+          "config": {
+            "added": 0,
+            "git_conflicts": 47,
+            "removed": 12,
+            "removed_by_bump": 12
+          },
+          "docs": {
+            "added": 0,
+            "git_conflicts": 2,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "lockfile": {
+            "added": 0,
+            "git_conflicts": 9,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "other": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          }
+        },
+        "caught_breaks": 0,
+        "clean_diffs": 0,
+        "clean_diffs_git_matches_human": 0,
+        "clean_diffs_yonk_matches_human": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 23,
+        "conflicts_removed_percent": 29.4,
+        "crossfile_caught": 0,
+        "crossfile_findings": 0,
+        "crossfile_flagged": 0,
+        "differs_from_human": 1,
+        "git_conflict_lines": 6326,
+        "git_conflicted_merges": 27,
+        "git_conflicts": 78,
+        "git_hunks": 257,
+        "matches_human": 1,
+        "merges": 300,
+        "removed_by_bump": 12,
+        "removed_differ_human": 2,
+        "removed_flagged": 0,
+        "removed_match_human": 21,
+        "skipped": 0,
+        "validation_rejected": 0,
+        "yonk_conflict_lines": 6549,
+        "yonk_conflict_lines_git_markerless": 0,
+        "yonk_conflicted_merges": 25,
+        "yonk_conflicts": 55,
+        "yonk_hunks": 229,
+        "yonk_hunks_git_markerless": 0
+      },
+      "url": "https://github.com/pallets/flask",
+      "why": {
+        "code": {
+          "counts": {
+            "caught_break": 0,
+            "crossfile_kept": 0,
+            "delete_vs_change": 0,
+            "delete_vs_edit": 3,
+            "other": 0,
+            "overridden_attribute": 0,
+            "parse_error": 0,
+            "repo_attribute": 0,
+            "same_entity_both_sides": 4,
+            "structured_clash": 0,
+            "toplevel_region": 2,
+            "unsupported_file": 0
+          },
+          "examples": {
+            "caught_break": [],
+            "crossfile_kept": [],
+            "delete_vs_change": [],
+            "delete_vs_edit": [
+              {
+                "commit": "258d68b6ff5e2244386540f48b48bab90d6ab827",
+                "detail": null,
+                "path": "tests/test_reqctx.py"
+              },
+              {
+                "commit": "b78b5a210bde49e7e04b62a2a4f453ca10e0048c",
+                "detail": null,
+                "path": "src/flask/__init__.py"
+              },
+              {
+                "commit": "6b054f8f3876ff4c31580b014d344c4cf491059d",
+                "detail": null,
+                "path": "src/flask/__init__.py"
+              }
+            ],
+            "other": [],
+            "overridden_attribute": [],
+            "parse_error": [],
+            "repo_attribute": [],
+            "same_entity_both_sides": [
+              {
+                "commit": "daca74d93a0edc458e618136de7d14803f06bc28",
+                "detail": null,
+                "path": "src/flask/ctx.py"
+              },
+              {
+                "commit": "daca74d93a0edc458e618136de7d14803f06bc28",
+                "detail": null,
+                "path": "src/flask/templating.py"
+              },
+              {
+                "commit": "5880befcd22490c40f3c63d6178427f7753672c1",
+                "detail": null,
+                "path": "src/flask/app.py"
+              }
+            ],
+            "structured_clash": [],
+            "toplevel_region": [
+              {
+                "commit": "daca74d93a0edc458e618136de7d14803f06bc28",
+                "detail": null,
+                "path": "tests/test_basic.py"
+              },
+              {
+                "commit": "7ee9ceb71e868944a46e1ff00b506772a53a4f1d",
+                "detail": null,
+                "path": "src/flask/app.py"
+              }
+            ],
+            "unsupported_file": []
+          },
+          "files": 9
+        },
+        "counts": {
+          "caught_break": 0,
+          "crossfile_kept": 0,
+          "delete_vs_change": 8,
+          "delete_vs_edit": 3,
+          "other": 0,
+          "overridden_attribute": 0,
+          "parse_error": 0,
+          "repo_attribute": 0,
+          "same_entity_both_sides": 4,
+          "structured_clash": 35,
+          "toplevel_region": 2,
+          "unsupported_file": 3
+        },
+        "files": 55
+      }
+    }
+  ],
+  "totals": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "code_caught_breaks": 0,
+    "code_clean_merges_refused": 0,
+    "code_conflicts_added": 0,
+    "code_conflicts_removed": 5,
+    "code_conflicts_removed_percent": 35.7,
+    "code_git_conflicts": 14,
+    "code_yonk_conflicts": 9,
+    "conflicts_removed": 23,
+    "conflicts_removed_percent": 29.4,
+    "differs_from_human": 1,
+    "git_conflicted_merges": 27,
+    "git_conflicts": 78,
+    "human": {
+      "differences": {
+        "content": 1,
+        "human_only_edit": 0,
+        "order_only": 0,
+        "whitespace_only": 1
+      },
+      "differences_repos": 1,
+      "differs_from_human": 1,
+      "files_compared": 23,
+      "matches_human": 21,
+      "matches_human_ws": 1,
+      "repos": 1
+    },
+    "matches_human": 1,
+    "merges": 300,
+    "repos_run": 1,
+    "repos_selected": 1,
+    "seconds": 95.5,
+    "skipped": 0,
+    "why": {
+      "code": {
+        "counts": {
+          "caught_break": 0,
+          "crossfile_kept": 0,
+          "delete_vs_change": 0,
+          "delete_vs_edit": 3,
+          "other": 0,
+          "overridden_attribute": 0,
+          "parse_error": 0,
+          "repo_attribute": 0,
+          "same_entity_both_sides": 4,
+          "structured_clash": 0,
+          "toplevel_region": 2,
+          "unsupported_file": 0
+        },
+        "examples": {
+          "caught_break": [],
+          "crossfile_kept": [],
+          "delete_vs_change": [],
+          "delete_vs_edit": [
+            {
+              "commit": "258d68b6ff5e2244386540f48b48bab90d6ab827",
+              "detail": null,
+              "path": "tests/test_reqctx.py",
+              "repo": "pallets/flask"
+            },
+            {
+              "commit": "b78b5a210bde49e7e04b62a2a4f453ca10e0048c",
+              "detail": null,
+              "path": "src/flask/__init__.py",
+              "repo": "pallets/flask"
+            },
+            {
+              "commit": "6b054f8f3876ff4c31580b014d344c4cf491059d",
+              "detail": null,
+              "path": "src/flask/__init__.py",
+              "repo": "pallets/flask"
+            }
+          ],
+          "other": [],
+          "overridden_attribute": [],
+          "parse_error": [],
+          "repo_attribute": [],
+          "same_entity_both_sides": [
+            {
+              "commit": "daca74d93a0edc458e618136de7d14803f06bc28",
+              "detail": null,
+              "path": "src/flask/ctx.py",
+              "repo": "pallets/flask"
+            },
+            {
+              "commit": "daca74d93a0edc458e618136de7d14803f06bc28",
+              "detail": null,
+              "path": "src/flask/templating.py",
+              "repo": "pallets/flask"
+            },
+            {
+              "commit": "5880befcd22490c40f3c63d6178427f7753672c1",
+              "detail": null,
+              "path": "src/flask/app.py",
+              "repo": "pallets/flask"
+            }
+          ],
+          "structured_clash": [],
+          "toplevel_region": [
+            {
+              "commit": "daca74d93a0edc458e618136de7d14803f06bc28",
+              "detail": null,
+              "path": "tests/test_basic.py",
+              "repo": "pallets/flask"
+            },
+            {
+              "commit": "7ee9ceb71e868944a46e1ff00b506772a53a4f1d",
+              "detail": null,
+              "path": "src/flask/app.py",
+              "repo": "pallets/flask"
+            }
+          ],
+          "unsupported_file": []
+        },
+        "files": 9,
+        "fixable": 6,
+        "real": 3
+      },
+      "counts": {
+        "caught_break": 0,
+        "crossfile_kept": 0,
+        "delete_vs_change": 8,
+        "delete_vs_edit": 3,
+        "other": 0,
+        "overridden_attribute": 0,
+        "parse_error": 0,
+        "repo_attribute": 0,
+        "same_entity_both_sides": 4,
+        "structured_clash": 35,
+        "toplevel_region": 2,
+        "unsupported_file": 3
+      },
+      "files": 55,
+      "repos": 1
+    },
+    "yonk_conflicted_merges": 25,
+    "yonk_conflicts": 55
+  },
+  "version": 1,
+  "yonk_version": "yonk 0.0.1"
+}

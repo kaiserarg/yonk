@@ -1,0 +1,103 @@
+# Frozen before any repository was cloned or scanned (see the commit that adds
+# this file). Every data file stores this file's sha256: a change here makes all
+# saved results stale. Never swap a repo after seeing its result.
+
+[rules]
+since = 2024-12-01T00:00:00Z   # committer date on the first-parent chain
+until = 2026-12-01T00:00:00Z
+window_hours = 48              # the second change merged at most this long before the repair
+seed = "yonk-z9wn5.5"
+sample_per_repo = 20           # ordinary merges per repo, 200 in all
+causes = ["two_changes", "flaky_test", "single_bad_change", "config", "generated_file",
+          "numeric_threshold", "external_dependency", "not_a_break", "unclear"]
+
+# A candidate is a first-parent commit in [since, until) whose title matches a
+# group below, or whose whole message matches `repair_anywhere`. The title of a
+# "Merge pull request #N from ..." commit is the first line of its body. A commit
+# that matches both groups is a revert. It must also share a changed file with a
+# first-parent commit merged in the window before it (the thing it repairs).
+# A revert that names its target is dropped when the target is older than the
+# window, and kept when it is inside it, shared file or not.
+[groups]
+revert_title = ['^\s*(\[[^\]]*\]\s*)*(re-?)?revert(s|ed|ing)?\b']
+repair_title = [
+  '\b(fix(es|ed|ing)?|repair(s|ed|ing)?|unbreak(s|ing)?)(\([^)]*\))?!?:?\s+(\S+\s+){0,3}(main|master|trunk|build|builds|ci|compile|compilation|compiling|typecheck|typechecks|typechecking|type-check|type\s+check|mypy|tsc|lint|linter)\b',
+  '\b(broken|failing|red)\s+(\S+\s+){0,2}(main|master|trunk|build|ci|compile|compilation|typecheck|type-check|lint)\b',
+  '\b(main|master|trunk|build|ci)\s+(is\s+)?(break|breaks|breakage|broken|failure|failures)\b',
+  '\bfix(es|ed|ing)?(\([^)]*\))?!?:?\s+(\S+\s+){0,2}(compile|compilation|build|type|typing|import)\s+errors?\b',
+]
+repair_anywhere = [
+  '\b(semantic|logical)\s+(merge\s+)?conflicts?\b',
+  '\bmerge\s+(skew|race)\b',
+  '\b(landed|merged)\s+(\S+\s+){0,3}(at|around|about)\s+the\s+same\s+time\b',
+  '\b(broke|broken\s+on|breaking)\s+(main|master|trunk)\b',
+]
+
+# Reading order: sha256("<seed>:<repo>:<sha>"), ascending, per repo and group.
+# A round reads the next `repairs` and `reverts` of every repo. Stop after the
+# round in which the kept breaks reach `target`, or after `max_rounds`.
+[stop]
+repairs = 15
+reverts = 5
+target = 30
+max_rounds = 4
+
+[[repo]]
+name = "microsoft/vscode"
+lang = "ts"
+licence = "MIT"
+head = "6fe227983f68a2701f50dec21349805b388c7958"
+
+[[repo]]
+name = "vercel/next.js"
+lang = "ts"
+licence = "MIT"
+head = "f4e2a0146342763467ae273d4413cf6896e30f71"
+
+[[repo]]
+name = "backstage/backstage"
+lang = "ts"
+licence = "Apache-2.0"
+head = "c0844327254fe8386e500a28a1ebd3f93fabbee9"
+
+[[repo]]
+name = "supabase/supabase"
+lang = "ts"
+licence = "Apache-2.0"
+head = "2bf71395751145a14768f871608816fbf0c554b3"
+
+[[repo]]
+name = "home-assistant/core"
+lang = "python"
+licence = "Apache-2.0"
+head = "405d451f6e152405178ed2769cf8e83a4a22bde7"
+
+[[repo]]
+name = "apache/airflow"
+lang = "python"
+licence = "Apache-2.0"
+head = "ec2430922c36b3c63c79001a482f5b55aed28f7c"
+
+[[repo]]
+name = "mlflow/mlflow"
+lang = "python"
+licence = "Apache-2.0"
+head = "e47b8f21b7b065e0dfac84f6c82bc283ce7e3eb3"
+
+[[repo]]
+name = "kubernetes/kubernetes"
+lang = "go"
+licence = "Apache-2.0"
+head = "f5597849039484551ac478246d165f7dacd77bc2"
+
+[[repo]]
+name = "open-telemetry/opentelemetry-collector-contrib"
+lang = "go"
+licence = "Apache-2.0"
+head = "f74d34fe3057a45a4db66d402f8db6a1d4b50786"
+
+[[repo]]
+name = "temporalio/temporal"
+lang = "go"
+licence = "MIT"
+head = "3d5633b060526deb3c357ed5158a7518b1004c45"

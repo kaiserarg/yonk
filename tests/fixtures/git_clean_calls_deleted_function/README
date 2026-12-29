@@ -1,0 +1,1 @@
+Ours deletes `formatDate` and its call; theirs adds a call far below. Git's line merge is clean and calls the deleted function (resolved.ts); Yonk conflicts on the deleted definition (bead yonk-pxp6).

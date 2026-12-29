@@ -1,0 +1,1 @@
+Theirs deletes the only function of an if FLAG: block (it then parses as one statement), ours adds one before it: the addition lands inside the block. Was a line conflict (bead yonk-uxc9).

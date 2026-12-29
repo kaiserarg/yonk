@@ -1,0 +1,2790 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "grafana/grafana",
+ "head": "377c1a81724a1a9033056708e914593a3427a0cc",
+ "first_parent_commits": 21473,
+ "matched": {
+  "repair": 32,
+  "revert": 125
+ },
+ "dropped": {
+  "old_target": 47,
+  "nothing_in_window": 19
+ },
+ "repair": [
+  {
+   "sha": "4d0a03b0a5651704cc283cf15e6c618873c2eea4",
+   "group": "repair",
+   "pr": 137843,
+   "time": 1795021650,
+   "title": "Dependencies: Pin github.com/coreos/go-systemd/v22 to fix builds for BSDs and Solaris AIX (#137843)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "df1c34e654ab12eb227a5408a532efc668d3c059",
+     "pr": 138019,
+     "hours_before": 16.3,
+     "title": "Router: serve Stars and Preferences from in-process apps, authorized by owner (#138019)"
+    },
+    {
+     "sha": "ae3692df60292ce809f709a051663928c4945e26",
+     "pr": 137271,
+     "hours_before": 28.3,
+     "title": "Plugins: remove admission, mutation and conversion hooks (#137271)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "30321a59a99887b4d2a6cbf1abad58d238982d5f",
+   "group": "repair",
+   "pr": 98198,
+   "time": 1734535496,
+   "title": "Fix broken builds (#98198)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "40a9f7162aafa59d659fcdea972f542ef3dee377",
+     "pr": 98074,
+     "hours_before": 1.1,
+     "title": "AuthZ service: Build folder tree and check inherited permissions (#98074)"
+    },
+    {
+     "sha": "961211b21a2e002e5863343b3042cc45b530e7cb",
+     "pr": 98008,
+     "hours_before": 2.3,
+     "title": "AuthZ Service: Add caching (#98008)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "4386085aa9a1f7c3c2b723835ea63815a66169c5",
+   "group": "repair",
+   "pr": null,
+   "time": 1752144335,
+   "title": "fix linter",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bd81243bbbc36896ce0f6f4438bc95f39b91fda3",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Git sync: Implement folder deletion"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d553da53371cf9d1abffe984aef97c2ea3c4dbf6",
+   "group": "repair",
+   "pr": 130691,
+   "time": 1786638413,
+   "title": "Search: fix the Build call left behind by two merges (#130691)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2d545184948c83372d8bd9dfedb6c1d7a43e1146",
+     "pr": 130573,
+     "hours_before": 2.5,
+     "title": "Notebooks: Enable the search endpoint for notebooks (#130573)"
+    },
+    {
+     "sha": "41075c37e613f815513b21856a570fbfd5f7247b",
+     "pr": 130486,
+     "hours_before": 8.8,
+     "title": "Search: add the per-resource trash endpoint (#130486)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "de50c5a497a4c085462c5fb7cab5da1c438579f4",
+   "group": "repair",
+   "pr": 107759,
+   "time": 1751965406,
+   "title": "Alerting: Fix crypto_test.go errors in CI (#107759)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c93fd3ee9eb652cc2afbc72f6c4ad341828ebe92",
+     "pr": 107592,
+     "hours_before": 16.8,
+     "title": "Alerting: idempotent decrypt\\encrypt operations on extra configs (#107592)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9927298e12f3ccf24cee1f44af58ae02e0e6a0dc",
+   "group": "repair",
+   "pr": 138429,
+   "time": 1795146631,
+   "title": "Alerting: Fix test builds after GroupDelta moved to the rules service (#138429)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "46c8a51c7fdc1fe294ff7857d377b69c948721d5",
+     "pr": 138405,
+     "hours_before": 4.9,
+     "title": "Alerting: Move rule group delta calculation into the rules service (#138405)"
+    },
+    {
+     "sha": "7e0f33dc5320dbfc0510ff8c8c53f45fd338a835",
+     "pr": 138097,
+     "hours_before": 6.4,
+     "title": "Alerting: Honour dryRun on rule API writes in legacy storage (#138097)"
+    },
+    {
+     "sha": "ae2ce87c8ae0bce1ab2878cefce7e0fbe2c73eba",
+     "pr": 137918,
+     "hours_before": 43.1,
+     "title": "Alerting: reject stale rule updates in legacy storage (#137918)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "46d07a97f84118e6cf018f000ab869db03ef00b4",
+   "group": "repair",
+   "pr": 126322,
+   "time": 1781252114,
+   "title": "chore: fix broken builds because of knip (#126322)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cc684569ec622ca9c735d7898c2852a9559b0976",
+     "pr": 126268,
+     "hours_before": 1.2,
+     "title": "Dashboards: Remove legacy DashboardGrid panel layout (#126268)"
+    },
+    {
+     "sha": "f0ac804eabf56b6fca930f9c0f8242b0b7ac0d7b",
+     "pr": 126143,
+     "hours_before": 18.0,
+     "title": "Chore: knip grafana code (#126143)"
+    },
+    {
+     "sha": "d3be522f899947ee1a8637bfd2d7cc37cd66c22a",
+     "pr": 126098,
+     "hours_before": 46.2,
+     "title": "Chore: Clean up exported types with `knip` (#126098)"
+    },
+    {
+     "sha": "65f5a812dcc53961972bd14ce4d67223953ad499",
+     "pr": 126002,
+     "hours_before": 47.0,
+     "title": "Chore: Remove `grafanaconThemes` (#126002)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "d6b5a146a363c87c45fc7e4d2ad64178e38aeabf",
+   "group": "repair",
+   "pr": 131929,
+   "time": 1788864515,
+   "title": "Provisioning: report user-caused build failures on status, not as errors (#131929)",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8a29ef9ea08da82b57336053c8b3169fdfe468cf",
+     "pr": 132029,
+     "hours_before": 18.7,
+     "title": "Provisioning: log repository & connection usage-status snapshots each reconcile (#132029)"
+    },
+    {
+     "sha": "9289ed40f77fae54a603919e74669fd20bb0f98e",
+     "pr": 132022,
+     "hours_before": 20.6,
+     "title": "Provisioning: attach repositoryType to RepositoryController failure/retry logs (#132022)"
+    },
+    {
+     "sha": "71fba808ecba6e91d771887bb44e0ed40ec1b4a9",
+     "pr": 131928,
+     "hours_before": 21.6,
+     "title": "Provisioning: skip jobs for repositories already known to be unhealthy due to authz (#131928)"
+    },
+    {
+     "sha": "eb55eb434c3c202f990cf2b73270d0d7c0e9189f",
+     "pr": 131703,
+     "hours_before": 23.6,
+     "title": "Provisioning: tolerate quota lookup failures for existing repositories (#131703)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "5c53d33c8e15dff51e537b61dd4638665fde825d",
+   "group": "repair",
+   "pr": 103584,
+   "time": 1744105456,
+   "title": "Chore: Fix lint errors from TeamList (#103584)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "64e005d12feb418dd88f401885a83df346d46799",
+     "pr": 103454,
+     "hours_before": 1.3,
+     "title": "Teams: Restrict provisioned teams from being updated and deleted (#103454)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2365a206812a85b221f82422aff6efd8dab8375e",
+   "group": "repair",
+   "pr": 121450,
+   "time": 1774886048,
+   "title": "Lint: Correct import type to avoid failing check on main (#121450)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e84330a28e25dabcf480c8736097ea2b0c969597",
+     "pr": 121415,
+     "hours_before": 1.8,
+     "title": "fix(dashboard): schema validation errors for interface{} fields and API version race (#121415)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a31939edc93cadbd3e39343d78b4ffec177335f3",
+   "group": "repair",
+   "pr": 137818,
+   "time": 1794582929,
+   "title": "Chore: fix react-hooks purity/use-memo lint errors (#137818)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d97fbf6a1a0551d1c87c2d873edd19a4c1b74548",
+     "pr": 137822,
+     "hours_before": 0.5,
+     "title": "Chore: fix eslint suppressions — grafana/require-no-margin in UserOrgs AddToOrgModal (#137822)"
+    },
+    {
+     "sha": "f5ab539a33be1094da4e8e7ed56a429eb099a68d",
+     "pr": 137710,
+     "hours_before": 1.2,
+     "title": "Chore: fix react-hooks immutability errors (#137710)"
+    },
+    {
+     "sha": "6b9ba218d7b5187f5ca617a3d2c45a34477647f4",
+     "pr": 137799,
+     "hours_before": 2.4,
+     "title": "Chore: fix eslint suppressions — grafana/require-no-margin in AddLibraryPanelModal (#137799)"
+    },
+    {
+     "sha": "7858d7f46ec2ee50fac627764d0f6991cc5a0179",
+     "pr": 137203,
+     "hours_before": 2.7,
+     "title": "CodeEditor: Convert to react function component (#137203)"
+    },
+    {
+     "sha": "2a69e345c1edbe75faaace6dd5cd04b9c3509dc9",
+     "pr": 133782,
+     "hours_before": 3.7,
+     "title": "build: replace rollup with rolldown (#133782)"
+    },
+    {
+     "sha": "30e130607cb682db263bc94acec34b85df93bf97",
+     "pr": 137813,
+     "hours_before": 4.0,
+     "title": "Codeowners: Remove assignment from pkg/extensions/ (#137813)"
+    },
+    {
+     "sha": "751b131dc417f19ce6e491b5c485b60df7152e53",
+     "pr": 137738,
+     "hours_before": 4.2,
+     "title": "Chore: Change AGENTS.md and CLAUDE.md code owner to grafana-team (#137738)"
+    },
+    {
+     "sha": "229ebb0c684aceaf596b74dbc3468760a22b8828",
+     "pr": 136739,
+     "hours_before": 5.9,
+     "title": "Panel editor: Suggest dashboard variables in option expressions (#136739)"
+    },
+    {
+     "sha": "fe20e6092b2822e9270ca6cb271d93aabf5ffc63",
+     "pr": 137742,
+     "hours_before": 23.3,
+     "title": "Chore: update CODEOWNERS for pkg/tests/apis/annotations (#137742)"
+    },
+    {
+     "sha": "91a9923c54647948a440e1dd9129a4512ac056d0",
+     "pr": 135057,
+     "hours_before": 27.1,
+     "title": "Dashboards: Add panel actions popover behind feature flag (#135057)"
+    },
+    {
+     "sha": "42f6b1a395e0c2493f27f60bb6df8853ce55db9c",
+     "pr": 137264,
+     "hours_before": 28.8,
+     "title": "Chore: fix eslint suppressions — require-no-margin in ProviderConfigForm.tsx (#137264)"
+    },
+    {
+     "sha": "2b6c42a0dbcf1494af504f114b5183dd3e19f13c",
+     "pr": 136530,
+     "hours_before": 30.5,
+     "title": "Scopes: Remove useScopesNavigationEndpoint frontend reads (#136530)"
+    }
+   ],
+   "same_files_total": 13
+  },
+  {
+   "sha": "688e07bda32e9811a8463d7206cd79d7715ec4f9",
+   "group": "repair",
+   "pr": 125484,
+   "time": 1779868403,
+   "title": "Fix documentation CI build (#125484)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d266b043763ccc164735f5fc3c3e060234b12b35",
+     "pr": 125438,
+     "hours_before": 15.1,
+     "title": "CI: Use self-hosted runners everywhere (#125438)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d90f4ad9741a20a4c98072face7ea19c84b4510a",
+   "group": "repair",
+   "pr": 131712,
+   "time": 1787843273,
+   "title": "Fix build: ensure `getLogger` is called after the loggers registry is initialised (#131712)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "26a27691b002299e7c70acf4cb49349386369f93",
+     "pr": 131319,
+     "hours_before": 0.8,
+     "title": "Alerting: Remove from initial chunks (-263KB) (#131319)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7426ddff94860fd22300aa08b3d6bdc3e215e37a",
+   "group": "repair",
+   "pr": 101615,
+   "time": 1741179895,
+   "title": "Chore: Downgrade go-grpc-middleware to fix build in 32-bit systems (#101615)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "01899d761e452ef132ec3201f80a84f7924b1f5d",
+     "pr": 101553,
+     "hours_before": 2.1,
+     "title": "Zanzana: Upgrade to OpenFGA v1.8.6 (#101553)"
+    },
+    {
+     "sha": "d9538fd5dc3ce33c3991c5fe860a1633ca3c2758",
+     "pr": 101537,
+     "hours_before": 37.9,
+     "title": "Alerting: Update alerting module to bb85a58ec8975d91b49d746dbd11d312f0485ecc (#101537)"
+    },
+    {
+     "sha": "cedb4ef9c17cc6f907b58a72b9cc44f4cc9d4d93",
+     "pr": 101527,
+     "hours_before": 42.1,
+     "title": "fix: testutil blocking PR checks from passing (#101527)"
+    },
+    {
+     "sha": "165bca6417ec6c124ee29f680a0341c36cc19888",
+     "pr": 101398,
+     "hours_before": 45.0,
+     "title": "Chore: Add initial/experimental xorm spanner driver (#101398)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "f8fc3d2db23f7146ff4a36d65b34fc1b16f66c94",
+   "group": "repair",
+   "pr": 103792,
+   "time": 1744306144,
+   "title": "Chore: Fix lint error in accesscontrol API endpoints (#103792)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "42dd2336b9b17fd0d72ce3e1bbebb8526b3f3a23",
+     "pr": 103623,
+     "hours_before": 3.0,
+     "title": "Team: Add validation for provisioned teams in setUserPermission endpoint (#103623)"
+    },
+    {
+     "sha": "757be6365af3bfae9ae3e8e6834721d4bc576766",
+     "pr": 103572,
+     "hours_before": 4.8,
+     "title": "CI: Bump golangci-lint to 2.0.2 (#103572)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5cef2a02f705528010acf437af07c3625b75f769",
+   "group": "repair",
+   "pr": 117337,
+   "time": 1770144643,
+   "title": "fix: typecheck on main (#117337)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f937dfdcc641308db9e18a5650b9d0a41ae887ae",
+     "pr": 117072,
+     "hours_before": 5.9,
+     "title": "Dashboard: Round x/y/w/h when importing a dashboard with floats (#117072)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "25447ea93a36e23c063ab40c54049932d768e75a",
+   "group": "repair",
+   "pr": 99416,
+   "time": 1737625123,
+   "title": "Fix: Update yarn.lock so CI can pass again (#99416)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "db3dcd4f7daed8ecaebb12c4194b1e54ec7cae96",
+     "pr": 99381,
+     "hours_before": 0.8,
+     "title": "Update dependency knip to v5.43.1 (#99381)"
+    },
+    {
+     "sha": "dfc565db8d87ffc6d8d6458c069b1cfad8eebb1d",
+     "pr": 99374,
+     "hours_before": 7.6,
+     "title": "Datasources: Replace deprecated grafana/experimental with grafana/plugin-ui in Cloudwatch and Elasticsearch (#99374)"
+    },
+    {
+     "sha": "974cec2936136caa781699faac52c7eaa5c325d0",
+     "pr": 99378,
+     "hours_before": 18.5,
+     "title": "Update dependency fs-extra to v11.3.0 (#99378)"
+    },
+    {
+     "sha": "a05bb05e60c1d0de19115f88305b089a6813a677",
+     "pr": 99365,
+     "hours_before": 18.9,
+     "title": "Update dependency eslint-plugin-jest to v28.11.0 (#99365)"
+    },
+    {
+     "sha": "23f495d4cdcca97a590f0bb2bee747e1d5e25e7a",
+     "pr": 99331,
+     "hours_before": 19.3,
+     "title": "Big tent data sources: Replace deprecated `grafana/experimental` with `grafana/plugin-ui` (#99331)"
+    },
+    {
+     "sha": "3ae6e09fee27cb3b1c4c323fcdc0e7eaae3f13a2",
+     "pr": 99364,
+     "hours_before": 22.6,
+     "title": "Update scenes to v5.37.1 (#99364)"
+    },
+    {
+     "sha": "2dfa0abfbea3b34c96a990ccf86b3cf1533633bd",
+     "pr": 99345,
+     "hours_before": 22.6,
+     "title": "Bump undici from 6.19.8 to 6.21.1 (#99345)"
+    },
+    {
+     "sha": "4b8e6b34013c25743ab7c611f6f48fe9e41045a7",
+     "pr": 99358,
+     "hours_before": 23.0,
+     "title": "Update dependency grafana/plugin-e2e to v1.16.0 (#99358)"
+    },
+    {
+     "sha": "5791115b0a94c174dd7a5c5fbed197c383652bf7",
+     "pr": 99337,
+     "hours_before": 24.0,
+     "title": "Update dependency centrifuge to v5.3.0 (#99337)"
+    },
+    {
+     "sha": "ad30ca2ccd59f4189ef56d37ec52ebd6e016faf9",
+     "pr": 99332,
+     "hours_before": 39.7,
+     "title": "Update dependency react-types/shared to v3.27.0 (#99332)"
+    },
+    {
+     "sha": "bd84fdad512232b9f8a33852ef2d82ac7b8c4f62",
+     "pr": 99330,
+     "hours_before": 41.0,
+     "title": "Update dependency swc/core to v1.10.9 (#99330)"
+    },
+    {
+     "sha": "5532d7007c610d00045f8e2992b858cee26d0672",
+     "pr": 99320,
+     "hours_before": 41.6,
+     "title": "Update dependency grafana/plugin-e2e to v1.15.0 (#99320)"
+    }
+   ],
+   "same_files_total": 17
+  }
+ ],
+ "revert": [
+  {
+   "sha": "868aabeac21ac8d61c69c701faed7b66e6ff6b69",
+   "group": "revert",
+   "pr": null,
+   "time": 1741734265,
+   "title": "Revert \"baldm0mma/ annotate mem lim\"",
+   "files": 1,
+   "target": "10621c40d3729ac4cc7c32b2768f2cf26390f940",
+   "same_files": [
+    {
+     "sha": "10621c40d3729ac4cc7c32b2768f2cf26390f940",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "baldm0mma/ annotate mem lim"
+    },
+    {
+     "sha": "4d6d37d20f087531ee7b0ba4b7142c2c0d320082",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "baldm0mma/ remove make installation"
+    },
+    {
+     "sha": "ff74cb954fd307650f9366bd669c6a81afd774c6",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove cue gen and verification step"
+    },
+    {
+     "sha": "12e1ae0751d15c95c56656c54cd338f77c637fd9",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove double yarn dip"
+    },
+    {
+     "sha": "687c06419295d40de29d636f544a28cf5f0eb23b",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ update node version"
+    },
+    {
+     "sha": "1ceab26cb4d23a22dadb9dab7f150648354b91d3",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ add pr-lint-build-docs.yml"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "bd5c83bc11d880a77751c8b27730ec2fd041a0ec",
+   "group": "revert",
+   "pr": 109081,
+   "time": 1754081394,
+   "title": "Revert \"Chore: Use proper database type from env in testinfra integration tests\" (#109081)",
+   "files": 9,
+   "target": "772f647210cfe3c4ac95002e21888db9c0ed9f5d",
+   "same_files": [
+    {
+     "sha": "9f4773c9a5a35f7452e3df92006ac050fd397052",
+     "pr": 109074,
+     "hours_before": 1.2,
+     "title": "Provisioning: Extract to apps submodule (#109074)"
+    },
+    {
+     "sha": "772f647210cfe3c4ac95002e21888db9c0ed9f5d",
+     "pr": 108845,
+     "hours_before": 6.8,
+     "title": "Chore: Use proper database type from env in testinfra integration tests (#108845)"
+    },
+    {
+     "sha": "9ca0750134cb583b1ac0b88477766195aaa53e0f",
+     "pr": 108893,
+     "hours_before": 9.5,
+     "title": "Provisioning: skip export of already managed resources and parent folder export (#108893)"
+    },
+    {
+     "sha": "0553c2494f998cd7758d93dc5f939bab75f86e36",
+     "pr": 108872,
+     "hours_before": 26.2,
+     "title": "Alerting: Update alerting module to b4b881b7b2631baa3a1ae2911f723c5c1d6e53f6 (#108872)"
+    },
+    {
+     "sha": "4b27b0108ea1c636bb436d517fc050a21fec4e7a",
+     "pr": 108994,
+     "hours_before": 28.6,
+     "title": "Secrets: Update package in go.mod with consolidate proto+grpc (#108994)"
+    },
+    {
+     "sha": "6b1143565a15a1434f69437a7f5c4927bffad243",
+     "pr": 108756,
+     "hours_before": 35.4,
+     "title": "Chore: Make cgo optional (for sqlite) (#108756)"
+    },
+    {
+     "sha": "f39b878b0a681152b64f15bcb200f374d16e921b",
+     "pr": null,
+     "hours_before": 35.6,
+     "title": "Add Git Sync team as owner of the Git Sync dependencies"
+    },
+    {
+     "sha": "8729ea2dbad9d3ee8cd49cb0fbf5d060a083a661",
+     "pr": 108915,
+     "hours_before": 47.6,
+     "title": "Apps: Fix status key functions (#108915)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "05f685937195ce9ab8123abe934ae911582cb1b4",
+   "group": "revert",
+   "pr": 126283,
+   "time": 1781238924,
+   "title": "Revert \"Docs: Minor edits to install and update a plugin\" (#126283)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0103eb301f434c8f3448dd2ce0146417992bc7e8",
+     "pr": 126278,
+     "hours_before": 12.5,
+     "title": "Docs: Minor edits to install and update a plugin (#126278)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c8278a88c25bf182ccf92dca4162f2237176d8ac",
+   "group": "revert",
+   "pr": 101739,
+   "time": 1741295272,
+   "title": "Revert \"K8s: Fix plugin updater\" (#101739)",
+   "files": 1,
+   "target": "605a4cbff95144a01dc77fe83d58efa8c1023b4a",
+   "same_files": [
+    {
+     "sha": "605a4cbff95144a01dc77fe83d58efa8c1023b4a",
+     "pr": 101646,
+     "hours_before": 24.7,
+     "title": "K8s: Fix plugin updater (#101646)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "abac53bd0a8df19626524e319e6ebf3091bb56c6",
+   "group": "revert",
+   "pr": 99678,
+   "time": 1738083199,
+   "title": "Revert \"Revert \"LibraryPanel: Fallback to panel title if library panel title is not set\"\" (#99678)",
+   "files": 11,
+   "target": "6e705ee67c1286df82eb97d44f887f9d38258a74",
+   "same_files": [
+    {
+     "sha": "6e705ee67c1286df82eb97d44f887f9d38258a74",
+     "pr": 99602,
+     "hours_before": 23.4,
+     "title": "Revert \"LibraryPanel: Fallback to panel title if library panel title is not set\" (#99602)"
+    },
+    {
+     "sha": "de1df2f4e95b6434e9b0370e694c0b3382d106fd",
+     "pr": 99475,
+     "hours_before": 27.4,
+     "title": "Dashboard: Add ScopeMeta to DashboardModel (#99475)"
+    },
+    {
+     "sha": "8e078315f027d22b52bca03159499576acfdf513",
+     "pr": 98879,
+     "hours_before": 30.6,
+     "title": "Schema v2: Reason about new dashboard based on UID (#98879)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "4d9bcc6c440acf82dfdd95ea27948f3c8180a700",
+   "group": "revert",
+   "pr": 102058,
+   "time": 1741804129,
+   "title": "Revert \"Unified Storage: Use match all query instead of wildcard for not-in requirement query\" (#102058)",
+   "files": 1,
+   "target": "59d87fe3f1c0dd59353e6176bf55bd4a3c37c0bf",
+   "same_files": [
+    {
+     "sha": "59d87fe3f1c0dd59353e6176bf55bd4a3c37c0bf",
+     "pr": 101953,
+     "hours_before": 26.2,
+     "title": "Unified Storage: Use match all query instead of wildcard for not-in requirement query (#101953)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5cceba527d95d9914e4af5817897c762158db5a2",
+   "group": "revert",
+   "pr": 130059,
+   "time": 1785854278,
+   "title": "Revert \"FeatureToggles: Remove kubernetesQueryCaching and querycaching.redirectToK8SApi feature toggles\" (#130059)",
+   "files": 6,
+   "target": "c2ac17984b04011009fae6204497b55505bd2212",
+   "same_files": [
+    {
+     "sha": "3927e450919979113256fc452d39ca7c22d5e07f",
+     "pr": 129998,
+     "hours_before": 1.3,
+     "title": "Alerting: Add the alerting.stateManagerRequireWarm feature toggle (#129998)"
+    },
+    {
+     "sha": "c2ac17984b04011009fae6204497b55505bd2212",
+     "pr": 130026,
+     "hours_before": 4.3,
+     "title": "FeatureToggles: Remove kubernetesQueryCaching and querycaching.redirectToK8SApi feature toggles (#130026)"
+    },
+    {
+     "sha": "0446e9d70d45bf7a1fa48559a2beb6a63c197d1c",
+     "pr": 129054,
+     "hours_before": 25.9,
+     "title": "Home: Enable unified homepage for all users (remove flag) (#129054)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "6186aac5d4fc35f9b0bd64200ff4481d3aa2c456",
+   "group": "revert",
+   "pr": 116211,
+   "time": 1768329279,
+   "title": "Revert \"Plugins: Add module hash field to plugin model\" (#116211)",
+   "files": 65,
+   "target": "aa9b587cc1e50bcbfe31d78e98473c78d451bf67",
+   "same_files": [
+    {
+     "sha": "aa9b587cc1e50bcbfe31d78e98473c78d451bf67",
+     "pr": 116119,
+     "hours_before": 4.0,
+     "title": "Plugins: Add module hash field to plugin model (#116119)"
+    },
+    {
+     "sha": "e4b79e2fc8db84b735a3e0866c8c0f7445cd6862",
+     "pr": 115596,
+     "hours_before": 25.7,
+     "title": "Provisioning: Add Validation and Mutation for `Connection` resource (#115596)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8bea901306f12837cb5a7bf65730ae0d8c158230",
+   "group": "revert",
+   "pr": 102514,
+   "time": 1742474585,
+   "title": "Revert \"test(unified-storage): Create initial e2e test scenario for unified storage\" (#102514)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ef94d21093a13a6794b91f5a0f9e216e7c748f4b",
+     "pr": 102019,
+     "hours_before": 28.4,
+     "title": "test(unified-storage): Create initial e2e test scenario for unified storage (#102019)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1b59c82b747d002399983221a44cad42816e18d1",
+   "group": "revert",
+   "pr": 115257,
+   "time": 1765558808,
+   "title": "Revert \"Unified-storage: sql backend key path backfill (#115033)\" (#115257)",
+   "files": 1,
+   "target": "b2dd095bd860cfbc9187e0fdf91cae18206044e4",
+   "same_files": [
+    {
+     "sha": "b2dd095bd860cfbc9187e0fdf91cae18206044e4",
+     "pr": 115033,
+     "hours_before": 3.8,
+     "title": "Unified-storage: sql backend key path backfill (#115033)"
+    },
+    {
+     "sha": "30045c02c0344a32c05a8b1cd90c3fb7fd439b69",
+     "pr": 115113,
+     "hours_before": 43.9,
+     "title": "unified-storage: add index on resource_history key_path column (#115113)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "ff3a2463fad5d509da798c74cdf34969190112d6",
+   "group": "revert",
+   "pr": 122219,
+   "time": 1775731470,
+   "title": "Revert \"Filters: Add interaction reporting\" (#122219)",
+   "files": 11,
+   "target": "02b3b3208e285f58c5f25df93d6234a7746ce97c",
+   "same_files": [
+    {
+     "sha": "02b3b3208e285f58c5f25df93d6234a7746ce97c",
+     "pr": 122116,
+     "hours_before": 0.3,
+     "title": "Filters: Add interaction reporting (#122116)"
+    },
+    {
+     "sha": "b8f6073e26f652cd9e39c99b9c94866502cdc532",
+     "pr": 122126,
+     "hours_before": 2.3,
+     "title": "Dependencies: Bump Scenes to 7.3.11 (#122126)"
+    },
+    {
+     "sha": "8d7317887f73d5f358fe08d8322bea8fd523e8e0",
+     "pr": 122101,
+     "hours_before": 26.2,
+     "title": "Chore: Various dependency bumps (#122101)"
+    },
+    {
+     "sha": "9b2ae6614941209f6be02f0dc13e613849981761",
+     "pr": 122031,
+     "hours_before": 36.7,
+     "title": "Dashboards: remove `dashboardAdHocAndGroupByWrapper` (#122031)"
+    },
+    {
+     "sha": "dd96b0c0ba3a5688afe8e57f527fe2e9f77ef350",
+     "pr": 122029,
+     "hours_before": 43.2,
+     "title": "Chore: Move to using a non-canary version of plugin-e2e (#122029)"
+    },
+    {
+     "sha": "d1e243ebe0dfe926c73c3428652443f6a3697d9c",
+     "pr": 121784,
+     "hours_before": 44.7,
+     "title": "Chore: Replace remaining `aria-label` selectors (#121784)"
+    },
+    {
+     "sha": "3caa9bb55d09067c7166ff9b3fc944f1368ba376",
+     "pr": 121737,
+     "hours_before": 47.2,
+     "title": "fix(deps): update dependency lodash to v4.18.1 [security] (#121737)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "92cf578dc3263cb6d6f2df6793917c4dac6d57c5",
+   "group": "revert",
+   "pr": null,
+   "time": 1741734265,
+   "title": "Revert \"baldm0mma/ remove cue gen and verification step\"",
+   "files": 1,
+   "target": "ff74cb954fd307650f9366bd669c6a81afd774c6",
+   "same_files": [
+    {
+     "sha": "172a4ca43b65dd7e84106a3f0746e93adb4ad0c2",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ remove make installation\""
+    },
+    {
+     "sha": "868aabeac21ac8d61c69c701faed7b66e6ff6b69",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ annotate mem lim\""
+    },
+    {
+     "sha": "10621c40d3729ac4cc7c32b2768f2cf26390f940",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "baldm0mma/ annotate mem lim"
+    },
+    {
+     "sha": "4d6d37d20f087531ee7b0ba4b7142c2c0d320082",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "baldm0mma/ remove make installation"
+    },
+    {
+     "sha": "ff74cb954fd307650f9366bd669c6a81afd774c6",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove cue gen and verification step"
+    },
+    {
+     "sha": "12e1ae0751d15c95c56656c54cd338f77c637fd9",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove double yarn dip"
+    },
+    {
+     "sha": "687c06419295d40de29d636f544a28cf5f0eb23b",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ update node version"
+    },
+    {
+     "sha": "1ceab26cb4d23a22dadb9dab7f150648354b91d3",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ add pr-lint-build-docs.yml"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "759aa12d2bb0d1d6bddba1aef2487f9d5e862b11",
+   "group": "revert",
+   "pr": 104580,
+   "time": 1745615263,
+   "title": "Revert \"Build swagger ui in seperate webpack build\" (#104580)",
+   "files": 17,
+   "target": "314e337d76df9adcecfd30f4a302fa9d73e56da9",
+   "same_files": [
+    {
+     "sha": "fe62a7a70853d0d70b50f0b2597a47e43b6dbf66",
+     "pr": 104570,
+     "hours_before": 0.1,
+     "title": "Update dependency marked to v15.0.11 (#104570)"
+    },
+    {
+     "sha": "be15e854342af262adab2e613e2c9b96af4dbbe3",
+     "pr": 104373,
+     "hours_before": 6.2,
+     "title": "Update dependency floating-ui/react to v0.27.8 (#104373)"
+    },
+    {
+     "sha": "cdfd3caba879ddd6e1133a82df219e099617b9a3",
+     "pr": 99916,
+     "hours_before": 7.3,
+     "title": "Update dependency cypress to v14 (#99916)"
+    },
+    {
+     "sha": "314e337d76df9adcecfd30f4a302fa9d73e56da9",
+     "pr": 102046,
+     "hours_before": 7.7,
+     "title": "Build swagger ui in seperate webpack build (#102046)"
+    },
+    {
+     "sha": "73c018b2986eec5518755adb8df640c11da71052",
+     "pr": 104258,
+     "hours_before": 11.3,
+     "title": "Bootdata: Expose grafanaBootData under /bootdata URL (#104258)"
+    },
+    {
+     "sha": "7b492d7e1610da99460cb121ec542c5b755fe6d1",
+     "pr": 104428,
+     "hours_before": 11.7,
+     "title": "FEMT: Add feature toggle and expose the service in regular grafana (#104428)"
+    },
+    {
+     "sha": "618ffd02757f576941d285c8c8418f4b894d6877",
+     "pr": 104093,
+     "hours_before": 14.4,
+     "title": "API clients: Add generator (#104093)"
+    },
+    {
+     "sha": "7ed17cacbfb5c222e05da126abd3d22f96f82c97",
+     "pr": 104481,
+     "hours_before": 23.5,
+     "title": "Scenes: validate time zone (#104481)"
+    },
+    {
+     "sha": "f7216db6bcf18b9c65f3c5bd0564c9666880ff91",
+     "pr": 104468,
+     "hours_before": 30.3,
+     "title": "Chore: bump version to 12.1.0-pre (#104468)"
+    },
+    {
+     "sha": "1ffd64ff795e2b79d5a615abacee58d7dfa252dd",
+     "pr": 102899,
+     "hours_before": 33.3,
+     "title": "Alerting: Package 📦 (#102899)"
+    },
+    {
+     "sha": "faa33e30a9ebd14b9a3157f0e40d0054223f88cd",
+     "pr": 104320,
+     "hours_before": 36.9,
+     "title": "Schema: Add origin property to AdHocFilterWithLabels (#104320)"
+    },
+    {
+     "sha": "8a5b77432c648f49f1874641f1bce111c9bcf3e5",
+     "pr": 104290,
+     "hours_before": 39.0,
+     "title": "Grafana-icons: Remove package (#104290)"
+    }
+   ],
+   "same_files_total": 12
+  },
+  {
+   "sha": "3e3fa18118c1736b10b9eb93c13cd1f8846eda97",
+   "group": "revert",
+   "pr": 106700,
+   "time": 1749809247,
+   "title": "Revert \"fix(folders): only return continue token if more results\" (#106700)",
+   "files": 2,
+   "target": "3fd8ad8476077b69c44172159852162fdf4dc605",
+   "same_files": [
+    {
+     "sha": "3fd8ad8476077b69c44172159852162fdf4dc605",
+     "pr": 106667,
+     "hours_before": 2.2,
+     "title": "fix(folders): only return continue token if more results (#106667)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6fe0893630b01114a4b18dd4d8cc9d43d497f022",
+   "group": "revert",
+   "pr": 109476,
+   "time": 1754926184,
+   "title": "Revert \"Update dependency nx to v21 (#109232)\" (#109476)",
+   "files": 3,
+   "target": "1625bc1e4e2c7eaff0d8d6a7d82f0d87d4b4df80",
+   "same_files": [
+    {
+     "sha": "b8f74bc9cc6521f113345be72e92605d0690a151",
+     "pr": 107968,
+     "hours_before": 0.8,
+     "title": "Update locker to v0.14.0 (#107968)"
+    },
+    {
+     "sha": "4682a288a3c9827a11caf6ff9af78c6378f44b99",
+     "pr": 109442,
+     "hours_before": 3.8,
+     "title": "Dashboard: Add processingTime metric for easier querying and bump scenes to 6.29.7 (#109442)"
+    },
+    {
+     "sha": "1625bc1e4e2c7eaff0d8d6a7d82f0d87d4b4df80",
+     "pr": 109232,
+     "hours_before": 5.6,
+     "title": "Update dependency nx to v21 (#109232)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "cbf256120e955a17f517a183588b7536e54e3342",
+   "group": "revert",
+   "pr": 109086,
+   "time": 1754084071,
+   "title": "Revert \"Alerting: Remote Alertmanager to calculate hash of the request payload instead of just the configuration\" (#109086)",
+   "files": 4,
+   "target": "32434810e16e9126d05ea9cd5f96493f3e8b2d0f",
+   "same_files": [
+    {
+     "sha": "32434810e16e9126d05ea9cd5f96493f3e8b2d0f",
+     "pr": 108632,
+     "hours_before": 31.1,
+     "title": "Alerting: Remote Alertmanager to calculate hash of the request payload instead of just the configuration (#108632)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b3ed600bca1272a503e344a4c3d09a8ae7bac6f1",
+   "group": "revert",
+   "pr": 111408,
+   "time": 1758305003,
+   "title": "Revert \"Unistore: Add validation for resource names\" (#111408)",
+   "files": 7,
+   "target": "b63e3fd3aebb73fa1d0b6c1f97334660e18a2a25",
+   "same_files": [
+    {
+     "sha": "b63e3fd3aebb73fa1d0b6c1f97334660e18a2a25",
+     "pr": 110990,
+     "hours_before": 5.4,
+     "title": "Unistore: Add validation for resource names (#110990)"
+    },
+    {
+     "sha": "72d212c5f93e69ef66853c1d1095fb82d46d447e",
+     "pr": 111291,
+     "hours_before": 27.7,
+     "title": "Authlib: Update authz client to use zookies (#111291)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "db924493f2510d2bea5d5a3a9884b267971e8fed",
+   "group": "revert",
+   "pr": 110404,
+   "time": 1756727565,
+   "title": "Revert \"Dashboard: Add unit tests for keyboard shortcuts  (#107065)\" (#110404)",
+   "files": 2,
+   "target": "789834d65b6c8243a41c659417eb03272c37d80f",
+   "same_files": [
+    {
+     "sha": "d31e682345c5a4a7b3e055a481996d406329e1fa",
+     "pr": 107967,
+     "hours_before": 1.9,
+     "title": "Plugins: Expose core APIs only for certain plugins (#107967)"
+    },
+    {
+     "sha": "789834d65b6c8243a41c659417eb03272c37d80f",
+     "pr": 107065,
+     "hours_before": 3.0,
+     "title": "Dashboard: Add unit tests for keyboard shortcuts  (#107065)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "13a89d4ae3f1f4ccdb98edc9b42f3c35522d2dfa",
+   "group": "revert",
+   "pr": 107985,
+   "time": 1752173913,
+   "title": "Revert: Future-proofing query and data source model in Dashboard Sche… (#107985)",
+   "files": 34,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2b8c5bea1a6e5a54d761ce3e7bc7f5a1c529f60e",
+     "pr": 107984,
+     "hours_before": 1.5,
+     "title": "Revert \"Schema V2: Simplify annotations v1<->v2 conversions\" (#107984)"
+    },
+    {
+     "sha": "20c700dd52373c7b4e6f9560d0c2e35985308cfb",
+     "pr": 107688,
+     "hours_before": 38.7,
+     "title": "Chore: reduces barrel files part II (#107688)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "12444eb52509869142fe73e5797fd27bd7487212",
+   "group": "revert",
+   "pr": 136777,
+   "time": 1793645377,
+   "title": "Revert \"Dashboards: Warn when editing with a filtered scope selected\" (#136777)",
+   "files": 6,
+   "target": "4ffe71d1ae912f88a5d1c7c839bab9ebb3ab2d1f",
+   "same_files": [
+    {
+     "sha": "4ffe71d1ae912f88a5d1c7c839bab9ebb3ab2d1f",
+     "pr": 134006,
+     "hours_before": 1.7,
+     "title": "Dashboards: Warn when editing with a filtered scope selected (#134006)"
+    },
+    {
+     "sha": "a6dbe1f99b14547679f6f6cca12d6b431595a255",
+     "pr": 136081,
+     "hours_before": 2.3,
+     "title": "CodeMirror: Add a shared diff viewer (#136081)"
+    },
+    {
+     "sha": "fbdc6d51a8ab6318fc9c34f2194840cf7e18fb72",
+     "pr": 136490,
+     "hours_before": 4.0,
+     "title": "Dashboards: Keep manual pending changes edits in the history (#136490)"
+    },
+    {
+     "sha": "1fa509244a2a40afcc555421d9dabe41324a7732",
+     "pr": 136752,
+     "hours_before": 4.4,
+     "title": "Dashboards: Show Composer opening state on its toolbar button (#136752)"
+    },
+    {
+     "sha": "d9ead01a04da07617c7547874303cda3c2ad4860",
+     "pr": 136647,
+     "hours_before": 5.2,
+     "title": "Dashboards: Move Composer to a toolbar button and run it over Viewing or Editing (#136647)"
+    },
+    {
+     "sha": "b8246675e827f92095841413e46ed3b95f00f14f",
+     "pr": 136716,
+     "hours_before": 6.5,
+     "title": "Alerting: Add Folders mode to the GMA Recording rules page (#136716)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "4bb91a7846fc9b12583d378b9c5219fee0bc189f",
+   "group": "revert",
+   "pr": 113050,
+   "time": 1761634137,
+   "title": "Revert \"SQL Expressions: (Chore) Update GMS (go-mysql-server) depende… (#113050)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d216d75fbb14cc9e3d0665f7e83e50c47380db5a",
+     "pr": 112839,
+     "hours_before": 13.5,
+     "title": "Access: Add CoreRole/Role Delete/Update hooks for OpenFGA (#112839)"
+    },
+    {
+     "sha": "0e9a3881e7b6c78cab61298aa08f7cfc9619902d",
+     "pr": 112289,
+     "hours_before": 18.4,
+     "title": "SQL Expressions: (Chore) Update GMS (go-mysql-server) dependency (#112289)"
+    },
+    {
+     "sha": "4f2abe185cc40a3365d25cd94315c8c3192de440",
+     "pr": 112512,
+     "hours_before": 21.2,
+     "title": "Chore: Replace deprecated i18next-parser (#112512)"
+    },
+    {
+     "sha": "5df4a3b9a39f41ef913ec098f2f32318a629ac94",
+     "pr": 113023,
+     "hours_before": 24.2,
+     "title": "Chore: Update app-sdk to v0.48.1 (#113023)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "9adf4e471ca0f4c90b1197c6a98673ebb90cdc51",
+   "group": "revert",
+   "pr": 138459,
+   "time": 1795174966,
+   "title": "Revert \"Plugins: Only call MT plugin install when plugins.useMTPlugin… (#138459)",
+   "files": 8,
+   "target": "8b42cb0296e94ebae6acb648c0c0a76ab4326716",
+   "same_files": [
+    {
+     "sha": "8b42cb0296e94ebae6acb648c0c0a76ab4326716",
+     "pr": 137672,
+     "hours_before": 41.5,
+     "title": "Plugins: Only call MT plugin install when plugins.useMTPlugins is enabled (#137672)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bf53d278b7f90f78064e87f1bd3c41b0ee211767",
+   "group": "revert",
+   "pr": 102519,
+   "time": 1742466281,
+   "title": "Revert \"Team: Include user UID in GetTeamMembers() output\" (#102519)",
+   "files": 5,
+   "target": "e5b6b7b370a05865b49d3b27863b5121b71dd268",
+   "same_files": [
+    {
+     "sha": "e5b6b7b370a05865b49d3b27863b5121b71dd268",
+     "pr": 102373,
+     "hours_before": 19.6,
+     "title": "Team: Include user UID in GetTeamMembers() output (#102373)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5708ff00ba10d0c8be93f6a65e043ea8452f65cf",
+   "group": "revert",
+   "pr": 117900,
+   "time": 1770820565,
+   "title": "Revert \"docs(alerting): Document `alertRuleUseFiredAtForStartsAt` experimental feature toggle\" (#117900)",
+   "files": 1,
+   "target": "d36ec3be9c5b0dd5975fdfe0b1a6267fad59a33e",
+   "same_files": [
+    {
+     "sha": "d36ec3be9c5b0dd5975fdfe0b1a6267fad59a33e",
+     "pr": 117796,
+     "hours_before": 1.5,
+     "title": "docs(alerting): Document `alertRuleUseFiredAtForStartsAt` experimental feature toggle (#117796)"
+    },
+    {
+     "sha": "eb3dc650fe020ca922d39a9a564e05cfe54da7e4",
+     "pr": 117696,
+     "hours_before": 40.2,
+     "title": "Presets: Add feature flag (#117696)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "39c562a911a0a7dc3663223adbcd92cc33fb18be",
+   "group": "revert",
+   "pr": 115593,
+   "time": 1766094392,
+   "title": "Revert:  chore: a drop-in replacement for FeatureToggles.IsEnabledGlobally in app settings  (#115593)",
+   "files": 4,
+   "target": "26ce2c09d78706e4235cc378d67da9f99c6ba99d",
+   "same_files": [
+    {
+     "sha": "18501633467c50ec9afb4b224eb803fdf91d38b7",
+     "pr": 115374,
+     "hours_before": 3.0,
+     "title": "Rudderstack: Add new config option for rudderstack v3 url (#115374)"
+    },
+    {
+     "sha": "26ce2c09d78706e4235cc378d67da9f99c6ba99d",
+     "pr": 113449,
+     "hours_before": 3.6,
+     "title": "chore: a drop-in replacement for FeatureToggles.IsEnabledGlobally in app settings (#113449)"
+    },
+    {
+     "sha": "aa3b9dc4da935d5a9b60ec08bfb41aa6a1f393cc",
+     "pr": 114857,
+     "hours_before": 36.6,
+     "title": "Unified: Run resource data migrations at startup (#114857)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "5dd0aa2c732b6052e6ee248f5b5f62c10bb80b76",
+   "group": "revert",
+   "pr": 102738,
+   "time": 1742843464,
+   "title": "Revert \"Cloudwatch: Migrate to aws-sdk-go-v2\" (#102738)",
+   "files": 62,
+   "target": "5bb1d5f2c37514f19760a888e638bf9daf51e480",
+   "same_files": [
+    {
+     "sha": "e862fb3cd78a1b49a6f4f7243d165b46c4f83668",
+     "pr": 102715,
+     "hours_before": 4.8,
+     "title": "Security: Update JWT library (CVE-2025-30204) (#102715)"
+    },
+    {
+     "sha": "00db0cf6e6ace36cf25d0af665eeb7f895914485",
+     "pr": 102692,
+     "hours_before": 7.9,
+     "title": "Remove dependency from OSS to enterprise packages by moving Spanner functions to xorm. (#102692)"
+    },
+    {
+     "sha": "5bb1d5f2c37514f19760a888e638bf9daf51e480",
+     "pr": 99643,
+     "hours_before": 8.6,
+     "title": "Cloudwatch: Migrate to aws-sdk-go-v2 (#99643)"
+    },
+    {
+     "sha": "c4549b59c550b6dd2e3ff5bdf3ec6cd97a61eff9",
+     "pr": 102529,
+     "hours_before": 9.0,
+     "title": "Chore: Remove drone from go managed tools (#102529)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "d0eb9ec2626a5496b83c0b4934972fc3239655aa",
+   "group": "revert",
+   "pr": 133494,
+   "time": 1790273186,
+   "title": "Revert \"Alerting: Back off image-capture retries after a render timeout\" (#133494)",
+   "files": 14,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "77c428410c004d7fd3300abf3290f0215258e690",
+     "pr": 133461,
+     "hours_before": 2.6,
+     "title": "Alerting: Back off image-capture retries after a render timeout (#133461)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "224ca602040085fa795b0018d28b8e68053c1e76",
+   "group": "revert",
+   "pr": 134748,
+   "time": 1791806309,
+   "title": "Revert \"Unified storage: let a NATS informer consumer override its logger name\" (#134748)",
+   "files": 2,
+   "target": "0e68dc6303981b9815735f48cc20cee7b7746c05",
+   "same_files": [
+    {
+     "sha": "0e68dc6303981b9815735f48cc20cee7b7746c05",
+     "pr": 132655,
+     "hours_before": 2.7,
+     "title": "Unified storage: let a NATS informer consumer override its logger name (#132655)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "29fe2df00a080ce5139cb083ff8e88f860f82904",
+   "group": "revert",
+   "pr": 101020,
+   "time": 1740008638,
+   "title": "Revert \"feat(unified-storage): enhance gRPC client with dskit\" (#101020)",
+   "files": 1,
+   "target": "3f8a34303ce1b9a7cb0879a7f88f031d50e431e9",
+   "same_files": [
+    {
+     "sha": "3f8a34303ce1b9a7cb0879a7f88f031d50e431e9",
+     "pr": 100993,
+     "hours_before": 4.8,
+     "title": "feat(unified-storage): enhance gRPC client with dskit (#100993)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "43962369cd85576955e570b44fb5ed9d3ef626be",
+   "group": "revert",
+   "pr": 124461,
+   "time": 1778230287,
+   "title": "Revert \"Plugins: preinstall grafana-assistant-app on Enterprise\" (#124461)",
+   "files": 1,
+   "target": "e7f0c26ce4b8812669cc4602588021a535e821f7",
+   "same_files": [
+    {
+     "sha": "e7f0c26ce4b8812669cc4602588021a535e821f7",
+     "pr": 124377,
+     "hours_before": 1.6,
+     "title": "Plugins: preinstall grafana-assistant-app on Enterprise (#124377)"
+    },
+    {
+     "sha": "f6490762676c5dac1c1596fed3f44da451903286",
+     "pr": 121346,
+     "hours_before": 45.3,
+     "title": "Add Zipkin to default bundled and preinstalled plugins (#121346)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "04f20127a2074a416fe248068c0b2d4be6d6abc8",
+   "group": "revert",
+   "pr": 102368,
+   "time": 1742306085,
+   "title": "Revert \"Alerting: Add an index to alert_rule_version table on (rule_org_id, rule_uid) (#102347)\" (#102368)",
+   "files": 2,
+   "target": "9491fa18957cff5ae7ca986d82d567d66fc402cd",
+   "same_files": [
+    {
+     "sha": "fc9e5110d78493a5fd55c2c6926b11f8a25709b9",
+     "pr": 102188,
+     "hours_before": 2.8,
+     "title": "Access: Add migration to remove `datasources:drilldown` (#102188)"
+    },
+    {
+     "sha": "695ac912908cb7b7a3d519aade7e419e2488feef",
+     "pr": 100750,
+     "hours_before": 3.5,
+     "title": "Alerting: Add backend support for keep_firing_for (#100750)"
+    },
+    {
+     "sha": "9491fa18957cff5ae7ca986d82d567d66fc402cd",
+     "pr": 102347,
+     "hours_before": 3.6,
+     "title": "Alerting: Add an index to alert_rule_version table on (rule_org_id, rule_uid) (#102347)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "cc725993215ca1f8d6fdb0380c0ebc6814416e0b",
+   "group": "revert",
+   "pr": 111806,
+   "time": 1759232907,
+   "title": "Revert \"Plugins: Move store init to dskit service\" (#111806)",
+   "files": 9,
+   "target": "4cff7237d06daf6521ce4ff2712d38b9c7ad8570",
+   "same_files": [
+    {
+     "sha": "4cff7237d06daf6521ce4ff2712d38b9c7ad8570",
+     "pr": 111206,
+     "hours_before": 16.3,
+     "title": "Plugins: Move store init to dskit service (#111206)"
+    },
+    {
+     "sha": "0a06183d84da5ddd97376c525ff670af6461e914",
+     "pr": 111754,
+     "hours_before": 16.3,
+     "title": "Stars: support running stars in mode 5 (#111754)"
+    },
+    {
+     "sha": "893523dd7c9d79e78c3684e4c445f059595781e3",
+     "pr": 111728,
+     "hours_before": 23.3,
+     "title": "grafana-iam: Wire RoleBindings APIs to OSS (#111728)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "5cd85471315b7a0455f133a3b72bb064d738c4ea",
+   "group": "revert",
+   "pr": 102286,
+   "time": 1742214419,
+   "title": "Revert \"Grafana Data: Use package.json exports for internal code (#102286)",
+   "files": 211,
+   "target": "91116de790c6c59248abd262721c40f169be6661",
+   "same_files": [
+    {
+     "sha": "91116de790c6c59248abd262721c40f169be6661",
+     "pr": 102036,
+     "hours_before": 2.0,
+     "title": "Grafana Data: Use package.json exports for internal code (#102036)"
+    },
+    {
+     "sha": "16ca2308984248250e4a713f958806ac011b13ea",
+     "pr": 101333,
+     "hours_before": 7.0,
+     "title": "Plugins: Fix better UX for disabled Angular plugins (#101333)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "612a0d1c7f788b217d2c80379c75a75f0b4b4035",
+   "group": "revert",
+   "pr": 113474,
+   "time": 1762379345,
+   "title": "Revert \"SCIM: Update UIDs for provisioned users (#113423)\" (#113474)",
+   "files": 2,
+   "target": "daa28773d6a085b172557396582cde1fe8ca3acc",
+   "same_files": [
+    {
+     "sha": "daa28773d6a085b172557396582cde1fe8ca3acc",
+     "pr": 113423,
+     "hours_before": 4.9,
+     "title": "SCIM: Update UIDs for provisioned users (#113423)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ce50f2cf61b71701a67dc8b2226fddc46c945c6f",
+   "group": "revert",
+   "pr": 112034,
+   "time": 1759647223,
+   "title": "Revert \"Secrets: Refactor data_key_id out of the encoded secure value payload\" (#112034)",
+   "files": 49,
+   "target": "acad92864ecb83a9cd8a9b6a4680e72db5bdb437",
+   "same_files": [
+    {
+     "sha": "acad92864ecb83a9cd8a9b6a4680e72db5bdb437",
+     "pr": 111852,
+     "hours_before": 35.5,
+     "title": "Secrets: Refactor data_key_id out of the encoded secure value payload (#111852)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7127b2538c79dd231582b42fd73f32df905231dd",
+   "group": "revert",
+   "pr": 113132,
+   "time": 1761687471,
+   "title": "Revert \"unistore: replace CDK backend with KV store backend\"\" (#113132)",
+   "files": 9,
+   "target": "fe9c21ebf861825fe8c753d94d26c23b32b9374c",
+   "same_files": [
+    {
+     "sha": "147ff4279b22e21ac8803ccb25f7f6f105dc2571",
+     "pr": 113092,
+     "hours_before": 5.2,
+     "title": "kvstore: fix events lookback + startkey (#113092)"
+    },
+    {
+     "sha": "fe9c21ebf861825fe8c753d94d26c23b32b9374c",
+     "pr": 112746,
+     "hours_before": 11.7,
+     "title": "unistore: replace CDK backend with KV store backend\" (#112746)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "56293d801943454ac7fcd1e6c7d85bf5884e8d76",
+   "group": "revert",
+   "pr": 102074,
+   "time": 1741824536,
+   "title": "Revert \"Revert \"Unified Storage: Use match all query instead of wildcard for not-in requirement query\"\" (#102074)",
+   "files": 1,
+   "target": "4d9bcc6c440acf82dfdd95ea27948f3c8180a700",
+   "same_files": [
+    {
+     "sha": "4d9bcc6c440acf82dfdd95ea27948f3c8180a700",
+     "pr": 102058,
+     "hours_before": 5.7,
+     "title": "Revert \"Unified Storage: Use match all query instead of wildcard for not-in requirement query\" (#102058)"
+    },
+    {
+     "sha": "59d87fe3f1c0dd59353e6176bf55bd4a3c37c0bf",
+     "pr": 101953,
+     "hours_before": 31.9,
+     "title": "Unified Storage: Use match all query instead of wildcard for not-in requirement query (#101953)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "101c590f34a3d509056cce42471d5713d1932f2d",
+   "group": "revert",
+   "pr": 100717,
+   "time": 1739534659,
+   "title": "Revert \"Alerting: Fix loading states\" (#100717)",
+   "files": 4,
+   "target": "ba3a90d8fd8913d95cca522f732696a89b3b3d37",
+   "same_files": [
+    {
+     "sha": "ba3a90d8fd8913d95cca522f732696a89b3b3d37",
+     "pr": 100641,
+     "hours_before": 1.4,
+     "title": "Alerting: Fix loading states (#100641)"
+    },
+    {
+     "sha": "fbf96916aa23a83346c3955c38914032300b9a29",
+     "pr": 99980,
+     "hours_before": 27.7,
+     "title": "Alerting: Use alerting-specific error boundary for page components (#99980)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f2d05de105f4921d0f8c3c1abdfb84480f960f69",
+   "group": "revert",
+   "pr": 134827,
+   "time": 1791990211,
+   "title": "Revert \"Navtree: Nest Knowledge Graph Operations under Application in Observability\" (#134827)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "07ead2ce2f5cbc9667d82c8ef0d566d91f10cf90",
+     "pr": 134850,
+     "hours_before": 7.5,
+     "title": "Navigation: add Pages icon to navigation and quick-add (#134850)"
+    },
+    {
+     "sha": "4c526b8b9f1e7bdccd1ddc8fd480a0084a20104c",
+     "pr": 134735,
+     "hours_before": 26.5,
+     "title": "Navigation: Add Pages below Dashboards with a New badge (#134735)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1ffe6531568993a5c55525d9e53c6ff525fc77c3",
+   "group": "revert",
+   "pr": 105514,
+   "time": 1747384536,
+   "title": "Revert change of order of checks when setting up resource DB (#105514)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7268d6c1bc14e8912bdfcde4d9c10cf9895235ce",
+     "pr": 105010,
+     "hours_before": 24.7,
+     "title": "admin api: Fix reencryption of private_key in signing_key table, introduce test for reencryption (#105010)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "153f8b0e4449e970fe690fd7be3fd72875f6fa0d",
+   "group": "revert",
+   "pr": 123911,
+   "time": 1777570336,
+   "title": "Revert \"Secrets: Add settings for sv metadata cache\" (#123911)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "17fc6622e2dd2cc0174014e5c0ac628e7740d41d",
+     "pr": 123834,
+     "hours_before": 10.8,
+     "title": "Secrets: Add settings for sv metadata cache (#123834)"
+    },
+    {
+     "sha": "e375a40a0fbff9bd882ed9cd7854e5e44df35a8b",
+     "pr": 122751,
+     "hours_before": 45.8,
+     "title": "Unified Storage: Vector storage db setup and migrations (#122751)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "172a4ca43b65dd7e84106a3f0746e93adb4ad0c2",
+   "group": "revert",
+   "pr": null,
+   "time": 1741734265,
+   "title": "Revert \"baldm0mma/ remove make installation\"",
+   "files": 1,
+   "target": "4d6d37d20f087531ee7b0ba4b7142c2c0d320082",
+   "same_files": [
+    {
+     "sha": "868aabeac21ac8d61c69c701faed7b66e6ff6b69",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ annotate mem lim\""
+    },
+    {
+     "sha": "10621c40d3729ac4cc7c32b2768f2cf26390f940",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "baldm0mma/ annotate mem lim"
+    },
+    {
+     "sha": "4d6d37d20f087531ee7b0ba4b7142c2c0d320082",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "baldm0mma/ remove make installation"
+    },
+    {
+     "sha": "ff74cb954fd307650f9366bd669c6a81afd774c6",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove cue gen and verification step"
+    },
+    {
+     "sha": "12e1ae0751d15c95c56656c54cd338f77c637fd9",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove double yarn dip"
+    },
+    {
+     "sha": "687c06419295d40de29d636f544a28cf5f0eb23b",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ update node version"
+    },
+    {
+     "sha": "1ceab26cb4d23a22dadb9dab7f150648354b91d3",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ add pr-lint-build-docs.yml"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "0f78ea904959bee8137cdbd07a51fa68aedd23c1",
+   "group": "revert",
+   "pr": 117924,
+   "time": 1770839659,
+   "title": "Revert \"OpenFeature: Add `Content-Type` header to OFREP requests\" (#117924)",
+   "files": 1,
+   "target": "9f820dc6da6275152c2963ce8be81b4753e39a5c",
+   "same_files": [
+    {
+     "sha": "9f820dc6da6275152c2963ce8be81b4753e39a5c",
+     "pr": 117884,
+     "hours_before": 7.5,
+     "title": "OpenFeature: Add `Content-Type` header to OFREP requests (#117884)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2a65e0cdcb9aa9b01b69c78d01efa155819c3c8e",
+   "group": "revert",
+   "pr": null,
+   "time": 1765406280,
+   "title": "Revert \"Wire up data source config metrics correctly\"",
+   "files": 2,
+   "target": "e433cfa02dc85d946186d2d9ad0dc3f04f148f59",
+   "same_files": [
+    {
+     "sha": "e433cfa02dc85d946186d2d9ad0dc3f04f148f59",
+     "pr": null,
+     "hours_before": 1.4,
+     "title": "Wire up data source config metrics correctly"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0ecaea1db749103ed32470d7779ec34c2fcf0708",
+   "group": "revert",
+   "pr": 121887,
+   "time": 1775299571,
+   "title": "Revert \"UI: Automatically update theme when OS theme changes (#117195)\" (#121887)",
+   "files": 5,
+   "target": "d38a8c729aa2c87d42305213cbabb2de2a1f25a5",
+   "same_files": [
+    {
+     "sha": "f28330a78ba0c22838e830fa5c7a245924da0835",
+     "pr": 121855,
+     "hours_before": 16.1,
+     "title": "Presets: Add E2E tests (#121855)"
+    },
+    {
+     "sha": "45b12bbc762f8f92459ed63d39b81aa263f44a20",
+     "pr": 121431,
+     "hours_before": 42.8,
+     "title": "Dashboards: Remove dashboardScene feature toggle usage (#121431)"
+    },
+    {
+     "sha": "d38a8c729aa2c87d42305213cbabb2de2a1f25a5",
+     "pr": 117195,
+     "hours_before": 43.1,
+     "title": "UI: Automatically update theme when OS theme changes (#117195)"
+    },
+    {
+     "sha": "01d131991aaabb32a5ff360555b14f1f1127795d",
+     "pr": 121760,
+     "hours_before": 43.6,
+     "title": "CI: Use Makefile to create deb & rpm packages (#121760)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "72eeefabd7e8293aeb0c74030e83475e311d29b3",
+   "group": "revert",
+   "pr": 110342,
+   "time": 1756471797,
+   "title": "Revert: DataSource: Support config CRUD from apiservers (#106996) (#110342)",
+   "files": 59,
+   "target": "eda94a6434efc84862f9907c40463c02460c400d",
+   "same_files": [
+    {
+     "sha": "4b438773240f4ecf275aa5f6b7c6af3fb7a9e8a5",
+     "pr": 109938,
+     "hours_before": 16.2,
+     "title": "ShortURL: Use the k8s API in the cleanup process (#109938)"
+    },
+    {
+     "sha": "eda94a6434efc84862f9907c40463c02460c400d",
+     "pr": 106996,
+     "hours_before": 17.4,
+     "title": "DataSource: Support config CRUD from apiservers (#106996)"
+    },
+    {
+     "sha": "43648d20c3423820e71b2141f369b6caa3d2c9c8",
+     "pr": 106109,
+     "hours_before": 20.0,
+     "title": "Preferences: Add read-only APIServer for preferences and dashboard stars (#106109)"
+    },
+    {
+     "sha": "98bd10965b4be99d1b1306a2ddf87b1099df74dd",
+     "pr": 110141,
+     "hours_before": 28.3,
+     "title": "Alerting: Add feature toggle and extension point (#110141)"
+    },
+    {
+     "sha": "5fe58431d434763f523b756da44198e3e8885c0a",
+     "pr": 109024,
+     "hours_before": 47.6,
+     "title": "Chore: Remove prometheusCodeModeMetricNamesSearch feature toggle (#109024)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "9aaf4f5ac9347c7a2332ca4136188264a1ba9e88",
+   "group": "revert",
+   "pr": 118568,
+   "time": 1771600189,
+   "title": "revert 1.26 (#118568)",
+   "files": 86,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "52c34eac4a90fc2c14734f129683f8f2e27b1bb7",
+     "pr": 118553,
+     "hours_before": 2.5,
+     "title": "Chore: Update grafana-plugin-sdk-go to v0.289.0 (#118553)"
+    },
+    {
+     "sha": "73c72c01248f0e1dc97906181cc78fe774b711cc",
+     "pr": 118564,
+     "hours_before": 3.0,
+     "title": "Alerting: Update alerting module to 1de0d0f767857a623259511b06b60d984258ce00 (#118564)"
+    },
+    {
+     "sha": "4a1a2a281b2657c2bdb5625bbf110d7c35200f5b",
+     "pr": 118558,
+     "hours_before": 3.7,
+     "title": "Alerting: Update alerting module to 696316b8f20e4c02e492b5ec7069c61a45d8acb2 (#118558)"
+    },
+    {
+     "sha": "87a4e53134b59650deb12d3885c635a47df9c772",
+     "pr": 117601,
+     "hours_before": 6.3,
+     "title": "CloudMigrations: Allow to customize snapshot encryption algo from config (#117601)"
+    },
+    {
+     "sha": "430abe78becc1996d2327e06d449aaad0ca80bc1",
+     "pr": 117783,
+     "hours_before": 6.7,
+     "title": "unistore: use FilterAuthorized instead of Compile in resource.List (#117783)"
+    },
+    {
+     "sha": "c6e45a1e728a33425c9e24d832ff2c308477589e",
+     "pr": 118052,
+     "hours_before": 17.7,
+     "title": "QueryCaching: Update Swagger (#118052)"
+    },
+    {
+     "sha": "711c81aec77d870fc5d0591eb4f68aa2dc9c100d",
+     "pr": 118492,
+     "hours_before": 18.6,
+     "title": "[chore] Upgrade grafana-app-sdk to v0.51.3 (#118492)"
+    },
+    {
+     "sha": "c55c726c8cae70eecb427aea4b89258cf1a5a4ed",
+     "pr": 118505,
+     "hours_before": 21.1,
+     "title": "Alerting: Update alerting module to 852c35175ed580ff95a438a99c4fe70a68d94c5b (#118505)"
+    },
+    {
+     "sha": "3ed58adf59e84a823f0fa43ef6b757c37a5cd78e",
+     "pr": 118436,
+     "hours_before": 25.1,
+     "title": "[chore] Update go to v1.26.0, and the golangci-lint action to v9 (#118436)"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "d0f25b0cd7f1cb5123845c1ca87ab05c33fac9ce",
+   "group": "revert",
+   "pr": 110812,
+   "time": 1757425537,
+   "title": "Revert \"Folders: Use authlib.AccessClient in authorizer\" (#110812)",
+   "files": 7,
+   "target": "0cb52b8be0e9e748acc6f2ee3cc1b6f77ad34b92",
+   "same_files": [
+    {
+     "sha": "0cb52b8be0e9e748acc6f2ee3cc1b6f77ad34b92",
+     "pr": 110602,
+     "hours_before": 3.0,
+     "title": "Folders: Use authlib.AccessClient in authorizer (#110602)"
+    },
+    {
+     "sha": "7c95d3c8a97f2b77a60c67b79e3f8bc1b695d4d5",
+     "pr": 110734,
+     "hours_before": 22.3,
+     "title": "Folders: Split legacy out of folder.Service (and remove folder.FolderStore) (#110734)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "9ed864a94479e08dcf96ff2e2fa18d37a3a7435a",
+   "group": "revert",
+   "pr": null,
+   "time": 1741734265,
+   "title": "Revert \"baldm0mma/ add pr-lint-build-docs.yml\"",
+   "files": 1,
+   "target": "1ceab26cb4d23a22dadb9dab7f150648354b91d3",
+   "same_files": [
+    {
+     "sha": "c5c26cb62f09c95b8ced43de68a23990101557aa",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ update node version\""
+    },
+    {
+     "sha": "a2464f7e392ecbafdaa33ea937df971a59e7f5c9",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ remove double yarn dip\""
+    },
+    {
+     "sha": "92cf578dc3263cb6d6f2df6793917c4dac6d57c5",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ remove cue gen and verification step\""
+    },
+    {
+     "sha": "172a4ca43b65dd7e84106a3f0746e93adb4ad0c2",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ remove make installation\""
+    },
+    {
+     "sha": "868aabeac21ac8d61c69c701faed7b66e6ff6b69",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ annotate mem lim\""
+    },
+    {
+     "sha": "10621c40d3729ac4cc7c32b2768f2cf26390f940",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "baldm0mma/ annotate mem lim"
+    },
+    {
+     "sha": "4d6d37d20f087531ee7b0ba4b7142c2c0d320082",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "baldm0mma/ remove make installation"
+    },
+    {
+     "sha": "ff74cb954fd307650f9366bd669c6a81afd774c6",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove cue gen and verification step"
+    },
+    {
+     "sha": "12e1ae0751d15c95c56656c54cd338f77c637fd9",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove double yarn dip"
+    },
+    {
+     "sha": "687c06419295d40de29d636f544a28cf5f0eb23b",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ update node version"
+    },
+    {
+     "sha": "1ceab26cb4d23a22dadb9dab7f150648354b91d3",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ add pr-lint-build-docs.yml"
+    }
+   ],
+   "same_files_total": 11
+  },
+  {
+   "sha": "e56f196c2ea4a916a5ee8afcb2d6191ac753bb51",
+   "group": "revert",
+   "pr": 105830,
+   "time": 1747919131,
+   "title": "Revert \"Remove scope dependency\" (#105830)",
+   "files": 1,
+   "target": "75d983ccc8d08eb950988663f073ae7a808ff86a",
+   "same_files": [
+    {
+     "sha": "75d983ccc8d08eb950988663f073ae7a808ff86a",
+     "pr": 105768,
+     "hours_before": 19.1,
+     "title": "Remove scope dependency (#105768)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "86b1c102dc99ee7dc879d35e846b0cfce61bf57d",
+   "group": "revert",
+   "pr": 136590,
+   "time": 1793360613,
+   "title": "Revert \"CI: Build Go targets in groups\" (#136590)",
+   "files": 2,
+   "target": "f53d0fea2243be95463f1274764ba36830242bc7",
+   "same_files": [
+    {
+     "sha": "f53d0fea2243be95463f1274764ba36830242bc7",
+     "pr": 136249,
+     "hours_before": 47.9,
+     "title": "CI: Build Go targets in groups (#136249)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3fe5e92ac4f2b89a58c0815a4477da8f752ef292",
+   "group": "revert",
+   "pr": 127874,
+   "time": 1783091450,
+   "title": "Revert \"Dashboards: Skip fanning out for data-less panels\" (#127874)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3f6b1c3657e384e04ced944dd4c14fda9345fed9",
+     "pr": 127866,
+     "hours_before": 0.6,
+     "title": "Dashboards: Skip fanning out for data-less panels (#127866)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0acb030f4607b3b0af06e675cbcdab9755068e3b",
+   "group": "revert",
+   "pr": 115839,
+   "time": 1767638035,
+   "title": "Revert: OSS Seeding (115729) (#115839)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dc992b62b617d1af311aacc63a5a082bed0f390a",
+     "pr": 115807,
+     "hours_before": 2.8,
+     "title": "Zanzana: Only increment reconciliation metric if successful across all namespaces (#115807)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "fef494d453fb1aa4e7d8d79495a63b8ffa43bf34",
+   "group": "revert",
+   "pr": 130050,
+   "time": 1785853646,
+   "title": "Revert \"I18n: Add translations for the Alerting Watchers nav entry\" (#130050)",
+   "files": 4,
+   "target": "d7836fe1396349e38b8dab86083bfce926cb183d",
+   "same_files": [
+    {
+     "sha": "d7836fe1396349e38b8dab86083bfce926cb183d",
+     "pr": 130040,
+     "hours_before": 2.7,
+     "title": "I18n: Add translations for the Alerting Watchers nav entry (#130040)"
+    },
+    {
+     "sha": "8de7f12ab43aa4c6aad13a6b52966554c3f725f5",
+     "pr": 129981,
+     "hours_before": 17.2,
+     "title": "Text: Add editor footer (#129981)"
+    },
+    {
+     "sha": "686b8a8e754b3ec9f76ecf76d96437d2d359df6f",
+     "pr": 129952,
+     "hours_before": 23.3,
+     "title": "chore(codeowners): replace data-sources with data-sources-plugins (#129952)"
+    },
+    {
+     "sha": "5a775294405b537dbfdd30b0e3db677852ecb443",
+     "pr": 129877,
+     "hours_before": 23.3,
+     "title": "Text: Move mode and language into the editor toolbar (#129877)"
+    },
+    {
+     "sha": "789eac36b7edf6c33a7579fe41a1e83e3bc80665",
+     "pr": 128435,
+     "hours_before": 23.9,
+     "title": "Tooltip: Send data point to Assistant (#128435)"
+    },
+    {
+     "sha": "d5e24e36a7a819b52e6362c7a0abc97ae03c0007",
+     "pr": 129578,
+     "hours_before": 24.0,
+     "title": "Dashboards: Redirect to dashboard sidebar from outline list (#129578)"
+    },
+    {
+     "sha": "032e1dfcca1ec48858dc9d7a95dd340e8a5df149",
+     "pr": 129636,
+     "hours_before": 25.0,
+     "title": "Text: Markdown toolbar (#129636)"
+    },
+    {
+     "sha": "23f86db8405d5c427d0ac855cc49f0e285fc50e9",
+     "pr": 128779,
+     "hours_before": 28.2,
+     "title": "feat: experimental embedded apiextensions (#128779)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "1f1c75f81708ac669deac09d7715a56d27467fbc",
+   "group": "revert",
+   "pr": 113983,
+   "time": 1763157288,
+   "title": "Revert \"OFREP: add ST builder for the authorizer, APIEnabled=false needs it\" (#113983)",
+   "files": 1,
+   "target": "9ca6ad3b493dc6f64aedf69e7740736cc4e25c31",
+   "same_files": [
+    {
+     "sha": "9ca6ad3b493dc6f64aedf69e7740736cc4e25c31",
+     "pr": 113809,
+     "hours_before": 28.6,
+     "title": "OFREP: add ST builder for the authorizer, APIEnabled=false needs it (#113809)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2ef211fe96ec24fcd103f8ee927bda5510e4b04b",
+   "group": "revert",
+   "pr": 114725,
+   "time": 1764702431,
+   "title": "Revert \"v1 to v2 conversion: Fix issue when Grafana datasource wouldn't be resolved correctly (#114555) (#114725)",
+   "files": 7,
+   "target": "ac62070ac706b441526af80967e2561350b6b98e",
+   "same_files": [
+    {
+     "sha": "ac62070ac706b441526af80967e2561350b6b98e",
+     "pr": 114555,
+     "hours_before": 1.5,
+     "title": "v1 to v2 conversion: Fix issue when Grafana datasource wouldn't be resolved correctly (#114555)"
+    },
+    {
+     "sha": "0e6166a753e7816a22c746fdcdfac5e4b3fc4e85",
+     "pr": 114630,
+     "hours_before": 5.9,
+     "title": "Dashboard Controls: Fix schema transformation for link placement (#114630)"
+    },
+    {
+     "sha": "3abe3fa730424a7e6acde1fbe2391f1f4ba7b9f3",
+     "pr": 114680,
+     "hours_before": 6.6,
+     "title": "Explore: Remove use of AppChrome navbar (#114680)"
+    },
+    {
+     "sha": "ca9b24d43546f66abe1dbabec377407cd508aa9c",
+     "pr": 114685,
+     "hours_before": 7.3,
+     "title": "Chore: Update OpenFGA to 1.11.1 (#114685)"
+    },
+    {
+     "sha": "c15b1b6f10bb33b3c30c04dcc00fa23f031e0382",
+     "pr": 114100,
+     "hours_before": 31.6,
+     "title": "Chore: Annotation store interface (#114100)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "f526f4e78f9029740a0b94924483ecf4fa645f77",
+   "group": "revert",
+   "pr": 130049,
+   "time": 1785855527,
+   "title": "Revert \"Alerting: Add Watchers nav entry when the Assistant plugin is available\" (#130049)",
+   "files": 2,
+   "target": "c649e3526f2fc4d4195c6e9b315d52a952581218",
+   "same_files": [
+    {
+     "sha": "c649e3526f2fc4d4195c6e9b315d52a952581218",
+     "pr": 130037,
+     "hours_before": 3.2,
+     "title": "Alerting: Add Watchers nav entry when the Assistant plugin is available (#130037)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4ea2d2b3eed0d3eb1185e04fc8c2ccb4a92b0494",
+   "group": "revert",
+   "pr": 123219,
+   "time": 1776862308,
+   "title": "Revert \"ToolbarButton: fix text overflow causing overlap with adjacent elements\" (#123219)",
+   "files": 1,
+   "target": "eec5e7a5b8cd43214acb37c863327704787cf5bc",
+   "same_files": [
+    {
+     "sha": "eec5e7a5b8cd43214acb37c863327704787cf5bc",
+     "pr": 121269,
+     "hours_before": 30.0,
+     "title": "ToolbarButton: fix text overflow causing overlap with adjacent elements (#121269)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a2464f7e392ecbafdaa33ea937df971a59e7f5c9",
+   "group": "revert",
+   "pr": null,
+   "time": 1741734265,
+   "title": "Revert \"baldm0mma/ remove double yarn dip\"",
+   "files": 1,
+   "target": "12e1ae0751d15c95c56656c54cd338f77c637fd9",
+   "same_files": [
+    {
+     "sha": "92cf578dc3263cb6d6f2df6793917c4dac6d57c5",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ remove cue gen and verification step\""
+    },
+    {
+     "sha": "172a4ca43b65dd7e84106a3f0746e93adb4ad0c2",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ remove make installation\""
+    },
+    {
+     "sha": "868aabeac21ac8d61c69c701faed7b66e6ff6b69",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ annotate mem lim\""
+    },
+    {
+     "sha": "10621c40d3729ac4cc7c32b2768f2cf26390f940",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "baldm0mma/ annotate mem lim"
+    },
+    {
+     "sha": "4d6d37d20f087531ee7b0ba4b7142c2c0d320082",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "baldm0mma/ remove make installation"
+    },
+    {
+     "sha": "ff74cb954fd307650f9366bd669c6a81afd774c6",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove cue gen and verification step"
+    },
+    {
+     "sha": "12e1ae0751d15c95c56656c54cd338f77c637fd9",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove double yarn dip"
+    },
+    {
+     "sha": "687c06419295d40de29d636f544a28cf5f0eb23b",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ update node version"
+    },
+    {
+     "sha": "1ceab26cb4d23a22dadb9dab7f150648354b91d3",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ add pr-lint-build-docs.yml"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "660c09bfed54ea5cbdcb2cde060a47cab6ecd4e3",
+   "group": "revert",
+   "pr": 126166,
+   "time": 1781111624,
+   "title": "Revert \"`RBAC`: Use user context to fetch resource permissions\" (#126166)",
+   "files": 1,
+   "target": "e095f32e7a193748c27d8599253037d4e22d2516",
+   "same_files": [
+    {
+     "sha": "e095f32e7a193748c27d8599253037d4e22d2516",
+     "pr": 126134,
+     "hours_before": 7.6,
+     "title": "`RBAC`: Use user context to fetch resource permissions (#126134)"
+    },
+    {
+     "sha": "e7055512f0fe77ebe29091977fad082309c13710",
+     "pr": 125945,
+     "hours_before": 10.1,
+     "title": "IAM: Implement GetByUID in the Kubernetes user service (#125945)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "09a088f843c6d7312260f4b023b160b8ea18240f",
+   "group": "revert",
+   "pr": 129493,
+   "time": 1785276103,
+   "title": "Revert \"Text: New editor (#129150)\" (#129493)",
+   "files": 23,
+   "target": "bfe238b4583ff8d5e14258822bb797afe7b69d0c",
+   "same_files": [
+    {
+     "sha": "d85b493ee815b3901499621e0c52a463c7d2224b",
+     "pr": 128824,
+     "hours_before": 0.1,
+     "title": "Global template variables: Add per dashboard opt-out via the grafana.app/ignorePredefinedVariables denylist annotation (#128824)"
+    },
+    {
+     "sha": "860adef7501a686274b42f4cc4c2cace174fb667",
+     "pr": 129431,
+     "hours_before": 3.5,
+     "title": "Dashboard: Rename dashboard edit pane (#129431)"
+    },
+    {
+     "sha": "69fbe54aba3481204c184b25384b672fe51a5ab0",
+     "pr": 129413,
+     "hours_before": 6.1,
+     "title": "fix(deps): update dependency ol-ext to v4.0.38 (#129413)"
+    },
+    {
+     "sha": "f7a3b86ad45f32e1bfac0970c0f3da933de20db1",
+     "pr": 129412,
+     "hours_before": 6.1,
+     "title": "fix(deps): update dependency immutable to v5.1.9 (#129412)"
+    },
+    {
+     "sha": "282146b3a79efd4318ad57e1ae46167d5664ab6e",
+     "pr": 129411,
+     "hours_before": 6.1,
+     "title": "fix(deps): update dependency dangerously-set-html-content to v1.1.1 (#129411)"
+    },
+    {
+     "sha": "b5ebe10e96ae365d47b7f7498b1f999bcee72579",
+     "pr": 128286,
+     "hours_before": 6.3,
+     "title": "DataSourcePicker: Fix screenreader announcements of list items (#128286)"
+    },
+    {
+     "sha": "0bc2cfbcd6976629fc069b0734f008ca6d8d1f9e",
+     "pr": 128706,
+     "hours_before": 7.0,
+     "title": "poc(alerting): Start Assistant investigations from alert instances (#128706)"
+    },
+    {
+     "sha": "bfe238b4583ff8d5e14258822bb797afe7b69d0c",
+     "pr": 129150,
+     "hours_before": 8.2,
+     "title": "Text: New editor (#129150)"
+    },
+    {
+     "sha": "5527f54e00f2e31c3d4cc4dfa19db6d391d61978",
+     "pr": 129388,
+     "hours_before": 10.0,
+     "title": "fix(deps): update dependency grafana/assistant to v0.1.30 (#129388)"
+    },
+    {
+     "sha": "f28a9dc33b884cfe5654820b952b93d6bdce9f98",
+     "pr": 129383,
+     "hours_before": 10.0,
+     "title": "chore(deps): update dependency ws to v8.21.1 (#129383)"
+    },
+    {
+     "sha": "94bafb7d27a123724d19982b41b8cee6c322ee1b",
+     "pr": 129382,
+     "hours_before": 10.0,
+     "title": "chore(deps): update dependency semver to v7.8.5 (#129382)"
+    },
+    {
+     "sha": "f5df626481c4adbd5ee3e0d565ae29ec65cdef3e",
+     "pr": 129381,
+     "hours_before": 10.0,
+     "title": "chore(deps): update dependency react-i18next to v17.0.11 (#129381)"
+    }
+   ],
+   "same_files_total": 35
+  },
+  {
+   "sha": "99e1780527c3c981015f82e18aaeed58fa89973a",
+   "group": "revert",
+   "pr": 98877,
+   "time": 1736770065,
+   "title": "Revert \"Schema v2: Reason about new dashboard based on UID (#98800)\" (#98877)",
+   "files": 12,
+   "target": "72846e34313838d31d27bceb314d4f842e6fe78b",
+   "same_files": [
+    {
+     "sha": "72846e34313838d31d27bceb314d4f842e6fe78b",
+     "pr": 98800,
+     "hours_before": 0.9,
+     "title": "Schema v2: Reason about new dashboard based on UID (#98800)"
+    },
+    {
+     "sha": "e0cfd12fb39d1f59302ea837b002f6b25849c290",
+     "pr": 97718,
+     "hours_before": 0.9,
+     "title": "Dashboard: Edit mode element selection (#97718)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c5c26cb62f09c95b8ced43de68a23990101557aa",
+   "group": "revert",
+   "pr": null,
+   "time": 1741734265,
+   "title": "Revert \"baldm0mma/ update node version\"",
+   "files": 1,
+   "target": "687c06419295d40de29d636f544a28cf5f0eb23b",
+   "same_files": [
+    {
+     "sha": "a2464f7e392ecbafdaa33ea937df971a59e7f5c9",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ remove double yarn dip\""
+    },
+    {
+     "sha": "92cf578dc3263cb6d6f2df6793917c4dac6d57c5",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ remove cue gen and verification step\""
+    },
+    {
+     "sha": "172a4ca43b65dd7e84106a3f0746e93adb4ad0c2",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ remove make installation\""
+    },
+    {
+     "sha": "868aabeac21ac8d61c69c701faed7b66e6ff6b69",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"baldm0mma/ annotate mem lim\""
+    },
+    {
+     "sha": "10621c40d3729ac4cc7c32b2768f2cf26390f940",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "baldm0mma/ annotate mem lim"
+    },
+    {
+     "sha": "4d6d37d20f087531ee7b0ba4b7142c2c0d320082",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "baldm0mma/ remove make installation"
+    },
+    {
+     "sha": "ff74cb954fd307650f9366bd669c6a81afd774c6",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove cue gen and verification step"
+    },
+    {
+     "sha": "12e1ae0751d15c95c56656c54cd338f77c637fd9",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "baldm0mma/ remove double yarn dip"
+    },
+    {
+     "sha": "687c06419295d40de29d636f544a28cf5f0eb23b",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ update node version"
+    },
+    {
+     "sha": "1ceab26cb4d23a22dadb9dab7f150648354b91d3",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "baldm0mma/ add pr-lint-build-docs.yml"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "9196343a79fb84c272cb963c0fe9902e651e3a0e",
+   "group": "revert",
+   "pr": 118827,
+   "time": 1771943253,
+   "title": "Revert \"Unified: Enable folder/dashboard migrations by default for OS… (#118827)",
+   "files": 9,
+   "target": "b1ba870b788e4eedf692a6aed3c39a1042ae176a",
+   "same_files": [
+    {
+     "sha": "b1ba870b788e4eedf692a6aed3c39a1042ae176a",
+     "pr": 118715,
+     "hours_before": 5.2,
+     "title": "Unified: Enable folder/dashboard migrations by default for OSS (#118715)"
+    },
+    {
+     "sha": "dade899c33fe47e028fee78613452ea31eafd282",
+     "pr": 118320,
+     "hours_before": 17.9,
+     "title": "Unified Storage: Adds Tenant Informer (#118320)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "3b40a770d3ea3e15a3045057e15630069ef27972",
+   "group": "revert",
+   "pr": 135224,
+   "time": 1792176494,
+   "title": "Revert \"Authz: Honor existing alerting config permissions\" (#135224)",
+   "files": 2,
+   "target": "b1a7f7705ae9c95b4b6b0a7c6b4c7eaa29406f53",
+   "same_files": [
+    {
+     "sha": "b1a7f7705ae9c95b4b6b0a7c6b4c7eaa29406f53",
+     "pr": 134997,
+     "hours_before": 1.6,
+     "title": "Authz: Honor existing alerting config permissions (#134997)"
+    },
+    {
+     "sha": "ad027ef3e6a049390137e6808057db051793b19e",
+     "pr": 135017,
+     "hours_before": 28.3,
+     "title": "Authz: Map the alerting configs resources to their RBAC actions (#135017)"
+    },
+    {
+     "sha": "2d1ad2c87576b7755a1eba473a282157b321b2f8",
+     "pr": 134552,
+     "hours_before": 46.5,
+     "title": "IAM: Use shared datasource authorization identity (#134552)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "cba5374c27b69db4a5e059973082f85e7c57b618",
+   "group": "revert",
+   "pr": 120039,
+   "time": 1773229078,
+   "title": "Revert \"CI: split different enterprise build workflows\" (#120039)",
+   "files": 1,
+   "target": "ee93e05c689ae48a021f4074a0bee924043f6c77",
+   "same_files": [
+    {
+     "sha": "ee93e05c689ae48a021f4074a0bee924043f6c77",
+     "pr": 120011,
+     "hours_before": 0.4,
+     "title": "CI: split different enterprise build workflows (#120011)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d0a7c775080e944c565e1cd800b8d5f283a21b86",
+   "group": "revert",
+   "pr": 124908,
+   "time": 1778772731,
+   "title": "Revert \"Dashboards: Skip service for /api/dashboard/db  (#122027)\" (#124908)",
+   "files": 11,
+   "target": "91e2732c100ded6c5f148abf0f81a107847d2222",
+   "same_files": [
+    {
+     "sha": "91e2732c100ded6c5f148abf0f81a107847d2222",
+     "pr": 122027,
+     "hours_before": 24.5,
+     "title": "Dashboards: Skip service for /api/dashboard/db  (#122027)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "246a55e9e712d624bc7c7a8c0f64a2704969ee1f",
+   "group": "revert",
+   "pr": 122030,
+   "time": 1775575147,
+   "title": "Revert \"Alerting: Managed routes access control UI\" (#122030)",
+   "files": 15,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bcca6eb9533af2185fc2a5234c4e9658c7ce76ca",
+     "pr": 121955,
+     "hours_before": 20.5,
+     "title": "Revert \"Alerting: Migrate notifications.alerting.grafana.app from v0alpha1 to v1beta1\" (#121955)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "940590ff56f730534c715299f2d4386a42e24368",
+   "group": "revert",
+   "pr": 127396,
+   "time": 1782513059,
+   "title": "revert(setting): re-enable HTTP/2 negotiation in remote settings client (#127396)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e4fb82c13ac5a1364bc1ec729563160a5c7fb8aa",
+     "pr": 127352,
+     "hours_before": 5.7,
+     "title": "fix(setting): force HTTP/1.1 and bound idle connections (#127352)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bceeabd6c3de3df6fb648acc142c676c82fbbd80",
+   "group": "revert",
+   "pr": 112527,
+   "time": 1760632134,
+   "title": "Revert \"OpenFeature: Include HTTP status code and evaluation context in traces\" (#112527)",
+   "files": 1,
+   "target": "ffee922fae8f58f868eacd28ed9b6c9f820b9b92",
+   "same_files": [
+    {
+     "sha": "ffee922fae8f58f868eacd28ed9b6c9f820b9b92",
+     "pr": 112422,
+     "hours_before": 4.9,
+     "title": "OpenFeature: Include HTTP status code and evaluation context in traces (#112422)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "56c896fa72529b86260f560ab14a906282a233fc",
+   "group": "revert",
+   "pr": 102191,
+   "time": 1741959599,
+   "title": "Revert \"Config: Removes setting `viewers_can_edit` (#101767)\" (#102191)",
+   "files": 5,
+   "target": "d3a9c045627089d8de8aca2dc9afed3754253848",
+   "same_files": [
+    {
+     "sha": "d3a9c045627089d8de8aca2dc9afed3754253848",
+     "pr": 101767,
+     "hours_before": 5.0,
+     "title": "Config: Removes setting `viewers_can_edit` (#101767)"
+    },
+    {
+     "sha": "bfedf0b51230e602267477896ed22c86b32a632e",
+     "pr": 101292,
+     "hours_before": 43.9,
+     "title": "Dashboard: Redirect between `v1alpha1` and `v2alpha1` depending on stored version (#101292)"
+    },
+    {
+     "sha": "94020aa9cd0dd75e3b724513b0ec9ccdbc7a1074",
+     "pr": 101607,
+     "hours_before": 45.2,
+     "title": "Config: Remove setting `editors_can_admin` (#101607)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "97536bd6a178378b10fdd8cbd0afd74423226b20",
+   "group": "revert",
+   "pr": 132215,
+   "time": 1788983506,
+   "title": "Revert \"unified-storage: update Decode to properly handle error (#132… (#132215)",
+   "files": 2,
+   "target": "d6698b80d2dd20ae355c71ac26a920b3ac4c82b9",
+   "same_files": [
+    {
+     "sha": "d6698b80d2dd20ae355c71ac26a920b3ac4c82b9",
+     "pr": 132134,
+     "hours_before": 19.2,
+     "title": "unified-storage: update Decode to properly handle error (#132134)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4130bd9cd300ec7ce0fb492b3a7229968c9167b4",
+   "group": "revert",
+   "pr": 114475,
+   "time": 1764170124,
+   "title": "Revert \"K8s: read resource configs from API Enablement for API Builders\" (#114475)",
+   "files": 5,
+   "target": "0c2707bbc41b60124d2217547f607e08a2a3f013",
+   "same_files": [
+    {
+     "sha": "0c2707bbc41b60124d2217547f607e08a2a3f013",
+     "pr": 114329,
+     "hours_before": 44.1,
+     "title": "K8s: read resource configs from API Enablement for API Builders (#114329)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7d96e6cdf96d71b76b7d94ab960d1b6bdd25c876",
+   "group": "revert",
+   "pr": 111306,
+   "time": 1758197275,
+   "title": "Revert \"Wire: Add provider lint\" (#111306)",
+   "files": 25,
+   "target": "4de8cfb14a68f0073d01b67654073d9a68491695",
+   "same_files": [
+    {
+     "sha": "c65704895eeaf5fca3e53933515cbd206f775f2c",
+     "pr": 110884,
+     "hours_before": 4.9,
+     "title": "Repeats: Add E2E tests for custom grid repeats (#110884)"
+    },
+    {
+     "sha": "4de8cfb14a68f0073d01b67654073d9a68491695",
+     "pr": 110573,
+     "hours_before": 15.8,
+     "title": "Wire: Add provider lint (#110573)"
+    },
+    {
+     "sha": "a6db37c2b7b2500276761657ebc1180403d596bd",
+     "pr": 110843,
+     "hours_before": 23.0,
+     "title": "Correlations: Create first version of correlations on app platform (#110843)"
+    }
+   ],
+   "same_files_total": 3
+  }
+ ]
+}

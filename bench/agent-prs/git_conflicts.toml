@@ -1,0 +1,39 @@
+# The [[merge]] entries of corpus.toml that plain git leaves conflicted, with
+# the PR stack each belongs to. The other 300 merge cleanly.
+# `collect.py --pairs` counts these towards its repo and stack caps.
+# Counts: git merge-tree on the recorded parents (git 2.43).
+
+[[merge]]
+repo = "grafana/grafana"
+pr = 138976
+stack = "grafana/grafana#138976"
+git_conflicts = 3
+code_conflicts = 3
+
+[[merge]]
+repo = "grafana/grafana"
+pr = 139233
+stack = "grafana/grafana#138976"
+git_conflicts = 4
+code_conflicts = 4
+
+[[merge]]
+repo = "vercel/next.js"
+pr = 102103
+stack = "vercel/next.js#102103"
+git_conflicts = 5
+code_conflicts = 4
+
+[[merge]]
+repo = "vercel/next.js"
+pr = 102113
+stack = "vercel/next.js#102103"
+git_conflicts = 7
+code_conflicts = 6
+
+[[merge]]
+repo = "vercel/next.js"
+pr = 102278
+stack = "vercel/next.js#102103"
+git_conflicts = 7
+code_conflicts = 6

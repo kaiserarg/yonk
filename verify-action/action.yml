@@ -1,0 +1,122 @@
+# Yonk verify: run a pull request's tests with `yonk verify`.
+#
+# `mode: learn` (the default) runs every test and reports what the selection
+# would have skipped and missed. `mode: select` runs only the affected tests on
+# most pull requests, and still every test on pushes, in the merge queue and on
+# a sample of pull requests. See README.md before turning it on.
+#
+#   permissions:
+#     contents: read
+#   steps:
+#     - uses: actions/checkout@v4
+#       with:
+#         fetch-depth: 0        # the selection needs the merge base
+#     # ... set up your language and install your dependencies ...
+#     - uses: kaiserarg/yonk/verify-action@main
+#
+# The logic is in verify.py (standard-library Python 3).
+name: Yonk verify
+description: Run every test and learn what could be skipped, or run only the tests a pull request affects.
+branding:
+  icon: check-circle
+  color: purple
+
+inputs:
+  mode:
+    description: >-
+      `learn` runs every test and reports what the selection would have
+      skipped. `select` runs only the affected tests on pull requests.
+    required: false
+    default: learn
+  sample:
+    description: >-
+      With `mode: select`, the percentage of pull request commits (0 to 100)
+      that still run every test, in learn mode.
+    required: false
+    default: "5"
+  server:
+    description: >-
+      Send each report to this server (https), and let it hold the repository
+      in learn mode. Without it, nothing leaves the runner.
+    required: false
+    default: ""
+  token:
+    description: Bearer token for `server`. Pass it from `secrets`.
+    required: false
+    default: ""
+  version:
+    description: Yonk release to install (e.g. 0.2.0), or `latest`.
+    required: false
+    default: latest
+  yonk-path:
+    description: Use this yonk binary instead of installing a release (e.g. one built in the workflow).
+    required: false
+    default: ""
+  working-directory:
+    description: The repository to test.
+    required: false
+    default: "."
+
+outputs:
+  mode:
+    description: The mode that ran, `learn` or `select`.
+    value: ${{ steps.run.outputs.mode }}
+  tests-skipped:
+    description: "`true` if the run left tests out, else `false`."
+    value: ${{ steps.run.outputs.tests-skipped }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install yonk
+      id: install
+      shell: bash
+      env:
+        YONK_PATH: ${{ inputs.yonk-path }}
+        YONK_VERSION: ${{ inputs.version }}
+        INSTALL_SH: ${{ github.action_path }}/../install.sh
+      run: |
+        set -euo pipefail
+        if [ -n "$YONK_PATH" ]; then
+          bin=$(cd "$(dirname "$YONK_PATH")" && pwd)/$(basename "$YONK_PATH")
+        else
+          export YONK_INSTALL_DIR="$RUNNER_TEMP/yonk-bin"
+          sh "$INSTALL_SH"
+          bin="$YONK_INSTALL_DIR/yonk"
+        fi
+        "$bin" --version
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
+
+    - name: Choose the mode
+      id: decide
+      shell: bash
+      env:
+        VERIFY_PY: ${{ github.action_path }}/verify.py
+        VERIFY_MODE: ${{ inputs.mode }}
+        VERIFY_SAMPLE: ${{ inputs.sample }}
+        VERIFY_SERVER: ${{ inputs.server }}
+        VERIFY_TOKEN: ${{ inputs.token }}
+      run: python3 -I "$VERIFY_PY" decide
+
+    # The tests run here, so this step must not get the token.
+    - name: yonk verify
+      id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        VERIFY_PY: ${{ github.action_path }}/verify.py
+        VERIFY_YONK: ${{ steps.install.outputs.bin }}
+        VERIFY_MODE: ${{ steps.decide.outputs.mode }}
+      run: python3 -I "$VERIFY_PY" run
+
+    # Also after failing tests: those reports matter most.
+    - name: Send the report
+      if: ${{ !cancelled() && inputs.server != '' && steps.run.outputs.report != '' }}
+      shell: bash
+      env:
+        VERIFY_PY: ${{ github.action_path }}/verify.py
+        VERIFY_SERVER: ${{ inputs.server }}
+        VERIFY_TOKEN: ${{ inputs.token }}
+        VERIFY_REPORT: ${{ steps.run.outputs.report }}
+        VERIFY_TESTS_SKIPPED: ${{ steps.run.outputs.tests-skipped }}
+      run: python3 -I "$VERIFY_PY" upload

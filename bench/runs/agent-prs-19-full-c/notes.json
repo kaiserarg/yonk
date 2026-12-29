@@ -1,0 +1,58 @@
+[
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "07986fdf4f5dd1b55bedc61c011934886ca7cb98",
+  "path": "pkg/registry/apis/provisioning/jobs/driver.go",
+  "tool": "yonk",
+  "kind": "added",
+  "reason": "theirs renamed jobDriver.claimAndProcessOneJob to jobProcessor.processKey and edited its body; ours changed the logging in that body. The tool sees a method deleted on one side and edited on the other, and keeps the whole method as a conflict. git merges by line and puts ours' logging in the renamed method, where every name it uses is still declared, so git's result reads as right."
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "07986fdf4f5dd1b55bedc61c011934886ca7cb98",
+  "path": "pkg/registry/apis/provisioning/jobs/driver.go",
+  "tool": "weave",
+  "kind": "added",
+  "reason": "theirs renamed jobDriver.claimAndProcessOneJob to jobProcessor.processKey and edited its body; ours changed the logging in that body. The tool sees a method deleted on one side and edited on the other, and keeps the whole method as a conflict. git merges by line and puts ours' logging in the renamed method, where every name it uses is still declared, so git's result reads as right."
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "9fd8f4c91a496844a80978a3e65ba7d452cd09ef",
+  "path": "public/app/features/provisioning/hooks/useGetResourceRepositoryView.ts",
+  "tool": "yonk",
+  "kind": "caught_break",
+  "reason": "git's clean result is broken: theirs removed the import of AnnoKeyManagerKind and ManagerKind, ours added a 403 check that uses both, and the result uses them (lines 90 and 96) with no import. Yonk keeps a conflict on the imports."
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "9fd8f4c91a496844a80978a3e65ba7d452cd09ef",
+  "path": "public/app/features/provisioning/hooks/useGetResourceRepositoryView.ts",
+  "tool": "weave",
+  "kind": "caught_break",
+  "reason": "git's clean result is broken: theirs removed the import of AnnoKeyManagerKind and ManagerKind, ours added a 403 check that uses both, and the result uses them (lines 90 and 96) with no import. weave rejects its own merge as unverified (it says AnnoKeyManagerIdentity is imported again) and leaves nearly the whole file as one conflict."
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "1b465b919364d443da9c02618552308379697f01",
+  "path": "docs/sources/administration/data-source-management/_index.md",
+  "tool": "weave",
+  "kind": "added",
+  "reason": "ours renamed three headings ('roles' to 'basic roles'); theirs added a new section after the last of them. weave leaves two of the renamed headings as conflicts, though its own note says both sides edited 'nowhere the same lines'. git's result has both edits."
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "dbf681b263fd425f4fbf3c85fbec86cf1ee9d658",
+  "path": "public/app/core/icons/cached.json",
+  "tool": "weave",
+  "kind": "added",
+  "reason": "ours and theirs each added one string at a different place in one JSON array. weave labels item 198 of the array as changed by both and leaves a conflict there. git's result has both icons once."
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "f985c864c46b6e113a4e67b514a92ade1e2c0afd",
+  "path": "pkg/registry/apis/provisioning/register.go",
+  "tool": "weave",
+  "kind": "added",
+  "reason": "both sides removed code from GetPostStartHooks, in separate places: ours the job workers, theirs the repository controller. weave keeps the function as one conflict. git's result has both removals; read by hand, no removed name, unused variable or unused import is left in it (not compiled)."
+ }
+]

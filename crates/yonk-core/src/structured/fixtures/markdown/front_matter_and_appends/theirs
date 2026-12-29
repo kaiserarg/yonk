@@ -1,0 +1,24 @@
+---
+title: Guide
+tags: [a]
+---
+
+# Guide
+
+## Setup
+
+### Linux
+
+apt-get install x
+
+### macOS
+
+brew install x
+
+## Use
+
+Run it.
+
+## Upgrade
+
+Run upgrade.

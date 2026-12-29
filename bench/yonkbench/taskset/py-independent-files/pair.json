@@ -1,0 +1,22 @@
+{
+  "id": "py-independent-files",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "independent",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: a control pair, the agents change different files; neither mode should conflict",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "perimeter",
+      "prompt": "Add perimeter(w, h) to geometry.py and a test in test_perimeter.py.",
+      "fake": "agents/perimeter.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "inches",
+      "prompt": "Add cm_to_in(cm) to units.py (1 inch = 2.54 cm) and a test in test_inches.py.",
+      "fake": "agents/inches.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

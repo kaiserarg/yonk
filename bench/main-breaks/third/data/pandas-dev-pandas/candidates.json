@@ -1,0 +1,348 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "pandas-dev/pandas",
+ "head": "cf335f519551a2c0aaa6b05d0ff032b955b0d57c",
+ "first_parent_commits": 4208,
+ "matched": {
+  "repair": 10,
+  "revert": 7
+ },
+ "dropped": {
+  "old_target": 1,
+  "nothing_in_window": 6
+ },
+ "repair": [
+  {
+   "sha": "4d117b82635354cba7c0120fa5426b07f51d4281",
+   "group": "repair",
+   "pr": 65214,
+   "time": 1776112097,
+   "title": "TYP: fix mypy errors in get_values_for_csv (#65214)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "04ace943844857ec1234f3210e6c576899752a01",
+     "pr": 65198,
+     "hours_before": 4.5,
+     "title": "REF: merge PeriodArray branch in get_values_for_csv (#65198)"
+    },
+    {
+     "sha": "13ce5fab66ac5ea60c7a4bf33a10d21c78ea653f",
+     "pr": 65180,
+     "hours_before": 25.6,
+     "title": "PERF: fix regression in NumericSeriesIndexing.time_loc_array (#65180)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "95cb257feff6d8cfd7d79c7244610f9c0940589e",
+   "group": "repair",
+   "pr": 68441,
+   "time": 1789152019,
+   "title": "TST: cover eval/query issues verified fixed on main (#68441)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "aadb54c9bb624ea11c017769ec09c3d5a3d667cd",
+     "pr": 68005,
+     "hours_before": 4.2,
+     "title": "DEPR: deprecate inplace keyword in set_index() method (#68005)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "db12163988ce45b88f8a2528491690af6ce55b27",
+   "group": "repair",
+   "pr": 66943,
+   "time": 1787449846,
+   "title": "BLD: avoid Cython 3.3.0 -Warray-bounds build failure (#66943)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b23cff0ef292eaeb164f67a3044864c189bb583d",
+     "pr": 66855,
+     "hours_before": 3.7,
+     "title": "BUG: read_csv read a legitimate int64-min / uint64-max value as missing (#66855)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c29e741d9cb62193fc0569dacf29c6e62e63f847",
+   "group": "repair",
+   "pr": 71967,
+   "time": 1794177155,
+   "title": "TST: fix main CI after iterrows deprecation (#71967)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fcb882642cf85795e7cfd313ef5f0348f1e56ee6",
+     "pr": 70957,
+     "hours_before": 6.8,
+     "title": "ENH: Iteration of extension arrays with future.python_scalars (#70957)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "10b841796c8d9f750d572bf59da33348923a7183",
+   "group": "repair",
+   "pr": 66286,
+   "time": 1783741406,
+   "title": "BLD: fix build on Apple clang < 17 after GH#65801 (#66286)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0efa9f0b98f70d82d6142943a8825f02037d21e4",
+     "pr": 65801,
+     "hours_before": 3.5,
+     "title": "PERF: implement pairwise two-pass with xsimd to reduce moments (#65801)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "8fd69d482de4c8a249c0c58b7b2fd053b749b073",
+   "group": "revert",
+   "pr": 71981,
+   "time": 1794268799,
+   "title": "Revert \"REGR: reading from self-closing urllib3 streams raised \"I/O operation on closed file\"\" (#71981)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bdc52f6af5e65debddaada58b0163f999798b018",
+     "pr": 71883,
+     "hours_before": 0.0,
+     "title": "REGR: reading from self-closing urllib3 streams raised \"I/O operation on closed file\" (#71883)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5c2795a3f8fe4486f370c6b674eb0c7be7839f47",
+   "group": "revert",
+   "pr": 64846,
+   "time": 1774485460,
+   "title": "Revert \"BUG: distinguish bool from int in object-dtype hash table\" (#64846)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d6e4557a6d531c3117338b36f41677e838d0c1d0",
+     "pr": 64230,
+     "hours_before": 0.3,
+     "title": "PERF: avoid wasteful array round-trip in loc/iloc setitem with list-of-lists (#64230)"
+    },
+    {
+     "sha": "40c3159661e416fa7c514b97bd94d4f0a373a2ff",
+     "pr": 64788,
+     "hours_before": 4.6,
+     "title": "BUG: fix date_range inclusive filtering with periods (#64788)"
+    },
+    {
+     "sha": "d1debc702cd204e28980752e25960a81cc0c10f6",
+     "pr": 64807,
+     "hours_before": 6.7,
+     "title": "PERF: Vectorize MultiIndex.get_locs for list-like keys (#64807)"
+    },
+    {
+     "sha": "7228fdd6736864734da9fd821b33cbb9cd0bc330",
+     "pr": 64809,
+     "hours_before": 6.7,
+     "title": "BUG: fix dt64[non_nano] + offsets with sub-unit offset parameter (#64809)"
+    },
+    {
+     "sha": "b9cc4a636d004c3343fb27610df7984748c249c3",
+     "pr": 64817,
+     "hours_before": 7.9,
+     "title": "BUG: fix KeyError when looking up tuple in object Index with duplicates (#64817)"
+    },
+    {
+     "sha": "fcf4972ee9ca85872490a1c6a523c3128647289d",
+     "pr": 64806,
+     "hours_before": 8.1,
+     "title": "BUG: fix DatetimeIndex + DateOffset near DST transitions (#64806)"
+    },
+    {
+     "sha": "ca158f1150517ad2564714cbea71bca4fd0b75ea",
+     "pr": 64830,
+     "hours_before": 8.3,
+     "title": "BUG: fix iloc setitem with nullable EA dtype Series/Index (#47776) (#64830)"
+    },
+    {
+     "sha": "039a339e8a1f87ea1ff354580e4d29ee60680677",
+     "pr": 64814,
+     "hours_before": 24.1,
+     "title": "BUG: honor drop_level=False in DataFrame.xs for fully specified MultiIndex keys (#64814)"
+    },
+    {
+     "sha": "932f54c4649e0c22fcfa4aa804e34a12d12c9743",
+     "pr": 64811,
+     "hours_before": 31.7,
+     "title": "PERF: fast path for partial-string indexing on monotonic decreasing DTI (#64811)"
+    },
+    {
+     "sha": "c6027a06b524e3d0ccbdc70f8bd38d1b69adcfe0",
+     "pr": 64761,
+     "hours_before": 31.8,
+     "title": "PERF: use pyarrow dictionary_encode for hashing arrow string/binary types (#64761)"
+    },
+    {
+     "sha": "0e795e76b26119bb6855b085ea42dc4f07bbded2",
+     "pr": 64787,
+     "hours_before": 31.8,
+     "title": "PERF: reduce overhead in __finalize__, to_numpy, __getitem__, and dtypes (#64787)"
+    },
+    {
+     "sha": "71f00b1ec9d15873c3aa05b187ef8b9e023f70dd",
+     "pr": 64785,
+     "hours_before": 31.8,
+     "title": "PERF: avoid boxing in Term.type for PeriodArray/IntervalArray (#64785)"
+    }
+   ],
+   "same_files_total": 15
+  },
+  {
+   "sha": "e9e1b32f14eccf429d2de298b7aa488cf6dcc5df",
+   "group": "revert",
+   "pr": 62767,
+   "time": 1760999071,
+   "title": "Revert \"Fix rolling var bug \" (#62767)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b015a3bfb49ec98eec2635d93ce3ebb8d5dad0c2",
+     "pr": 62756,
+     "hours_before": 4.9,
+     "title": "Fix Index.get_indexer for new string dtype and missing value (#62756)"
+    },
+    {
+     "sha": "15ca85bc593adb08bfd931eb115bb67b57ca9fa6",
+     "pr": 62718,
+     "hours_before": 26.2,
+     "title": "DEPR: back-compat shim for select_dtypes (#62718)"
+    },
+    {
+     "sha": "4e2c38c2414e3df29d6619a67c63cbc7af324ec6",
+     "pr": 62399,
+     "hours_before": 27.0,
+     "title": "CLN: Enforce deprecation of not validating na argument to string methods (#62399)"
+    },
+    {
+     "sha": "a329dc353adf9fea2a85ef57dce7201ddf5ef684",
+     "pr": 62647,
+     "hours_before": 45.8,
+     "title": "BUG: arithmetic with numpy-nullable vs pyarrow (#62647)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "391107a9545b10ead39b1857636ab7630dea8575",
+   "group": "revert",
+   "pr": 61767,
+   "time": 1751562458,
+   "title": "Revert \"ENH: Allow third-party packages to register IO engines\" (#61767)",
+   "files": 7,
+   "target": "9dcce6330f22f48e51fc3f8301d23b6c3e784f6a",
+   "same_files": [
+    {
+     "sha": "9dcce6330f22f48e51fc3f8301d23b6c3e784f6a",
+     "pr": 61642,
+     "hours_before": 0.1,
+     "title": "ENH: Allow third-party packages to register IO engines (#61642)"
+    },
+    {
+     "sha": "b91fa1d729cf54c6cd3a19f8d7b8041edf44387b",
+     "pr": 56536,
+     "hours_before": 0.9,
+     "title": "DEPR: object inference in to_stata (#56536)"
+    },
+    {
+     "sha": "22f12fc5d3f7fda3f198760204e7c13150c78581",
+     "pr": 61723,
+     "hours_before": 8.8,
+     "title": "DEPS: bump pyarrow minimum version from 10.0 to 12.0 (#61723)"
+    },
+    {
+     "sha": "1c8614d617c43df8d69e577241519162466fa5ed",
+     "pr": 61743,
+     "hours_before": 47.3,
+     "title": "BUG: Assigning boolean series with boolean indexer (#61743)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "b1c71bf9b7c27b5aff8d3b5340dfe556350a1d6b",
+   "group": "revert",
+   "pr": 68971,
+   "time": 1789866625,
+   "title": "Revert \"BUG: out-of-range scalar setitem into a numpy-nullable array silently wrapped (GH#48867)\" (#68971)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0f3fa2070e83d399f0dc94745acc9daaf6f11183",
+     "pr": 68972,
+     "hours_before": 0.0,
+     "title": "BUG: sparse cumsum propagated a stored missing value instead of skipping it (GH#68187) (#68972)"
+    },
+    {
+     "sha": "39a1cc737e17e6fa05bc656868c2e60292ac00d9",
+     "pr": 68973,
+     "hours_before": 0.0,
+     "title": "BUG: read_sas held a SAS7BDAT file open until a cyclic collection (#68973)"
+    },
+    {
+     "sha": "c79267e36119247999508c17d9cba12e10984add",
+     "pr": 69027,
+     "hours_before": 0.0,
+     "title": "BUG: SparseArray.fillna mishandled a datetimelike fill value (#69027)"
+    },
+    {
+     "sha": "53c5b55efab962e69e24b22653ae200107cc2f7f",
+     "pr": 66625,
+     "hours_before": 8.0,
+     "title": "PERF: Arrow-backed groupby reductions avoid converting results through NumPy (#66625)"
+    },
+    {
+     "sha": "7ff336f03f38b69af2ae54f6a777954347cab9cb",
+     "pr": 68002,
+     "hours_before": 8.2,
+     "title": "BUG: find_stack_level treating third-party pandas* packages as pandas-internal (#68002)"
+    },
+    {
+     "sha": "8825489163449abfa472e49befca0a8f05620397",
+     "pr": 64990,
+     "hours_before": 8.3,
+     "title": "BUG: NumpyEADtype equality comparison with type objects and np.dtype (#64990)"
+    },
+    {
+     "sha": "ec06595892600c5ee624ba96c554e2fff9587eff",
+     "pr": 68937,
+     "hours_before": 11.3,
+     "title": "DEPR: rename Groupby classes to GroupBy (GH#49578) (#68937)"
+    },
+    {
+     "sha": "9177b9513ff8cbbd783768ac5aac0ab9dcb40680",
+     "pr": 68994,
+     "hours_before": 39.7,
+     "title": "DOC: sync 3.0.6 whatsnew with release branch (#68994)"
+    }
+   ],
+   "same_files_total": 8
+  }
+ ]
+}

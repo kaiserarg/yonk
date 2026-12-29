@@ -1,0 +1,12 @@
+nestjs/nest merge 5d1b19b (https://github.com/nestjs/nest/commit/5d1b19bca65c7b25dd5dc27c0a6384b8015ee43d), file packages/core/test/interceptors/interceptors-consumer.spec.ts: git merged it cleanly, Yonk conflicts on the import block (benchmark on main 6199860, bead yonk-slg.44). A caught real break, not a false conflict. expected.ts is git's merge (ort) result.
+expect: caught
+caught: sinon
+
+Ours (v12.0.0) moves the spec from chai/sinon to vitest and drops
+`import * as sinon from 'sinon'` (and chai's `expect`). Theirs (master)
+adds a new test that calls `sinon.spy()`. Git's clean merge keeps that test
+under the import block without sinon: `sinon` is unbound, a ReferenceError
+when the test runs. The human resolution (the merge commit) rewrote the new
+test with `vi.fn()`. Yonk's dropped-import check (bead yonk-o35y,
+merge/unbound.rs) conflicts on the import block so the person merging sees
+it; keep that conflict.

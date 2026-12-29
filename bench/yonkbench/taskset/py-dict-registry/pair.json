@@ -1,0 +1,22 @@
+{
+  "id": "py-dict-registry",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "same-entity",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents register a new handler at the end of one dict literal and add the handler function",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "pause",
+      "prompt": "Add a 'pause' event to handlers.py: a function on_pause(payload) returning 'paused ' + payload, registered in HANDLERS.",
+      "fake": "agents/pause.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "resume",
+      "prompt": "Add a 'resume' event to handlers.py: a function on_resume(payload) returning 'resumed ' + payload, registered in HANDLERS.",
+      "fake": "agents/resume.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

@@ -1,0 +1,261 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "langchain-ai/langchain",
+ "pool": 5196,
+ "merges": [
+  {
+   "merge": "df5008fe556821ffb5e83a3dfe0c7cc6e6d142c0",
+   "pr": 28207,
+   "kind": "squash",
+   "base": "b9dd4f298583a3d5743424509d0dde4291c5ed0f",
+   "head": "e9541478d5d951b2ba25f9bea91062d0dd30f35b",
+   "merge_base": "97f752c92d431d69fcee26cc28e14a775ff2e396",
+   "title": "community[minor]: FAISS Filter Function Enhancement with Advanced Query Operators (#28207)",
+   "same_tree": true
+  },
+  {
+   "merge": "8e50f71ec7bbedc7bf08e00e344bf64eb7c3277e",
+   "pr": 40635,
+   "kind": "squash",
+   "base": "497dcb76234dbd2de41396bbc09fa81440fab26d",
+   "head": "76fbf0a563f684928034a76935c26530a9dab9a6",
+   "merge_base": "a18de590e7ccf5c647fbf3d689e5f1a15f78e9f5",
+   "title": "chore(deps): bump anyio from 4.11.0 to 4.14.2 in /libs/partners/nomic (#40635)",
+   "same_tree": true
+  },
+  {
+   "merge": "937087a29cd702c4809e24ffc2131e18dbad7c4f",
+   "pr": 32870,
+   "kind": "squash",
+   "base": "08bf4c321fda256e8791d4270ec2b73165eb0e1d",
+   "head": "a7bece1d83d355f6019266a3085b0ef0efcc666f",
+   "merge_base": "4c6af2d1b2cad7b169d287f1cf228788fc84043f",
+   "title": "release(groq): 0.3.8 (#32870)",
+   "same_tree": true
+  },
+  {
+   "merge": "46bbd52e81935152bc10c9ad9f380b526e40e040",
+   "pr": 32350,
+   "kind": "squash",
+   "base": "8b663ed6c626cd46840ae559a887a2df5da8b8f2",
+   "head": "bf2620c7ae65da994a258caea3170267434241be",
+   "merge_base": "4a2a3fcd438c79d9e0f76cb086ab55022bad5aff",
+   "title": "chore(cli): add ruff rules D1 (#32350)",
+   "same_tree": true
+  },
+  {
+   "merge": "956bdc912f86d17cbf1f0ddd349135a0efc362de",
+   "pr": 37448,
+   "kind": "squash",
+   "base": "c7daed8c0f5fb3816ab8d8f91f9309d51be10f39",
+   "head": "22f482b30622eacf54dc18a57c47f57f457498be",
+   "merge_base": "0831e445cf7c2a91d498292ea63a76dae7060e55",
+   "title": "refactor(langchain): clean redundancy ifelse. (#37448)",
+   "same_tree": true
+  },
+  {
+   "merge": "b9746a6910bd449228b5a087ef192ce28b65c8a4",
+   "pr": 30183,
+   "kind": "squash",
+   "base": "cee0fecb0826297bc9dfd6e44c8e34d645540a17",
+   "head": "cd55bbeaaa2c826ceb2dbc862f5cbdfbfcb8fa19",
+   "merge_base": "bac3a28e70b827d8987d6984f25c77d1a763e054",
+   "title": "fixes#30182: update tool names to match OpenAI function name pattern (#30183)",
+   "same_tree": true
+  },
+  {
+   "merge": "e8e47b083e0f9884e63c37464c0c65ca7538bbf3",
+   "pr": 35098,
+   "kind": "squash",
+   "base": "c5aee74614c4bf85404465add7609756c501519d",
+   "head": "17ace505d0b3e2e960a4a218bbad5c7e2917549a",
+   "merge_base": "f0a808d969f35c283d3e1faf16e1486789e4e6ac",
+   "title": "feat(core): count tokens from tool schemas in `count_tokens_approximately` (#35098)",
+   "same_tree": true
+  },
+  {
+   "merge": "622337a29748baec54dbc9afa94c1877a4c36647",
+   "pr": 32661,
+   "kind": "squash",
+   "base": "1819c73d10072dce15b371d89996d3561c2a6853",
+   "head": "d6c7723fff69b384b92fe8349ac5bdbeb9dddfb5",
+   "merge_base": "2d0713c2fc5a457578635b03b7a00e970ce534ee",
+   "title": "docs(docs): fixed typos in documentations (#32661)",
+   "same_tree": true
+  },
+  {
+   "merge": "4278046329691013c61753c2ced14ffd65502e10",
+   "pr": 29229,
+   "kind": "squash",
+   "base": "05554265b4c3b3c72e240ef541571e0e40d8e5e1",
+   "head": "ea26657d46bda74918df1ef00c2fd61baabd1a69",
+   "merge_base": "44b41b699c3815206413125ec58b6cca601ee438",
+   "title": "[fix] Convert table names to list for compatibility in SQLDatabase (#29229)",
+   "same_tree": true
+  },
+  {
+   "merge": "621bba7e26fd3b60a6f024f966b5a55ae4629dcb",
+   "pr": 29579,
+   "kind": "squash",
+   "base": "50d61eafa2506ac1f25382b9ba53dac92b8d70d4",
+   "head": "d3df5db697a2a1f3cb3df87294eaf6af3b05f72b",
+   "merge_base": "65b404a2d1d28bf1e1a1ff65de9ce8a8c0a6ae7f",
+   "title": "docs: add nimble as a provider (#29579)",
+   "same_tree": true
+  },
+  {
+   "merge": "572020c4d860a9facc491ad0d9f034cd3bf02226",
+   "pr": 31784,
+   "kind": "squash",
+   "base": "1a3a8db3c9d0fa285f626505e95398127eaa15fe",
+   "head": "39ecd8683703e0c9d65d0dfb348a47d7475ad395",
+   "merge_base": "428c27694841de692ed305b33a871cf0d89fe33a",
+   "title": "ollama: add `validate_model_on_init`, catch more errors (#31784)",
+   "same_tree": true
+  },
+  {
+   "merge": "27296bdb0cbfc96f7d49ef048e662c239da20aa9",
+   "pr": 30943,
+   "kind": "squash",
+   "base": "0e9d0dbc10296a84f29f5f6ef6b7f0c5a3b4dff3",
+   "head": "270ae0ddb29d70e68d27c553d7ad967d3b8161f4",
+   "merge_base": "b344f34635c210780d532b0c44a6231f932edc8e",
+   "title": "core: Make Graph.Node.data optional (#30943)",
+   "same_tree": true
+  },
+  {
+   "merge": "19544ba3c939744f7ccaf8f8ed99533365445fac",
+   "pr": 31652,
+   "kind": "squash",
+   "base": "0cadf4fc9a4633ee23960134fdcffe56bbcb3484",
+   "head": "a385a0c11509e697affcf88cad52efbda91be18b",
+   "merge_base": "a79998800c2f0dc17347fcaee4dab77681235490",
+   "title": "docsFix documentation where triggering image generation from openai (#31652)",
+   "same_tree": true
+  },
+  {
+   "merge": "f16456139bb948ea643c94d5f114879a23bfb9ae",
+   "pr": 31307,
+   "kind": "squash",
+   "base": "cf1fa27e27b58e079acc6c5b3d204994a4231533",
+   "head": "0779f9bbbcce32a6f2daae7a099de45d58d31412",
+   "merge_base": "beacedd6b3c69e4d950cad4357a51a9cb0fb4771",
+   "title": "exa docs and python package update (#31307)",
+   "same_tree": true
+  },
+  {
+   "merge": "f6236d9f12da0d4aedaba26fb3195b2b28474598",
+   "pr": 32242,
+   "kind": "squash",
+   "base": "df20f111a80b7f24e72e13d1d155b2dcc47454d1",
+   "head": "aec15bd8c1b50ada783bb99c9670227b07078493",
+   "merge_base": "f624ad489afaa47b51337349952738d65fd82f9e",
+   "title": "fix(infra): add pypdf to vercel overrides (#32242)",
+   "same_tree": true
+  },
+  {
+   "merge": "e1203786954fd1eaba6f1d43dbc9604f64f3dd12",
+   "pr": 29447,
+   "kind": "squash",
+   "base": "6f711794a795ee6d39649b819337ce95f8a5301b",
+   "head": "0b4d4f31a072fc796d8a012cecd50a747c47dc80",
+   "merge_base": "7cbf885c1816800bc2a0f9c4120ffa86a59115b2",
+   "title": "community: Additional AWS deprecations (#29447)",
+   "same_tree": true
+  },
+  {
+   "merge": "4c6af2d1b2cad7b169d287f1cf228788fc84043f",
+   "pr": 32551,
+   "kind": "squash",
+   "base": "ee268db1c5b644784a1a0cd20f128e4eacda0d74",
+   "head": "2f8b9fa05a5189b04ffb5c9ca25bb3b1fa716c81",
+   "merge_base": "428c2ee6c56d6ccd291d0476c96ac5553a92815f",
+   "title": "fix(openai): structured output (#32551)",
+   "same_tree": true
+  },
+  {
+   "merge": "6e307be101156994b3e8fffb915e9841af597870",
+   "pr": 34841,
+   "kind": "squash",
+   "base": "4794f38d377c31685c50ca964d9cd2919b190b62",
+   "head": "b1c7b4465884a02eceebc447b8f6a3ad83992975",
+   "merge_base": "5a956b745fe2ee012ef7456bd7d6490cae8cebc1",
+   "title": "docs: add usage examples to core classes (#34841)",
+   "same_tree": true
+  },
+  {
+   "merge": "70e66a1673733597015f8481d9b19d9e58d94b30",
+   "pr": 37352,
+   "kind": "squash",
+   "base": "da380bccf81295cec5976bc3245d63d9a9518a35",
+   "head": "1c0222b5e09b63f2e0d503b3db82c165a822f645",
+   "merge_base": "bbd10fe91887ebae646b748abde168d8eccb7d95",
+   "title": "chore: bump urllib3 from 2.6.3 to 2.7.0 in /libs/partners/openrouter (#37352)",
+   "same_tree": true
+  },
+  {
+   "merge": "f14bcee5250f74504f7fedeec53377befd4aea1f",
+   "pr": 30880,
+   "kind": "squash",
+   "base": "98c357b3d71371eb8b701f0b84e4e1f30975e9f6",
+   "head": "799584a453670c05ce39ba070aab44d023000075",
+   "merge_base": "61d2dc011e06db0f6185499b5c7ae2fbe6f5979f",
+   "title": "docs: update multi-modal docs (#30880)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "6d449df8bb82328416effe68d7157afd82f8d882",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3814bd1ea78348d9617c84e12c5c78356cb17c3f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "166c02743498c0d48872d896245d88c3982b9268",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "10de0a536482288ef991f8e933d181e6e28a3ecc",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f94108b4bcf2e90abd6c2614d2be89fc722cf940",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a9e52ca605622be0724766efe9f15a44e1d2b11e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3c492571ababced5282c1738b74ec4de8c1f244e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9cd968413644b790dfe1f3ce9bb9003502f80281",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "539e5b69364485e5473d7fb7b0b201f06d7912ef",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "60b1e0251bc04be3e4d33ccc709538578e00e0b8",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d6cd98a5cc2fe4a0a1d968f85dde4584221dc7fa",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "faef3e5d50ba5759df73e5303625f9fef10162cc",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "ceda8bc050ca787aec2cb22a466a8723b33ccf64",
+   "reason": "main had not moved"
+  }
+ ]
+}

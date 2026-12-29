@@ -1,0 +1,2412 @@
+{
+ "yonk_commit": "9107a71e780bc9cb9e8d7ef8b362fb74d2c17700",
+ "yonk_version": "yonk 0.0.1",
+ "yonk_sha256": "f2560ed4d355ab487c19abe7b4db335f0d62466433ecb78176b6b7c692d2b77c",
+ "build": "cargo build --release --locked -p yonk",
+ "limit_seconds": 300,
+ "merges": [
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "merge": "567df01ce2e11beaa687ccbddce619ee40abdad5",
+   "parents": [
+    "93d9cadc20efbebc67a281b9a236c613c64e3a3b",
+    "8996d232b0b0842c936f20250d4b120be165d7c5"
+   ],
+   "base": "804eb7a1a1a9b0722af207412921cc025dfbbd5a",
+   "solved_files": [
+    "internal/tsoptions/tsconfigparsing_test.go"
+   ],
+   "status": "checked",
+   "seconds": 0.3,
+   "files": 5,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "merge": "103a39b58d4e095ca98c9a0c857be9c1f718444c",
+   "parents": [
+    "669d584619a02d647b7848434a429a3977725016",
+    "5d9bf02471df098a8ce4e7b03389b8e6f65a22bd"
+   ],
+   "base": "244cda9d8326ee44742392bd183e25d770e0b160",
+   "solved_files": [
+    "internal/tsoptions/tsconfigparsing_test.go"
+   ],
+   "status": "checked",
+   "seconds": 0.2,
+   "files": 2,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "merge": "8a27667434315a7d8870639ff379bc3fd98ac6ec",
+   "parents": [
+    "97e9f6b7a6c07215ea30cac4f0425cc6074d36e1",
+    "155f409e2e24143b1ae7c060383d414bda31e7ae"
+   ],
+   "base": "c282336ea94f8a2e63187afd0f8d4bfb3b3f4d3b",
+   "solved_files": [
+    "internal/tsoptions/commandlineparser_test.go"
+   ],
+   "status": "checked",
+   "seconds": 2.6,
+   "files": 286,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "microsoft/typescript-go+pairs",
+   "merge": "9202f7de694ebbf22d1e6b8948fb6815d0da98e9",
+   "parents": [
+    "93d9cadc20efbebc67a281b9a236c613c64e3a3b",
+    "f98d1ef3604d393beb4e3bb58e170d1821449eb6"
+   ],
+   "base": "804eb7a1a1a9b0722af207412921cc025dfbbd5a",
+   "solved_files": [
+    "internal/tsoptions/tsconfigparsing_test.go"
+   ],
+   "status": "checked",
+   "seconds": 0.3,
+   "files": 5,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "7d9a9c94209c7581ad4c72558022a7225fd4ad7e",
+   "parents": [
+    "78f8f7203958e51c61a6a9e8808da80d92318678",
+    "1365501bb5fa7f9c7ebd77377cea220f1a7b1615"
+   ],
+   "base": "ad7b2298dcce00688cfe3b83ab02819abf9249e8",
+   "solved_files": [
+    "chasm/lib/callback/config.go"
+   ],
+   "status": "checked",
+   "seconds": 16.8,
+   "files": 118,
+   "conflicts": [
+    "chasm/lib/callback/invocable_internal.go"
+   ],
+   "findings": [
+    {
+     "path": "chasm/lib/callback/config.go",
+     "kind": "both-edited",
+     "symbol": "Config.RequestTimeout",
+     "side": null,
+     "message": "both sides edited `Config.RequestTimeout`; the combined change was never seen by either side, review it",
+     "line": 18,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Both sides did change the line, but only its alignment: gofmt moved it when each side added a longer field name to Config. The merged field has the same type as before."
+    },
+    {
+     "path": "chasm/lib/callback/config.go",
+     "kind": "both-edited",
+     "symbol": "Config.RetryPolicy",
+     "side": null,
+     "message": "both sides edited `Config.RetryPolicy`; the combined change was never seen by either side, review it",
+     "line": 47,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours changed the type to TypedPropertyFn[backoff.RetryPolicy], theirs only realigned the line. The merge has ours' type, whose underlying type is still func() backoff.RetryPolicy, so theirs' function literals still fit."
+    },
+    {
+     "path": "chasm/lib/callback/config.go",
+     "kind": "both-edited",
+     "symbol": "configProvider",
+     "side": null,
+     "message": "both sides edited `configProvider`; the combined change was never seen by either side, review it",
+     "line": 52,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours sets InspectSourceHeader and theirs InternalCallbackSameNamespaceArchetypes in the returned Config. The merged literal sets both, and the struct declares both."
+    },
+    {
+     "path": "chasm/lib/callback/tasks_test.go",
+     "kind": "both-edited",
+     "symbol": "TestExecuteInvocationTaskChasm_Outcomes",
+     "side": null,
+     "message": "both sides edited `TestExecuteInvocationTaskChasm_Outcomes`; the combined change was never seen by either side, review it",
+     "line": 386,
+     "verdict": "real",
+     "wrong_merge": true,
+     "reason": "Ours added wantDeliveryOutcome, wantEvent and wantAttemptSample to the table and asserts them for every case; theirs added four cases without them (`invalid-component-ref` and three `cross-namespace-*`). Merged, those cases expect the outcome \"\", but every path records a non-empty one, so they fail. Run with ours' side of invocable_internal.go, which is still in conflict: `cross-namespace-non-scheduler-token` fails with expected \"\", actual \"success\". Git merges tasks_test.go to the same bytes.",
+     "bead": "[P0] Wrong clean merge: a test table gains asserted fields on one side and cases without them on the other (temporalio/temporal 7d9a9c94209c, chasm/lib/callback/tasks_test.go, `TestExecuteInvocationTaskChasm_Outcomes`)"
+    },
+    {
+     "path": "chasm/lib/callback/tasks_test.go",
+     "kind": "both-edited",
+     "symbol": "TestExecuteInvocationTaskNexus_Outcomes",
+     "side": null,
+     "message": "both sides edited `TestExecuteInvocationTaskNexus_Outcomes`; the combined change was never seen by either side, review it",
+     "line": 86,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added expectedEvent to the table and the metric expectations, theirs only set InternalCallbackSameNamespaceArchetypes in the test's Config. Theirs added no table case here, so every case has the new field."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "95b4937fdff2d61c1b55599bd5b710c14f8039ae",
+   "parents": [
+    "0d994ffe05da9a9cf2c30d12bc2e8b166adc2c50",
+    "ee338f627d0b70a614aaa90a8d7671ed671b95eb"
+   ],
+   "base": "262328988a4933ae7859106281b3cda17019eed8",
+   "solved_files": [
+    "go.sum"
+   ],
+   "status": "checked",
+   "seconds": 22.7,
+   "files": 190,
+   "conflicts": [
+    "go.mod"
+   ],
+   "findings": [
+    {
+     "path": "chasm/context_mock.go",
+     "kind": "both-edited",
+     "symbol": "MockContext.withValue",
+     "side": null,
+     "message": "both sides edited `MockContext.withValue`; the combined change was never seen by either side, review it",
+     "line": 118,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Both sides did edit withValue: ours renamed the copied field ctx to GoCtx, theirs copies three new Handle* fields. The merged literal has all of them, and the struct has GoCtx and the three fields."
+    },
+    {
+     "path": "chasm/lib/nexusoperation/workflow/commands.go",
+     "kind": "broken-reference",
+     "symbol": "requestID",
+     "side": "ours",
+     "message": "`requestID` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+     "line": 74,
+     "verdict": "false_alarm",
+     "wrong_merge": false,
+     "reason": "`requestID` in commands.go is a local variable that handleScheduleCommand declares itself (`requestID := uuid.NewString()`), in a file theirs added. What ours deleted is an unrelated struct field of the same name in service/history/workflow_rebuilder.go.",
+     "bead": "[P2] Don't report a deleted struct field as used by a same-named Go local (temporalio/temporal 95b4937fdff2 and c5ac903d4230, chasm/lib/nexusoperation/workflow/commands.go, `requestID`)"
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "785db6e36684129311dd4165def036cd749e13b5",
+   "parents": [
+    "30f7b0fc9483bbfaaf2305d17617280e2dc143e8",
+    "49cb784f2ef47e7ae47f29df727be8ad0517a4a8"
+   ],
+   "base": "7a958e35257ac2e45bcc87e3e9b24ea9e0ae11b9",
+   "solved_files": [
+    "chasm/lib/scheduler/scheduler_nexus_completion_test.go"
+   ],
+   "status": "checked",
+   "seconds": 13.2,
+   "files": 93,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "576984dc7ddb918d907ca85bda8acdab53205838",
+   "parents": [
+    "7236fa22a168de16ce01a9b748db7bb3480b7e92",
+    "a19b22ebc519f6c8b5b8fe510119c3ffd157c163"
+   ],
+   "base": "27897c1159267f091da9776e6d44c3954fff9859",
+   "solved_files": [
+    "service/history/api/updateworkflow/api_test.go",
+    "service/history/workflow/task_generator_test.go"
+   ],
+   "status": "checked",
+   "seconds": 67.8,
+   "files": 326,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "api/persistence/v1/executions.pb.go",
+     "kind": "both-edited",
+     "symbol": "file_temporal_server_api_persistence_v1_executions_proto_rawDesc",
+     "side": null,
+     "message": "both sides edited `file_temporal_server_api_persistence_v1_executions_proto_rawDesc`; the combined change was never seen by either side, review it",
+     "line": 5133,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Both sides did edit the raw descriptor: ours added TransferTaskInfo's skip_parent_verification and its two length prefixes, theirs the SessionState message and field 118. Decoded with protobuf, the merged bytes parse, round-trip and hold both sides' fields."
+    },
+    {
+     "path": "service/frontend/service.go",
+     "kind": "both-edited",
+     "symbol": "NewConfig",
+     "side": null,
+     "message": "both sides edited `NewConfig`; the combined change was never seen by either side, review it",
+     "line": 303,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added NamespaceReplicationTransportMode and theirs EnableExclusiveWorkerSessions, each to the struct and to the literal. The merge has both in both places."
+    },
+    {
+     "path": "service/history/api/updateworkflow/api.go",
+     "kind": "both-edited",
+     "symbol": "Updater.applyRequest",
+     "side": null,
+     "message": "both sides edited `Updater.applyRequest`; the combined change was never seen by either side, review it",
+     "line": 119,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Both sides did edit applyRequest at different places: ours calls validateCallbacks before the update is admitted, theirs sets u.exclusiveWorker after the workflow task is made. Neither uses what the other changed."
+    },
+    {
+     "path": "service/history/configs/config.go",
+     "kind": "both-edited",
+     "symbol": "NewConfig",
+     "side": null,
+     "message": "both sides edited `NewConfig`; the combined change was never seen by either side, review it",
+     "line": 493,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours removed two MaxCallbacks* fields and added EnableWorkflowEagerDispatchCheck, theirs added EnableStickyActivityExecution, in the struct and the literal. No use of history's two removed Config fields is left in the merged tree."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "9123c692dbdcb43e53f9afefd5f5c5f99948d617",
+   "parents": [
+    "e021b636a34a3fee4dc8dc798cc8d38f153e2ef8",
+    "ac606e18ced592230bfbd9cfd674ababaf0267a3"
+   ],
+   "base": "2f5e463ea818af225511c259318da083906a62ca",
+   "solved_files": [
+    "go.sum"
+   ],
+   "status": "checked",
+   "seconds": 9.0,
+   "files": 73,
+   "conflicts": [
+    "go.mod"
+   ],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "a0612b2b61d7dfd419253c7afc261a78d539ceeb",
+   "parents": [
+    "87a805d0a8b1a1e8c87d0e2a5e0839a06f2c8b26",
+    "eb2caa57b0753d4281670c619782ff12af912e34"
+   ],
+   "base": "816ed6cd8a1d36323778f21378aecd9abe4858c5",
+   "solved_files": [
+    "tests/worker_deployment_version_test.go"
+   ],
+   "status": "checked",
+   "seconds": 13.0,
+   "files": 119,
+   "conflicts": [
+    "service/worker/workerdeployment/client.go"
+   ],
+   "findings": [
+    {
+     "path": "service/worker/workerdeployment/version_workflow.go",
+     "kind": "both-edited",
+     "symbol": "VersionWorkflowRunner.handleDeleteVersion",
+     "side": null,
+     "message": "both sides edited `VersionWorkflowRunner.handleDeleteVersion`; the combined change was never seen by either side, review it",
+     "line": 239,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours put the async delete behind the serialDelete version check at the end; theirs also takes computeConfigLock at the start and deletes the worker controller instance before that block. The merge has both, in the order lock, delete instance, propagate."
+    },
+    {
+     "path": "service/worker/workerdeployment/version_workflow.go",
+     "kind": "both-edited",
+     "symbol": "VersionWorkflowRunner.handleRegisterWorker",
+     "side": null,
+     "message": "both sides edited `VersionWorkflowRunner.handleRegisterWorker`; the combined change was never seen by either side, review it",
+     "line": 217,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours rewrote how a deleted version is revived, theirs moves status CREATED to INACTIVE after the task queue is registered. Ours' reviveDeleted sets INACTIVE already, so theirs' step does nothing after a revival."
+    },
+    {
+     "path": "service/worker/workerdeployment/version_workflow.go",
+     "kind": "both-edited",
+     "symbol": "VersionWorkflowRunner.run",
+     "side": null,
+     "message": "both sides edited `VersionWorkflowRunner.run`; the combined change was never seen by either side, review it",
+     "line": 61,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added GetContinueAsNewSuggested to the final Await condition, theirs registered the UpdateVersionComputeConfig handler and a comment earlier in the function. The two edits are independent."
+    },
+    {
+     "path": "service/worker/workerdeployment/version_workflow_test.go",
+     "kind": "both-edited",
+     "symbol": "VersionWorkflowSuite.Test_RegisterWorker_ResetRevisionNumber_WhenRevivingDeletedVersion",
+     "side": null,
+     "message": "both sides edited `VersionWorkflowSuite.Test_RegisterWorker_ResetRevisionNumber_WhenRevivingDeletedVersion`; the combined change was never seen by either side, review it",
+     "line": 999,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours renamed the test and expects revision 0 after a revival; theirs changed its mocked activity to DeleteWorkerControllerInstance. The merged test has both, and the merged handler needs both."
+    },
+    {
+     "path": "service/worker/workerdeployment/workflow.go",
+     "kind": "both-edited",
+     "symbol": "WorkflowRunner.run",
+     "side": null,
+     "message": "both sides edited `WorkflowRunner.run`; the combined change was never seen by either side, review it",
+     "line": 52,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added GetContinueAsNewSuggested to the Await condition, theirs registered a query handler and two update handlers earlier in the function. The two edits are independent."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "99916f2868464b2654c0e161037c5018af819b9e",
+   "parents": [
+    "50296e2c87e6e3b37bbb6b58fc6ce53e55890938",
+    "a19b22ebc519f6c8b5b8fe510119c3ffd157c163"
+   ],
+   "base": "27897c1159267f091da9776e6d44c3954fff9859",
+   "solved_files": [
+    "service/history/api/updateworkflow/api_test.go",
+    "service/history/workflow/task_generator_test.go"
+   ],
+   "status": "checked",
+   "seconds": 41.4,
+   "files": 196,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "api/persistence/v1/executions.pb.go",
+     "kind": "both-edited",
+     "symbol": "file_temporal_server_api_persistence_v1_executions_proto_rawDesc",
+     "side": null,
+     "message": "both sides edited `file_temporal_server_api_persistence_v1_executions_proto_rawDesc`; the combined change was never seen by either side, review it",
+     "line": 5133,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Both sides did edit the raw descriptor: ours added TransferTaskInfo's skip_parent_verification and its two length prefixes, theirs the SessionState message and field 118. Decoded with protobuf, the merged bytes parse, round-trip and hold both sides' fields."
+    },
+    {
+     "path": "service/history/api/updateworkflow/api.go",
+     "kind": "both-edited",
+     "symbol": "Updater.applyRequest",
+     "side": null,
+     "message": "both sides edited `Updater.applyRequest`; the combined change was never seen by either side, review it",
+     "line": 119,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Both sides did edit applyRequest at different places: ours calls validateCallbacks before the update is admitted, theirs sets u.exclusiveWorker after the workflow task is made. Neither uses what the other changed."
+    },
+    {
+     "path": "service/history/configs/config.go",
+     "kind": "both-edited",
+     "symbol": "NewConfig",
+     "side": null,
+     "message": "both sides edited `NewConfig`; the combined change was never seen by either side, review it",
+     "line": 492,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours removed MaxCallbacksPerExecution and MaxCallbacksPerUpdateID from the struct and the literal, theirs added EnableStickyActivityExecution to both. No use of history's two removed Config fields is left in the merged tree."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "608d19275e44e40d33d126ba1c49a8b5e0826c57",
+   "parents": [
+    "1514845e9ff8d7ef0891d50e1f837d846a5283fe",
+    "7d37c1cedfdc16234fdcf0a83128a4a83e6bbef2"
+   ],
+   "base": "658e621d512941b544a17c1b0d155b1054e97b51",
+   "solved_files": [
+    "go.sum",
+    "service/matching/handler.go"
+   ],
+   "status": "checked",
+   "seconds": 24.3,
+   "files": 189,
+   "conflicts": [
+    "api/matchingservice/v1/request_response.pb.go",
+    "api/matchingservice/v1/service.pb.go"
+   ],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "ad5ad94110edef9fbd64cba79190b3da5983d670",
+   "parents": [
+    "7e039eb5ff45ab78a2e6da46b27e9c8fba863dbe",
+    "7d37c1cedfdc16234fdcf0a83128a4a83e6bbef2"
+   ],
+   "base": "658e621d512941b544a17c1b0d155b1054e97b51",
+   "solved_files": [
+    "go.sum",
+    "service/matching/handler.go"
+   ],
+   "status": "checked",
+   "seconds": 19.4,
+   "files": 173,
+   "conflicts": [
+    "api/matchingservice/v1/request_response.pb.go",
+    "api/matchingservice/v1/service.pb.go"
+   ],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "c5ac903d42308e5ac9ad456417162fb5461168a8",
+   "parents": [
+    "0d994ffe05da9a9cf2c30d12bc2e8b166adc2c50",
+    "5af1daaed7f7bea742da934b24fe8510ebee29c7"
+   ],
+   "base": "262328988a4933ae7859106281b3cda17019eed8",
+   "solved_files": [
+    "go.sum"
+   ],
+   "status": "checked",
+   "seconds": 20.7,
+   "files": 190,
+   "conflicts": [
+    "go.mod"
+   ],
+   "findings": [
+    {
+     "path": "chasm/context_mock.go",
+     "kind": "both-edited",
+     "symbol": "MockContext.withValue",
+     "side": null,
+     "message": "both sides edited `MockContext.withValue`; the combined change was never seen by either side, review it",
+     "line": 118,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Both sides did edit withValue: ours renamed the copied field ctx to GoCtx, theirs copies three new Handle* fields. The merged literal has all of them, and the struct has GoCtx and the three fields."
+    },
+    {
+     "path": "chasm/lib/nexusoperation/workflow/commands.go",
+     "kind": "broken-reference",
+     "symbol": "requestID",
+     "side": "ours",
+     "message": "`requestID` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+     "line": 74,
+     "verdict": "false_alarm",
+     "wrong_merge": false,
+     "reason": "`requestID` in commands.go is a local variable that handleScheduleCommand declares itself (`requestID := uuid.NewString()`), in a file theirs added. What ours deleted is an unrelated struct field of the same name in service/history/workflow_rebuilder.go.",
+     "bead": "[P2] Don't report a deleted struct field as used by a same-named Go local (temporalio/temporal 95b4937fdff2 and c5ac903d4230, chasm/lib/nexusoperation/workflow/commands.go, `requestID`)"
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "742b5fe3a1c7542aac7ab4ed2fa53501020366e8",
+   "parents": [
+    "1dd44a9e2e3177b232df6d9fb69806d5da1636b9",
+    "19c71a3ba493e7030d76f243c0545cbfb8c7e735"
+   ],
+   "base": "5d615f772618b3aab94539b41d51d641842f85ea",
+   "solved_files": [
+    "service/matching/simple_partition_scaler_test.go"
+   ],
+   "status": "checked",
+   "seconds": 0.2,
+   "files": 7,
+   "conflicts": [
+    "service/matching/simple_partition_scaler.go"
+   ],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "8b7fe00d20c16c880876e303289a704305b5ffc3",
+   "parents": [
+    "a3482f1a52032014068c01a26889eda9e9782ecd",
+    "2ca96c26b5ce9b766086f71c969ebff8b39f4104"
+   ],
+   "base": "b2fa32d430b79e912b56ed362fc0dd649f200915",
+   "solved_files": [
+    "chasm/lib/namespacereplication/gen/namespacereplicationpb/v1/message.go-helpers.pb.go"
+   ],
+   "status": "checked",
+   "seconds": 32.1,
+   "files": 293,
+   "conflicts": [
+    "chasm/lib/namespacereplication/component.go",
+    "chasm/lib/namespacereplication/component_test.go",
+    "chasm/lib/namespacereplication/fx.go",
+    "chasm/lib/namespacereplication/gen/namespacereplicationpb/v1/message.pb.go",
+    "chasm/lib/namespacereplication/library.go",
+    "chasm/lib/namespacereplication/peer_applier.go",
+    "chasm/lib/namespacereplication/proto/v1/message.proto",
+    "chasm/lib/namespacereplication/statemachine.go",
+    "chasm/lib/namespacereplication/tasks.go",
+    "chasm/lib/namespacereplication/tasks_test.go"
+   ],
+   "findings": [
+    {
+     "path": "chasm/lib/namespacereplication/gen/namespacereplicationpb/v1/message.go-helpers.pb.go",
+     "kind": "both-edited",
+     "symbol": "LocalApplyOutcome_shorthandValue",
+     "side": null,
+     "message": "both sides edited `LocalApplyOutcome_shorthandValue`; the combined change was never seen by either side, review it",
+     "line": 179,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Both sides added \"Indeterminate\": 4 and theirs also \"SkippedShadow\": 5. The merged map has each once, so it is theirs' map, a superset of ours."
+    },
+    {
+     "path": "service/frontend/fx.go",
+     "kind": "both-edited",
+     "symbol": "Module",
+     "side": null,
+     "message": "both sides edited `Module`; the combined change was never seen by either side, review it",
+     "line": 90,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours exported CallbackValidatorProvider and uses the new name in Module, theirs provides the namespace replication client and module. No use of the old name is left in the merged tree."
+    },
+    {
+     "path": "service/frontend/service.go",
+     "kind": "both-edited",
+     "symbol": "NewConfig",
+     "side": null,
+     "message": "both sides edited `NewConfig`; the combined change was never seen by either side, review it",
+     "line": 302,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours renamed and moved the time-skipping settings, theirs added NamespaceReplicationTransportMode at the top. The old setting names have no use left in the merged tree."
+    },
+    {
+     "path": "service/frontend/workflow_handler_test.go",
+     "kind": "both-edited",
+     "symbol": "WorkflowHandlerSuite.getWorkflowHandler",
+     "side": null,
+     "message": "both sides edited `WorkflowHandlerSuite.getWorkflowHandler`; the combined change was never seen by either side, review it",
+     "line": 177,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours passes a real config to workflow.NewValidator, theirs adds two arguments (nil and a no-op metrics handler) at the end of the NewWorkflowHandler call. Both are in the merged call, as theirs' new signature needs."
+    },
+    {
+     "path": "service/history/fx.go",
+     "kind": "both-edited",
+     "symbol": "Module",
+     "side": null,
+     "message": "both sides edited `Module`; the combined change was never seen by either side, review it",
+     "line": 63,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours provides CallbackValidatorProvider, theirs adds namespacereplication.Module to the option list. Two independent entries, both kept, each import once."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "temporalio/temporal+pairs",
+   "merge": "7beab7ea495c30ab3118d8b23aa095cb38344d52",
+   "parents": [
+    "687d3398a8d9f6998a31de7d7e853a0e0028f81c",
+    "eb2caa57b0753d4281670c619782ff12af912e34"
+   ],
+   "base": "816ed6cd8a1d36323778f21378aecd9abe4858c5",
+   "solved_files": [
+    "tests/worker_deployment_version_test.go"
+   ],
+   "status": "checked",
+   "seconds": 11.8,
+   "files": 115,
+   "conflicts": [
+    "service/worker/workerdeployment/client.go"
+   ],
+   "findings": [
+    {
+     "path": "service/worker/workerdeployment/version_workflow.go",
+     "kind": "both-edited",
+     "symbol": "VersionWorkflowRunner.handleDeleteVersion",
+     "side": null,
+     "message": "both sides edited `VersionWorkflowRunner.handleDeleteVersion`; the combined change was never seen by either side, review it",
+     "line": 239,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours put the async delete behind the serialDelete version check at the end; theirs also takes computeConfigLock at the start and deletes the worker controller instance before that block. The merge has both, in the order lock, delete instance, propagate."
+    },
+    {
+     "path": "service/worker/workerdeployment/version_workflow.go",
+     "kind": "both-edited",
+     "symbol": "VersionWorkflowRunner.handleRegisterWorker",
+     "side": null,
+     "message": "both sides edited `VersionWorkflowRunner.handleRegisterWorker`; the combined change was never seen by either side, review it",
+     "line": 217,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours rewrote how a deleted version is revived, theirs moves status CREATED to INACTIVE after the task queue is registered. Ours' reviveDeleted sets INACTIVE already, so theirs' step does nothing after a revival."
+    },
+    {
+     "path": "service/worker/workerdeployment/version_workflow.go",
+     "kind": "both-edited",
+     "symbol": "VersionWorkflowRunner.run",
+     "side": null,
+     "message": "both sides edited `VersionWorkflowRunner.run`; the combined change was never seen by either side, review it",
+     "line": 61,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added GetContinueAsNewSuggested to the final Await condition, theirs registered the UpdateVersionComputeConfig handler and a comment earlier in the function. The two edits are independent."
+    },
+    {
+     "path": "service/worker/workerdeployment/version_workflow_test.go",
+     "kind": "both-edited",
+     "symbol": "VersionWorkflowSuite.Test_RegisterWorker_ResetRevisionNumber_WhenRevivingDeletedVersion",
+     "side": null,
+     "message": "both sides edited `VersionWorkflowSuite.Test_RegisterWorker_ResetRevisionNumber_WhenRevivingDeletedVersion`; the combined change was never seen by either side, review it",
+     "line": 999,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours renamed the test and expects revision 0 after a revival; theirs changed its mocked activity to DeleteWorkerControllerInstance. The merged test has both, and the merged handler needs both."
+    },
+    {
+     "path": "service/worker/workerdeployment/workflow.go",
+     "kind": "both-edited",
+     "symbol": "WorkflowRunner.run",
+     "side": null,
+     "message": "both sides edited `WorkflowRunner.run`; the combined change was never seen by either side, review it",
+     "line": 52,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added GetContinueAsNewSuggested to the Await condition, theirs registered a query handler and two update handlers earlier in the function. The two edits are independent."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "c009c6a5bac45977064faa78796bc12df554fced",
+   "parents": [
+    "d28b646afdd1c126dc709687429e449a03fc6a85",
+    "44771ccdca9dd191fde3cd98f1fa33879492bc6d"
+   ],
+   "base": "bafb3b7da639cec25b8c8e614c806ed68951233d",
+   "solved_files": [
+    "mlflow/server/js/src/lang/default/en.json"
+   ],
+   "status": "checked",
+   "seconds": 0.2,
+   "files": 23,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "mlflow/server/js/src/gateway/components/guardrails/GuardrailsTabContent.tsx",
+     "kind": "broken-reference",
+     "symbol": "onDeleteClick",
+     "side": "theirs",
+     "message": "`onDeleteClick` was renamed or deleted by theirs, but ours added 3 uses of it that the merge kept",
+     "line": 107,
+     "verdict": "false_alarm",
+     "wrong_merge": false,
+     "reason": "`onDeleteClick` here is a prop that the component declares and destructures itself, in a file ours added. What theirs deleted is the prop of the same name of ApiKeysList.tsx.",
+     "bead": "[P2] Don't report a deleted prop as used by another component's own prop of that name (mlflow/mlflow c009c6a5bac4, gateway/components/guardrails/GuardrailsTabContent.tsx, `onDeleteClick`)"
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "c5aaa3e868443f747a98f24bed4453e8b6f4cd23",
+   "parents": [
+    "0a227e294e306257f6eb40a9fb635fead7a9f591",
+    "c9d0252191bf5a1fccd1963aedeabe2e0154e54e"
+   ],
+   "base": "e6113399bcc45845cdadf537105ee1ac39e7532d",
+   "solved_files": [
+    "tests/tracing/test_fluent.py"
+   ],
+   "status": "checked",
+   "seconds": 14.1,
+   "files": 183,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "969226df25fc9a53a8ad659ef800206fbccc6412",
+   "parents": [
+    "83372a9a10258822daaa601840961c6302296056",
+    "2913667b46b86ee5b563b47ce8c99f4784892691"
+   ],
+   "base": "e6113399bcc45845cdadf537105ee1ac39e7532d",
+   "solved_files": [
+    "mlflow/server/js/src/lang/default/en.json"
+   ],
+   "status": "checked",
+   "seconds": 55.7,
+   "files": 1007,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "mlflow/server/js/src/shared/web-shared/model-trace-explorer/assessments-pane/AssessmentsPane.tsx",
+     "kind": "both-edited",
+     "symbol": "AssessmentsPane",
+     "side": null,
+     "message": "both sides edited `AssessmentsPane`; the combined change was never seen by either side, review it",
+     "line": 7,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours passes sessionId to the expectations section, theirs drops the default title of the pane. Different elements, both kept, and the section's props declare sessionId."
+    },
+    {
+     "path": "mlflow/server/js/src/shared/web-shared/model-trace-explorer/assessments-pane/AssessmentsPaneExpectationsSection.tsx",
+     "kind": "both-edited",
+     "symbol": "AssessmentsPaneExpectationsSection",
+     "side": null,
+     "message": "both sides edited `AssessmentsPaneExpectationsSection`; the combined change was never seen by either side, review it",
+     "line": 15,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added sessionId and a session hint, theirs renamed the form's prop initialAssessmentType to assessmentType. No use of the old prop name is left in the merged tree."
+    },
+    {
+     "path": "mlflow/server/js/src/shared/web-shared/model-trace-explorer/assessments-pane/AssessmentsPaneFeedbackSection.tsx",
+     "kind": "both-edited",
+     "symbol": "AssessmentsPaneFeedbackSection",
+     "side": null,
+     "message": "both sides edited `AssessmentsPaneFeedbackSection`; the combined change was never seen by either side, review it",
+     "line": 126,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added a session hint, theirs renamed the form's prop initialAssessmentType to assessmentType. No use of the old prop name is left in the merged tree."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "bd03fb0f9eb066be2cbc26ea166953c33500e89b",
+   "parents": [
+    "397623d70176656af484fe89b30bd13e2e12a36d",
+    "2705ea6e15eef12b2124b8737acec568dff0ad60"
+   ],
+   "base": "dfda0bb8818dcd8e4bd4758d956a7607e6021caa",
+   "solved_files": [
+    "mlflow/server/js/src/lang/default/en.json"
+   ],
+   "status": "checked",
+   "seconds": 24.2,
+   "files": 185,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "9498696bcb05ac4dd9e8e37ab87a825eb2cca5b1",
+   "parents": [
+    "de34a68f0235a07186a40f3ab9f8140aa7302067",
+    "2705ea6e15eef12b2124b8737acec568dff0ad60"
+   ],
+   "base": "dfda0bb8818dcd8e4bd4758d956a7607e6021caa",
+   "solved_files": [
+    "mlflow/server/js/src/lang/default/en.json"
+   ],
+   "status": "checked",
+   "seconds": 17.3,
+   "files": 141,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "37656d33f1f0267b69fff4966193ee214ee50cb7",
+   "parents": [
+    "a9077a3b08c6b5147aab763d0ba1d1c845282bfa",
+    "203bb02cfd179741d6b93b38cf4e0abab76db8b1"
+   ],
+   "base": "f370961ba04b289b0ae27795542394506ff1094b",
+   "solved_files": [
+    "tests/agent/test_cli.py"
+   ],
+   "status": "checked",
+   "seconds": 0.2,
+   "files": 15,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "mlflow/agent/setup/cli.py",
+     "kind": "both-edited",
+     "symbol": "setup",
+     "side": null,
+     "message": "both sides edited `setup`; the combined change was never seen by either side, review it",
+     "line": 12,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours moved most of setup into _run_setup, theirs added the Databricks experiment-path prompt inside the moved part. The merge puts theirs' prompt and the experiment_path argument in _run_setup, where build_prompt is called; pyflakes finds nothing."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "6a40abe5cd338b832cb00b4873113a1c9dc30a47",
+   "parents": [
+    "a763a606b1f663e600445ada230dd4b81975a63a",
+    "7e4cc364271e74c1e46c0ac810b26b577a1524c4"
+   ],
+   "base": "00c58ebdb86add7c73b2910e2b751a8492ea0f1b",
+   "solved_files": [
+    "tests/genai/evaluate/test_evaluation.py"
+   ],
+   "status": "checked",
+   "seconds": 18.5,
+   "files": 229,
+   "conflicts": [
+    "mlflow/genai/evaluation/harness.py"
+   ],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "24e5259f1bc162119549d8f6b45acbb54dedae3c",
+   "parents": [
+    "6ac1dc7ecad65b800ca9e9e81cf5db66da4a8ee2",
+    "00fe60ae197bb76c5629fb2a132369c78c930338"
+   ],
+   "base": "8a0b354c79c43582d477d104533dfe7b021323e8",
+   "solved_files": [
+    "tests/utils/test_search_utils.py"
+   ],
+   "status": "checked",
+   "seconds": 2.1,
+   "files": 18,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "5187b9dff426fe51adb4891aafe576a3b34f2f2a",
+   "parents": [
+    "ce623134a74d418238ed8c3d1d631a6d2b33f1c9",
+    "5a0a89922404e4c37d927a0c27ce60cbc574b138"
+   ],
+   "base": "a6b55b246ba86d9ed730af5adbf9603e69043705",
+   "solved_files": [
+    "mlflow/server/js/src/shared/web-shared/genai-traces-table/cellRenderers/rendererFunctions.tsx"
+   ],
+   "status": "checked",
+   "seconds": 16.3,
+   "files": 237,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "mlflow/server/js/src/experiment-tracking/components/experiment-page/components/traces-v3/TracesV3Logs.tsx",
+     "kind": "both-edited",
+     "symbol": "TracesV3LogsImpl",
+     "side": null,
+     "message": "both sides edited `TracesV3LogsImpl`; the combined change was never seen by either side, review it",
+     "line": 109,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours shows the issues column and renders a hidden table body when there are no traces; theirs adds the run-judges action, its modal and runJudgeConfiguration for ContextProviders. The edits don't overlap and both are kept; the hidden table is outside ContextProviders in ours too."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "mlflow/mlflow+pairs",
+   "merge": "e4bcb57367a74970c6422ca4e21cd47aed7e4b7d",
+   "parents": [
+    "6e0adde6121cc87ea84fb6285a764e04a348c9c2",
+    "3eeed2552c92a1e1f7af79e616d03c9b2a97f7f4"
+   ],
+   "base": "504d1196ecb3fe8f367eda96843e8e4ae088e35d",
+   "solved_files": [
+    "mlflow/environment_variables.py"
+   ],
+   "status": "checked",
+   "seconds": 9.9,
+   "files": 145,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "02a4f3a20ecb9fe84b1ecf297479555cc88d3496",
+   "parents": [
+    "69265d106f29eeaf56e1d2de8bd0ba3ebce8e5e3",
+    "d7257f0fd0b296d116b6c2d24457e76fbaf45b7f"
+   ],
+   "base": "2ba5b155e6edd138833eba08765d40a487ddd3f5",
+   "solved_files": [
+    "apps/docs/data/ai-prompts.data.ts"
+   ],
+   "status": "checked",
+   "seconds": 0.5,
+   "files": 55,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "apps/docs/components/Navigation/NavigationMenu/NavigationMenu.constants.ts",
+     "kind": "both-edited",
+     "symbol": "gettingstarted",
+     "side": null,
+     "message": "both sides edited `gettingstarted`; the combined change was never seen by either side, review it",
+     "line": 74,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added menu entries for ASP.NET Core and .NET MAUI, theirs one for Blazor WebAssembly, at the same place after Unity. The merged list has each entry once and whole."
+    },
+    {
+     "path": "apps/docs/data/ai-prompts.data.ts",
+     "kind": "both-edited",
+     "symbol": "aiPrompts",
+     "side": null,
+     "message": "both sides edited `aiPrompts`; the combined change was never seen by either side, review it",
+     "line": 49,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added prompts for ASP.NET Core and .NET MAUI, theirs one for Blazor WebAssembly. The merged object has each key once with its whole text."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "78fb0e2c639b43079e7dc28c61ff48d3d7b2d519",
+   "parents": [
+    "59709476e80eca4ade27d520f7c3ed90cd20ed76",
+    "d7257f0fd0b296d116b6c2d24457e76fbaf45b7f"
+   ],
+   "base": "2ba5b155e6edd138833eba08765d40a487ddd3f5",
+   "solved_files": [
+    "apps/docs/data/ai-prompts.data.ts"
+   ],
+   "status": "checked",
+   "seconds": 0.3,
+   "files": 15,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "apps/docs/components/Navigation/NavigationMenu/NavigationMenu.constants.ts",
+     "kind": "both-edited",
+     "symbol": "gettingstarted",
+     "side": null,
+     "message": "both sides edited `gettingstarted`; the combined change was never seen by either side, review it",
+     "line": 74,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added menu entries for .NET MAUI, theirs one for Blazor WebAssembly, at the same place after Unity. The merged list has each entry once and whole."
+    },
+    {
+     "path": "apps/docs/data/ai-prompts.data.ts",
+     "kind": "both-edited",
+     "symbol": "aiPrompts",
+     "side": null,
+     "message": "both sides edited `aiPrompts`; the combined change was never seen by either side, review it",
+     "line": 49,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added prompts for .NET MAUI, theirs one for Blazor WebAssembly. The merged object has each key once with its whole text."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "724f4fc16a4fd6a1d35d58f5de0f8417887e51cd",
+   "parents": [
+    "b7e3e9153565395e3f935a2ba9230eb186b0cb5a",
+    "2c7253579b72cf7b8f5587b948083bbe98298151"
+   ],
+   "base": "2e633a3fbebe7d86d0eb7dda502d538367bbebe8",
+   "solved_files": [
+    "apps/studio/components/interfaces/Account/AccessTokens/AccessToken.constants.ts"
+   ],
+   "status": "checked",
+   "seconds": 0.2,
+   "files": 20,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "supabase/supabase+pairs",
+   "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+   "parents": [
+    "4b5f7329ea3af9c7f3bb5677e5d99ec6e5190f15",
+    "aa8bb312becb525274fb3fc6fea613d411aa8a46"
+   ],
+   "base": "c571bfe44cfc52932449785b5f435cd1b3102d0c",
+   "solved_files": [
+    "apps/studio/components/layouts/AppLayout/OrganizationDropdown.tsx",
+    "apps/studio/data/organizations/organization-query.ts"
+   ],
+   "status": "checked",
+   "seconds": 41.5,
+   "files": 2327,
+   "conflicts": [
+    "apps/studio/components/interfaces/Organization/OrganizationCard.tsx",
+    "apps/studio/components/layouts/OrganizationLayout.tsx",
+    "apps/studio/data/organizations/organizations-query.ts"
+   ],
+   "findings": [
+    {
+     "path": "packages/common/constants/local-storage.ts",
+     "kind": "both-edited",
+     "symbol": "LOCAL_STORAGE_KEYS",
+     "side": null,
+     "message": "both sides edited `LOCAL_STORAGE_KEYS`; the combined change was never seen by either side, review it",
+     "line": 1,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added two project-status keys and FREE_MICRO_UPGRADE_BANNER_DISMISSED, theirs ORGANIZATION_MARKETPLACE_BANNER_DISMISSED. The merged object has all four, each once."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "caf7988980efd968947bc27ebb291d8b120c5c85",
+   "parents": [
+    "f282fac5dc1fab96a6fead29cd07de5ef5820439",
+    "2955d99873dae8cfc0bd51ed0d890b21b1b4c3ac"
+   ],
+   "base": "b7b8a8049d84a26ae291f387edcfe1b561026fff",
+   "solved_files": [
+    "src/vs/workbench/contrib/chat/test/browser/widget/input/chatModelPicker.test.ts"
+   ],
+   "status": "checked",
+   "seconds": 65.3,
+   "files": 550,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts",
+     "kind": "both-edited",
+     "symbol": "ChatInputPart._createModelPickerDelegate",
+     "side": null,
+     "message": "both sides edited `ChatInputPart._createModelPickerDelegate`; the combined change was never seen by either side, review it",
+     "line": 1169,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours removed getChatSessionId from the delegate, theirs added the optional useGenericModelIcon. The merged literal has theirs' member and not the removed one. getChatSessionId stays an optional member with an optional call in chatModelPicker.ts, as in ours alone."
+    },
+    {
+     "path": "src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts",
+     "kind": "both-edited",
+     "symbol": "ChatInputPart.render",
+     "side": null,
+     "message": "both sides edited `ChatInputPart.render`; the combined change was never seen by either side, review it",
+     "line": 2648,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added the automations workspace chip and a hook for the secondary toolbar, theirs one entry to the table of short picker widths. Independent parts of render, both kept."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "613fe2ad5a6337e7868e11d916648de0654871f8",
+   "parents": [
+    "eb8abfac0b561e7c93d84b40e9dcc5e1a93574d4",
+    "f9522db2673cba8d15a4dbf1636085e3bd0ad312"
+   ],
+   "base": "773e6102d24184f4f9eaee9482d25cb85a6d6514",
+   "solved_files": [
+    "src/vs/platform/agentHost/node/agentService.ts"
+   ],
+   "status": "checked",
+   "seconds": 32.4,
+   "files": 119,
+   "conflicts": [
+    "src/vs/sessions/contrib/providers/agentHost/AGENT_HOST_SESSIONS_PROVIDER.md"
+   ],
+   "findings": [
+    {
+     "path": "src/vs/platform/agentHost/common/agentHostSchema.ts",
+     "kind": "both-edited",
+     "symbol": "platformRootSchema",
+     "side": null,
+     "message": "both sides edited `platformRootSchema`; the combined change was never seen by either side, review it",
+     "line": 714,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added the githubMcpServerEnabled setting, theirs replaced All by Last30Days in the enum of showExternalSessions. Different properties of the schema, both kept."
+    },
+    {
+     "path": "src/vs/platform/agentHost/node/agentService.ts",
+     "kind": "broken-reference",
+     "symbol": "unregister",
+     "side": "ours",
+     "message": "`unregister` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 897,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "True: ours deleted AgentSessionRegistry.unregister (now tombstone), theirs' new _pruneStaleExternalSessions calls it, and the text checked here has the call and doesn't compile. Not a wrong clean merge, though: a real `git merge` of the two commits with this build as the driver keeps git's conflict in agentService.ts and names `unregister` (yonk-zerh0). `yonk check --base --head` merges in memory without that rule.",
+     "bead": "[P2] Make `yonk check --base --head` keep the conflicts the merge driver keeps for a call to a deleted method (microsoft/vscode 613fe2ad5a63, src/vs/platform/agentHost/node/agentService.ts, `unregister`)"
+    },
+    {
+     "path": "src/vs/platform/agentHost/node/agentService.ts",
+     "kind": "both-edited",
+     "symbol": "AgentService._reconcileExternalSessions",
+     "side": null,
+     "message": "both sides edited `AgentService._reconcileExternalSessions`; the combined change was never seen by either side, review it",
+     "line": 2219,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours also retracts exposed sessions (previouslyExposed), theirs lists with Last30Days instead of the deleted mode All. The merged call has both: listSessions(Last30Days) and previouslyExposed."
+    },
+    {
+     "path": "src/vs/platform/agentHost/node/agentService.ts",
+     "kind": "both-edited",
+     "symbol": "AgentService._resolveModeChangeVisibility",
+     "side": null,
+     "message": "both sides edited `AgentService._resolveModeChangeVisibility`; the combined change was never seen by either side, review it",
+     "line": 2231,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours renamed the parameter previouslyBroadcast to previouslyExposed in the body, theirs only changed a comment there. The merged body uses the new name throughout."
+    },
+    {
+     "path": "src/vs/platform/agentHost/node/agentService.ts",
+     "kind": "both-edited",
+     "symbol": "AgentService.constructor",
+     "side": null,
+     "message": "both sides edited `AgentService.constructor`; the combined change was never seen by either side, review it",
+     "line": 554,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours registers the auth service and the Agent Merge listeners, theirs calls _scheduleExternalSessionPrune at the end. Independent statements; the broken call is in the method theirs added, see `unregister`."
+    },
+    {
+     "path": "src/vs/platform/agentHost/test/node/agentService.test.ts",
+     "kind": "both-edited",
+     "symbol": "suite('AgentService (node dispatcher)').suite('aggregation')",
+     "side": null,
+     "message": "both sides edited `suite('AgentService (node dispatcher)').suite('aggregation')`; the combined change was never seen by either side, review it",
+     "line": null,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added tests for external and ephemeral sessions, theirs changed the mode All to Last30Days and added age tests. Ours' new tests use current times and no use of All, so theirs' 30-day limit doesn't touch them. Theirs' prune test needs `unregister`, see that finding."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "b03c5de3a26aeb21761d7aaae1f9b50d10c8409b",
+   "parents": [
+    "0fc4f323c867f60a16293ca8ebc4853be8f2f970",
+    "d65c9f72f7d94e7dc4aff53b7209f2f29794ea89"
+   ],
+   "base": "a17439488de45b7aa4da564bb6890d0b90155815",
+   "solved_files": [
+    "src/vs/platform/agentHost/test/node/reducers.test.ts"
+   ],
+   "status": "checked",
+   "seconds": 19.0,
+   "files": 100,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "src/vs/platform/agentHost/common/state/protocol/channels-chat/reducer.ts",
+     "kind": "both-edited",
+     "symbol": "chatReducer",
+     "side": null,
+     "message": "both sides edited `chatReducer`; the combined change was never seen by either side, review it",
+     "line": 258,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours passes startedAt and duration through the turn cases, theirs lets a pending tool call become ready again and keeps confirmationReason. Different cases of the switch, and every endTurn call has the new argument."
+    },
+    {
+     "path": "src/vs/platform/agentHost/node/copilot/copilotAgentSession.ts",
+     "kind": "both-edited",
+     "symbol": "CopilotAgentSession._subscribeToEvents",
+     "side": null,
+     "message": "both sides edited `CopilotAgentSession._subscribeToEvents`; the combined change was never seen by either side, review it",
+     "line": 1100,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours adds duration to the ChatError action, theirs adds a permission listener and clears auto-approvals when a tool completes. Theirs adds no turn action, so none lacks the duration ours made required."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "c77a337c06f14fbb072da2737fc37ea82b0e99d1",
+   "parents": [
+    "3b4f0c9a70989aec7f5734768c05da5d8c353bbf",
+    "4a86547995e1390ebe0754b5df0d18c93af20522"
+   ],
+   "base": "8233bb973082bd92b7a0426d092711a4af80bfe4",
+   "solved_files": [
+    "src/vs/workbench/contrib/chat/browser/actions/chatAccessibilityActions.ts"
+   ],
+   "status": "checked",
+   "seconds": 26.1,
+   "files": 390,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "c10eae1fd3d2fb55e0d2e42b0a2df8dcf1d4003e",
+   "parents": [
+    "87f6c53594a2ddd29c5bf22c97d762062524cfa3",
+    "dfb5aa64805b4aa6bd0b5442ec92ae7a7b9fd462"
+   ],
+   "base": "a584602a829fac08edc04264029a9f4dde69c659",
+   "solved_files": [
+    "src/vs/platform/agentHost/browser/agentHostProtocolClient.ts"
+   ],
+   "status": "checked",
+   "seconds": 45.2,
+   "files": 149,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "src/vs/platform/agentHost/node/protocolServerHandler.ts",
+     "kind": "both-edited",
+     "symbol": "ProtocolServerHandler._handleInitialize",
+     "side": null,
+     "message": "both sides edited `ProtocolServerHandler._handleInitialize`; the combined change was never seen by either side, review it",
+     "line": 442,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours adds _meta and gives the response the type IAgentHostExtensionInitializeResult, theirs adds `automations` to it. That type extends InitializeResult, where theirs declares automations, so the merged literal type-checks."
+    },
+    {
+     "path": "src/vs/sessions/contrib/providers/remoteAgentHost/browser/remoteAgentHostSessionsProvider.ts",
+     "kind": "both-edited",
+     "symbol": "RemoteAgentHostSessionsProvider.constructor",
+     "side": null,
+     "message": "both sides edited `RemoteAgentHostSessionsProvider.constructor`; the combined change was never seen by either side, review it",
+     "line": 186,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours stores defaultChangesetKind, theirs creates the automation store after _storageKey is set. Independent fields; theirs uses only fields assigned before it."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "d6d076747c3e2b7b1d08b193397c7c1020852479",
+   "parents": [
+    "d7321822a5d93a22bbd96691620cb1977027ff4b",
+    "87fcdc196677df657d613b0f4f85e645c300b08e"
+   ],
+   "base": "293593cce438781a8093ad49dd221cf50dcd0d7a",
+   "solved_files": [
+    "src/vs/platform/agentHost/node/agentService.ts"
+   ],
+   "status": "checked",
+   "seconds": 14.4,
+   "files": 105,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "src/vs/platform/agentHost/node/agentService.ts",
+     "kind": "both-edited",
+     "symbol": "AgentService.constructor",
+     "side": null,
+     "message": "both sides edited `AgentService.constructor`; the combined change was never seen by either side, review it",
+     "line": 325,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours binds postAgentMergeNotice and listens for the end of a turn, theirs binds automationExecution and stores the automation service. The merged callbacks object has both members that the merged interface requires."
+    },
+    {
+     "path": "src/vs/platform/agentHost/node/agentServiceComposition.ts",
+     "kind": "both-edited",
+     "symbol": "createAgentServiceComposition",
+     "side": null,
+     "message": "both sides edited `createAgentServiceComposition`; the combined change was never seen by either side, review it",
+     "line": 63,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours passes postNotice to the Agent Merge controller, theirs creates the automation service and adds it to the collaborators. Independent, both kept."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "224320a2c78b3a74cc1e0ca0f24b8e2ff684eb55",
+   "parents": [
+    "4359c051480b49a4ea3257194c75b0cfde29eba9",
+    "a726158c9c7f4d1e982be9ab74bd76cecd9e9cdb"
+   ],
+   "base": "88746220584457a6bcad5148e9be312958fb28c5",
+   "solved_files": [
+    "src/vs/workbench/contrib/chat/test/browser/widget/chatWidget.test.ts"
+   ],
+   "status": "checked",
+   "seconds": 115.5,
+   "files": 783,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "src/vs/workbench/contrib/chat/browser/widget/chatWidget.ts",
+     "kind": "both-edited",
+     "symbol": "ChatWidget.finishedEditing",
+     "side": null,
+     "message": "both sides edited `ChatWidget.finishedEditing`; the combined change was never seen by either side, review it",
+     "line": 1233,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours no longer copies the inline editor's mode and model into the bottom input, theirs clears its new _requestEditSnapshot at the start. Independent statements; theirs' cancelEditing reads the snapshot before it calls finishedEditing."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "microsoft/vscode+pairs",
+   "merge": "bc8394bbb9408dbd9578d23a09bd13e6bf9bf9ff",
+   "parents": [
+    "3b4f0c9a70989aec7f5734768c05da5d8c353bbf",
+    "838c485580fa53923081b04f0cc274979819e98a"
+   ],
+   "base": "60bf10573c009ec03223e4ab520a692bf229f003",
+   "solved_files": [
+    "src/vs/workbench/contrib/chat/browser/actions/chatNewActions.ts"
+   ],
+   "status": "checked",
+   "seconds": 33.4,
+   "files": 420,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "efed599ea600e5d8addf80cc4932b8b7f8d33338",
+   "parents": [
+    "e3a67da173176b35bb48515225fc1ad28ea77422",
+    "456c1f8171c8f4f3028d1ba4169be1196540c4b7"
+   ],
+   "base": "5bf4f11586a9da80c6576f80e6031d6240ae353a",
+   "solved_files": [
+    "homeassistant/components/matter/number.py",
+    "requirements_all.txt"
+   ],
+   "status": "checked",
+   "seconds": 65.3,
+   "files": 1859,
+   "conflicts": [
+    "homeassistant/components/matter/manifest.json"
+   ],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "d76006c9ba039ddd13f8c7b3548647e9a7431754",
+   "parents": [
+    "4357a11a6212e85e88197a648e60c9c2d5de0c81",
+    "d25c0f60cbd0e3b161e75e815e58c90f349c5b47"
+   ],
+   "base": "878a39194a994f85aab07ed9db82b8b6e79b7859",
+   "solved_files": [
+    "homeassistant/components/vistapool/strings.json"
+   ],
+   "status": "checked",
+   "seconds": 0.0,
+   "files": 9,
+   "conflicts": [
+    "homeassistant/components/vistapool/__init__.py"
+   ],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "6a87e61fc1027742176f4a5530a970370c33d3bc",
+   "parents": [
+    "41ca14bf87c80d61ed6ff3ac7fb72a7f7e214eb5",
+    "0d05eee01187ee1bc8b9a8d6d2be08ba58abd6de"
+   ],
+   "base": "db6fb6569c27b62e4b4712c323d50c159ea3ac33",
+   "solved_files": [
+    "homeassistant/components/bosch_smart_camera/coordinator.py",
+    "tests/components/bosch_smart_camera/conftest.py"
+   ],
+   "status": "checked",
+   "seconds": 20.9,
+   "files": 383,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "home-assistant/core+pairs",
+   "merge": "65e454b1bdb5764e13978df919a449ef315f7c8b",
+   "parents": [
+    "2827ac606d3ee86ba7e922995a0638f78076f59d",
+    "c424db822af8dab17876cc76c6210f873991caca"
+   ],
+   "base": "ec4406798b387a6b2ed85f2bd35835d55dc4d484",
+   "solved_files": [
+    "requirements_all.txt"
+   ],
+   "status": "checked",
+   "seconds": 24.1,
+   "files": 574,
+   "conflicts": [
+    "homeassistant/components/govee_light_local/manifest.json"
+   ],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "grafana/grafana+pairs",
+   "merge": "def47dd6142252fc73f7091d262d59601768a7c3",
+   "parents": [
+    "c0fa8b17e75d87fa6a468349d8efe781dd7d64ac",
+    "4ab9f5fd37d25f6d01f834927776110e3b3c98a5"
+   ],
+   "base": "756fe92800611c91f59b128e1da25dda173deb13",
+   "solved_files": [
+    "public/app/core/components/AppChrome/ExtensionSidebar/extensionSidebarLayout.test.ts",
+    "public/app/features/dashboard-scene/scene/DashboardScene.tsx"
+   ],
+   "status": "checked",
+   "seconds": 74.5,
+   "files": 1364,
+   "conflicts": [
+    "packages/grafana-runtime/src/internal/openFeature/openfeature-types.gen.d.ts",
+    "pkg/services/featuremgmt/registry.go",
+    "pkg/services/featuremgmt/toggles_gen.csv",
+    "public/app/features/dashboard-scene/scene/DashboardModePicker.tsx",
+    "public/app/features/plugins/components/restrictedGrafanaApis/RestrictedGrafanaApisProvider.test.tsx",
+    "public/app/features/plugins/components/restrictedGrafanaApis/RestrictedGrafanaApisProvider.tsx",
+    "public/app/features/plugins/components/restrictedGrafanaApis/restrictedGrafanaApis.ts"
+   ],
+   "findings": [
+    {
+     "path": "packages/grafana-runtime/src/internal/openFeature/openfeature.gen.ts",
+     "kind": "both-edited",
+     "symbol": "FlagKeys",
+     "side": null,
+     "message": "both sides edited `FlagKeys`; the combined change was never seen by either side, review it",
+     "line": 16,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Generated list of flags: ours added three and changed two defaults, theirs added GrafanaDashboardComposer. The merged object has all four new keys once, and each has its hook."
+    },
+    {
+     "path": "public/app/core/components/AppChrome/ExtensionSidebar/ExtensionSidebar.tsx",
+     "kind": "both-edited",
+     "symbol": "ExtensionSidebar",
+     "side": null,
+     "message": "both sides edited `ExtensionSidebar`; the combined change was never seen by either side, review it",
+     "line": 30,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added the preview for docking and collapsing a floating sidebar, theirs the attribute data-extension-sidebar on the wrapper. Both kept. Ours' docking calls setExtensionSidebarPresentation, which also ends theirs' floating override, as theirs' comment asks."
+    },
+    {
+     "path": "public/app/core/components/AppChrome/ExtensionSidebar/extensionSidebarLayout.ts",
+     "kind": "both-edited",
+     "symbol": "resetExtensionSidebarPresentationForTests",
+     "side": null,
+     "message": "both sides edited `resetExtensionSidebarPresentationForTests`; the combined change was never seen by either side, review it",
+     "line": 226,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours clears its new collapseListeners, theirs resets its new floatingOverride. The merged reset does both. Theirs' closeListeners is not cleared, but it isn't in theirs alone either."
+    },
+    {
+     "path": "public/app/features/dashboard-scene/scene/DashboardScene.tsx",
+     "kind": "both-edited",
+     "symbol": "DashboardScene.setDashboardMode",
+     "side": null,
+     "message": "both sides edited `DashboardScene.setDashboardMode`; the combined change was never seen by either side, review it",
+     "line": 364,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours offers to save when leaving a new or dirty dashboard from the picker, theirs adds composer mode and leaves it before any other mode change. The merge runs theirs' exit first and then ours' checks on the mode that is left."
+    },
+    {
+     "path": "public/app/features/dashboard-scene/sidebar/DashboardSidebarSplitter.tsx",
+     "kind": "both-edited",
+     "symbol": "DashboardSidebarSplitterNewLayouts",
+     "side": null,
+     "message": "both sides edited `DashboardSidebarSplitterNewLayouts`; the combined change was never seen by either side, review it",
+     "line": 49,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours shows the sidebar in every mode, theirs adds an overlay for composer mode. So the merge renders the sidebar in composer mode, which theirs alone did not; the overlay covers the whole container and the sidebar's edit buttons stay off there, so nothing breaks."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "grafana/grafana+pairs",
+   "merge": "de628be19a6b2c539a233c40b95fe900721aea28",
+   "parents": [
+    "53a76d4a541b4a7413c1fdabf7de40524be891be",
+    "e0cddad46d88e795483b1ff7f0166da31ed81c18"
+   ],
+   "base": "ba84811a8e10f2b7c2af333fc9040be78d18244a",
+   "solved_files": [
+    "pkg/services/featuremgmt/toggles_gen.go"
+   ],
+   "status": "checked",
+   "seconds": 16.9,
+   "files": 381,
+   "conflicts": [
+    "packages/grafana-data/src/types/featureToggles.gen.ts",
+    "pkg/services/featuremgmt/registry.go"
+   ],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "grafana/grafana+pairs",
+   "merge": "683498e9afd321e2ae29671047aff11638b40c32",
+   "parents": [
+    "71ae17d775ed240f90ea03440cb420814f318df4",
+    "af4af8400a6987a78c233bef42ad3c0caa5b1b1b"
+   ],
+   "base": "d5e983df6ad7b29dead708f663568ad2787ed6b0",
+   "solved_files": [
+    "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx"
+   ],
+   "status": "checked",
+   "seconds": 121.6,
+   "files": 1851,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+     "kind": "both-edited",
+     "symbol": "describe('SaveDashboardDrawer')",
+     "side": null,
+     "message": "both sides edited `describe('SaveDashboardDrawer')`; the combined change was never seen by either side, review it",
+     "line": null,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours mocks createDetectChangesWorker with jest.mock and imports createWorker by name, theirs added a suite for draft dashboards. No use of the old namespace import is left, and theirs' tests don't touch the worker."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "grafana/grafana+pairs",
+   "merge": "8e564fa118623d9098c01661acca5dd3c9852ca9",
+   "parents": [
+    "e8183ba59cd7bf38e42111c6147a0077f709ca96",
+    "b95ed4b7d3e611873bf5e6337a726c9434285d38"
+   ],
+   "base": "ef02363e7e76693c45174dd79ef3e114045c8de3",
+   "solved_files": [
+    "pkg/storage/unified/client.go",
+    "pkg/storage/unified/resource/server.go"
+   ],
+   "status": "checked",
+   "seconds": 38.9,
+   "files": 945,
+   "conflicts": [
+    "go.work.sum"
+   ],
+   "findings": [
+    {
+     "path": "pkg/server/module_server.go",
+     "kind": "both-edited",
+     "symbol": "ModuleServer.Run",
+     "side": null,
+     "message": "both sides edited `ModuleServer.Run`; the combined change was never seen by either side, review it",
+     "line": 201,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours drops an argument of ProvideDSKitService and NewStorageBackend and passes reconcileCRDs, theirs adds the vector backend module and argument. Every call in the merged tree has the argument list of the merged signatures."
+    },
+    {
+     "path": "pkg/server/wire_gen.go",
+     "kind": "both-edited",
+     "symbol": "Initialize",
+     "side": null,
+     "message": "both sides edited `Initialize`; the combined change was never seen by either side, review it",
+     "line": 312,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Generated code: ours adds ProvideReconcileCRDs and renumbers v to v8, theirs creates vectorBackend and puts it in unified.Options. The merged function declares each variable once and before its use, and has both sides' arguments."
+    },
+    {
+     "path": "pkg/server/wire_gen.go",
+     "kind": "both-edited",
+     "symbol": "InitializeForTest",
+     "side": null,
+     "message": "both sides edited `InitializeForTest`; the combined change was never seen by either side, review it",
+     "line": 1013,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Generated code: ours adds ProvideReconcileCRDs and renumbers v to v8, theirs creates vectorBackend and puts it in unified.Options. The merged function declares each variable once and before its use, and has both sides' arguments."
+    },
+    {
+     "path": "pkg/server/wireexts_oss.go",
+     "kind": "both-edited",
+     "symbol": "wireExtsBasicSet",
+     "side": null,
+     "message": "both sides edited `wireExtsBasicSet`; the combined change was never seen by either side, review it",
+     "line": 88,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added authz.ProvideReconcileCRDs and theirs vector.ProvideVectorBackend to the wire set. Two independent entries, both imported once."
+    },
+    {
+     "path": "pkg/storage/unified/client.go",
+     "kind": "both-edited",
+     "symbol": "newClient",
+     "side": null,
+     "message": "both sides edited `newClient`; the combined change was never seen by either side, review it",
+     "line": 64,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours drops the tracer argument of NewStorageBackend and sets StorageMetrics, theirs adds the vectorBackend parameter and field. The merged ServerOptions literal has both new fields, and tracer is still used in it."
+    },
+    {
+     "path": "pkg/storage/unified/resource/server.go",
+     "kind": "both-edited",
+     "symbol": "NewUninitializedResourceServer",
+     "side": null,
+     "message": "both sides edited `NewUninitializedResourceServer`; the combined change was never seen by either side, review it",
+     "line": 395,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours defaults and stores the bookmark frequency, theirs stores the vector backend and passes it to newSearchServer. Different fields; every newSearchServer call in the merged tree has theirs' seven arguments."
+    },
+    {
+     "path": "pkg/storage/unified/sql/test/integration_test.go",
+     "kind": "both-edited",
+     "symbol": "TestClientServer",
+     "side": null,
+     "message": "both sides edited `TestClientServer`; the combined change was never seen by either side, review it",
+     "line": 210,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours drops an argument of NewStorageBackend and ProvideDSKitService, theirs adds a nil vector backend to the gRPC service call. Different calls, each with the arguments its merged signature takes; `features` is still used."
+    },
+    {
+     "path": "pkg/storage/unified/sql/test/integration_test.go",
+     "kind": "both-edited",
+     "symbol": "TestIntegrationSearchClientServer",
+     "side": null,
+     "message": "both sides edited `TestIntegrationSearchClientServer`; the combined change was never seen by either side, review it",
+     "line": 311,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours drops an argument of NewStorageBackend and ProvideDSKitService, theirs adds a nil vector backend to the gRPC service call. Different calls, each with the arguments its merged signature takes; `features` is still used."
+    },
+    {
+     "path": "pkg/storage/unified/testing/storage_backend_test.go",
+     "kind": "both-edited",
+     "symbol": "newRemoteClient",
+     "side": null,
+     "message": "both sides edited `newRemoteClient`; the combined change was never seen by either side, review it",
+     "line": 167,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours drops the features argument of ProvideDSKitService, theirs adds a nil to ProvideUnifiedStorageGrpcService. Different calls, both right for the merged signatures; `features` is still used."
+    },
+    {
+     "path": "pkg/tests/testinfra/testinfra.go",
+     "kind": "both-edited",
+     "symbol": "StartGrafanaEnvWithManualCleanup",
+     "side": null,
+     "message": "both sides edited `StartGrafanaEnvWithManualCleanup`; the combined change was never seen by either side, review it",
+     "line": 61,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours drops arguments of ProvideDSKitService and NewStorageBackend, theirs adds a nil to ProvideUnifiedStorageGrpcService. Different calls, all right for the merged signatures."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "grafana/grafana+pairs",
+   "merge": "8011861474806a41debba3c260d302489ce9db27",
+   "parents": [
+    "71ae17d775ed240f90ea03440cb420814f318df4",
+    "542851b09264baf3c15d839ceb2e23d37b940d95"
+   ],
+   "base": "d5e983df6ad7b29dead708f663568ad2787ed6b0",
+   "solved_files": [
+    "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx"
+   ],
+   "status": "checked",
+   "seconds": 119.1,
+   "files": 1851,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+     "kind": "both-edited",
+     "symbol": "describe('SaveDashboardDrawer')",
+     "side": null,
+     "message": "both sides edited `describe('SaveDashboardDrawer')`; the combined change was never seen by either side, review it",
+     "line": null,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours mocks createDetectChangesWorker with jest.mock and imports createWorker by name, theirs added a suite for draft dashboards. No use of the old namespace import is left, and theirs' tests don't touch the worker."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "grafana/grafana+pairs",
+   "merge": "0b2a486c19725eef034d3bd62ce6e0743d17f66a",
+   "parents": [
+    "1e3073e98a41d83d29fd3d6b812038c78d8a0fdc",
+    "542851b09264baf3c15d839ceb2e23d37b940d95"
+   ],
+   "base": "d5e983df6ad7b29dead708f663568ad2787ed6b0",
+   "solved_files": [
+    "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx"
+   ],
+   "status": "checked",
+   "seconds": 116.5,
+   "files": 1824,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
+     "kind": "both-edited",
+     "symbol": "describe('SaveDashboardDrawer')",
+     "side": null,
+     "message": "both sides edited `describe('SaveDashboardDrawer')`; the combined change was never seen by either side, review it",
+     "line": null,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours mocks createDetectChangesWorker with jest.mock and imports createWorker by name, theirs added a suite for draft dashboards. No use of the old namespace import is left, and theirs' tests don't touch the worker."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "9afd449337839f53ff6386a0bd1f18f2f29fddf7",
+   "parents": [
+    "98a20b40be719e16f4b992d21b2f2eb11ea33cfe",
+    "3edc39477e62ccca149c568a911e9e4ee8a0035c"
+   ],
+   "base": "47babc640757725b83351f55e73dd77f9eaadde4",
+   "solved_files": [
+    "tests/sentry/integrations/test_pipeline.py"
+   ],
+   "status": "checked",
+   "seconds": 289.4,
+   "files": 4286,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "src/sentry/features/temporary.py",
+     "kind": "both-edited",
+     "symbol": "register_temporary_features",
+     "side": null,
+     "message": "both sides edited `register_temporary_features`; the combined change was never seen by either side, review it",
+     "line": 7,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added, removed and moved many flags, theirs added only integrations-aws. The new line is there once, next to the other integrations, no removed flag came back and none is registered twice."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "3d5ee50b16172150ea5bfdae49e5a0c1fc3a5700",
+   "parents": [
+    "2e822d3cc60328c82baf1478b03d68ff7a599d11",
+    "5af003a018369e5877d1c90829f1ebfad9a3ba65"
+   ],
+   "base": "567cca4e5538d5d8b8634585ab24dfc53fedf6c3",
+   "solved_files": [
+    "static/app/components/searchQueryBuilder/askSeerCombobox/askSeerComboBox.spec.tsx"
+   ],
+   "status": "checked",
+   "seconds": 33.3,
+   "files": 695,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "c5f7fbb2ed24f7914f26cd87cff15e8cd48a5c59",
+   "parents": [
+    "5fd05c5378a6b3137ca6e18213875b9c372a5a80",
+    "04e30c610726317cc6feaf56703497d8dc9df4b1"
+   ],
+   "base": "ac47e708933ad5b054153aea9567d0cfa7ba4494",
+   "solved_files": [
+    "tests/sentry/dashboards/endpoints/test_organization_dashboard_details.py"
+   ],
+   "status": "checked",
+   "seconds": 1.7,
+   "files": 82,
+   "conflicts": [
+    "src/sentry/dashboards/endpoints/organization_dashboard_details.py"
+   ],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "e8a4ee5da1108764a1d8e3fdec132aadfac2d5ad",
+   "parents": [
+    "980e90983c44420de3536b585276c76f437d8dd9",
+    "68caddb227be9a1ec6b7842b9103488f76dac790"
+   ],
+   "base": "07a8159df26e1f2079d12747538c61efc5eb004a",
+   "solved_files": [
+    "static/app/views/dashboards/widgets/heatMapWidget/settings.ts"
+   ],
+   "status": "checked",
+   "seconds": 30.8,
+   "files": 635,
+   "conflicts": [
+    "static/app/views/dashboards/widgets/heatMapWidget/utils/getHeatmapXAxisBucketInterval.spec.tsx",
+    "static/app/views/dashboards/widgets/heatMapWidget/utils/getHeatmapXAxisBucketInterval.tsx",
+    "static/app/views/dashboards/widgets/heatMapWidget/utils/getHeatmapYAxisBucketCount.spec.tsx",
+    "static/app/views/dashboards/widgets/heatMapWidget/utils/getHeatmapYAxisBucketCount.tsx",
+    "static/app/views/explore/metrics/metricPanel/index.tsx"
+   ],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "8e2dc4a3e00a476cd3e977f6ed983e47849d97bf",
+   "parents": [
+    "b2334e2b5ede5086bb8a81f0536cc73e1883a1b2",
+    "9d9f1070082b8855e8419a37c76c80e71fbcfe8a"
+   ],
+   "base": "ce19aae7cd8030c2bbd3877d30b3dba8d3778c61",
+   "solved_files": [
+    "src/sentry/testutils/factories.py",
+    "src/sentry/testutils/fixtures.py"
+   ],
+   "status": "checked",
+   "seconds": 39.6,
+   "files": 842,
+   "conflicts": [],
+   "findings": [],
+   "now_conflicted": []
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "581c171431d9b4bb150e680444f0cf7a1d23c32a",
+   "parents": [
+    "af3920cb76fbe89ac96e54a61a945c539f9a923b",
+    "9c91385a28ceebf1aa600c47f8d3305921e847f6"
+   ],
+   "base": "2b1bec354eec8709b5da362a6f5efb47fc3377ee",
+   "solved_files": [
+    "src/sentry/objectstore/__init__.py"
+   ],
+   "status": "checked",
+   "seconds": 3.9,
+   "files": 112,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "src/sentry/features/temporary.py",
+     "kind": "both-edited",
+     "symbol": "register_temporary_features",
+     "side": null,
+     "message": "both sides edited `register_temporary_features`; the combined change was never seen by either side, review it",
+     "line": 13,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added the flag continuous-profiling-perfetto, theirs objectstore-debugfiles-write. Two independent manager.add calls, both kept, and no flag is registered twice."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "getsentry/sentry+pairs",
+   "merge": "2eb5e6446445abbfc5880e0de8ea62a21ec32000",
+   "parents": [
+    "3512252227fbbe02e6994cff392bbd2e76e1edfd",
+    "0fc501fdf825e78619a8066d1828ff1fd21e249a"
+   ],
+   "base": "b8f872e842d01db3321d0ff1cc789eccc32666c5",
+   "solved_files": [
+    "src/sentry/api/endpoints/source_map_debug.py"
+   ],
+   "status": "checked",
+   "seconds": 0.7,
+   "files": 3,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "src/sentry/api/endpoints/source_map_debug.py",
+     "kind": "both-edited",
+     "symbol": "SourceMapDebugEndpoint.get",
+     "side": null,
+     "message": "both sides edited `SourceMapDebugEndpoint.get`; the combined change was never seen by either side, review it",
+     "line": 165,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours moved the debug-ID query of get into project_has_some_artifact_with_a_debug_id, theirs reads release_bundle_urls once and passes it to ReleaseLookupData. Different parts of get; both helpers exist and `options` is imported once."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "vercel/next.js",
+   "merge": "5f3076cc2b02a2672daad33d2e6d422b0fd266f2",
+   "parents": [
+    "8e95d01ca0de038bd0b1ae5e2566e592ae766932",
+    "3a5a1cdd18ab8e5de94468ca333adccdabf3969a"
+   ],
+   "base": "805b7535093276f4cad41cc7fceddf3d08d45821",
+   "solved_files": [
+    "packages/next/src/server/switchyard/routing/table.go"
+   ],
+   "status": "checked",
+   "seconds": 49.3,
+   "files": 227,
+   "conflicts": [
+    "packages/next/src/server/lib/switchyard-route-table.ts",
+    "packages/next/src/server/switchyard/direct_test.go",
+    "packages/next/src/server/switchyard/routing/decide.go",
+    "packages/next/src/server/switchyard/routing/decide_test.go",
+    "packages/next/src/server/switchyard/routing/testdata/decide.json",
+    "test/production/app-dir/switchyard-go/switchyard-go-direct.test.ts"
+   ],
+   "findings": [
+    {
+     "path": "packages/next/src/server/switchyard/routing/table.go",
+     "kind": "both-edited",
+     "symbol": "Load",
+     "side": null,
+     "message": "both sides edited `Load`; the combined change was never seen by either side, review it",
+     "line": 22,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Both sides added the maxHeaderBytes and nodeHeaders parts with the same text, and theirs also reads dynamic routes. The merged file is theirs' byte for byte, and theirs contains all of ours."
+    },
+    {
+     "path": "test/unit/switchyard-route-table.test.ts",
+     "kind": "both-edited",
+     "symbol": "describe('switchyard-route-table').describe('buildSwitchyardRouteTable')",
+     "side": null,
+     "message": "both sides edited `describe('switchyard-route-table').describe('buildSwitchyardRouteTable')`; the combined change was never seen by either side, review it",
+     "line": null,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Both sides added the same onMatchHeaders inputs and header test, and theirs also tests dynamic routes. The merged file is theirs' byte for byte, and theirs contains all of ours."
+    },
+    {
+     "path": "test/unit/switchyard-route-table.test.ts",
+     "kind": "both-edited",
+     "symbol": "describe('switchyard-route-table').describe('collectSwitchyardRouteTable')",
+     "side": null,
+     "message": "both sides edited `describe('switchyard-route-table').describe('collectSwitchyardRouteTable')`; the combined change was never seen by either side, review it",
+     "line": null,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Both sides added the same onMatchHeaders inputs and header test, and theirs also tests dynamic routes. The merged file is theirs' byte for byte, and theirs contains all of ours."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "BerriAI/litellm+pairs",
+   "merge": "7e1f17b503188867968091a1a1d605a88b4f1b9a",
+   "parents": [
+    "191ca14872f278db9337eaad14bde26d5b203913",
+    "b29e7bd7c1eda12b29e3c536cf756002340bc2bb"
+   ],
+   "base": "356b8d407429245689881ba9ad20496d433fa987",
+   "solved_files": [
+    "litellm/proxy/_lazy_openapi_snapshot.json",
+    "tests/test_litellm/proxy/pass_through_endpoints/test_llm_pass_through_endpoints.py"
+   ],
+   "status": "checked",
+   "seconds": 140.2,
+   "files": 842,
+   "conflicts": [
+    "litellm/proxy/_lazy_features.py",
+    "litellm/proxy/pass_through_endpoints/success_handler.py"
+   ],
+   "findings": [
+    {
+     "path": "gateway/routes/allowlist.py",
+     "kind": "both-edited",
+     "symbol": "GATEWAY_PATH_PREFIXES",
+     "side": null,
+     "message": "both sides edited `GATEWAY_PATH_PREFIXES`; the combined change was never seen by either side, review it",
+     "line": 18,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added /transcribe and /typesafe/, theirs /tinyfish/ to the tuple. All three are there once, and the catch-all `/{provider}/` is still after them."
+    },
+    {
+     "path": "litellm/proxy/_types.py",
+     "kind": "both-edited",
+     "symbol": "LiteLLMRoutes.mapped_pass_through_routes",
+     "side": null,
+     "message": "both sides edited `LiteLLMRoutes.mapped_pass_through_routes`; the combined change was never seen by either side, review it",
+     "line": 469,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added /transcribe and /typesafe, theirs /tinyfish to the list. All three are there once."
+    },
+    {
+     "path": "litellm/proxy/pass_through_endpoints/llm_provider_handlers/tinyfish_passthrough_logging_handler.py",
+     "kind": "broken-reference",
+     "symbol": "litellm_core_utils",
+     "side": "ours",
+     "message": "`litellm_core_utils` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
+     "line": 16,
+     "verdict": "false_alarm",
+     "wrong_merge": false,
+     "reason": "The two uses are Python imports from litellm.litellm_core_utils.litellm_logging, a package that is still in the merge with both names. What ours deleted is the Rust module of that name, `pub mod litellm_core_utils;` in litellm-rust/crates/core/src/lib.rs.",
+     "bead": "[P2] Don't match a deleted definition with uses in another language: Rust `mod` against a Python import (BerriAI/litellm 7e1f17b50318, litellm/proxy/pass_through_endpoints/llm_provider_handlers/tinyfish_passthrough_logging_handler.py, `litellm_core_utils`)"
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "BerriAI/litellm+pairs",
+   "merge": "906ed3cad5cf051d95ad14ae4a9112c0ed4e6ef4",
+   "parents": [
+    "eeef03f122c0c28f42289fec93e10114d6a6df2d",
+    "77688ca3ec4e6bc33b14de475312395eda86ff52"
+   ],
+   "base": "728d0953af94c29959232032c0646bf13f87cfaf",
+   "solved_files": [
+    "litellm/router.py",
+    "tests/e2e/models.py"
+   ],
+   "status": "checked",
+   "seconds": 111.0,
+   "files": 468,
+   "conflicts": [
+    "tests/e2e/test_proxy_client.py"
+   ],
+   "findings": [
+    {
+     "path": "tests/e2e/proxy_client.py",
+     "kind": "duplicate-definition",
+     "symbol": "Converged",
+     "side": null,
+     "message": "both sides added `Converged`; the merged file defines it 2 times",
+     "line": 145,
+     "verdict": "real",
+     "wrong_merge": true,
+     "reason": "Ours adds Converged[T] with `result`, theirs Converged[R] with `bodies`. Python keeps the later one, ours', so theirs' `Converged(bodies=...)` raises. Git merges the file to the same bytes.",
+     "bead": "[P0] Wrong clean merge: both sides add their own `await_converged` helpers and `ProxyClient.read_back_everywhere` at different places (BerriAI/litellm 906ed3cad5cf, tests/e2e/proxy_client.py)"
+    },
+    {
+     "path": "tests/e2e/proxy_client.py",
+     "kind": "duplicate-definition",
+     "symbol": "NotConverged",
+     "side": null,
+     "message": "both sides added `NotConverged`; the merged file defines it 2 times",
+     "line": 136,
+     "verdict": "real",
+     "wrong_merge": true,
+     "reason": "Ours adds NotConverged[T], theirs NotConverged[R], at different places. The later one, ours', replaces theirs; its field has the same name, so alone this one would still run. Git merges the file to the same bytes.",
+     "bead": "[P0] Wrong clean merge: both sides add their own `await_converged` helpers and `ProxyClient.read_back_everywhere` at different places (BerriAI/litellm 906ed3cad5cf, tests/e2e/proxy_client.py)"
+    },
+    {
+     "path": "tests/e2e/proxy_client.py",
+     "kind": "duplicate-definition",
+     "symbol": "NotConverged.last_result",
+     "side": null,
+     "message": "both sides added `NotConverged.last_result`; the merged file defines it 2 times",
+     "line": 112,
+     "verdict": "real",
+     "wrong_merge": true,
+     "reason": "The field of the class both sides added, see `NotConverged`: the class is there twice, so its field is too. Git merges the file to the same bytes.",
+     "bead": "[P0] Wrong clean merge: both sides add their own `await_converged` helpers and `ProxyClient.read_back_everywhere` at different places (BerriAI/litellm 906ed3cad5cf, tests/e2e/proxy_client.py)"
+    },
+    {
+     "path": "tests/e2e/proxy_client.py",
+     "kind": "duplicate-definition",
+     "symbol": "ProxyClient.read_back_everywhere",
+     "side": null,
+     "message": "both sides added `ProxyClient.read_back_everywhere`; the merged file defines it 2 times",
+     "line": 456,
+     "verdict": "real",
+     "wrong_merge": true,
+     "reason": "Both sides add this method with different parameters. The later one, theirs', wins, so ours' callers in test_key_lifecycle_e2e.py pass `params` and `converged`, which it doesn't take, and theirs' callers fail inside it. Git merges the file to the same bytes.",
+     "bead": "[P0] Wrong clean merge: both sides add their own `await_converged` helpers and `ProxyClient.read_back_everywhere` at different places (BerriAI/litellm 906ed3cad5cf, tests/e2e/proxy_client.py)"
+    },
+    {
+     "path": "tests/e2e/proxy_client.py",
+     "kind": "duplicate-definition",
+     "symbol": "await_converged",
+     "side": null,
+     "message": "both sides added `await_converged`; the merged file defines it 2 times",
+     "line": 160,
+     "verdict": "real",
+     "wrong_merge": true,
+     "reason": "Ours adds await_converged(poll, converged=...), theirs await_converged(read, predicate=..., request_timeout=...). The later one, ours', wins and theirs' is lost; it takes no `predicate` or `request_timeout`. Git merges the file to the same bytes.",
+     "bead": "[P0] Wrong clean merge: both sides add their own `await_converged` helpers and `ProxyClient.read_back_everywhere` at different places (BerriAI/litellm 906ed3cad5cf, tests/e2e/proxy_client.py)"
+    },
+    {
+     "path": "tests/e2e/proxy_client.py",
+     "kind": "duplicate-definition",
+     "symbol": "await_converged_everywhere",
+     "side": null,
+     "message": "both sides added `await_converged_everywhere`; the merged file defines it 2 times",
+     "line": 185,
+     "verdict": "real",
+     "wrong_merge": true,
+     "reason": "Ours takes `converged`, theirs `predicate` and `request_timeout`. The later one, ours', wins. Run with the arguments theirs' read_back_everywhere passes, it raises TypeError: unexpected keyword argument 'predicate'. Git merges the file to the same bytes.",
+     "bead": "[P0] Wrong clean merge: both sides add their own `await_converged` helpers and `ProxyClient.read_back_everywhere` at different places (BerriAI/litellm 906ed3cad5cf, tests/e2e/proxy_client.py)"
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "BerriAI/litellm+pairs",
+   "merge": "1f3e868b62428c20d2a2f68fbc6ffa926bdc4b23",
+   "parents": [
+    "9365d6ae1d9700339fb0b421281501f41f9595ae",
+    "e4b33bc8a9b45835e579decbff740d19a90a14b7"
+   ],
+   "base": "481a403090d94c7d6eabaf54bfeb8f86dd4f3b4f",
+   "solved_files": [
+    "litellm/proxy/hooks/parallel_request_limiter_v3.py"
+   ],
+   "status": "checked",
+   "seconds": 181.9,
+   "files": 1236,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "litellm/proxy/hooks/parallel_request_limiter_v3.py",
+     "kind": "both-edited",
+     "symbol": "_PROXY_MaxParallelRequestsHandler_v3.async_log_failure_event",
+     "side": null,
+     "message": "both sides edited `_PROXY_MaxParallelRequestsHandler_v3.async_log_failure_event`; the combined change was never seen by either side, review it",
+     "line": 5340,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours only adds the decorator with_service_target(\"rate_limits\") to the method, theirs settles the team PTU reservation in it. The merge has the decorator once on theirs' method, and the decorator passes all arguments through."
+    },
+    {
+     "path": "litellm/proxy/hooks/parallel_request_limiter_v3.py",
+     "kind": "both-edited",
+     "symbol": "_PROXY_MaxParallelRequestsHandler_v3.async_post_call_failure_hook",
+     "side": null,
+     "message": "both sides edited `_PROXY_MaxParallelRequestsHandler_v3.async_post_call_failure_hook`; the combined change was never seen by either side, review it",
+     "line": 3912,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours only adds the decorator with_service_target(\"rate_limits\") to the method, theirs settles the team PTU reservation in it. The merge has the decorator once on theirs' method, and the decorator passes all arguments through."
+    },
+    {
+     "path": "litellm/proxy/hooks/parallel_request_limiter_v3.py",
+     "kind": "both-edited",
+     "symbol": "_PROXY_MaxParallelRequestsHandler_v3.async_pre_call_hook",
+     "side": null,
+     "message": "both sides edited `_PROXY_MaxParallelRequestsHandler_v3.async_pre_call_hook`; the combined change was never seen by either side, review it",
+     "line": 627,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours only adds the decorator with_service_target(\"rate_limits\") to the method, theirs estimates and reserves the team PTU tokens in it. The merge has the decorator once on theirs' method, and the decorator passes all arguments through."
+    },
+    {
+     "path": "litellm/proxy/hooks/parallel_request_limiter_v3.py",
+     "kind": "both-edited",
+     "symbol": "_PROXY_MaxParallelRequestsHandler_v3.reserve_tpm_tokens",
+     "side": null,
+     "message": "both sides edited `_PROXY_MaxParallelRequestsHandler_v3.reserve_tpm_tokens`; the combined change was never seen by either side, review it",
+     "line": 1609,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours only adds the decorator with_service_target(\"rate_limits\") to the method, theirs adds the parameter scope_estimates. The merge has the decorator once on theirs' method, and the decorator passes all arguments through."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "BerriAI/litellm+pairs",
+   "merge": "ad95a9a7cd0ae2e4fca620c4bd13effd38208811",
+   "parents": [
+    "ff433bf0ff4f2e8ac1be69253eefc1fa9b8aa536",
+    "e10923debe78ce7e840bde6a5111d81518ae3ddb"
+   ],
+   "base": "24cad835f21181b5b6a6675d3676e6ce5af08ec4",
+   "solved_files": [
+    "litellm/llms/vertex_ai/common_utils.py",
+    "litellm/llms/vertex_ai/gemini/vertex_and_google_ai_studio_gemini.py",
+    "litellm/types/llms/vertex_ai.py"
+   ],
+   "status": "checked",
+   "seconds": 262.6,
+   "files": 881,
+   "conflicts": [
+    "litellm/litellm_core_utils/prompt_templates/factory.py",
+    "litellm/llms/gemini/chat/transformation.py",
+    "litellm/llms/vertex_ai/gemini/transformation.py",
+    "litellm/types/llms/vertex_ai.py"
+   ],
+   "findings": [
+    {
+     "path": "tests/unit/test_utils.py",
+     "kind": "both-edited",
+     "symbol": "_COST_MAP_ROW_SCHEMA",
+     "side": null,
+     "message": "both sides edited `_COST_MAP_ROW_SCHEMA`; the combined change was never seen by either side, review it",
+     "line": 1000,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added the endpoint /v1/live/sessions to an enum of the schema, theirs two boolean properties. Different places of the literal, all three there once."
+    }
+   ],
+   "now_conflicted": [
+    "litellm/types/llms/vertex_ai.py"
+   ]
+  },
+  {
+   "repo": "BerriAI/litellm+pairs",
+   "merge": "4abbebd4f8c4fc4aae052d929b798643338549fb",
+   "parents": [
+    "fce9d8f9033b706a4ee49e308313b2556a62d75c",
+    "a8da902179bd20ade574bf3a9d9a2ba83dcd5d3b"
+   ],
+   "base": "d7e61548634cfd425252d80dc4b287520c428235",
+   "solved_files": [
+    "litellm/model_prices_and_context_window_backup.json",
+    "model_prices_and_context_window.json"
+   ],
+   "status": "checked",
+   "seconds": 209.9,
+   "files": 1640,
+   "conflicts": [],
+   "findings": [
+    {
+     "path": "litellm/_lazy_imports_registry.py",
+     "kind": "both-edited",
+     "symbol": "LLM_CONFIG_NAMES",
+     "side": null,
+     "message": "both sides edited `LLM_CONFIG_NAMES`; the combined change was never seen by either side, review it",
+     "line": 118,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added ScalewayRerankConfig and AmazonBedrockRuntimeChatCompletionsConfig, theirs ScaleDownChatConfig to the tuple. All three are there once, and each has its entry in _LLM_CONFIGS_IMPORT_MAP."
+    },
+    {
+     "path": "litellm/_lazy_imports_registry.py",
+     "kind": "both-edited",
+     "symbol": "_LLM_CONFIGS_IMPORT_MAP",
+     "side": null,
+     "message": "both sides edited `_LLM_CONFIGS_IMPORT_MAP`; the combined change was never seen by either side, review it",
+     "line": 606,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours added import paths for two configs, theirs for ScaleDownChatConfig. The merged map has the three entries once, matching LLM_CONFIG_NAMES."
+    },
+    {
+     "path": "litellm/main.py",
+     "kind": "both-edited",
+     "symbol": "completion",
+     "side": null,
+     "message": "both sides edited `completion`; the combined change was never seen by either side, review it",
+     "line": 1,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours passes request_params and the workload-identity keys, theirs adds a branch for the provider scaledown. The new branch uses the same dispatch context, which ours only extends; pyflakes reports nothing new."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "BerriAI/litellm+pairs",
+   "merge": "607fc4d1bf883a9658c4d136a6392053d2456737",
+   "parents": [
+    "84e7d45e2b09178868db16f840727a1dbc004a60",
+    "b7a8b47497cb0c45e523a1d0c3703d54f0af736b"
+   ],
+   "base": "7e383c9f6ace54463b6c06a115b5950822cb0913",
+   "solved_files": [
+    "ui/litellm-dashboard/eslint-suppressions.json",
+    "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/UsagePageView.tsx"
+   ],
+   "status": "checked",
+   "seconds": 225.8,
+   "files": 3366,
+   "conflicts": [
+    "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/EntityUsage/EntityUsage.test.tsx",
+    "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/EntityUsage/EntityUsage.tsx",
+    "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/UsagePageView.test.tsx",
+    "ui/litellm-dashboard/src/components/EntityUsageExport/types.ts",
+    "ui/litellm-dashboard/src/components/EntityUsageExport/utils.ts"
+   ],
+   "findings": [
+    {
+     "path": "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/UsagePageView.tsx",
+     "kind": "both-edited",
+     "symbol": "UsagePage",
+     "side": null,
+     "message": "both sides edited `UsagePage`; the combined change was never seen by either side, review it",
+     "line": 37,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours replaced the paginated spend data by one aggregated hook, theirs moved the view, tab, dates and user filter into URL parameters. The merge takes effectiveUserId and dates from theirs and feeds ours' hook with them; tsc on the file finds no undefined, unused or duplicate name, and no state either side removed is left."
+    },
+    {
+     "path": "ui/litellm-dashboard/src/components/EntityUsageExport/UsageExportHeader.tsx",
+     "kind": "both-edited",
+     "symbol": "UsageExportHeader",
+     "side": null,
+     "message": "both sides edited `UsageExportHeader`; the combined change was never seen by either side, review it",
+     "line": 39,
+     "verdict": "real",
+     "wrong_merge": false,
+     "reason": "Ours replaced spendData and exportBlockedReason by onExport, theirs made selectedFilters readonly and copies it for the combobox. Different props, both changes kept; the type of the modal it passes selectedFilters to is in types.ts, which the merge leaves in conflict for a person."
+    }
+   ],
+   "now_conflicted": []
+  },
+  {
+   "repo": "BerriAI/litellm+pairs",
+   "merge": "b82650d05561de01d75e1b8428649169ed262a5e",
+   "parents": [
+    "c8526e8f0e756128cb4714dd592a79827dcc3d10",
+    "109ca6fe3d35c4e976385f0c3886ea2bc3ab0643"
+   ],
+   "base": "3604368eb29db49055767482013e31820849c9a9",
+   "solved_files": [
+    "tests/integration/mcp/test_mcp_oauth_flows.py"
+   ],
+   "status": "time limit",
+   "seconds": 300.1
+  }
+ ]
+}

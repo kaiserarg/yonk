@@ -1,0 +1,17 @@
+{
+  "name": "Yonk: try it in the browser",
+  "image": "mcr.microsoft.com/devcontainers/rust:1-bookworm",
+  "remoteEnv": {
+    "PATH": "/home/vscode/.local/bin:${containerEnv:PATH}"
+  },
+  "postCreateCommand": "sh install.sh || { echo 'yonk-install: no release binary; building yonk from source (a few minutes)'; cargo install --locked --path crates/yonk --root \"$HOME/.local\"; }",
+  "postAttachCommand": "printf '\\n  Yonk is installed (%s).\\n\\n  See parallel agents merge with git and with yonk:\\n\\n      yonk demo\\n\\n  Then: yonk --help, or yonk setup in any git repo.\\n\\n' \"$(yonk --version 2>/dev/null || echo 'still installing, see the creation log')\"",
+  "customizations": {
+    "codespaces": {
+      "openFiles": ["README.md"]
+    },
+    "vscode": {
+      "extensions": ["rust-lang.rust-analyzer"]
+    }
+  }
+}

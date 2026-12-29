@@ -1,0 +1,22 @@
+[
+ {
+  "tool": "yonk",
+  "repo": "apache/airflow+pairs",
+  "merge": "b2cf56e39c70a74c61d7993cb0a876ef63d1e257",
+  "path": "airflow-core/src/airflow/ui/src/components/MarkAs/TaskInstance/MarkTaskInstanceAsDialog.test.tsx",
+  "verdict": "right",
+  "reason": "same imports and code as git's merge; the blank line stands after the new import instead of before it",
+  "result_sha256": "6aea14fddad4ef088b76f9e6ba3701d409e5a643bb5c64c29d1ea07002e3edb4",
+  "reused_from_sha256": "6aea14fddad4ef088b76f9e6ba3701d409e5a643bb5c64c29d1ea07002e3edb4"
+ },
+ {
+  "tool": "yonk",
+  "repo": "apache/airflow+pairs",
+  "merge": "a6d3be0c62d487421fcb74c06edf3fb592232333",
+  "path": "task-sdk/src/airflow/sdk/execution_time/supervisor.py",
+  "verdict": "right",
+  "reason": "same imports and code as git's merge; the blank line stands after the new import instead of before it",
+  "result_sha256": "edb2d717f9cf7ac1d2eaca1377936f424abdab66770972a1f82cb18cd11cdf2d",
+  "reused_from_sha256": "edb2d717f9cf7ac1d2eaca1377936f424abdab66770972a1f82cb18cd11cdf2d"
+ }
+]

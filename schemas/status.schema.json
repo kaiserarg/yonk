@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk status --json",
+  "description": "One line of JSON on stdout after `yonk status --json`: changed entities in the worktree against HEAD, one entry per file (untracked and conflicted too).",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "version", "branch", "head", "clean", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/status" },
+    "schema_version": { "const": 1 },
+    "version": { "const": 1, "description": "Deprecated: the same as `schema_version`, kept for consumers of the pre-envelope document." },
+    "branch": { "type": ["string", "null"] },
+    "head": { "type": ["string", "null"] },
+    "clean": { "type": "boolean" },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "status", "staged", "unstaged", "entities"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "status": { "enum": ["added", "modified", "deleted", "renamed", "untracked", "conflicted"] },
+          "staged": { "type": "boolean" },
+          "unstaged": { "type": "boolean" },
+          "from": { "type": "string", "description": "Only for renames: the old path." },
+          "conflicts": { "type": "integer", "minimum": 0, "description": "Only for conflicted files: conflict blocks." },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "kind", "change"],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string" },
+                "kind": {
+                  "description": "Entity kind, or a finer TypeScript label (`interface`, `enum`, or a member's `field`, `method`, `member`); null when unknown.",
+                  "enum": [null, "function", "class", "interface", "enum", "method", "field", "member", "type", "constant", "import", "statement", "interstitial"]
+                },
+                "change": { "enum": ["added", "deleted", "conflicted", "modified"] }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

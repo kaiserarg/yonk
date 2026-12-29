@@ -1,0 +1,2 @@
+hashicorp/terraform merge 1459825 (https://github.com/hashicorp/terraform/commit/1459825e53565529274a6a31acd7f9b215bcda7b), file internal/stacks/stackruntime/validate_test.go: git merged it cleanly, Yonk 0.0.1 left a conflict (benchmark of 2026-12-12). expected.go is git's merge (ort) result.
+expect: clean

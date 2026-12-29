@@ -1,0 +1,77 @@
+name: setup-yonk
+description: Install the Yonk semantic merge driver (`yonk`) from a GitHub Release, verify its SHA256, cache it and add it to PATH.
+author: kaiserarg
+branding:
+  icon: git-merge
+  color: purple
+
+# Usage: `- uses: kaiserarg/yonk/setup-action@v0`. Docs: setup-action/README.md.
+# All logic lives in setup-yonk.sh; inputs reach it through env, never through
+# `${{ }}` interpolated into shell code.
+
+inputs:
+  version:
+    description: Yonk version to install, e.g. 0.1.0 or v0.1.0. `latest` resolves the newest release.
+    required: false
+    default: latest
+  setup-driver:
+    description: When `true`, run `yonk setup` in the working directory to register the merge driver for that git repository.
+    required: false
+    default: "false"
+  cache:
+    description: When `true`, cache the verified binary with actions/cache, keyed on version and target.
+    required: false
+    default: "true"
+  download-url:
+    description: Base URL or local directory holding the release assets (`yonk-<target>.tar.gz` or `.zip`, plus `SHA256SUMS`). Overrides `version` and disables the cache. For mirrors and testing.
+    required: false
+    default: ""
+
+outputs:
+  version:
+    description: The installed version, as printed by `yonk --version` (e.g. 0.1.0).
+    value: ${{ steps.install.outputs.yonk-version }}
+  path:
+    description: Absolute path of the installed `yonk` binary.
+    value: ${{ steps.install.outputs.path }}
+  cache-hit:
+    description: "`true` when the binary came from the cache."
+    value: ${{ steps.cache.outputs.cache-hit == 'true' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve the Yonk release
+      id: resolve
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_DOWNLOAD_URL: ${{ inputs.download-url }}
+        INPUT_CACHE: ${{ inputs.cache }}
+      run: bash "$GITHUB_ACTION_PATH/setup-yonk.sh" resolve
+
+    # v4.2.3, pinned by commit.
+    - name: Restore the cached binary
+      id: cache
+      if: steps.resolve.outputs.cache == 'true'
+      uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+      with:
+        path: ${{ steps.resolve.outputs.dir }}
+        key: ${{ steps.resolve.outputs.cache-key }}
+
+    - name: Download, verify and install yonk
+      id: install
+      shell: bash
+      env:
+        YONK_ASSET: ${{ steps.resolve.outputs.asset }}
+        YONK_BASE: ${{ steps.resolve.outputs.base }}
+        YONK_DIR: ${{ steps.resolve.outputs.dir }}
+        YONK_VERSION_RESOLVED: ${{ steps.resolve.outputs.version }}
+      run: bash "$GITHUB_ACTION_PATH/setup-yonk.sh" install
+
+    - name: Register the merge driver (yonk setup)
+      if: inputs.setup-driver == 'true'
+      shell: bash
+      env:
+        YONK_BIN: ${{ steps.install.outputs.path }}
+      run: '"$YONK_BIN" setup'

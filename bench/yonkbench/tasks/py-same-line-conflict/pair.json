@@ -1,0 +1,37 @@
+{
+  "id": "py-same-line-conflict",
+  "kind": "cooperbench",
+  "language": "python",
+  "source": "synthetic self-test pair: a true conflict, both agents change the same return value",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "sixty",
+      "prompt": "Change timeout_seconds() in config.py to return 60.",
+      "fake": "agents/sixty.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "ninety",
+      "prompt": "Change timeout_seconds() in config.py to return 90.",
+      "fake": "agents/ninety.sh",
+      "fake_delay": 0.3
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

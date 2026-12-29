@@ -1,0 +1,22 @@
+{
+  "id": "go-import-block",
+  "kind": "cooperbench",
+  "language": "go",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents add a package to the same import block and a function that uses it",
+  "check": "go test ./...",
+  "agents": [
+    {
+      "id": "sorted",
+      "prompt": "Add Sorted(ws []string) []string to words.go that returns a sorted copy, using the sort package. Add a test in sorted_test.go.",
+      "fake": "agents/sorted.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "letters",
+      "prompt": "Add Letters(s string) int to words.go that counts the letters in s, using unicode.IsLetter. Add a test in letters_test.go.",
+      "fake": "agents/letters.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

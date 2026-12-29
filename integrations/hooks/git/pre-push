@@ -1,0 +1,5 @@
+#!/bin/sh
+# git pre-push hook: run the tests the pushed change affects (`yonk verify`)
+# and abort the push if they fail. Works for any agent or person that pushes.
+# Install next to yonk-verify-hook.sh in the hooks directory (see README.md).
+exec "$(dirname "$0")/yonk-verify-hook.sh" --always </dev/null

@@ -1,0 +1,73 @@
+{
+  "id": "py-rename-helper",
+  "kind": "cooperbench",
+  "language": "python",
+  "category": "semantic-break",
+  "source": "interface-change pair (rename), modelled on Passes Alone, Fails Together: one agent renames slug() to slugify() and updates its callers; the other adds a new caller of slug() in a new file",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "rename",
+      "prompt": "Rename slug() in text.py to slugify() and update every caller and test.",
+      "edits": [
+        {
+          "file": "text.py",
+          "replace": "def slug(s):",
+          "with": "def slugify(s):"
+        },
+        {
+          "file": "test_text.py",
+          "sub": "\\bslug\\b",
+          "with": "slugify"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "urls",
+      "prompt": "Add urls.py with post_url(title) that returns \"/posts/\" plus slug(title) (slug is in text.py), and a test in test_urls.py.",
+      "edits": [
+        {
+          "file": "urls.py",
+          "write": "from text import slug\n\n\ndef post_url(title):\n    return \"/posts/\" + slug(title)\n"
+        },
+        {
+          "file": "test_urls.py",
+          "write": "import unittest\n\nfrom urls import post_url\n\n\nclass PostUrl(unittest.TestCase):\n    def test_post_url(self):\n        self.assertEqual(post_url(\"Hello World\"), \"/posts/hello-world\")\n"
+        }
+      ],
+      "headsup_edits": [
+        {
+          "file": "urls.py",
+          "sub": "\\bslug\\b",
+          "with": "slugify"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk+headsup": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true,
+      "headsup_notes_delivered": 1
+    }
+  }
+}

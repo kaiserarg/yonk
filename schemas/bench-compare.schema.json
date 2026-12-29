@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk bench compare --json",
+  "description": "Pretty-printed JSON on stdout after `yonk bench compare OLD.json NEW.json --json`: the regressions between two benchmark runs. Exit code 1 when `regression` is true.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "version", "regression", "regressed_repos", "regressions", "repos", "false_cleans_gone"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/bench-compare" },
+    "schema_version": { "const": 1 },
+    "version": { "const": 1, "description": "Deprecated: the same as `schema_version`, kept for consumers of the pre-envelope document." },
+    "regression": { "type": "boolean" },
+    "regressed_repos": { "type": "array", "items": { "type": "string" } },
+    "regressions": {
+      "type": "array",
+      "items": { "oneOf": [{ "$ref": "#/$defs/count_regression" }, { "$ref": "#/$defs/new_false_clean" }] }
+    },
+    "repos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["repo", "old", "new", "verdict"],
+        "additionalProperties": false,
+        "properties": {
+          "repo": { "type": "string" },
+          "old": { "$ref": "#/$defs/stats" },
+          "new": { "$ref": "#/$defs/stats" },
+          "verdict": { "type": "string", "description": "`same`, `better`, `new repo`, `not in new run`, or `REGRESSION: ...`." }
+        }
+      }
+    },
+    "false_cleans_gone": { "type": "array", "items": { "$ref": "#/$defs/false_clean" } }
+  },
+  "$defs": {
+    "stats": {
+      "description": "Null when the repo is not in that run.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["added", "removed", "caught_breaks", "clean_merges_refused"],
+          "additionalProperties": false,
+          "properties": {
+            "added": { "type": "integer", "minimum": 0 },
+            "removed": { "type": "integer", "minimum": 0 },
+            "caught_breaks": { "type": "integer", "minimum": 0, "description": "Never a regression; 0 when the run has none." },
+            "clean_merges_refused": { "type": "integer", "minimum": 0, "description": "Of added, the clean merges the driver refused on structure alone. Never a regression; 0 when the run has none." }
+          }
+        }
+      ]
+    },
+    "count_regression": {
+      "type": "object",
+      "required": ["kind", "repo", "old", "new"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["added_rose", "removed_fell"] },
+        "repo": { "type": "string" },
+        "old": { "type": "integer", "minimum": 0 },
+        "new": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "new_false_clean": {
+      "type": "object",
+      "required": ["kind", "repo", "commit", "file"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "new_false_clean" },
+        "repo": { "type": "string" },
+        "commit": { "type": "string" },
+        "file": { "type": "string" }
+      }
+    },
+    "false_clean": {
+      "type": "object",
+      "required": ["repo", "commit", "file"],
+      "additionalProperties": false,
+      "properties": {
+        "repo": { "type": "string" },
+        "commit": { "type": "string" },
+        "file": { "type": "string" }
+      }
+    }
+  }
+}

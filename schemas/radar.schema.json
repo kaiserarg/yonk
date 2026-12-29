@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk radar --json",
+  "description": "Pretty-printed JSON on stdout after `yonk radar <path>[::symbol] --json`: whether another worktree, branch or live claim changed the target. Exit code 0 when `clear`, 2 when not.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "version", "path", "symbol", "clear", "checked", "hits", "warnings"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/radar" },
+    "schema_version": { "const": 1 },
+    "version": { "const": 1, "description": "Deprecated: the same as `schema_version`, kept for consumers of the pre-envelope document." },
+    "path": { "type": "string", "description": "Repo-relative path." },
+    "symbol": { "type": ["string", "null"] },
+    "clear": { "type": "boolean", "description": "True when nothing else touches the target." },
+    "checked": {
+      "type": "object",
+      "required": ["worktrees", "branches", "claims"],
+      "additionalProperties": false,
+      "properties": {
+        "worktrees": { "type": "integer", "minimum": 0 },
+        "branches": { "type": "integer", "minimum": 0 },
+        "claims": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "hits": { "type": "array", "items": { "$ref": "#/$defs/hit" } },
+    "warnings": { "type": "array", "description": "Sources that could not be checked.", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "hit": {
+      "type": "object",
+      "required": ["source", "branch", "worktree", "agent", "time", "path", "entity", "kind", "change", "uncommitted", "theirs"],
+      "additionalProperties": false,
+      "properties": {
+        "source": { "enum": ["worktree", "branch", "claim"] },
+        "branch": { "type": "string", "description": "Short branch name, or `(detached)`." },
+        "worktree": { "type": ["string", "null"], "description": "Absolute worktree path, for worktree sources." },
+        "agent": { "type": "string" },
+        "time": { "type": "integer", "minimum": 0, "description": "Unix seconds." },
+        "path": { "type": "string" },
+        "entity": { "type": ["string", "null"], "description": "Null for file-level hits." },
+        "kind": {
+          "description": "Entity kind, or a finer label (TypeScript `interface`, `enum`, or a member's `field`, `method`, `member`; a split test block's `suite`); null for file-level hits.",
+          "enum": [null, "function", "class", "interface", "enum", "suite", "method", "field", "member", "type", "constant", "import", "statement", "interstitial"]
+        },
+        "change": { "enum": ["added", "modified", "deleted", "file", "claimed"] },
+        "uncommitted": { "type": "boolean" },
+        "theirs": { "type": ["string", "null"], "description": "Their version of the entity (or file); null when deleted, claimed or not text." }
+      }
+    }
+  }
+}

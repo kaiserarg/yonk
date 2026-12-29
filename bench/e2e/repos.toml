@@ -1,0 +1,187 @@
+# Repos for the end-to-end benchmark (bench/e2e/run.py, bead yonk-slg.68):
+# time and tokens from merge to a green build, with git and with Yonk.
+#
+# Each [[repo]] is cloned once (full history: merges need both parents),
+# and the newest `scan` two-parent merges of the pinned `head` are merged
+# both ways; up to `cases` merges where git or Yonk leaves a conflict (and
+# whose human merge builds green) are measured. Keys:
+#   url | path   where to clone from (`path`: a local repo, no network)
+#   head         pinned commit (the commits of bench/repos.toml, 2026-12-12)
+#   build        shell commands, run in order in the build clone; all must
+#                pass for green. `{yonk}` is the yonk binary, `{base}` the
+#                merge's first parent (for `{yonk} verify --base {base}`)
+#   setup        shell commands run once in the build clone first (network)
+#   env          extra environment; `{clone}` is the build clone's path
+#   scan, cases  merges to look at, and cases wanted
+#   timeout      seconds per build command (default 900)
+#   deps         installed dependencies, cached per merge (TypeScript):
+#                install  command run in the build clone (network) when
+#                         no cached install matches the tree being built
+#                key      globs of the files whose bytes decide a match
+#                         (package.json files and the lockfile)
+#                dirs     globs of the directories the install creates
+#                keep     installs kept cached (default 3)
+#                relock   { lockfile, command }: when `lockfile` is left
+#                         conflicted but the other key files (package.json)
+#                         merged to something other than the human's, the
+#                         agent regenerates the lockfile (`git checkout
+#                         --ours -- <lockfile> && <command>`, run in its
+#                         directory, network) instead of taking the human's,
+#                         which locks the human's package.json and fails
+#                         `npm ci`; one command's tokens. If it fails, the
+#                         human's lockfile goes in, as without `relock`
+#                With `deps`, the build clone is cleaned of ignored files
+#                too (tsc output), and install time is reported apart, not
+#                in time to green.
+#
+# Go: `go build ./... && go vet ./...`, as the bead asks. Modules come from
+# the module cache; the first build of a merge whose go.mod changed
+# downloads (GOFLAGS=-mod=mod is not set, so a stale go.sum is a red build,
+# exactly as in CI). Python: byte-compile, then the tests `yonk verify`
+# picks for the merge. TypeScript: `tsc` over the whole repo (nest builds
+# its packages with `tsc -b`, typeorm type-checks with `--noEmit`), on
+# node_modules installed for the merge's own package.json and lockfile.
+# The install is `npm ci`, strict on purpose: a lockfile out of step with
+# package.json (say, a clean but wrong merge of package-lock.json) fails it,
+# so the build is red, as `go build` is on a stale go.sum. Install scripts
+# are skipped (tsc needs none); nest takes --legacy-peer-deps, as its CI's
+# `npm install` does.
+# socket.io is left out: its newest merges are 2015-2016 JavaScript, and
+# its 2024 one needs a dependency served from a github.com tarball URL.
+
+[[repo]]
+name = "helm/helm"
+url = "https://github.com/helm/helm"
+head = "430dbf06a571c274038ea5ded46f22360a3bc591"
+build = ["go build ./...", "go vet ./..."]
+scan = 300
+cases = 8
+timeout = 1200
+
+[[repo]]
+name = "docker/compose"
+url = "https://github.com/docker/compose"
+head = "0efe34149d01d05f05f33f176de96509a7eb4a3d"
+build = ["go build ./...", "go vet ./..."]
+scan = 300
+cases = 8
+timeout = 1200
+
+[[repo]]
+name = "prometheus/prometheus"
+url = "https://github.com/prometheus/prometheus"
+head = "d1b193ef81573662daefb7d03f52f08eb9f25d11"
+# Its iterators' `Seek(t int64) ValueType` trip vet's stdmethods check and its
+# generated lexers its unreachable check on every commit (prometheus lints
+# with golangci-lint, not plain vet), so those two checks are off.
+build = ["go build ./...", "go vet -stdmethods=false -unreachable=false ./..."]
+scan = 300
+cases = 8
+timeout = 1800
+
+# etcd, terraform, containerd (bead yonk-5ml7). Their PRs merge up to date,
+# so plain git conflicts on almost none of their merges: in the newest 2,000,
+# git's merge-tree conflicts on 1 of etcd's (the 836th), 1 of containerd's
+# (the 388th) and 29 of terraform's (mostly backports; 12 in the newest
+# 737). `scan` reaches those; the merges in between still count, because a
+# merge Yonk conflicts on and git does not is a case too.
+[[repo]]
+name = "etcd-io/etcd"
+url = "https://github.com/etcd-io/etcd"
+head = "175b34a94ac1af47ca00c2bdac1f81a7bc120b98"
+build = ["go build ./...", "go vet ./..."]
+scan = 850
+cases = 8
+timeout = 1800
+
+[[repo]]
+name = "hashicorp/terraform"
+url = "https://github.com/hashicorp/terraform"
+head = "ff79b3b490ca06ec4acc0003212f46a0e89c9008"
+build = ["go build ./...", "go vet ./..."]
+scan = 750
+cases = 8
+timeout = 2400
+
+[[repo]]
+name = "containerd/containerd"
+url = "https://github.com/containerd/containerd"
+head = "c835b182b2b89d8fb39f329c75ff293aa7cfa310"
+build = ["go build ./...", "go vet ./..."]
+scan = 400
+cases = 8
+timeout = 1800
+
+[[repo]]
+name = "pallets/click"
+url = "https://github.com/pallets/click"
+head = "656c391b60c93f2cb052967f7e9c66a8d678900d"
+build = ["python3 -m compileall -q src", "{yonk} verify --base {base}"]
+setup = ["python3 -m pip install -q 'pytest<9'"]
+env = { PYTHONPATH = "{clone}/src" }
+scan = 300
+cases = 8
+
+[[repo]]
+name = "pallets/flask"
+url = "https://github.com/pallets/flask"
+head = "49943b5a94413a530761350f04e896f76e8d620e"
+build = ["python3 -m compileall -q src", "{yonk} verify --base {base}"]
+setup = ["python3 -m pip install -q 'pytest<9' werkzeug jinja2 itsdangerous blinker"]
+env = { PYTHONPATH = "{clone}/src" }
+scan = 300
+cases = 8
+
+[[repo]]
+name = "nestjs/nest"
+url = "https://github.com/nestjs/nest"
+head = "bfebc75880b4b90f7e869a3bf3e691a6a1986783"
+build = ["node_modules/.bin/tsc -b packages"]
+deps = { install = "npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps", key = ["package.json", "package-lock.json", "packages/*/package.json"], dirs = ["node_modules", "packages/*/node_modules"], keep = 2, relock = { lockfile = "package-lock.json", command = "npm install --package-lock-only --ignore-scripts --no-audit --no-fund --legacy-peer-deps" } }
+scan = 300
+cases = 8
+timeout = 1200
+
+[[repo]]
+name = "typeorm/typeorm"
+url = "https://github.com/typeorm/typeorm"
+head = "a68efbacdfceca3f2b76ffcbdf7de7c1ab8b09a5"
+# Its newest merge commits are from 2018-2019, npm and package-lock.json.
+build = ["node_modules/.bin/tsc --noEmit -p ."]
+deps = { install = "npm ci --ignore-scripts --no-audit --no-fund", key = ["package.json", "package-lock.json"], dirs = ["node_modules"], keep = 2, relock = { lockfile = "package-lock.json", command = "npm install --package-lock-only --ignore-scripts --no-audit --no-fund" } }
+scan = 300
+cases = 8
+timeout = 1200
+
+# Smaller nest packages (bead yonk-ivaw): npm with package-lock.json, merge
+# commits from 2026, and one install of 100-300 MB. Each builds with its own
+# `build` script's tsc project.
+[[repo]]
+name = "nestjs/swagger"
+url = "https://github.com/nestjs/swagger"
+head = "a95b80770fb22692c1ad62a51408164ecd51c039"
+build = ["node_modules/.bin/tsc -p tsconfig.build.json"]
+deps = { install = "npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps", key = ["package.json", "package-lock.json"], dirs = ["node_modules"], keep = 2, relock = { lockfile = "package-lock.json", command = "npm install --package-lock-only --ignore-scripts --no-audit --no-fund --legacy-peer-deps" } }
+scan = 300
+cases = 8
+timeout = 1200
+
+[[repo]]
+name = "nestjs/typeorm"
+url = "https://github.com/nestjs/typeorm"
+head = "2658bfc20b6a3a1657dddcfd824eaa7ad2c4bc1b"
+build = ["node_modules/.bin/tsc -p tsconfig.json"]
+deps = { install = "npm ci --ignore-scripts --no-audit --no-fund", key = ["package.json", "package-lock.json"], dirs = ["node_modules"], keep = 2, relock = { lockfile = "package-lock.json", command = "npm install --package-lock-only --ignore-scripts --no-audit --no-fund" } }
+scan = 300
+cases = 8
+timeout = 1200
+
+[[repo]]
+name = "nestjs/config"
+url = "https://github.com/nestjs/config"
+head = "aef9c6655bf63ea3a671423debfb5d5b6d537c42"
+build = ["node_modules/.bin/tsc -p tsconfig.json"]
+deps = { install = "npm ci --ignore-scripts --no-audit --no-fund", key = ["package.json", "package-lock.json"], dirs = ["node_modules"], keep = 2, relock = { lockfile = "package-lock.json", command = "npm install --package-lock-only --ignore-scripts --no-audit --no-fund" } }
+scan = 300
+cases = 8
+timeout = 1200

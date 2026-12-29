@@ -1,0 +1,1171 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "vllm-project/vllm",
+ "yonk": "c76e7e264e2fafde7a7ff71ef38db51110efe8dc",
+ "real": [
+  {
+   "start": "006af4b9562d0b60de0f1b11ab2fb33dea646cde",
+   "heads": [
+    "b3fdf4f3aec213321515bdd0020eb3f4842239ab",
+    "bca8d6f7b15c59f368399e2885a13f024e23f6a2"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "1f38e5b191d134f10a1e0ab6ec4ad1a2c3fed5b1"
+     },
+     "output": [
+      "landed #1 as 54ce8e8066",
+      "ejected #2: yonk check: 1 finding(s), first: theirs added the required parameter `enable_prompt_embeds` to `_compare_sp`, but ours added a call without it (clashes with PR #1)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "54ce8e8066a0d663a5d9e331d38de5ee44444c72",
+       "base": "006af4b9562d0b60de0f1b11ab2fb33dea646cde"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: theirs added the required parameter `enable_prompt_embeds` to `_compare_sp`, but ours added a call without it (clashes with PR #1)"
+      }
+     ],
+     "left": [],
+     "final": "54ce8e8066a0d663a5d9e331d38de5ee44444c72",
+     "final_tree": "3105f4da734c0b29d6eb66bd8326a888213cc517",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "54ce8e8066a0d663a5d9e331d38de5ee44444c72",
+        "status": "ok",
+        "exit": 2,
+        "files": 550,
+        "findings": [
+         {
+          "path": "tests/compile/correctness_e2e/test_sequence_parallel.py",
+          "kind": "both-edited",
+          "symbol": "_compare_sp",
+          "side": null,
+          "message": "both sides edited `_compare_sp`; the combined change was never seen by either side, review it",
+          "line": 164
+         },
+         {
+          "path": "tests/compile/correctness_e2e/test_sequence_parallel.py",
+          "kind": "arity-mismatch",
+          "symbol": "_compare_sp",
+          "side": "theirs",
+          "message": "theirs added the required parameter `enable_prompt_embeds` to `_compare_sp`, but ours added a call without it",
+          "line": 164
+         },
+         {
+          "path": "vllm/v1/worker/gpu_model_runner.py",
+          "kind": "both-edited",
+          "symbol": "GPUModelRunner._dummy_run",
+          "side": null,
+          "message": "both sides edited `GPUModelRunner._dummy_run`; the combined change was never seen by either side, review it",
+          "line": 3921
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "006af4b9562d0b60de0f1b11ab2fb33dea646cde",
+        "status": "ok",
+        "exit": 0,
+        "files": 545,
+        "findings": [
+         {
+          "path": "vllm/v1/worker/gpu_model_runner.py",
+          "kind": "both-edited",
+          "symbol": "GPUModelRunner._dummy_run",
+          "side": null,
+          "message": "both sides edited `GPUModelRunner._dummy_run`; the combined change was never seen by either side, review it",
+          "line": 3921
+         }
+        ],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 214
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "1f38e5b191d134f10a1e0ab6ec4ad1a2c3fed5b1"
+     },
+     "output": [
+      "landed #2 as 177be32e2e",
+      "ejected #1: yonk check: 1 finding(s), first: ours added the required parameter `enable_prompt_embeds` to `_compare_sp`, but theirs added a call without it (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "177be32e2e49f5c5644415be98809ac352be62a1",
+       "base": "006af4b9562d0b60de0f1b11ab2fb33dea646cde"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 1 finding(s), first: ours added the required parameter `enable_prompt_embeds` to `_compare_sp`, but theirs added a call without it (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "177be32e2e49f5c5644415be98809ac352be62a1",
+     "final_tree": "83a4c4a085baa137dc8b90715c80ef5efd8c65cf",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "177be32e2e49f5c5644415be98809ac352be62a1",
+        "status": "ok",
+        "exit": 2,
+        "files": 41,
+        "findings": [
+         {
+          "path": "tests/compile/correctness_e2e/test_sequence_parallel.py",
+          "kind": "both-edited",
+          "symbol": "_compare_sp",
+          "side": null,
+          "message": "both sides edited `_compare_sp`; the combined change was never seen by either side, review it",
+          "line": 164
+         },
+         {
+          "path": "tests/compile/correctness_e2e/test_sequence_parallel.py",
+          "kind": "arity-mismatch",
+          "symbol": "_compare_sp",
+          "side": "ours",
+          "message": "ours added the required parameter `enable_prompt_embeds` to `_compare_sp`, but theirs added a call without it",
+          "line": 164
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "006af4b9562d0b60de0f1b11ab2fb33dea646cde",
+        "status": "ok",
+        "exit": 0,
+        "files": 41,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 34
+    }
+   ],
+   "check_now": {
+    "base": "dcb3135af7f65c82b11e78b180fce2627ede3f7a",
+    "status": "ok",
+    "exit": 2,
+    "files": 551,
+    "findings": [
+     {
+      "path": "tests/compile/correctness_e2e/test_sequence_parallel.py",
+      "kind": "both-edited",
+      "symbol": "_compare_sp",
+      "side": null,
+      "message": "both sides edited `_compare_sp`; the combined change was never seen by either side, review it",
+      "line": 164
+     },
+     {
+      "path": "tests/compile/correctness_e2e/test_sequence_parallel.py",
+      "kind": "arity-mismatch",
+      "symbol": "_compare_sp",
+      "side": "theirs",
+      "message": "theirs added the required parameter `enable_prompt_embeds` to `_compare_sp`, but ours added a call without it",
+      "line": 164
+     },
+     {
+      "path": "vllm/v1/worker/gpu_model_runner.py",
+      "kind": "both-edited",
+      "symbol": "GPUModelRunner._dummy_run",
+      "side": null,
+      "message": "both sides edited `GPUModelRunner._dummy_run`; the combined change was never seen by either side, review it",
+      "line": 3921
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "efd0e7789d879188a1e64a07b47a8d20fd97129e"
+  },
+  {
+   "start": "a4904ba9032af87610965ba7c90267bf7b21b425",
+   "heads": [
+    "a7b77b6d3c8c4920bf4b2d1dc51660c313904451",
+    "eb7d24a76f00f41f375c6c7e7756c3588b2bfc82"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "9280f53d8572568300347eba8c7e5bc9f850ec7c"
+     },
+     "output": [
+      "landed #1 as b68bcf6e9f",
+      "landed #2 as ef02a2f616",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "b68bcf6e9fb58f13e55e55662ec74ace45cb144d",
+       "base": "a4904ba9032af87610965ba7c90267bf7b21b425"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "ef02a2f616d873db06ebc0f378e7a82a15b6029b",
+       "base": "b68bcf6e9fb58f13e55e55662ec74ace45cb144d"
+      }
+     ],
+     "left": [],
+     "final": "ef02a2f616d873db06ebc0f378e7a82a15b6029b",
+     "final_tree": "9280f53d8572568300347eba8c7e5bc9f850ec7c",
+     "checks": [],
+     "seconds": 6
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "9280f53d8572568300347eba8c7e5bc9f850ec7c"
+     },
+     "output": [
+      "landed #2 as 4d918d1b64",
+      "landed #1 as 692c20703f",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "4d918d1b643c19c3077c887794e6927ddc3f53b7",
+       "base": "a4904ba9032af87610965ba7c90267bf7b21b425"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "692c20703fc01f84d6acfb97f0f0032a2b3c2b41",
+       "base": "4d918d1b643c19c3077c887794e6927ddc3f53b7"
+      }
+     ],
+     "left": [],
+     "final": "692c20703fc01f84d6acfb97f0f0032a2b3c2b41",
+     "final_tree": "9280f53d8572568300347eba8c7e5bc9f850ec7c",
+     "checks": [],
+     "seconds": 5
+    }
+   ],
+   "check_now": {
+    "base": "318b527cc2d1f672683407be05ea26a2cf1f3ea6",
+    "status": "ok",
+    "exit": 0,
+    "files": 211,
+    "findings": [
+     {
+      "path": "tests/v1/kv_connector/unit/test_mooncake_store_hma_e2e.py",
+      "kind": "both-edited",
+      "symbol": "test_e2e_swa_plus_full_save_then_lookup_hits",
+      "side": null,
+      "message": "both sides edited `test_e2e_swa_plus_full_save_then_lookup_hits`; the combined change was never seen by either side, review it",
+      "line": 144
+     },
+     {
+      "path": "vllm/distributed/kv_transfer/kv_connector/v1/mooncake/store/worker.py",
+      "kind": "both-edited",
+      "symbol": "KVCacheStoreSendingThread._handle_request",
+      "side": null,
+      "message": "both sides edited `KVCacheStoreSendingThread._handle_request`; the combined change was never seen by either side, review it",
+      "line": 409
+     },
+     {
+      "path": "vllm/distributed/kv_transfer/kv_connector/v1/mooncake/store/worker.py",
+      "kind": "both-edited",
+      "symbol": "MooncakeStoreWorker.lookup",
+      "side": null,
+      "message": "both sides edited `MooncakeStoreWorker.lookup`; the combined change was never seen by either side, review it",
+      "line": 9
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "0b1a8bb1f6386dd0b60105f63cf67337cb775a56"
+  },
+  {
+   "start": "ee22f682ab0d2139ae69e3cdbb762a565a166813",
+   "heads": [
+    "61dd69b066f4a030248634d0681d1f090b64b96f",
+    "dae03175f6b4be7eb4499b7b5ca35faf467be58c"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "6b30dbb0d1a334376d91086580609729a7287b89"
+     },
+     "output": [
+      "landed #1 as 3d505b7b68",
+      "landed #2 as d6de533fef",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "3d505b7b688e71ddf9dd3644bfc0758c2bfe2bb6",
+       "base": "ee22f682ab0d2139ae69e3cdbb762a565a166813"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "d6de533fef5210ce915c4f84201c74e9a90b12d4",
+       "base": "3d505b7b688e71ddf9dd3644bfc0758c2bfe2bb6"
+      }
+     ],
+     "left": [],
+     "final": "d6de533fef5210ce915c4f84201c74e9a90b12d4",
+     "final_tree": "6b30dbb0d1a334376d91086580609729a7287b89",
+     "checks": [],
+     "seconds": 52
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "6b30dbb0d1a334376d91086580609729a7287b89"
+     },
+     "output": [
+      "landed #2 as d72795be4d",
+      "landed #1 as 5379322ef0",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "d72795be4da471dc92ef8a96130d7c022634d748",
+       "base": "ee22f682ab0d2139ae69e3cdbb762a565a166813"
+      },
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "5379322ef007187f49f5c7493b6a825da2fa1a5e",
+       "base": "d72795be4da471dc92ef8a96130d7c022634d748"
+      }
+     ],
+     "left": [],
+     "final": "5379322ef007187f49f5c7493b6a825da2fa1a5e",
+     "final_tree": "6b30dbb0d1a334376d91086580609729a7287b89",
+     "checks": [],
+     "seconds": 47
+    }
+   ],
+   "check_now": {
+    "base": "083d61622ba5e883b925481f3a4322a24353af42",
+    "status": "ok",
+    "exit": 0,
+    "files": 510,
+    "findings": [
+     {
+      "path": "vllm/model_executor/layers/attention/mla_attention.py",
+      "kind": "both-edited",
+      "symbol": "MLAAttention.__init__",
+      "side": null,
+      "message": "both sides edited `MLAAttention.__init__`; the combined change was never seen by either side, review it",
+      "line": 445
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "143ee3b4c9eb7fd25b5343cf3d2621a0f1bfa7c7"
+  },
+  {
+   "start": "80e2c4462dd9a94252b4b0061d00ed66908131c1",
+   "heads": [
+    "a94e8cadf1bab82a27fcb95ef70f8a684203db7e",
+    "b5aba6656c78a35983f852ba45b740cb294646dd"
+   ],
+   "head_kind": [
+    "pr",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "a88fc254ff204e25b5b3a2e650290812ee6692d5"
+     },
+     "output": [
+      "landed #1 as bc59ac9701",
+      "ejected #2: yonk check: 1 finding(s), first: theirs made `mod convert` private, but ours added a use of `chat_completions::convert` from outside its parent module (clashes with PR #1)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1
+       ],
+       "commit": "bc59ac9701896f3133018f878ce370a3dd76b525",
+       "base": "80e2c4462dd9a94252b4b0061d00ed66908131c1"
+      },
+      {
+       "event": "ejected",
+       "pr": 2,
+       "reason": "yonk check: 1 finding(s), first: theirs made `mod convert` private, but ours added a use of `chat_completions::convert` from outside its parent module (clashes with PR #1)"
+      }
+     ],
+     "left": [],
+     "final": "bc59ac9701896f3133018f878ce370a3dd76b525",
+     "final_tree": "5b5391235a270a4b596a342998243571d3bf98ed",
+     "checks": [
+      {
+       "pr": 2,
+       "then": {
+        "base": "bc59ac9701896f3133018f878ce370a3dd76b525",
+        "status": "ok",
+        "exit": 2,
+        "files": 212,
+        "findings": [
+         {
+          "path": "rust/src/server/src/routes/tokenize/types.rs",
+          "kind": "broken-reference",
+          "symbol": "convert",
+          "side": "theirs",
+          "message": "theirs made `mod convert` private, but ours added a use of `chat_completions::convert` from outside its parent module",
+          "line": 11
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "80e2c4462dd9a94252b4b0061d00ed66908131c1",
+        "status": "ok",
+        "exit": 0,
+        "files": 206,
+        "findings": [],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 94
+    },
+    {
+     "order": [
+      2,
+      1
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "a88fc254ff204e25b5b3a2e650290812ee6692d5"
+     },
+     "output": [
+      "landed #2 as 3585cfe1c7",
+      "ejected #1: yonk check: 1 finding(s), first: ours made `mod convert` private, but theirs added a use of `chat_completions::convert` from outside its parent module (clashes with PR #2)",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        2
+       ],
+       "commit": "3585cfe1c737d62aa88f74175b3e7b6bc1255812",
+       "base": "80e2c4462dd9a94252b4b0061d00ed66908131c1"
+      },
+      {
+       "event": "ejected",
+       "pr": 1,
+       "reason": "yonk check: 1 finding(s), first: ours made `mod convert` private, but theirs added a use of `chat_completions::convert` from outside its parent module (clashes with PR #2)"
+      }
+     ],
+     "left": [],
+     "final": "3585cfe1c737d62aa88f74175b3e7b6bc1255812",
+     "final_tree": "b3665fa2ca1297cd075d498c41f87d5385a97121",
+     "checks": [
+      {
+       "pr": 1,
+       "then": {
+        "base": "3585cfe1c737d62aa88f74175b3e7b6bc1255812",
+        "status": "ok",
+        "exit": 2,
+        "files": 33,
+        "findings": [
+         {
+          "path": "rust/src/server/src/routes.rs",
+          "kind": "both-edited",
+          "symbol": "build_router_with_options",
+          "side": null,
+          "message": "both sides edited `build_router_with_options`; the combined change was never seen by either side, review it",
+          "line": 40
+         },
+         {
+          "path": "rust/src/server/src/routes/tokenize/types.rs",
+          "kind": "broken-reference",
+          "symbol": "convert",
+          "side": "ours",
+          "message": "ours made `mod convert` private, but theirs added a use of `chat_completions::convert` from outside its parent module",
+          "line": 11
+         }
+        ],
+        "conflicts": []
+       },
+       "start": {
+        "base": "80e2c4462dd9a94252b4b0061d00ed66908131c1",
+        "status": "ok",
+        "exit": 0,
+        "files": 28,
+        "findings": [
+         {
+          "path": "rust/src/server/src/routes.rs",
+          "kind": "both-edited",
+          "symbol": "build_router_with_options",
+          "side": null,
+          "message": "both sides edited `build_router_with_options`; the combined change was never seen by either side, review it",
+          "line": 40
+         }
+        ],
+        "conflicts": []
+       }
+      }
+     ],
+     "seconds": 19
+    }
+   ],
+   "check_now": {
+    "base": "d7607ad2730ff26b5cb8730354179a4d42dc45d1",
+    "status": "ok",
+    "exit": 2,
+    "files": 247,
+    "findings": [
+     {
+      "path": "rust/src/server/src/routes/tokenize/types.rs",
+      "kind": "broken-reference",
+      "symbol": "convert",
+      "side": "theirs",
+      "message": "theirs made `mod convert` private, but ours added a use of `chat_completions::convert` from outside its parent module",
+      "line": 11
+     }
+    ],
+    "conflicts": []
+   },
+   "id": "2c9c07c85e56c799afffd5a671a8a0bace377a39"
+  }
+ ],
+ "ordinary": [
+  {
+   "start": "f46098335b8111b59e205d5bb0a6de43343fc33c",
+   "heads": [
+    "76ddeff2931d1a5bc4192815c6ed778541e9f59e",
+    "2906d21eb8ffd008c973e5b15ae061ddf08f750c"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "bbd5f2407defe00c0d5643f7ba5b5943a6d6fb91"
+     },
+     "output": [
+      "landed #1 #2 as 80cb460f62",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "80cb460f625e94937df323f24808fcbd05a2d5bd",
+       "base": "f46098335b8111b59e205d5bb0a6de43343fc33c"
+      }
+     ],
+     "left": [],
+     "final": "80cb460f625e94937df323f24808fcbd05a2d5bd",
+     "final_tree": "bbd5f2407defe00c0d5643f7ba5b5943a6d6fb91",
+     "checks": [],
+     "seconds": 4
+    }
+   ],
+   "id": "cfbcb9ed87b342663b212150053fb2ddb6f59a57"
+  },
+  {
+   "start": "4a36681f854889f2d5279e189cc4dd0c8e6c85d8",
+   "heads": [
+    "608bb1446285db42fcc3aa33881c8c5dd0646ce0",
+    "1127c4220297a4621c1841643b9df3516e7f1111"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "93a85e3329fef30ddd7f36ea78ffc27c58310af4"
+     },
+     "output": [
+      "landed #1 #2 as 41b5bf7b8a",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "41b5bf7b8a93f320c5eabcb63d14f6b1706b4836",
+       "base": "4a36681f854889f2d5279e189cc4dd0c8e6c85d8"
+      }
+     ],
+     "left": [],
+     "final": "41b5bf7b8a93f320c5eabcb63d14f6b1706b4836",
+     "final_tree": "93a85e3329fef30ddd7f36ea78ffc27c58310af4",
+     "checks": [],
+     "seconds": 7
+    }
+   ],
+   "id": "d9ab1ad9d1be96885f4387a33a3a82233c009ce9"
+  },
+  {
+   "start": "362cfb72de36efca1a16c1c92c64e82729536e3d",
+   "heads": [
+    "26bfdfb6bc5ef85e2128b9ddcf27c369356edd3b",
+    "b0864f1d68e7fe078246907513a95c87e12c7fb6"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "0d12be24fd8bd8d7f1a28e670514f1103f2ce8d9"
+     },
+     "output": [
+      "landed #1 #2 as 67787a5d66",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "67787a5d667b66cd75895c8d123e24bea6f7dc38",
+       "base": "362cfb72de36efca1a16c1c92c64e82729536e3d"
+      }
+     ],
+     "left": [],
+     "final": "67787a5d667b66cd75895c8d123e24bea6f7dc38",
+     "final_tree": "0d12be24fd8bd8d7f1a28e670514f1103f2ce8d9",
+     "checks": [],
+     "seconds": 52
+    }
+   ],
+   "id": "3a6963664537ed21172e2ec12e96e3a2dcd3718c"
+  },
+  {
+   "start": "95d723700b1df07b20263c696c0342b92c188bfe",
+   "heads": [
+    "8da75d61904cd0b2c5c322746ea15251773ec51f",
+    "38425ab83e46d89cb3aa66e79b4d13c02329016a"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "5e62567cdacf05b8c4dcf324cc6b278088a37d19"
+     },
+     "output": [
+      "landed #1 #2 as 4da8c2d224",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "4da8c2d2241abe0e5796f2d1f1c37ec64db8f433",
+       "base": "95d723700b1df07b20263c696c0342b92c188bfe"
+      }
+     ],
+     "left": [],
+     "final": "4da8c2d2241abe0e5796f2d1f1c37ec64db8f433",
+     "final_tree": "5e62567cdacf05b8c4dcf324cc6b278088a37d19",
+     "checks": [],
+     "seconds": 5
+    }
+   ],
+   "id": "32636580a6f1c3bc41deefc4bf7800f850c24034"
+  },
+  {
+   "start": "758c79e1c5fc228a78d154f59dc0521e063e7a93",
+   "heads": [
+    "848ab131bcdb5264bcff0d802f47f7d4adb0f548",
+    "7cced059778758790a8eb5179543d6610d91beb7"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "bf0bbf80e5170c602dff6f288978517fe8053d68"
+     },
+     "output": [
+      "landed #1 #2 as 88ab569852",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "88ab569852e7cb4ca05a8eb6b96fc639be6f4ce4",
+       "base": "758c79e1c5fc228a78d154f59dc0521e063e7a93"
+      }
+     ],
+     "left": [],
+     "final": "88ab569852e7cb4ca05a8eb6b96fc639be6f4ce4",
+     "final_tree": "bf0bbf80e5170c602dff6f288978517fe8053d68",
+     "checks": [],
+     "seconds": 12
+    }
+   ],
+   "id": "bb363db9a5ec2edc7b39e99b00af363a89d1fb81"
+  },
+  {
+   "start": "8795eb9975561e19fe642b39b42e0c18280ac796",
+   "heads": [
+    "c7852a6d9bc0a2d5ea075060af4c15a7494499b6",
+    "b08b5889ba054c31a8b4f03bad13f960e83dcec6"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "bcebee02e306cd3a5f4b6c80916d7be8cd48b5e4"
+     },
+     "output": [
+      "landed #1 #2 as 94405da656",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "94405da656390ef5d6b795baa06a22dfa1f23c58",
+       "base": "8795eb9975561e19fe642b39b42e0c18280ac796"
+      }
+     ],
+     "left": [],
+     "final": "94405da656390ef5d6b795baa06a22dfa1f23c58",
+     "final_tree": "bcebee02e306cd3a5f4b6c80916d7be8cd48b5e4",
+     "checks": [],
+     "seconds": 2
+    }
+   ],
+   "id": "4e1c6a02641e427a6140d33262f1467906817781"
+  },
+  {
+   "start": "20d7454c9bb0c2de7f59863f5030e5f494cab178",
+   "heads": [
+    "a32cb49b60688fb64a6d3d7f86378b4d2fad06e6",
+    "288d49a334fa9d53a116a33ff59016e4b1174c46"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "f9c43e924e99d07ed09a49e0f62705b097688ca5"
+     },
+     "output": [
+      "landed #1 #2 as 2c2764f88d",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "2c2764f88dad4db14a36e47f41e4f19e94a5c592",
+       "base": "20d7454c9bb0c2de7f59863f5030e5f494cab178"
+      }
+     ],
+     "left": [],
+     "final": "2c2764f88dad4db14a36e47f41e4f19e94a5c592",
+     "final_tree": "f9c43e924e99d07ed09a49e0f62705b097688ca5",
+     "checks": [],
+     "seconds": 15
+    }
+   ],
+   "id": "035a6cb09a3f7076d2e79db1af3070325230bb59"
+  },
+  {
+   "start": "8ecf86ba83c547ea33eb5c75ffa88004c86cab2a",
+   "heads": [
+    "8777b4c86ce89ba21cb8376621ad8a7d7a9a1a59",
+    "46c6391a443952a40c8942abad407bd1587125b0"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "cad3cd30062ca20085ee147a3295daabef60623a"
+     },
+     "output": [
+      "landed #1 #2 as 554d5f29c9",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "554d5f29c9b1b9614d6c41c0ab6be11b779f7b2c",
+       "base": "8ecf86ba83c547ea33eb5c75ffa88004c86cab2a"
+      }
+     ],
+     "left": [],
+     "final": "554d5f29c9b1b9614d6c41c0ab6be11b779f7b2c",
+     "final_tree": "cad3cd30062ca20085ee147a3295daabef60623a",
+     "checks": [],
+     "seconds": 26
+    }
+   ],
+   "id": "5829ca82e82ec0b17c3da0100446cbca25cb1149"
+  },
+  {
+   "start": "dc3529dbf65786fe25cce8144c76260266061c9d",
+   "heads": [
+    "8017c8db7f7831b997a772da89ff8a134376260c",
+    "834d3e0b57e14a3ad6bd177a2cce486a24ee509e"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "8ba7fe8bf55b0ed958b26e7f1a09d0ee8e00c15f"
+     },
+     "output": [
+      "landed #1 #2 as 4991eb1768",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "4991eb17681663e8d62cf4fe8d1f86ee2c57ff91",
+       "base": "dc3529dbf65786fe25cce8144c76260266061c9d"
+      }
+     ],
+     "left": [],
+     "final": "4991eb17681663e8d62cf4fe8d1f86ee2c57ff91",
+     "final_tree": "8ba7fe8bf55b0ed958b26e7f1a09d0ee8e00c15f",
+     "checks": [],
+     "seconds": 5
+    }
+   ],
+   "id": "55dcce91df150f576c28520d987eaf1498fcb0bd"
+  },
+  {
+   "start": "711f485643af9e6e9622d43caa8b020b6026bc15",
+   "heads": [
+    "39b643dc1ac68bb595a9e0a3ea0834e9adc00e92",
+    "adca299e4c49788773697f7dbb2dac44501b55e1"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "f3b0527b54c0c232bca287f38b5d11d1950edc17"
+     },
+     "output": [
+      "landed #1 #2 as 261f136dc1",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "261f136dc13558a11574341e82a6a107981c57fc",
+       "base": "711f485643af9e6e9622d43caa8b020b6026bc15"
+      }
+     ],
+     "left": [],
+     "final": "261f136dc13558a11574341e82a6a107981c57fc",
+     "final_tree": "f3b0527b54c0c232bca287f38b5d11d1950edc17",
+     "checks": [],
+     "seconds": 8
+    }
+   ],
+   "id": "10d765482d19abfab6c66b5f815720a66aa9de42"
+  }
+ ]
+}

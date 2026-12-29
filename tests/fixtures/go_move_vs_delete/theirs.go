@@ -1,0 +1,20 @@
+package util
+
+import "strings"
+
+func A() int {
+	return 1
+}
+
+func B() int {
+	return 2
+}
+
+func C() int {
+	return 3
+}
+
+func Helper(s string) string {
+	t := strings.TrimSpace(s)
+	return strings.ToLower(t)
+}

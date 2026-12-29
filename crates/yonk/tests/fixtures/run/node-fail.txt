@@ -1,0 +1,72 @@
+TAP version 13
+# Subtest: adds 0
+ok 1 - adds 0
+  ---
+  duration_ms: 0.86917
+  type: 'test'
+  ...
+# Subtest: adds 1
+ok 2 - adds 1
+  ---
+  duration_ms: 0.149452
+  type: 'test'
+  ...
+# Subtest: adds 2
+ok 3 - adds 2
+  ---
+  duration_ms: 0.095518
+  type: 'test'
+  ...
+# Subtest: adds 3
+ok 4 - adds 3
+  ---
+  duration_ms: 0.076407
+  type: 'test'
+  ...
+# Subtest: adds 4
+ok 5 - adds 4
+  ---
+  duration_ms: 0.066157
+  type: 'test'
+  ...
+# Subtest: adds negatives
+not ok 6 - adds negatives
+  ---
+  duration_ms: 14.616775
+  type: 'test'
+  location: '/work/nd/calc.test.mjs:10:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    -4 !== -5
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: -5
+  actual: -4
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///work/nd/calc.test.mjs:11:10)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: slow
+ok 7 - slow # SKIP slow
+  ---
+  duration_ms: 1.181463
+  type: 'test'
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 5
+# fail 1
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 198.024799

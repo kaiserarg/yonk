@@ -1,0 +1,4 @@
+expressjs/express merge dde1f7d (https://github.com/expressjs/express/commit/dde1f7d6e8d8058edb8c95c8a75a5a58444369de), file lib/response.js, reduced: both sides rewrite the same statement of res.clearCookie in different ways. A real conflict: a statement-level or token-level merge must still conflict here (a clean merge would be a false clean merge).
+class: true_conflict
+today: conflict
+target: conflict

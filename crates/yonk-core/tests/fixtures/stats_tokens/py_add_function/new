@@ -1,0 +1,69 @@
+def handler_0(request, context=None):
+    """Handle request kind 0."""
+    if request is None:
+        return None
+    value = request.get('key_0', 0)
+    return value * 2
+
+
+def handler_1(request, context=None):
+    """Handle request kind 1."""
+    if request is None:
+        return None
+    value = request.get('key_1', 1)
+    return value * 2
+
+
+def handler_2(request, context=None):
+    """Handle request kind 2."""
+    if request is None:
+        return None
+    value = request.get('key_2', 2)
+    return value * 2
+
+
+def handler_3(request, context=None):
+    """Handle request kind 3."""
+    if request is None:
+        return None
+    value = request.get('key_3', 3)
+    return value * 2
+
+
+def handler_new(request):
+    """A brand new handler."""
+    return request
+
+
+def handler_4(request, context=None):
+    """Handle request kind 4."""
+    if request is None:
+        return None
+    value = request.get('key_4', 4)
+    return value * 2
+
+
+def handler_5(request, context=None):
+    """Handle request kind 5."""
+    if request is None:
+        return None
+    value = request.get('key_5', 5)
+    return value * 2
+
+
+def handler_6(request, context=None):
+    """Handle request kind 6."""
+    if request is None:
+        return None
+    value = request.get('key_6', 6)
+    return value * 2
+
+
+def handler_7(request, context=None):
+    """Handle request kind 7."""
+    if request is None:
+        return None
+    value = request.get('key_7', 7)
+    return value * 2
+
+

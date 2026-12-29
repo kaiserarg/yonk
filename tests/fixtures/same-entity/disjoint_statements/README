@@ -1,0 +1,4 @@
+nestjs/nest merge 5d1b19b (https://github.com/nestjs/nest/commit/5d1b19bca65c7b25dd5dc27c0a6384b8015ee43d), file packages/common/pipes/validation.pipe.ts, reduced: ours inserts a statement right before the one theirs rewrites. The two edits touch different statements of one body, but the lines are adjacent, so the line merge inside the entity conflicts. Same class: Chart.js 924a5d0, nest server-kafka.spec.ts, express c319fe2.
+class: disjoint_statements
+today: clean
+target: clean

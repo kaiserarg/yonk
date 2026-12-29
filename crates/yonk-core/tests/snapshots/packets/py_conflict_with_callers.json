@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "path": "src/py_conflict_with_callers.py",
+  "language": "python",
+  "marker_size": 7,
+  "intent": {
+    "ours": "ours: subject",
+    "theirs": "theirs: subject"
+  },
+  "conflicts": [
+    {
+      "entity": "area",
+      "kind": "function",
+      "lines": [
+        5
+      ],
+      "base": "def area(r):\n    return math.pi * r * r\n",
+      "ours": "def area(r):\n    return round(math.pi * r * r, 2)\n",
+      "theirs": "def area(r):\n    return math.pi * r ** 2\n",
+      "callers": [
+        {
+          "name": "report",
+          "kind": "function",
+          "text": "def report(shapes):\n    return [area(s) for s in shapes]\n"
+        },
+        {
+          "name": "total",
+          "kind": "function",
+          "text": "def total(shapes):\n    return sum(area(s) for s in shapes)\n"
+        }
+      ],
+      "findings": [
+        {
+          "kind": "both-edited",
+          "symbol": "area",
+          "side": null,
+          "message": "both sides edited `area`; the combined change was never seen by either side, review it"
+        }
+      ]
+    }
+  ],
+  "findings": [],
+  "trimmed": {
+    "callers": 0,
+    "findings": 0
+  }
+}

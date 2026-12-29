@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/kaiserarg/yonk/blob/main/SECURITY.md
+    about: Please don't open a public issue for a security problem. SECURITY.md says how to report it privately.
+  - name: Contributing guide
+    url: https://github.com/kaiserarg/yonk/blob/main/CONTRIBUTING.md
+    about: How to build, test and send changes, and how work is tracked in Beads.
+  - name: Architecture
+    url: https://github.com/kaiserarg/yonk/blob/main/docs/ARCHITECTURE.md
+    about: How the merge pipeline works, before you report unexpected behavior.

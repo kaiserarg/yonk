@@ -1,0 +1,20 @@
+Cross-file companion of this case, a reduced reconstruction of nestjs/swagger
+merge 0b244611a479 (lib/services/mimetype-content-wrapper.ts). The upstream
+repository was unreachable from the fixture-building sandbox, so these are
+small valid TypeScript and JSON files reconstructed from docs/BENCHMARK.md,
+not verbatim upstream blobs. The lodash and es-toolkit versions match the
+existing swagger regression tests.
+
+Ours (the v12.0.0 first parent) replaced lodash with es-toolkit in
+package.json and changed the wrapper's two relative imports to end in `.js`.
+Theirs (master, the second parent) added `import { cloneDeep } from 'lodash'`
+and used it in the wrapper. Git conflicts on the adjacent import lines; Yonk
+merges them cleanly and keeps all three imports. Its clean result still
+imports lodash, while the human's merged package.json does not declare it, so
+`tsc` cannot find the module. `checks::check_merge` over the two files must
+report that cross-file break.
+
+The human resolution in ../merged.ts keeps both `.js` imports but switches
+cloneDeep to `es-toolkit/compat`; with merged/package.json, that is not a
+break. Keeping theirs/package.json as the merged manifest would also retain
+lodash and avoid the break.

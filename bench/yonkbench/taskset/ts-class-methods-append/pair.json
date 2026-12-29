@@ -1,0 +1,22 @@
+{
+  "id": "ts-class-methods-append",
+  "kind": "cooperbench",
+  "language": "typescript",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: CooperBench-style pair written for YonkBench: both agents add a method at the end of one class and a test at the end of one test file",
+  "check": "node --experimental-strip-types --test *.test.ts",
+  "agents": [
+    {
+      "id": "peek",
+      "prompt": "Add a method peek(): T | undefined to Stack in stack.ts that returns the top item without removing it. Add a test at the end of stack.test.ts.",
+      "fake": "agents/peek.sh",
+      "fake_delay": 0.0
+    },
+    {
+      "id": "size",
+      "prompt": "Add a getter size(): number to Stack in stack.ts that returns the number of items. Add a test at the end of stack.test.ts.",
+      "fake": "agents/size.sh",
+      "fake_delay": 0.3
+    }
+  ]
+}

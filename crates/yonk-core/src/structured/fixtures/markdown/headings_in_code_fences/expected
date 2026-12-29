@@ -1,0 +1,32 @@
+# Scripts
+
+## Build
+
+```bash
+# build everything
+make all -j4
+```
+
+## Test
+
+~~~python
+# not a heading
+## nor this
+run(verbose=True)
+~~~
+
+## Deploy
+
+```bash
+# deploy
+./deploy.sh
+```
+
+## Lint
+
+````md
+# a markdown sample
+```
+nested
+```
+````

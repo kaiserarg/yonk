@@ -1,0 +1,9 @@
+Cross-file companion of this case, extracted from prometheus merge
+f6beddd492fd (cmd/prometheus/features_test.go). The per-file merge of the
+test file alone is clean (both sides append a test); in the git merge it
+keeps git's conflict, because the new tests call setFeatureListOptions,
+which conflicts in main.go (bead yonk-slg.60). main.go
+conflicts in git and Yonk; the resolution in merged/ takes theirs, and with
+it drops the field `EnableUnquotedUTF8Names` that ours added to parse.go
+(git's own merge of parse.go keeps it). The merged test still reads the
+field. `checks::check_merge` over the three files must report it.

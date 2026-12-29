@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk audit verify --json",
+  "description": "One JSON document on stdout after `yonk audit verify --json`: the hash chain verified (exit 0), or the first tampered record (exit 1).",
+  "schema_version": 1,
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["schema", "schema_version", "ok", "log", "records", "head"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "yonk/audit-verify" },
+        "schema_version": { "const": 1 },
+        "ok": { "const": true },
+        "log": { "type": "string", "description": "Path of the log file." },
+        "records": { "type": "integer", "minimum": 0 },
+        "head": { "type": "string", "description": "Hash of the last record; all zeros for an empty log." },
+        "anchor": {
+          "description": "The head anchored outside the log in a git ref, which the log was checked against (catches a full rewrite or truncation); null when the log is not anchored (no ref yet, or `--log FILE`).",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["ref", "seq", "hash"],
+              "additionalProperties": false,
+              "properties": {
+                "ref": { "const": "refs/yonk/audit-head" },
+                "seq": { "type": "integer", "minimum": 0, "description": "Sequence number of the anchored record." },
+                "hash": { "type": "string", "description": "Its hash." }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["schema", "schema_version", "ok", "log", "line", "record", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "yonk/audit-verify" },
+        "schema_version": { "const": 1 },
+        "ok": { "const": false },
+        "log": { "type": "string", "description": "Path of the log file." },
+        "line": { "type": "integer", "minimum": 0, "description": "1-based line of the first bad record." },
+        "record": { "type": "integer", "minimum": 0, "description": "seq of the first bad record." },
+        "reason": { "type": "string" }
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk find --json",
+  "description": "One line of JSON on stdout after `yonk find <pattern> --json`: matching entities, at most --limit of them.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "matches", "total", "omitted"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "yonk/find" },
+    "schema_version": { "const": 1 },
+    "matches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "entity", "kind", "start", "end"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "entity": { "type": "string" },
+          "display": { "type": "string", "description": "Only when it differs from the key: the name as printed, e.g. a TS/JS test suite or case with its key's escapes undone (`describe('.send(body)')`). `show` accepts either." },
+          "kind": { "enum": ["fn", "class", "interface", "enum", "method", "field", "member", "suite", "case", "type", "const", "import", "stmt", "other"] },
+          "start": { "type": "integer", "minimum": 1 },
+          "end": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "total": { "type": "integer", "minimum": 0 },
+    "omitted": { "type": "integer", "minimum": 0, "description": "Matches left out by --limit." }
+  }
+}

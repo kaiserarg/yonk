@@ -1,0 +1,241 @@
+# Read by hand after the runs. queue.py report turns this into the verdicts of QUEUE.md.
+#
+# [[real]]: one per ejection of a real pair. names_break: a finding other than
+# both-edited names the break of data/verdicts.toml, or its file is left in conflict
+# (the rule of data/outcomes.toml). Where nothing had landed yet the finding is about
+# older changes on main, so it never names the break.
+# [[ordinary]]: one per ejection of an ordinary PR. right: the PR could not or should not
+# have landed as it was. wrong: it was fine.
+# [[surprise]]: what the runs showed that nobody had filed. follow_up is the title of the
+# bead to file; replace it by bead = "<id>" once it exists.
+
+[[real]]
+candidate = "490adb69a02d06615804ef53e67bf42985bb941e"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the renamed enum member at the added use"
+
+[[real]]
+candidate = "490adb69a02d06615804ef53e67bf42985bb941e"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the renamed enum member at the added use"
+
+[[real]]
+candidate = "b0008540dd7776da5ecfa5f0709af5b98b8a3d93"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the removed field at the added use"
+
+[[real]]
+candidate = "b0008540dd7776da5ecfa5f0709af5b98b8a3d93"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the removed field at the added use"
+
+[[real]]
+candidate = "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2"
+order = "1-2"
+pr = 2
+names_break = true
+why = "the broken-reference finding names the removed variable at the added use; the six both-edited ones do not"
+
+[[real]]
+candidate = "2b2c8f2f7d46439f8137e68f3ad9e7052efc9ab2"
+order = "2-1"
+pr = 1
+names_break = true
+why = "the broken-reference finding names the removed variable at the added use; the six both-edited ones do not"
+
+[[real]]
+candidate = "2293d650f544881c36907a1f92881439096acff9"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the function made async and the added call without await"
+
+[[real]]
+candidate = "2293d650f544881c36907a1f92881439096acff9"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the function made async and the added call without await"
+
+[[real]]
+candidate = "f92b159e57845db7a269817e04fc51dacf3e7689"
+order = "1-2"
+pr = 2
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "f92b159e57845db7a269817e04fc51dacf3e7689"
+order = "2-1"
+pr = 1
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "bf316704124b58c5986ac2149fd28973fc1d4560"
+order = "1-2"
+pr = 2
+names_break = true
+why = "two of the six findings name the deleted hook at its added uses; the other four (disabled, name, slug) are wrong"
+
+[[real]]
+candidate = "bf316704124b58c5986ac2149fd28973fc1d4560"
+order = "2-1"
+pr = 1
+names_break = true
+why = "two of the six findings name the deleted hook at its added uses; the other four (disabled, name, slug) are wrong"
+
+[[real]]
+candidate = "cd7fe836b0278fb8a818d058009ab96ef6968b54"
+order = "1-2"
+pr = 2
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "cd7fe836b0278fb8a818d058009ab96ef6968b54"
+order = "2-1"
+pr = 1
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly"
+
+[[real]]
+candidate = "2ea82d958cf06b196e80d5513f4a17adb1a36ee2"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the mutex the struct lost and the added calls of Lock and Unlock"
+
+[[real]]
+candidate = "2ea82d958cf06b196e80d5513f4a17adb1a36ee2"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the mutex the struct lost and the added calls of Lock and Unlock"
+
+[[real]]
+candidate = "baa033892586df799bb48ceb03d947ac87c35a13"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the helper with the new parameter and the two added calls"
+
+[[real]]
+candidate = "baa033892586df799bb48ceb03d947ac87c35a13"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the helper with the new parameter and the two added calls"
+
+[[real]]
+candidate = "2f157094cb495a990fcfe9043c37db2c1526cbd6"
+order = "1-2"
+pr = 2
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly; each side added the same key to one object literal"
+
+[[real]]
+candidate = "2f157094cb495a990fcfe9043c37db2c1526cbd6"
+order = "2-1"
+pr = 1
+names_break = true
+why = "yonk leaves the file that breaks in conflict where git merges it cleanly; each side added the same key to one object literal"
+
+[[real]]
+candidate = "9c5e7fa8128531c86cb5b4f8118de806a21f0ccf"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the renamed icon at the added use"
+
+[[real]]
+candidate = "9c5e7fa8128531c86cb5b4f8118de806a21f0ccf"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the renamed icon at the added use"
+
+[[real]]
+candidate = "dbb4bd456583047ce754156ba3ee277e956c5544"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the renamed function at the three calls in the added test"
+
+[[real]]
+candidate = "dbb4bd456583047ce754156ba3ee277e956c5544"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the renamed function at the three calls in the added test"
+
+[[real]]
+candidate = "07a9611f4b814f5f267d33f76f71758f559c1365"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the renamed field at its use in the four added tests"
+
+[[real]]
+candidate = "07a9611f4b814f5f267d33f76f71758f559c1365"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the renamed field at its use in the four added tests"
+
+[[real]]
+candidate = "6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the added field and the literal in the new crate's test that lacks it"
+
+[[real]]
+candidate = "6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the added field and the literal in the new crate's test that lacks it"
+
+[[real]]
+candidate = "899a0fbdb644c4c11d0dffa7bbd16433c59fef68"
+order = "1-2"
+pr = 2
+names_break = true
+why = "names the second err := in the test function, which declares nothing new"
+
+[[real]]
+candidate = "899a0fbdb644c4c11d0dffa7bbd16433c59fef68"
+order = "2-1"
+pr = 1
+names_break = true
+why = "names the second err := in the test function, which declares nothing new"
+
+[[ordinary]]
+merge = "633096acc15cbaeb6f4d450a191717ed3837afb0"
+pr = 2
+verdict = "right"
+why = "git itself leaves 43 files in conflict when this head is merged into main, so it could not land as it was; yonk rejects it for a conflict too, in 41 of those files"
+
+[[surprise]]
+what = "Four wrong broken-reference findings next to the two right ones: disabled (a JSX attribute), name and slug (keys of other objects) count as uses of deleted things of the same name"
+where = "real pair bf31670412, both orders"
+follow_up = "Report no JSX attribute or key of another object as a use of a deleted name in bf31670412, where the fix of yonk-1lp83.36 did not help"
+
+[[surprise]]
+what = "Both PRs landed, but the tree depends on the order: in order 2-1 yonk puts a blank line of the import block one line lower than git does. No code differs, so it is not a false clean merge"
+where = "real pair a1d8c7249e, order 2-1, tests/pause_workflow_execution_test.go"
+bead = "yonk-o7mk7"
+
+[[surprise]]
+what = "Landing one pair took 484 seconds (434 in the first run), nearly all of it CPU time of yonk queue run itself: the queue checks each PR against main, and that check covers 7,712 files here"
+where = "ordinary pair 86898f9111 (home-assistant/core)"
+bead = "yonk-1lp83.44"

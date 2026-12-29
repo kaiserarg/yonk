@@ -1,0 +1,13 @@
+# Claude Code
+
+Run `yonk init --agent --harness claude-code` in the project. Review the
+project hooks in `.claude/settings.json`. Python 3 and `yonk` must be on PATH.
+
+Alongside the pre-edit radar and automatic claims, the heads-up hook scans
+successful Edit, MultiEdit and Write calls in the background. Pending notes
+arrive as additional context at UserPromptSubmit or PreToolUse, whichever
+comes first. Notes never require approval.
+
+Agent teams: teammates are ordinary Claude Code sessions with the same project hooks, so heads-up notes reach each teammate too.
+
+Run `yonk init --agent --harness claude-code --undo` to remove the integration.

@@ -1,0 +1,13 @@
+{
+  "root": true,
+  "extends": [
+    "eslint:all",
+    "plugin:react/recommended",
+    "prettier"
+  ],
+  "rules": {
+    "semi": ["error", "always"],
+    "quotes": ["error", "single"],
+    "no-console": "warn"
+  }
+}

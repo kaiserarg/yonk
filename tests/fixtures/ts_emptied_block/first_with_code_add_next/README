@@ -1,0 +1,1 @@
+Theirs deletes the only function of an if (FLAG) block that comes first in the file and keeps code besides it (const flag = 0;); ours adds one before it: the addition lands inside the block. Was a conflict: the emptied version's header took the block's closer too (bead yonk-pe7u).

@@ -1,0 +1,508 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "pingcap/tidb",
+ "yonk": "c76e7e264e2fafde7a7ff71ef38db51110efe8dc",
+ "real": [],
+ "ordinary": [
+  {
+   "start": "7672ad61950a13f1dd09318f8cebff36705b382d",
+   "heads": [
+    "5733f22554601d92cefd961a2d727290404bb701",
+    "c24f182d3358e84e438fc2214faa4a6db295279a"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "44f0a32603f1b4f21a3ddf50efb30693fb468d87"
+     },
+     "output": [
+      "landed #1 #2 as ac6247d908",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "ac6247d908d7e8725ebd5f53771b762cd0c188c5",
+       "base": "7672ad61950a13f1dd09318f8cebff36705b382d"
+      }
+     ],
+     "left": [],
+     "final": "ac6247d908d7e8725ebd5f53771b762cd0c188c5",
+     "final_tree": "44f0a32603f1b4f21a3ddf50efb30693fb468d87",
+     "checks": [],
+     "seconds": 24
+    }
+   ],
+   "id": "f1434df8b00d09fdcd5eee34b6b7db32a1fe6812"
+  },
+  {
+   "start": "33b3c4cdbba03915ffd3283317f31c4acde353d8",
+   "heads": [
+    "03713e7496c9b3701dda1b738a02be1638d645ec",
+    "10731596fdfb75c3d125d900998d8fe7c05ffeda"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "18b10c6945c2dfdf528e4b0b7e270736376609e6"
+     },
+     "output": [
+      "landed #1 #2 as 97d75fa843",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "97d75fa8436f7368b7cd09e03b617e3c0d4fda11",
+       "base": "33b3c4cdbba03915ffd3283317f31c4acde353d8"
+      }
+     ],
+     "left": [],
+     "final": "97d75fa8436f7368b7cd09e03b617e3c0d4fda11",
+     "final_tree": "18b10c6945c2dfdf528e4b0b7e270736376609e6",
+     "checks": [],
+     "seconds": 61
+    }
+   ],
+   "id": "579d0c569dda65faa53124fa5542da6dd8a94fdd"
+  },
+  {
+   "start": "8774c7628b6b99d3213fc3b5170de139a88bac0c",
+   "heads": [
+    "cc70f143dab1ce84559565beb358fcaa7e492317",
+    "0bc8ad136c6e59df6f2fae7ea09e3abaa30de890"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "6eb1fc87e0c16a44e1a4e985393867199d93b169"
+     },
+     "output": [
+      "landed #1 #2 as 55dedfe51f",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "55dedfe51f5b7da0f03f27942cb74bb1c363a0ee",
+       "base": "8774c7628b6b99d3213fc3b5170de139a88bac0c"
+      }
+     ],
+     "left": [],
+     "final": "55dedfe51f5b7da0f03f27942cb74bb1c363a0ee",
+     "final_tree": "6eb1fc87e0c16a44e1a4e985393867199d93b169",
+     "checks": [],
+     "seconds": 11
+    }
+   ],
+   "id": "221d76f9ebd32bb4853e6f7d019bb8a7048875d7"
+  },
+  {
+   "start": "5c86ca816c55aacf7ebb4cafdf4dd05930e912f9",
+   "heads": [
+    "1e65712d7dd731fec1f4adbb0dc195485fcaa4d8",
+    "ece503f9296ec3b7874d282b92c97d5189fc6f5c"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3c372a829125b6df49d7ddbcae472943b4066256"
+     },
+     "output": [
+      "landed #1 #2 as 84271435e9",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "84271435e95a1af0336311202ffe1f080276bc6a",
+       "base": "5c86ca816c55aacf7ebb4cafdf4dd05930e912f9"
+      }
+     ],
+     "left": [],
+     "final": "84271435e95a1af0336311202ffe1f080276bc6a",
+     "final_tree": "3c372a829125b6df49d7ddbcae472943b4066256",
+     "checks": [],
+     "seconds": 4
+    }
+   ],
+   "id": "25e31b84fda0418f8ef74187af4da55fa3ae89e7"
+  },
+  {
+   "start": "949fc53e97b826342d7acdc2295ce3c4f0b57490",
+   "heads": [
+    "b31b12d57456dab794fb63e7b838a8e92d5f8d18",
+    "c2003505c35d6b4096bbff5b598f0f5c6d85d222"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "c5d672284c23df9b8ca4f1520b1fc70ae7660767"
+     },
+     "output": [
+      "landed #1 #2 as da35b8b5fc",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "da35b8b5fc60064f0e159c636e8c752b258c1162",
+       "base": "949fc53e97b826342d7acdc2295ce3c4f0b57490"
+      }
+     ],
+     "left": [],
+     "final": "da35b8b5fc60064f0e159c636e8c752b258c1162",
+     "final_tree": "c5d672284c23df9b8ca4f1520b1fc70ae7660767",
+     "checks": [],
+     "seconds": 54
+    }
+   ],
+   "id": "c2588e15644e09660f370730ef3e3fcbe6ee3f9b"
+  },
+  {
+   "start": "bff1263528838d27f3ecf74a8c360dcce236c4e9",
+   "heads": [
+    "f1b78c1959744fa7b39abb34ddaad2b18c1ecc68",
+    "b0956d76215afa0980610a65ad1826c0d33d1ec1"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "03d9144d6c7a378c364fb1e20d98ca99359d747c"
+     },
+     "output": [
+      "landed #1 #2 as 6db3bc7c4c",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "6db3bc7c4c73d3c6b5f7d8fb42bb58754010d234",
+       "base": "bff1263528838d27f3ecf74a8c360dcce236c4e9"
+      }
+     ],
+     "left": [],
+     "final": "6db3bc7c4c73d3c6b5f7d8fb42bb58754010d234",
+     "final_tree": "03d9144d6c7a378c364fb1e20d98ca99359d747c",
+     "checks": [],
+     "seconds": 218
+    }
+   ],
+   "id": "3a5407df20048b6061763ee999bd1f6bfdd3929d"
+  },
+  {
+   "start": "98b9eb8dd7dcd61f476fa4bbbc502c4c81212ed8",
+   "heads": [
+    "9b517a1b66ed2bbaa46da3820d96c947e530d463",
+    "9d57131368340fd9e63723c30349dbc6d1d7e59b"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "80775a47ee1da813b63b20ee026c74a37e48cefb"
+     },
+     "output": [
+      "landed #1 #2 as 9d223d85f9",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "9d223d85f9ba863b7918388c617be3e7dda7864c",
+       "base": "98b9eb8dd7dcd61f476fa4bbbc502c4c81212ed8"
+      }
+     ],
+     "left": [],
+     "final": "9d223d85f9ba863b7918388c617be3e7dda7864c",
+     "final_tree": "80775a47ee1da813b63b20ee026c74a37e48cefb",
+     "checks": [],
+     "seconds": 4
+    }
+   ],
+   "id": "cf9095a53684db53e3c2f92a30d9366605f1a760"
+  },
+  {
+   "start": "8d4b52a70a0707c34f52d031be9c57c42e19161c",
+   "heads": [
+    "ae50e33986d349dcc787c820f5d991bc95ddf00e",
+    "faee78144bc8dd3bdfa722d8f9231987995b26ad"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "3d744f9ff098faea0cdb29b5b2cf778518f8bac0"
+     },
+     "output": [
+      "landed #1 #2 as 497393f4f9",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "497393f4f9fe3f6a9a94013d8a499d832d02f140",
+       "base": "8d4b52a70a0707c34f52d031be9c57c42e19161c"
+      }
+     ],
+     "left": [],
+     "final": "497393f4f9fe3f6a9a94013d8a499d832d02f140",
+     "final_tree": "3d744f9ff098faea0cdb29b5b2cf778518f8bac0",
+     "checks": [],
+     "seconds": 31
+    }
+   ],
+   "id": "f21e3942794089f0d787814e778e62d8ba283356"
+  },
+  {
+   "start": "94bfb3dd729aef32dfaf333750c05e1db3126a70",
+   "heads": [
+    "b8063d54f341b92a855c88b3c995e857122f67da",
+    "efcddfa5a3a15aba7a4df1d7be55a0cf6e5a0917"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "7dd4845c73c0d43881c810ba57bd11b56b150d83"
+     },
+     "output": [
+      "landed #1 #2 as ea2cfc5aa1",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "ea2cfc5aa1583730a08b73244488e14c0b24b2a4",
+       "base": "94bfb3dd729aef32dfaf333750c05e1db3126a70"
+      }
+     ],
+     "left": [],
+     "final": "ea2cfc5aa1583730a08b73244488e14c0b24b2a4",
+     "final_tree": "7dd4845c73c0d43881c810ba57bd11b56b150d83",
+     "checks": [],
+     "seconds": 76
+    }
+   ],
+   "id": "bd29228a42a842fbc1a58368f1466f4852a0f8ea"
+  },
+  {
+   "start": "cbb1898ccfebaac674438927157df8cc8e9247fa",
+   "heads": [
+    "f6f6d2e968e4c24af7798bb00485e21324d854b6",
+    "292513e8ba8dca762cfa90041d3f53f2e8d6f6bf"
+   ],
+   "head_kind": [
+    "landed",
+    "pr"
+   ],
+   "runs": [
+    {
+     "order": [
+      1,
+      2
+     ],
+     "exits": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "git": {
+      "clean": true,
+      "tree": "b83028ffedb2d2522c6f9064e9c3d9882e738f90"
+     },
+     "output": [
+      "landed #1 #2 as 8090a94980",
+      "queue empty"
+     ],
+     "log": [
+      {
+       "event": "landed",
+       "prs": [
+        1,
+        2
+       ],
+       "commit": "8090a94980a126e421e78d53acbfeac149bfeeb8",
+       "base": "cbb1898ccfebaac674438927157df8cc8e9247fa"
+      }
+     ],
+     "left": [],
+     "final": "8090a94980a126e421e78d53acbfeac149bfeeb8",
+     "final_tree": "b83028ffedb2d2522c6f9064e9c3d9882e738f90",
+     "checks": [],
+     "seconds": 4
+    }
+   ],
+   "id": "3b69f59094f7b3cb1fb4f9763de94fff54a4de0f"
+  }
+ ]
+}

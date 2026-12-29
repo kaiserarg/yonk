@@ -1,0 +1,147 @@
+name: setup-action test
+
+# Runs the `setup-yonk` composite action (setup-action/) on Ubuntu, macOS and
+# Windows. No release exists before v0.1.0, so each job builds yonk, packs it
+# exactly as release.yml does (yonk-<target>.tar.gz or .zip plus SHA256SUMS)
+# and points the action at those local assets with `download-url`. It checks
+# `yonk --version`, `yonk setup` (setup-driver) and that a tampered checksum
+# fails the action. When the repository has a v* tag it also installs the real
+# `latest` release through the cache path.
+
+on:
+  pull_request:
+    paths:
+      - setup-action/**
+      - .github/workflows/setup-action-test.yml
+  push:
+    branches: [main]
+    paths:
+      - setup-action/**
+      - .github/workflows/setup-action-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: setup-action-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  action:
+    name: setup-yonk (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # v4.2.2, pinned by commit.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build and pack yonk like release.yml
+        id: pack
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p yonk
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n1)
+          target=$(rustc -vV | sed -n 's/^host: //p')
+          mkdir -p "$RUNNER_TEMP/dist/good" "$RUNNER_TEMP/dist/bad" "$RUNNER_TEMP/stage"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/yonk.exe "$RUNNER_TEMP/stage/"
+            asset="yonk-${target}.zip"
+            (cd "$RUNNER_TEMP/stage" && 7z a -tzip "../dist/good/${asset}" yonk.exe >/dev/null)
+          else
+            cp target/release/yonk "$RUNNER_TEMP/stage/"
+            asset="yonk-${target}.tar.gz"
+            tar -C "$RUNNER_TEMP/stage" -czf "$RUNNER_TEMP/dist/good/${asset}" yonk
+          fi
+          cd "$RUNNER_TEMP/dist/good"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$asset" > SHA256SUMS
+          else
+            shasum -a 256 "$asset" > SHA256SUMS
+          fi
+          cat SHA256SUMS
+          # Same archive, wrong checksum: the action must refuse it.
+          cp "$asset" ../bad/
+          printf '%064d  %s\n' 0 "$asset" > ../bad/SHA256SUMS
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "good=$(cygpath -w "$PWD" 2>/dev/null || pwd)" >> "$GITHUB_OUTPUT"
+          echo "bad=$(cygpath -w "$RUNNER_TEMP/dist/bad" 2>/dev/null || echo "$RUNNER_TEMP/dist/bad")" >> "$GITHUB_OUTPUT"
+          # Keep the freshly built binary off PATH so the check below can only
+          # find the one the action installed.
+          rm -f target/release/yonk target/release/yonk.exe
+
+      - name: Run the action (local assets, setup-driver)
+        id: setup
+        uses: ./setup-action
+        with:
+          download-url: ${{ steps.pack.outputs.good }}
+          setup-driver: true
+
+      - name: Check yonk --version and yonk setup
+        env:
+          WANT: ${{ steps.pack.outputs.version }}
+          GOT: ${{ steps.setup.outputs.version }}
+          BIN: ${{ steps.setup.outputs.path }}
+        run: |
+          set -euo pipefail
+          command -v yonk
+          yonk --version
+          test "$(yonk --version)" = "yonk ${WANT}"
+          test "$GOT" = "$WANT"
+          test -f "$BIN"
+          git config --local --get merge.yonk.driver
+          grep -q 'merge=yonk' .gitattributes
+
+      - name: Run the action with a tampered checksum (must fail)
+        id: tampered
+        continue-on-error: true
+        uses: ./setup-action
+        with:
+          download-url: ${{ steps.pack.outputs.bad }}
+
+      - name: Check the tampered install was refused
+        env:
+          OUTCOME: ${{ steps.tampered.outcome }}
+        run: |
+          echo "tampered outcome: $OUTCOME"
+          test "$OUTCOME" = failure
+
+      - name: Is there a release yet?
+        id: release
+        run: |
+          if git ls-remote --exit-code --tags origin 'refs/tags/v[0-9]*' >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "No v* tag yet; skipping the real-release install."
+          fi
+
+      - name: Run the action (latest release)
+        id: latest
+        if: steps.release.outputs.exists == 'true'
+        uses: ./setup-action
+        with:
+          version: latest
+
+      - name: Check the released yonk --version
+        if: steps.release.outputs.exists == 'true'
+        env:
+          BIN: ${{ steps.latest.outputs.path }}
+          GOT: ${{ steps.latest.outputs.version }}
+        run: |
+          set -euo pipefail
+          "$BIN" --version
+          test -n "$GOT"
+          test "$("$BIN" --version)" = "yonk ${GOT}"

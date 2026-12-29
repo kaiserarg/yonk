@@ -1,0 +1,57 @@
+{
+  "id": "js-class-methods",
+  "kind": "cooperbench",
+  "language": "javascript",
+  "source": "synthetic mock pair: two agents each add a method to the same class",
+  "check": "node --test",
+  "agents": [
+    {
+      "id": "dec",
+      "prompt": "Add a dec() method to Counter in counter.mjs and a test in dec.test.mjs.",
+      "edits": [
+        {
+          "file": "counter.mjs",
+          "replace": "    return this;\n  }\n}\n",
+          "with": "    return this;\n  }\n\n  dec() {\n    this.n -= 1;\n    return this;\n  }\n}\n"
+        },
+        {
+          "file": "dec.test.mjs",
+          "write": "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { Counter } from \"./counter.mjs\";\n\ntest(\"Counter\", () => {\n  assert.equal(new Counter().dec().n, -1);\n});\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "reset",
+      "prompt": "Add a reset() method to Counter in counter.mjs and a test in reset.test.mjs.",
+      "edits": [
+        {
+          "file": "counter.mjs",
+          "replace": "    return this;\n  }\n}\n",
+          "with": "    return this;\n  }\n\n  reset() {\n    this.n = 0;\n    return this;\n  }\n}\n"
+        },
+        {
+          "file": "reset.test.mjs",
+          "write": "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { Counter } from \"./counter.mjs\";\n\ntest(\"Counter\", () => {\n  assert.equal(new Counter().inc().reset().n, 0);\n});\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

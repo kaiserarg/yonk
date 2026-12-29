@@ -1,0 +1,2047 @@
+{
+  "run": "20261219T012453Z",
+  "yonk": "yonk 0.0.1",
+  "kind": "revert",
+  "repos": [
+    {
+      "name": "remeda",
+      "url": "https://github.com/remeda/remeda",
+      "framework": "vitest",
+      "head": "800d4e823054b7ee999bc8b7c061f65b6be5805a",
+      "cases": [
+        {
+          "commit": "800d4e823054b7ee999bc8b7c061f65b6be5805a",
+          "kind": "revert",
+          "base": "800d4e823054b7ee999bc8b7c061f65b6be5805a",
+          "src_files": [
+            "packages/brand/eslint.config.ts",
+            "packages/docs/eslint.config.ts",
+            "packages/remeda/eslint.config.ts",
+            "packages/remeda/src/toTitleCase.ts",
+            "packages/remeda/src/truncate.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/funnel.lodash-debounce-with-cached-value.test.ts",
+            "packages/remeda/src/funnel.lodash-debounce.test.ts",
+            "packages/remeda/src/funnel.lodash-throttle-with-cached-value.test.ts",
+            "packages/remeda/src/funnel.lodash-throttle.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 21.973
+          },
+          "selection_seconds": 0.075,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 9.859
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.686
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 4,
+            "total_tests": 354,
+            "tests": [
+              "packages/remeda/src/toTitleCase.test-d.ts",
+              "packages/remeda/src/toTitleCase.test.ts",
+              "packages/remeda/src/truncate.test-d.ts",
+              "packages/remeda/src/truncate.test.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "0ad74822d850d5c50fadd60f3c62942cddfa3202",
+          "kind": "revert",
+          "base": "0ad74822d850d5c50fadd60f3c62942cddfa3202",
+          "src_files": [
+            "packages/docs/src/lib/as-html.ts"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 10.2
+          },
+          "selection_seconds": 0.054,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 7.796
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 9.322
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed code reaches no test",
+            "selected": 354,
+            "total_tests": 354,
+            "tests": [
+              "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test-d.ts",
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/allPass.test.ts",
+              "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test-d.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/clone.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test-d.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test-d.ts",
+              "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
+              "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test-d.ts",
+              "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test-d.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test-d.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "e32a975369faae51eb9ec2e8591a73698561d405",
+          "kind": "revert",
+          "base": "e32a975369faae51eb9ec2e8591a73698561d405",
+          "src_files": [
+            "packages/docs/eslint.config.ts",
+            "packages/remeda/tsdown.config.ts"
+          ],
+          "test_files": [
+            "packages/remeda/test/size.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 10.626
+          },
+          "skipped": "build fails on the working tree",
+          "build_tail": "`cd packages/remeda && rm -rf dist && npm run build`: -BSagzUEu.cjs       0.75 kB \u2502 gzip: 0.27 kB\n\u2139 [CJS] dist/makeReducing-BgJdF6QD.cjs                 0.52 kB \u2502 gzip: 0.33 kB\n\u2139 [CJS] dist/swapInPlace-Bs31yGO2.cjs                  0.31 kB \u2502 gzip: 0.23 kB\n\u2139 [CJS] 180 files, total: 173.89 kB\n\u2714 Build complete in 102ms\n\u2714 Build complete in 102ms\n\u2714 [attw] No problems found (646ms)\n\u2714 [publint] No issues found (661ms)\n\n ERROR  The `emitDtsOnly` option is deprecated. Use `dtsOnly` instead.\n\n\n ERROR  The `emitDtsOnly` option is deprecated. Use `dtsOnly` instead.\n\nnpm error Lifecycle script `build` failed with error:\nnpm error code 1\nnpm error path /tmp/yonk-verify-bench/remeda/src/packages/remeda\nnpm error workspace remeda@2.0.0\nnpm error location /tmp/yonk-verify-bench/remeda/src/packages/remeda\nnpm error command failed\nnpm error command sh -c tsdown"
+        },
+        {
+          "commit": "b7d47c0acee6a7ae55f1e2312d275e50a0612e73",
+          "kind": "revert",
+          "base": "b7d47c0acee6a7ae55f1e2312d275e50a0612e73",
+          "src_files": [
+            "packages/remeda/src/fromEntries.ts",
+            "packages/remeda/src/internal/types/WidePropertyKey.ts",
+            "packages/remeda/src/prop.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/fromEntries.test-d.ts",
+            "packages/remeda/src/internal/types/WidePropertyKey.test-d.ts",
+            "packages/remeda/src/prop.test-d.ts",
+            "packages/remeda/src/prop.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 24.015
+          },
+          "selection_seconds": 0.071,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 10.138
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 9.539
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed paths outside the test map: packages/remeda/src/internal/types/WidePropertyKey.ts",
+            "selected": 354,
+            "total_tests": 354,
+            "tests": [
+              "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test-d.ts",
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/allPass.test.ts",
+              "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test-d.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/clone.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test-d.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test-d.ts",
+              "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
+              "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test-d.ts",
+              "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test-d.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test-d.ts"
+            ]
+          },
+          "failing_units": [
+            "packages/remeda/src/internal/types/WidePropertyKey.test-d.ts",
+            "packages/remeda/src/prop.test-d.ts"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "9428d359d430fa7092c3c943a906b5d6418aa376",
+          "kind": "revert",
+          "base": "9428d359d430fa7092c3c943a906b5d6418aa376",
+          "src_files": [
+            "packages/remeda/vitest.config.ts"
+          ],
+          "test_files": [
+            "packages/remeda/test/size.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 10.683
+          },
+          "selection_seconds": 0.053,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 10.192
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 8.925
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed code reaches no test",
+            "selected": 353,
+            "total_tests": 353,
+            "tests": [
+              "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test-d.ts",
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/allPass.test.ts",
+              "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test-d.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/clone.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test-d.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test-d.ts",
+              "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
+              "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test-d.ts",
+              "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test-d.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test-d.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "7d731022208fb26734d291439fc52b47f6506b98",
+          "kind": "revert",
+          "base": "7d731022208fb26734d291439fc52b47f6506b98",
+          "src_files": [
+            "packages/remeda/src/dropWhile.ts",
+            "packages/remeda/src/filter.ts",
+            "packages/remeda/src/find.ts",
+            "packages/remeda/src/flatMap.ts",
+            "packages/remeda/src/forEach.ts",
+            "packages/remeda/src/internal/fusedSequence.ts",
+            "packages/remeda/src/internal/lazyEvaluator.ts",
+            "packages/remeda/src/internal/requireData.ts",
+            "packages/remeda/src/internal/types/NonEmptyPrefix.ts",
+            "packages/remeda/src/map.ts",
+            "packages/remeda/src/mapWithFeedback.ts",
+            "packages/remeda/src/pipe.ts",
+            "packages/remeda/src/takeWhile.ts",
+            "packages/remeda/src/uniqueBy.ts",
+            "packages/remeda/src/zipWith.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/differenceWith.test-prop.ts",
+            "packages/remeda/src/dropFirstBy.test.ts",
+            "packages/remeda/src/dropLast.test.ts",
+            "packages/remeda/src/dropWhile.test-prop.ts",
+            "packages/remeda/src/dropWhile.test.ts",
+            "packages/remeda/src/internal/fusedSequence.test.ts",
+            "packages/remeda/src/intersectionWith.test-prop.ts",
+            "packages/remeda/src/mapWithFeedback.test-prop.ts",
+            "packages/remeda/src/pipe.test.ts",
+            "packages/remeda/src/takeWhile.test-prop.ts",
+            "packages/remeda/src/uniqueBy.test-prop.ts",
+            "packages/remeda/src/uniqueWith.test-prop.ts",
+            "packages/remeda/src/when.test.ts",
+            "packages/remeda/test/forceFusion.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 22.2
+          },
+          "selection_seconds": 0.103,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 12.846
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 3.479
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 212,
+            "total_tests": 352,
+            "tests": [
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test-d.ts",
+              "packages/remeda/src/evolve.test.ts",
+              "packages/remeda/src/filter.test.ts",
+              "packages/remeda/src/find.test-d.ts",
+              "packages/remeda/src/find.test.ts",
+              "packages/remeda/src/findIndex.test.ts",
+              "packages/remeda/src/findLast.test-d.ts",
+              "packages/remeda/src/findLast.test.ts",
+              "packages/remeda/src/findLastIndex.test.ts",
+              "packages/remeda/src/first.test-d.ts",
+              "packages/remeda/src/first.test.ts",
+              "packages/remeda/src/firstBy.test.ts",
+              "packages/remeda/src/flat.test-d.ts",
+              "packages/remeda/src/flatMap.test-d.ts",
+              "packages/remeda/src/flatMap.test.ts",
+              "packages/remeda/src/forEach.test-d.ts"
+            ]
+          },
+          "failing_units": [
+            "packages/remeda/src/internal/fusedSequence.test.ts",
+            "packages/remeda/src/pipe.test.ts"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "c341f28abbb756b6437c9a7da468edb4528e1986",
+          "kind": "revert",
+          "base": "c341f28abbb756b6437c9a7da468edb4528e1986",
+          "src_files": [
+            "packages/remeda/src/conditional.ts",
+            "packages/remeda/src/internal/purryOn.ts",
+            "packages/remeda/src/internal/quickSelect.ts",
+            "packages/remeda/src/internal/types/HasWritableKeys.ts",
+            "packages/remeda/src/internal/types/Resolved.ts",
+            "packages/remeda/src/isEmptyish.ts",
+            "packages/remeda/src/nthBy.ts",
+            "packages/remeda/src/prop.ts",
+            "packages/remeda/src/splice.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/conditional.test.ts",
+            "packages/remeda/src/nthBy.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 9.399
+          },
+          "selection_seconds": 0.09,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 10.448
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.253
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 28,
+            "total_tests": 352,
+            "tests": [
+              "packages/remeda/src/conditional.test-d.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/groupBy.test-d.ts",
+              "packages/remeda/src/groupBy.test.ts",
+              "packages/remeda/src/indexBy.test-d.ts",
+              "packages/remeda/src/indexBy.test.ts",
+              "packages/remeda/src/isEmptyish.test-d.ts",
+              "packages/remeda/src/isEmptyish.test.ts",
+              "packages/remeda/src/meanBy.test.ts",
+              "packages/remeda/src/nthBy.test-d.ts",
+              "packages/remeda/src/nthBy.test.ts",
+              "packages/remeda/src/pipe.test.ts",
+              "packages/remeda/src/prop.test-d.ts",
+              "packages/remeda/src/prop.test.ts",
+              "packages/remeda/src/pullObject.test.ts",
+              "packages/remeda/src/rankBy.test-d.ts",
+              "packages/remeda/src/rankBy.test.ts",
+              "packages/remeda/src/sortBy.test-d.ts",
+              "packages/remeda/src/sortBy.test.ts",
+              "packages/remeda/src/sortedIndexBy.test-d.ts",
+              "packages/remeda/src/sortedLastIndexBy.test-d.ts",
+              "packages/remeda/src/splice.test-d.ts",
+              "packages/remeda/src/splice.test.ts",
+              "packages/remeda/src/sumBy.test.ts",
+              "packages/remeda/src/takeFirstBy.test-d.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "5bfad2a3bd053a2b44a0d07622e02af14170a3da",
+          "kind": "revert",
+          "base": "5bfad2a3bd053a2b44a0d07622e02af14170a3da",
+          "src_files": [
+            "packages/remeda/src/internal/purryOrderRules.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/nthBy.test.ts",
+            "packages/remeda/src/rankBy.test.ts",
+            "packages/remeda/src/sortBy.test.ts",
+            "packages/remeda/src/takeFirstBy.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 6.912
+          },
+          "selection_seconds": 0.054,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 8.212
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 1.822
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 16,
+            "total_tests": 352,
+            "tests": [
+              "packages/remeda/src/conditional.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/firstBy.test-d.ts",
+              "packages/remeda/src/firstBy.test.ts",
+              "packages/remeda/src/map.test-d.ts",
+              "packages/remeda/src/nthBy.test-d.ts",
+              "packages/remeda/src/nthBy.test.ts",
+              "packages/remeda/src/prop.test-d.ts",
+              "packages/remeda/src/rankBy.test-d.ts",
+              "packages/remeda/src/rankBy.test.ts",
+              "packages/remeda/src/sortBy.test-d.ts",
+              "packages/remeda/src/sortBy.test.ts",
+              "packages/remeda/src/takeFirstBy.test-d.ts",
+              "packages/remeda/src/takeFirstBy.test.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "b979262801004ff32efbd5254c7351804d115259",
+          "kind": "revert",
+          "base": "b979262801004ff32efbd5254c7351804d115259",
+          "src_files": [
+            "packages/remeda/src/isShallowEqual.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/isShallowEqual.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 7.234
+          },
+          "selection_seconds": 0.05,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 6.174
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 1.62
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 2,
+            "total_tests": 352,
+            "tests": [
+              "packages/remeda/src/isShallowEqual.test-d.ts",
+              "packages/remeda/src/isShallowEqual.test.ts"
+            ]
+          },
+          "failing_units": [
+            "packages/remeda/src/isShallowEqual.test.ts"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "fa1d242d1c7812820f306ecbe21548858d1d999e",
+          "kind": "revert",
+          "base": "fa1d242d1c7812820f306ecbe21548858d1d999e",
+          "src_files": [
+            "packages/remeda/eslint.config.ts",
+            "packages/remeda/src/difference.ts",
+            "packages/remeda/src/differenceWith.ts",
+            "packages/remeda/src/drop.ts",
+            "packages/remeda/src/dropFirstBy.ts",
+            "packages/remeda/src/dropLast.ts",
+            "packages/remeda/src/dropWhile.ts",
+            "packages/remeda/src/filter.ts",
+            "packages/remeda/src/firstBy.ts",
+            "packages/remeda/src/flat.ts",
+            "packages/remeda/src/flatMap.ts",
+            "packages/remeda/src/forEach.ts",
+            "packages/remeda/src/hasSubObject.ts",
+            "packages/remeda/src/internal/heap.ts",
+            "packages/remeda/src/internal/isDeepEqual.ts",
+            "packages/remeda/src/internal/lazyDataLastImplementation.ts",
+            "packages/remeda/src/internal/lazyEvaluator.ts",
+            "packages/remeda/src/internal/makeStoppable.ts",
+            "packages/remeda/src/internal/types/LazyEvaluator.ts",
+            "packages/remeda/src/intersectionWith.ts",
+            "packages/remeda/src/isDeepEqual.ts",
+            "packages/remeda/src/map.ts",
+            "packages/remeda/src/mapWithFeedback.ts",
+            "packages/remeda/src/mean.ts",
+            "packages/remeda/src/mergeDeep.ts",
+            "packages/remeda/src/omit.ts",
+            "packages/remeda/src/piped.ts",
+            "packages/remeda/src/unique.ts",
+            "packages/remeda/src/uniqueBy.ts",
+            "packages/remeda/src/uniqueWith.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/firstBy.test.ts",
+            "packages/remeda/src/internal/fusedSequence.test.ts",
+            "packages/remeda/src/internal/iterableDataFirst.test.ts",
+            "packages/remeda/src/internal/lazyControl.test-d.ts",
+            "packages/remeda/src/internal/lazyDataLastImplementation.test-d.ts",
+            "packages/remeda/src/internal/makeStoppable.test-d.ts",
+            "packages/remeda/src/internal/purryWithLazyByArity.test-d.ts",
+            "packages/remeda/src/internal/requireData.test-d.ts",
+            "packages/remeda/src/omit.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 6.475
+          },
+          "selection_seconds": 0.12,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 11.021
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 7.289
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed paths outside the test map: packages/remeda/src/internal/isDeepEqual.ts, packages/remeda/src/internal/lazyEvaluator.ts",
+            "selected": 352,
+            "total_tests": 352,
+            "tests": [
+              "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test-d.ts",
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/allPass.test.ts",
+              "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test-d.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/clone.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test-d.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test-d.ts",
+              "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
+              "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test-d.ts",
+              "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test-d.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test-d.ts"
+            ]
+          },
+          "failing_units": [
+            "packages/remeda/src/internal/lazyControl.test-d.ts",
+            "packages/remeda/src/internal/lazyDataLastImplementation.test-d.ts",
+            "packages/remeda/src/internal/makeStoppable.test-d.ts",
+            "packages/remeda/src/internal/purryWithLazyByArity.test-d.ts",
+            "packages/remeda/src/internal/requireData.test-d.ts"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "1120bf786f4c8e0f076b3d6df26906709c585f45",
+          "kind": "revert",
+          "base": "1120bf786f4c8e0f076b3d6df26906709c585f45",
+          "src_files": [
+            ".agents/skills/shadcn/assets/showcase/color-pair.tsx",
+            ".agents/skills/shadcn/assets/showcase/state-matrix.tsx",
+            ".agents/skills/shadcn/scripts/showcase-coverage.mjs",
+            ".claude/hooks/post-edit-prettier.ts",
+            "packages/remeda/src/doNothing.ts",
+            "packages/remeda/src/identity.ts",
+            "packages/remeda/src/map.ts",
+            "packages/remeda/src/pipe.ts",
+            "packages/remeda/src/piped.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/isDeepEqual.test-d.ts",
+            "packages/remeda/src/isShallowEqual.test-d.ts",
+            "packages/remeda/src/isStrictEqual.test-d.ts",
+            "packages/remeda/src/prop.test-d.ts",
+            "packages/remeda/src/prop.test.ts",
+            "packages/remeda/src/range.test.ts",
+            "packages/stackblitz-template/src/typing.test-d.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 6.778
+          },
+          "selection_seconds": 0.067,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 11.099
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 6.915
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed paths outside the test map: .agents/skills/shadcn/assets/showcase/color-pair.tsx, .agents/skills/shadcn/assets/showcase/state-matrix.tsx, .agents/skills/shadcn/scripts/showcase-coverage.mjs and 1 more",
+            "selected": 352,
+            "total_tests": 352,
+            "tests": [
+              "packages/remeda/src/add.test.ts",
+              "packages/remeda/src/addProp.test-d.ts",
+              "packages/remeda/src/addProp.test.ts",
+              "packages/remeda/src/allPass.test.ts",
+              "packages/remeda/src/anyPass.test.ts",
+              "packages/remeda/src/capitalize.test-d.ts",
+              "packages/remeda/src/capitalize.test.ts",
+              "packages/remeda/src/ceil.test.ts",
+              "packages/remeda/src/chunk.test-d.ts",
+              "packages/remeda/src/chunk.test.ts",
+              "packages/remeda/src/clamp.test.ts",
+              "packages/remeda/src/clone.test.ts",
+              "packages/remeda/src/concat.test.ts",
+              "packages/remeda/src/conditional.test-d.ts",
+              "packages/remeda/src/conditional.test.ts",
+              "packages/remeda/src/constant.test-d.ts",
+              "packages/remeda/src/constant.test.ts",
+              "packages/remeda/src/countBy.test-d.ts",
+              "packages/remeda/src/countBy.test.ts",
+              "packages/remeda/src/debounce.test-d.ts",
+              "packages/remeda/src/debounce.test.ts",
+              "packages/remeda/src/defaultTo.test-d.ts",
+              "packages/remeda/src/defaultTo.test.ts",
+              "packages/remeda/src/difference.test-d.ts",
+              "packages/remeda/src/difference.test-prop.ts",
+              "packages/remeda/src/difference.test.ts",
+              "packages/remeda/src/differenceWith.test-prop.ts",
+              "packages/remeda/src/differenceWith.test.ts",
+              "packages/remeda/src/divide.test.ts",
+              "packages/remeda/src/doNothing.test-d.ts",
+              "packages/remeda/src/doNothing.test.ts",
+              "packages/remeda/src/drop.test-d.ts",
+              "packages/remeda/src/drop.test-prop.ts",
+              "packages/remeda/src/drop.test.ts",
+              "packages/remeda/src/dropFirstBy.test-d.ts",
+              "packages/remeda/src/dropFirstBy.test-prop.ts",
+              "packages/remeda/src/dropFirstBy.test.ts",
+              "packages/remeda/src/dropLast.test-d.ts",
+              "packages/remeda/src/dropLast.test-prop.ts",
+              "packages/remeda/src/dropLast.test.ts",
+              "packages/remeda/src/dropLastWhile.test-d.ts",
+              "packages/remeda/src/dropLastWhile.test.ts",
+              "packages/remeda/src/dropWhile.test-d.ts",
+              "packages/remeda/src/dropWhile.test-prop.ts",
+              "packages/remeda/src/dropWhile.test.ts",
+              "packages/remeda/src/endsWith.test-d.ts",
+              "packages/remeda/src/endsWith.test.ts",
+              "packages/remeda/src/entries.test-d.ts",
+              "packages/remeda/src/entries.test.ts",
+              "packages/remeda/src/evolve.test-d.ts"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "28444f419440b8d9210543d1faad55ba68c56895",
+          "kind": "revert",
+          "base": "28444f419440b8d9210543d1faad55ba68c56895",
+          "src_files": [
+            "packages/docs/src/lib/to-string.ts",
+            "packages/remeda/src/purry.ts"
+          ],
+          "test_files": [
+            "packages/remeda/src/purry.test-d.ts",
+            "packages/remeda/src/purry.test.ts"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 8.191
+          },
+          "selection_seconds": 0.055,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 6.988
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 1.649
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 2,
+            "total_tests": 352,
+            "tests": [
+              "packages/remeda/src/purry.test-d.ts",
+              "packages/remeda/src/purry.test.ts"
+            ]
+          },
+          "failing_units": [
+            "packages/remeda/src/purry.test-d.ts",
+            "packages/remeda/src/purry.test.ts"
+          ],
+          "missed_units": []
+        }
+      ],
+      "summary": {
+        "cases": 11,
+        "skipped": 1,
+        "broken": 5,
+        "caught": 5,
+        "missed": 0,
+        "flaky": 0,
+        "verify_flaky": 0,
+        "missed_units": 0,
+        "verify_only_failures": 0,
+        "full_seconds": 104.77,
+        "verify_seconds": 55.5,
+        "saved_pct": 47.0,
+        "speedup": 1.89,
+        "median_full_seconds": 10.14,
+        "median_verify_seconds": 3.48,
+        "median_selection_seconds": 0.07,
+        "modes": {
+          "full": 5,
+          "selected": 6
+        },
+        "mean_selected_fraction": 0.523
+      },
+      "run": "20261219T012453Z",
+      "yonk": "yonk 0.0.1",
+      "yonk_commit": "b01d4e2b"
+    },
+    {
+      "name": "luxon",
+      "url": "https://github.com/moment/luxon",
+      "framework": "jest",
+      "head": "f427515a38f6a671f8de663e6bcc040ed81f114e",
+      "cases": [
+        {
+          "commit": "f427515a38f6a671f8de663e6bcc040ed81f114e",
+          "kind": "revert",
+          "base": "f427515a38f6a671f8de663e6bcc040ed81f114e",
+          "src_files": [
+            "src/duration.js",
+            "src/impl/util.js"
+          ],
+          "test_files": [
+            "test/duration/units.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 6.301
+          },
+          "selection_seconds": 0.047,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 3.357
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.965
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 58,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/impl/english.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js"
+            ]
+          },
+          "failing_units": [
+            "test/duration/units.test.js"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "aeb7427a8d27f9737bf6d93f836296fe964471de",
+          "kind": "revert",
+          "base": "aeb7427a8d27f9737bf6d93f836296fe964471de",
+          "src_files": [
+            "src/interval.js"
+          ],
+          "test_files": [
+            "test/interval/info.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.777
+          },
+          "selection_seconds": 0.048,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 3.473
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.92
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 53,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [
+            "test/interval/info.test.js"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "f2e767dbc74f0b037683a362571f6ec26df035db",
+          "kind": "revert",
+          "base": "f2e767dbc74f0b037683a362571f6ec26df035db",
+          "src_files": [
+            "src/datetime.js"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.674
+          },
+          "selection_seconds": 0.07,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 3.194
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.691
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 53,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "aeb07e37399b3d5ecbbb11b484ea844a6caf50c0",
+          "kind": "revert",
+          "base": "aeb07e37399b3d5ecbbb11b484ea844a6caf50c0",
+          "src_files": [
+            "src/impl/tokenParser.js"
+          ],
+          "test_files": [
+            "test/datetime/tokenParse.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.332
+          },
+          "selection_seconds": 0.037,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.754
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.537
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 53,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [
+            "test/datetime/tokenParse.test.js"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "8a798d11be628373a5f7742391162950e5b222be",
+          "kind": "revert",
+          "base": "8a798d11be628373a5f7742391162950e5b222be",
+          "src_files": [
+            "src/impl/formatter.js"
+          ],
+          "test_files": [
+            "test/duration/format.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.607
+          },
+          "selection_seconds": 0.037,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.94
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.614
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 53,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [
+            "test/duration/format.test.js"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "781d962d5e77982ba9c51a587915fd2ffd4b29d4",
+          "kind": "revert",
+          "base": "781d962d5e77982ba9c51a587915fd2ffd4b29d4",
+          "src_files": [
+            "src/duration.js"
+          ],
+          "test_files": [
+            "test/duration/format.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.654
+          },
+          "selection_seconds": 0.051,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.929
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.72
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 53,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [
+            "test/duration/format.test.js"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "d249e0eda7180720e741cab1feaebd9234dc196b",
+          "kind": "revert",
+          "base": "d249e0eda7180720e741cab1feaebd9234dc196b",
+          "src_files": [
+            "src/impl/regexParser.js"
+          ],
+          "test_files": [
+            "test/datetime/regexParse.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.661
+          },
+          "selection_seconds": 0.038,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.904
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.522
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 53,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [
+            "test/datetime/regexParse.test.js"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "9ae1ab928bab18dae0b1b788ab6aa870805860dc",
+          "kind": "revert",
+          "base": "9ae1ab928bab18dae0b1b788ab6aa870805860dc",
+          "src_files": [
+            "src/zones/fixedOffsetZone.js"
+          ],
+          "test_files": [
+            "test/zones/fixedOffset.test.js"
+          ],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 3.008
+          },
+          "selection_seconds": 0.039,
+          "full": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.806
+          },
+          "verify": {
+            "passed": false,
+            "exit": 1,
+            "seconds": 2.567
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 54,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [
+            "test/zones/fixedOffset.test.js"
+          ],
+          "missed_units": []
+        },
+        {
+          "commit": "b6b9d03709085008287ed7f4ce5067f0f4be53f2",
+          "kind": "revert",
+          "base": "b6b9d03709085008287ed7f4ce5067f0f4be53f2",
+          "src_files": [
+            "src/datetime.js"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.843
+          },
+          "selection_seconds": 0.065,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 3.613
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.819
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 52,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "6b4f7fea97e983ce84cf08c2e24aab6ab5c37478",
+          "kind": "revert",
+          "base": "6b4f7fea97e983ce84cf08c2e24aab6ab5c37478",
+          "src_files": [
+            "src/datetime.js"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.765
+          },
+          "selection_seconds": 0.078,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 3.988
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 3.004
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 52,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "651127dc694329d51b56d491c56408e9dc4e6923",
+          "kind": "revert",
+          "base": "651127dc694329d51b56d491c56408e9dc4e6923",
+          "src_files": [
+            "site/plugins/dark-theme-toggle.js"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.756
+          },
+          "selection_seconds": 0.038,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.876
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.912
+          },
+          "selection": {
+            "mode": "full",
+            "reason": "changed code reaches no test",
+            "selected": 58,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/impl/english.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        },
+        {
+          "commit": "2ed382ab0a15b0f695c5e8641161f88da68412e0",
+          "kind": "revert",
+          "base": "2ed382ab0a15b0f695c5e8641161f88da68412e0",
+          "src_files": [
+            "src/datetime.js",
+            "src/impl/conversions.js",
+            "src/impl/tokenParser.js",
+            "src/impl/util.js"
+          ],
+          "test_files": [],
+          "base_full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 3.674
+          },
+          "selection_seconds": 0.079,
+          "full": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 3.91
+          },
+          "verify": {
+            "passed": true,
+            "exit": 0,
+            "seconds": 2.76
+          },
+          "selection": {
+            "mode": "selected",
+            "reason": null,
+            "selected": 55,
+            "total_tests": 58,
+            "tests": [
+              "test/datetime/create.test.js",
+              "test/datetime/degrade.test.js",
+              "test/datetime/diff.test.js",
+              "test/datetime/dst.test.js",
+              "test/datetime/equality.test.js",
+              "test/datetime/format.test.js",
+              "test/datetime/getters.test.js",
+              "test/datetime/info.test.js",
+              "test/datetime/invalid.test.js",
+              "test/datetime/localeWeek.test.js",
+              "test/datetime/many.test.js",
+              "test/datetime/math.test.js",
+              "test/datetime/misc.test.js",
+              "test/datetime/proto.test.js",
+              "test/datetime/reconfigure.test.js",
+              "test/datetime/regexParse.test.js",
+              "test/datetime/relative.test.js",
+              "test/datetime/set.test.js",
+              "test/datetime/toFormat.test.js",
+              "test/datetime/tokenParse.test.js",
+              "test/datetime/transform.test.js",
+              "test/datetime/typecheck.test.js",
+              "test/datetime/zone.test.js",
+              "test/duration/accuracy.test.js",
+              "test/duration/create.test.js",
+              "test/duration/customMatrix.test.js",
+              "test/duration/equality.test.js",
+              "test/duration/format.test.js",
+              "test/duration/getters.test.js",
+              "test/duration/info.test.js",
+              "test/duration/invalid.test.js",
+              "test/duration/math.test.js",
+              "test/duration/parse.test.js",
+              "test/duration/proto.test.js",
+              "test/duration/reconfigure.test.js",
+              "test/duration/set.test.js",
+              "test/duration/typecheck.test.js",
+              "test/duration/units.test.js",
+              "test/info/features.test.js",
+              "test/info/listers.test.js",
+              "test/info/localeWeek.test.js",
+              "test/info/zones.test.js",
+              "test/interval/create.test.js",
+              "test/interval/format.test.js",
+              "test/interval/getters.test.js",
+              "test/interval/info.test.js",
+              "test/interval/localeWeek.test.js",
+              "test/interval/many.test.js",
+              "test/interval/parse.test.js",
+              "test/interval/proto.test.js"
+            ]
+          },
+          "failing_units": [],
+          "missed_units": []
+        }
+      ],
+      "summary": {
+        "cases": 12,
+        "skipped": 0,
+        "broken": 7,
+        "caught": 7,
+        "missed": 0,
+        "flaky": 0,
+        "verify_flaky": 0,
+        "missed_units": 0,
+        "verify_only_failures": 0,
+        "full_seconds": 38.74,
+        "verify_seconds": 33.03,
+        "saved_pct": 14.7,
+        "speedup": 1.17,
+        "median_full_seconds": 3.07,
+        "median_verify_seconds": 2.74,
+        "median_selection_seconds": 0.05,
+        "modes": {
+          "full": 1,
+          "selected": 11
+        },
+        "mean_selected_fraction": 0.93
+      },
+      "run": "20261221T212334Z",
+      "yonk": "yonk 0.0.1",
+      "yonk_commit": "befdbc6c"
+    }
+  ],
+  "totals": {
+    "cases": 23,
+    "skipped": 1,
+    "broken": 12,
+    "caught": 12,
+    "missed": 0,
+    "flaky": 0,
+    "verify_flaky": 0,
+    "missed_units": 0,
+    "verify_only_failures": 0,
+    "full_seconds": 143.52,
+    "verify_seconds": 88.53,
+    "saved_pct": 38.3,
+    "speedup": 1.62,
+    "median_full_seconds": 3.99,
+    "median_verify_seconds": 2.76,
+    "median_selection_seconds": 0.05,
+    "modes": {
+      "full": 6,
+      "selected": 17
+    },
+    "mean_selected_fraction": 0.735
+  }
+}

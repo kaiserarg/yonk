@@ -1,0 +1,138 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "hashicorp/nomad",
+ "head": "d7d6b9c2844222284be750cc647d8c363498c5b4",
+ "first_parent_commits": 1679,
+ "matched": {
+  "repair": 5,
+  "revert": 5
+ },
+ "dropped": {
+  "old_target": 3,
+  "nothing_in_window": 2
+ },
+ "repair": [
+  {
+   "sha": "f3fe893c53d20681232700eb67f89f7478c2fa4e",
+   "group": "repair",
+   "pr": 28415,
+   "time": 1786717588,
+   "title": "lint: Fix linter issue in vault hook with unrequired convert. (#28415)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d45dd6d8404922a8e7cd13c1691c6da5aa80854b",
+     "pr": 28409,
+     "hours_before": 1.6,
+     "title": "vault: don't trigger change_mode on renew (#28409)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "270ab1011e8f5269235ce71964344c65f11d6923",
+   "group": "repair",
+   "pr": 26678,
+   "time": 1756881929,
+   "title": "lint: Enable and fix SA9004 constant type lint errors. (#26678)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cddc1b0127e78f483fcdb34c8b61e720bb11f267",
+     "pr": 26673,
+     "hours_before": 20.6,
+     "title": "config: Validate keyring config to catch invalid provider types. (#26673)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9778fa49127078ae7635e6fc93641945c0edde1e",
+   "group": "repair",
+   "pr": 25540,
+   "time": 1743516584,
+   "title": "Docs: Fix broken links in main for 1.10 release  (#25540)",
+   "files": 35,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cdd40cf81bf6327baaee28d2c9aafd58cae98fab",
+     "pr": 25529,
+     "hours_before": 1.4,
+     "title": "docs: document requirements for Consul tokens in admin partitions (#25529)"
+    },
+    {
+     "sha": "e93bda31eab619c4ba9abfaea1b58d912ce2704c",
+     "pr": 25538,
+     "hours_before": 24.0,
+     "title": "Update placement.mdx (#25538)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ],
+ "revert": [
+  {
+   "sha": "4e5e3946827f531ca46706654015ef3ff9d54c53",
+   "group": "revert",
+   "pr": 28807,
+   "time": 1795685494,
+   "title": "Revert \"chore(deps): bump the go group with 20 updates\"",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c6b11c3b474d646e9324f558d6aed777a674c63a",
+     "pr": 28786,
+     "hours_before": 2.0,
+     "title": "chore(deps): bump the go group with 20 updates"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0b699996988367b5df3654bebb0b462da71daee5",
+   "group": "revert",
+   "pr": 26731,
+   "time": 1757424488,
+   "title": "Revert go-getter update (#26731)",
+   "files": 3,
+   "target": "8a96929870704e7fdcceed70b03b5b97da56eaf9",
+   "same_files": [
+    {
+     "sha": "e8d5cfb77d8c9918a5075dd178d0af9100e6e80e",
+     "pr": 26716,
+     "hours_before": 20.7,
+     "title": "chore(deps): bump github.com/hashicorp/go-plugin from 1.6.3 to 1.7.0 (#26716)"
+    },
+    {
+     "sha": "7ccd017bc833883503f241e60c1640831fd78705",
+     "pr": 26717,
+     "hours_before": 21.3,
+     "title": "chore(deps): bump github.com/prometheus/common from 0.65.0 to 0.66.1 (#26717)"
+    },
+    {
+     "sha": "1498ec6c2e6d228f95b330029e8694dd992506a8",
+     "pr": 26720,
+     "hours_before": 21.3,
+     "title": "chore(deps): bump go.etcd.io/bbolt from 1.4.2 to 1.4.3 (#26720)"
+    },
+    {
+     "sha": "49d451a1a345c035a3d821c8d6d9fe8295156d48",
+     "pr": 26718,
+     "hours_before": 22.2,
+     "title": "chore(deps): bump github.com/docker/docker (#26718)"
+    },
+    {
+     "sha": "8a96929870704e7fdcceed70b03b5b97da56eaf9",
+     "pr": 26713,
+     "hours_before": 22.3,
+     "title": "bump: go and go-getter versions (#26713)"
+    }
+   ],
+   "same_files_total": 5
+  }
+ ]
+}

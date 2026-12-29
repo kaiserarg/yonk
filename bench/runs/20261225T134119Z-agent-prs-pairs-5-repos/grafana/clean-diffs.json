@@ -1,0 +1,20 @@
+[
+ {
+  "tool": "yonk",
+  "repo": "grafana/grafana+pairs",
+  "merge": "1f66283feebb5aafdd1562c72e2b25557415df63",
+  "path": "public/app/features/dashboard-scene/mutation-api/commands/renderPlan.test.ts",
+  "verdict": "right",
+  "reason": "same code as git's merge; only the blank line between two import groups stands in another place",
+  "result_sha256": "abf69e52ce32b3ab6cd9da9c11a4d7a06611f78ffd140fe52966a2e26aa1924d"
+ },
+ {
+  "tool": "yonk",
+  "repo": "grafana/grafana+pairs",
+  "merge": "8e564fa118623d9098c01661acca5dd3c9852ca9",
+  "path": "go.mod",
+  "verdict": "right",
+  "reason": "same requirements as git's merge; the indirect requirement of theirs moves from its own line into the block of indirect ones",
+  "result_sha256": "efce86ca9182640f060c6f495463917c9f6aaabf41fcde1bba3f860d09f59b59"
+ }
+]

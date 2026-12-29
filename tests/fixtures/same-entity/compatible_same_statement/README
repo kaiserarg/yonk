@@ -1,0 +1,4 @@
+chartjs/Chart.js merge b4a06f6 (https://github.com/chartjs/Chart.js/commit/b4a06f6e3408beffb18633be1eb08b0f24c41146), file src/core/core.controller.js, reduced: ours drops an argument and theirs fixes a typo in the string argument of the same call. Both edits change different tokens of one statement; a token-level merge of that statement combines them. Same class: express 097cd0c (both edit one `var` declaration list).
+class: compatible_same_statement
+today: clean
+target: clean

@@ -1,0 +1,141 @@
+Jinja Changelog
+===============
+
+
+Version 2.10.2
+--------------
+
+_Unreleased_
+
+-  Fix Python 3.7 deprecation warnings.
+
+Version 2.10.1
+--------------
+
+Released 2019-04-06
+
+-   ``SandboxedEnvironment`` securely handles ``str.format_map`` in
+    order to prevent code execution through untrusted format strings.
+    The sandbox already handled ``str.format``.
+
+
+Version 2.10
+------------
+
+released on November 8th 2017
+
+- Added a new extension node called ``OverlayScope`` which can be used to
+  create an unoptimized scope that will look up all variables from a
+  derived context.
+- Added an ``in`` test that works like the in operator.  This can be used
+  in combination with ``reject`` and ``select``.
+- Added ``previtem`` and ``nextitem`` to loop contexts, providing access to the
+  previous/next item in the loop. If such an item does not exist, the value is
+  undefined.
+- Added ``changed(*values)`` to loop contexts, providing an easy way of
+  checking whether a value has changed since the last iteration (or rather
+  since the last call of the method)
+- Added a ``namespace`` function that creates a special object which allows
+  attribute assignment using the ``set`` tag.  This can be used to carry data
+  across scopes, e.g. from a loop body to code that comes after the loop.
+- Added a ``trimmed`` modifier to ``{% trans %}`` to strip linebreaks and
+  surrounding whitespace. Also added a new policy to enable this for all
+  ``trans`` blocks.
+- The ``random`` filter is no longer incorrectly constant folded and will
+  produce a new random choice each time the template is rendered. (`#478`_)
+- Added a ``unique`` filter. (`#469`_)
+- Added ``min`` and ``max`` filters. (`#475`_)
+- Added tests for all comparison operators: ``eq``, ``ne``, ``lt``, ``le``,
+  ``gt``, ``ge``. (`#665`_)
+- ``import`` statement cannot end with a trailing comma. (`#617`_, `#618`_)
+- ``indent`` filter will not indent blank lines by default. (`#685`_)
+- Add ``reverse`` argument for ``dictsort`` filter. (`#692`_)
+- Add a ``NativeEnvironment`` that renders templates to native Python types
+  instead of strings. (`#708`_)
+- Added filter support to the block ``set`` tag. (`#489`_)
+- ``tojson`` filter marks output as safe to match documented behavior.
+  (`#718`_)
+- Resolved a bug where getting debug locals for tracebacks could
+  modify template context.
+- Fixed a bug where having many ``{% elif ... %}`` blocks resulted in a
+  "too many levels of indentation" error.  These blocks now compile to
+  native ``elif ..:`` instead of ``else: if ..:`` (`#759`_)
+
+.. _#469: https://github.com/pallets/jinja/pull/469
+.. _#475: https://github.com/pallets/jinja/pull/475
+.. _#478: https://github.com/pallets/jinja/pull/478
+.. _#489: https://github.com/pallets/jinja/pull/489
+.. _#617: https://github.com/pallets/jinja/pull/617
+.. _#618: https://github.com/pallets/jinja/pull/618
+.. _#665: https://github.com/pallets/jinja/pull/665
+.. _#685: https://github.com/pallets/jinja/pull/685
+.. _#692: https://github.com/pallets/jinja/pull/692
+.. _#708: https://github.com/pallets/jinja/pull/708
+.. _#718: https://github.com/pallets/jinja/pull/718
+.. _#759: https://github.com/pallets/jinja/pull/759
+
+
+Version 2.9.6
+-------------
+
+(bugfix release, released on April 3rd 2017)
+
+- Fixed custom context behavior in fast resolve mode (#675)
+
+
+Version 2.9.5
+-------------
+
+(bugfix release, released on January 28th 2017)
+
+- Restored the original repr of the internal ``_GroupTuple`` because this
+  caused issues with ansible and it was an unintended change.  (#654)
+- Added back support for custom contexts that override the old ``resolve``
+  method since it was hard for people to spot that this could cause a
+  regression.
+- Correctly use the buffer for the else block of for loops.  This caused
+  invalid syntax errors to be caused on 2.x and completely wrong behavior
+  on Python 3 (#669)
+- Resolve an issue where the ``{% extends %}`` tag could not be used with
+  async environments. (#668)
+- Reduce memory footprint slightly by reducing our unicode database dump
+  we use for identifier matching on Python 3 (#666)
+- Fixed autoescaping not working for macros in async compilation mode. (#671)
+
+
+Version 2.9.4
+-------------
+
+(bugfix release, released on January 10th 2017)
+
+- Solved some warnings for string literals.  (#646)
+- Increment the bytecode cache version which was not done due to an
+  oversight before.
+- Corrected bad code generation and scoping for filtered loops.  (#649)
+- Resolved an issue where top-level output silencing after known extend
+  blocks could generate invalid code when blocks where contained in if
+  statements.  (#651)
+- Made the ``truncate.leeway`` default configurable to improve compatibility
+  with older templates.
+
+
+Version 2.9.3
+-------------
+
+(bugfix release, released on January 8th 2017)
+
+- Restored the use of blocks in macros to the extend that was possible
+  before.  On Python 3 it would render a generator repr instead of
+  the block contents. (#645)
+- Set a consistent behavior for assigning of variables in inner scopes
+  when the variable is also read from an outer scope.  This now sets the
+  intended behavior in all situations however it does not restore the
+  old behavior where limited assignments to outer scopes was possible.
+  For more information and a discussion see #641
+- Resolved an issue where ``block scoped`` would not take advantage of the
+  new scoping rules.  In some more exotic cases a variable overriden in a
+  local scope would not make it into a block.
+- Change the code generation of the ``with`` statement to be in line with the
+  new scoping rules.  This resolves some unlikely bugs in edge cases.  This
+  also introduces a new internal ``With`` node that can be used by extensions.
+

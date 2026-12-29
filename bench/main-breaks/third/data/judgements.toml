@@ -1,0 +1,803 @@
+# One entry per finding on the sample merges, judged by hand from the code. For both-edited:
+# right means the two edits affect each other enough to be worth a look.
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 0
+kind = "both-edited"
+symbol = "addDefaultsToConfig"
+verdict = "wrong"
+reason = "one side added a default for another setting than the other changed"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 1
+kind = "both-edited"
+symbol = "clientTranslationKeys"
+verdict = "wrong"
+reason = "each side added other keys to one list"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 2
+kind = "both-edited"
+symbol = "arTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 3
+kind = "both-edited"
+symbol = "azTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 4
+kind = "both-edited"
+symbol = "bgTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 5
+kind = "both-edited"
+symbol = "bnBdTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 6
+kind = "both-edited"
+symbol = "bnInTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 7
+kind = "both-edited"
+symbol = "caTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 8
+kind = "both-edited"
+symbol = "csTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 9
+kind = "both-edited"
+symbol = "daTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 10
+kind = "both-edited"
+symbol = "deTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 11
+kind = "both-edited"
+symbol = "enTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 12
+kind = "both-edited"
+symbol = "esTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 13
+kind = "both-edited"
+symbol = "etTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 14
+kind = "both-edited"
+symbol = "faTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 15
+kind = "both-edited"
+symbol = "frTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 16
+kind = "both-edited"
+symbol = "heTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 17
+kind = "both-edited"
+symbol = "hrTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 18
+kind = "both-edited"
+symbol = "huTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 19
+kind = "both-edited"
+symbol = "hyTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 20
+kind = "both-edited"
+symbol = "itTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 21
+kind = "both-edited"
+symbol = "jaTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 22
+kind = "both-edited"
+symbol = "koTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 23
+kind = "both-edited"
+symbol = "ltTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 24
+kind = "both-edited"
+symbol = "lvTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 25
+kind = "both-edited"
+symbol = "myTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 26
+kind = "both-edited"
+symbol = "nbTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 27
+kind = "both-edited"
+symbol = "nlTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 28
+kind = "both-edited"
+symbol = "plTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 29
+kind = "both-edited"
+symbol = "ptTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 30
+kind = "both-edited"
+symbol = "roTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 31
+kind = "both-edited"
+symbol = "rsTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 32
+kind = "both-edited"
+symbol = "rsLatinTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 33
+kind = "both-edited"
+symbol = "ruTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 34
+kind = "both-edited"
+symbol = "skTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 35
+kind = "both-edited"
+symbol = "slTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 36
+kind = "both-edited"
+symbol = "svTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 37
+kind = "both-edited"
+symbol = "thTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 38
+kind = "both-edited"
+symbol = "trTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 39
+kind = "both-edited"
+symbol = "ukTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 40
+kind = "both-edited"
+symbol = "viTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 41
+kind = "both-edited"
+symbol = "zhTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "12539c61d4d47aa6caac217414b3dfad676bb2f3"
+index = 42
+kind = "both-edited"
+symbol = "zhTwTranslations"
+verdict = "wrong"
+reason = "each side added other keys to one table of translations"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "9a8769967ceea55738f86bc39a750c5a906b6b57"
+index = 0
+kind = "broken-reference"
+symbol = "slug"
+verdict = "wrong"
+reason = "slug is a key taken from a property of the component; what was deleted is a member of a type in another test's generated file"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "9a8769967ceea55738f86bc39a750c5a906b6b57"
+index = 1
+kind = "broken-reference"
+symbol = "slug"
+verdict = "wrong"
+reason = "slug is a key taken from a property of the component; what was deleted is a member of a type in another test's generated file"
+
+[[finding]]
+repo = "payloadcms/payload"
+merge = "219fd01717961e69db19796d9acf8d91a53b5e36"
+index = 0
+kind = "both-edited"
+symbol = "default"
+verdict = "wrong"
+reason = "one side added a field to a test collection, the other a collection"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "00e7b5cb8a09d199e15baec7f4b469661b6817ed"
+index = 0
+kind = "both-edited"
+symbol = "describe('Workflow Controller E2E API Testing %23novu-v2')"
+verdict = "wrong"
+reason = "one side added a test about the origin of a workflow, the other tests of HTTP steps"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "00e7b5cb8a09d199e15baec7f4b469661b6817ed"
+index = 1
+kind = "both-edited"
+symbol = "UpsertWorkflowUseCase.buildSteps"
+verdict = "wrong"
+reason = "one side changed which command other methods pass on, the other added two fields to a step"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 0
+kind = "broken-reference"
+symbol = "Number"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Number; the use is JavaScript's own Number in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 1
+kind = "broken-reference"
+symbol = "String"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name String; the use is JavaScript's own String in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 2
+kind = "broken-reference"
+symbol = "Date"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Date; the use is JavaScript's own Date in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 3
+kind = "broken-reference"
+symbol = "Number"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Number; the use is JavaScript's own Number in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 4
+kind = "broken-reference"
+symbol = "Date"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Date; the use is JavaScript's own Date in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 5
+kind = "broken-reference"
+symbol = "EmailBlockTypeEnum"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name EmailBlockTypeEnum; the use is the enum of the same name in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 6
+kind = "broken-reference"
+symbol = "StepTypeEnum"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name StepTypeEnum; the use is the enum of the same name in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 7
+kind = "broken-reference"
+symbol = "Date"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Date; the use is JavaScript's own Date in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 8
+kind = "broken-reference"
+symbol = "EmailBlockTypeEnum"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name EmailBlockTypeEnum; the use is the enum of the same name in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 9
+kind = "broken-reference"
+symbol = "StepTypeEnum"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name StepTypeEnum; the use is the enum of the same name in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 10
+kind = "broken-reference"
+symbol = "Date"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Date; the use is JavaScript's own Date in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 11
+kind = "broken-reference"
+symbol = "logger"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name logger; the use is read through this in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 12
+kind = "broken-reference"
+symbol = "Date"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Date; the use is JavaScript's own Date in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 13
+kind = "broken-reference"
+symbol = "Date"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Date; the use is JavaScript's own Date in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 14
+kind = "broken-reference"
+symbol = "ExecutionDetailsSourceEnum"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name ExecutionDetailsSourceEnum; the use is the enum of the same name in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 15
+kind = "broken-reference"
+symbol = "ExecutionDetailsStatusEnum"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name ExecutionDetailsStatusEnum; the use is the enum of the same name in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 16
+kind = "broken-reference"
+symbol = "logger"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name logger; the use is a field of the class itself in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 17
+kind = "broken-reference"
+symbol = "Date"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Date; the use is JavaScript's own Date in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 18
+kind = "broken-reference"
+symbol = "logger"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name logger; the use is a field of the class itself in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 19
+kind = "broken-reference"
+symbol = "Boolean"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Boolean; the use is JavaScript's own Boolean in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 20
+kind = "broken-reference"
+symbol = "Date"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Date; the use is JavaScript's own Date in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 21
+kind = "both-edited"
+symbol = "SideNavigation"
+verdict = "wrong"
+reason = "one side changed a permission, the other the target of a link"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 22
+kind = "both-edited"
+symbol = "router"
+verdict = "wrong"
+reason = "one side changed permissions of the layout pages, the other paths of the activity pages"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 23
+kind = "both-edited"
+symbol = "ActivityFeed"
+verdict = "wrong"
+reason = "one side added tracking of a tab, the other renamed the paths and swapped the order of the tabs"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 24
+kind = "broken-reference"
+symbol = "Date"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Date; the use is JavaScript's own Date in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 25
+kind = "broken-reference"
+symbol = "Error"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name Error; the use is JavaScript's own Error in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "f9e18d8918c77679268e35511ecfb6b5d650cb47"
+index = 26
+kind = "broken-reference"
+symbol = "logger"
+verdict = "wrong"
+reason = "main deleted a generated Go server that has the name logger; the use is a field of the class itself in TypeScript"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "e2fe87a4e580617eac98170d8ca5f0c66c070489"
+index = 0
+kind = "both-edited"
+symbol = "notificationsList"
+verdict = "wrong"
+reason = "both sides ran the same formatter over a generated file and changed little else"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "e2fe87a4e580617eac98170d8ca5f0c66c070489"
+index = 1
+kind = "both-edited"
+symbol = "useNotificationsList"
+verdict = "wrong"
+reason = "both sides ran the same formatter over a generated file and changed little else"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "e2fe87a4e580617eac98170d8ca5f0c66c070489"
+index = 2
+kind = "both-edited"
+symbol = "useNotificationsListSuspense"
+verdict = "wrong"
+reason = "both sides ran the same formatter over a generated file and changed little else"
+
+[[finding]]
+repo = "novuhq/novu"
+merge = "fe007f44a4d85f0b46f9b7935439c9cd827d0140"
+index = 0
+kind = "both-edited"
+symbol = "SubscriberOverviewForm"
+verdict = "wrong"
+reason = "one side removed the warning about unsaved changes, the other moved the default values into a function"
+
+[[finding]]
+repo = "pydantic/pydantic-ai"
+merge = "2f0af094c3b6704b907a81cc48acda456c559add"
+index = 0
+kind = "both-edited"
+symbol = "function_schema"
+verdict = "wrong"
+reason = "one side added fields to what the function returns, the other passes one more argument to a call in it"
+
+[[finding]]
+repo = "vitessio/vitess"
+merge = "01a9b3dd9a0f6e49ae56b406bbe26ece9e7ce6cd"
+index = 0
+kind = "both-edited"
+symbol = "Mysqld.GetSchema"
+verdict = "wrong"
+reason = "one side changed how a text is built, the other removed a needless copy of a loop variable"
+
+[[finding]]
+repo = "DataDog/datadog-agent"
+merge = "edef109f14dbee395e884c05682d4238b3f2b887"
+index = 0
+kind = "broken-reference"
+symbol = "name"
+verdict = "wrong"
+reason = "name is a field of the test's own table of cases; what was deleted are fields and parameters of that name elsewhere"
+
+[[finding]]
+repo = "DataDog/datadog-agent"
+merge = "edef109f14dbee395e884c05682d4238b3f2b887"
+index = 1
+kind = "broken-reference"
+symbol = "name"
+verdict = "wrong"
+reason = "name is a field of the test's own table of cases; what was deleted are fields and parameters of that name elsewhere"
+
+[[finding]]
+repo = "DataDog/datadog-agent"
+merge = "edef109f14dbee395e884c05682d4238b3f2b887"
+index = 2
+kind = "duplicate-definition"
+symbol = "var ("
+verdict = "wrong"
+reason = "two var blocks in one package that declare different variables; the symbol is only the opening line of the block"
+
+[[finding]]
+repo = "DataDog/datadog-agent"
+merge = "edef109f14dbee395e884c05682d4238b3f2b887"
+index = 3
+kind = "duplicate-definition"
+symbol = "var )"
+verdict = "wrong"
+reason = "two var blocks in one package that declare different variables; the symbol is only the closing line of the block"
+
+[[finding]]
+repo = "DataDog/datadog-agent"
+merge = "edef109f14dbee395e884c05682d4238b3f2b887"
+index = 4
+kind = "broken-reference"
+symbol = "name"
+verdict = "wrong"
+reason = "name is a field of the test's own table of cases; what was deleted are fields and parameters of that name elsewhere"
+
+[[finding]]
+repo = "DataDog/datadog-agent"
+merge = "cf633cec60c45b550050955deb49191e4630b47a"
+index = 0
+kind = "both-edited"
+symbol = "TestDump"
+verdict = "wrong"
+reason = "each side added other lines to the expected text"
+
+[[finding]]
+repo = "DataDog/datadog-agent"
+merge = "cf633cec60c45b550050955deb49191e4630b47a"
+index = 1
+kind = "both-edited"
+symbol = "createFakePodAutoscaler"
+verdict = "wrong"
+reason = "each side added entries to another list of the test data"
+
+[[finding]]
+repo = "DataDog/datadog-agent"
+merge = "cf633cec60c45b550050955deb49191e4630b47a"
+index = 2
+kind = "both-edited"
+symbol = "PodAutoscalerInternal.UnmarshalJSON"
+verdict = "right"
+reason = "one side now converts every time it reads to UTC, the other added a list of recommendations with times of their own, which stay as they are"

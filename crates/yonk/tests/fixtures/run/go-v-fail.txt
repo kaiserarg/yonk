@@ -1,0 +1,18 @@
+=== RUN   TestAddMany
+--- PASS: TestAddMany (0.00s)
+=== RUN   TestAddNegative
+    calc_test.go:15: Add(-2, -2) = -4, want -5
+--- FAIL: TestAddNegative (0.00s)
+=== RUN   TestTable
+=== RUN   TestTable/one
+=== RUN   TestTable/two
+    calc_test.go:23: got 4, want 5
+--- FAIL: TestTable (0.00s)
+    --- PASS: TestTable/one (0.00s)
+    --- FAIL: TestTable/two (0.00s)
+=== RUN   TestSkipped
+    calc_test.go:29: slow
+--- SKIP: TestSkipped (0.00s)
+FAIL
+FAIL	example.com/calc	0.002s
+FAIL

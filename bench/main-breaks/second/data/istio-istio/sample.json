@@ -1,0 +1,241 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "istio/istio",
+ "pool": 2857,
+ "merges": [
+  {
+   "merge": "8653ab88c8087b10569b3bf83bf43576ed65c336",
+   "pr": 59543,
+   "kind": "squash",
+   "base": "261b63314174ae05579830f689fecd6bf8595c2e",
+   "head": "e89a94363996e26ea23817fe0feba53fbc7ee4e0",
+   "merge_base": "1abf5cf3c5d1a1b43cee17f75b64a637045badb6",
+   "title": "Update BASE_VERSION to master-2026-03-19T19-01-52 (#59543)",
+   "same_tree": true
+  },
+  {
+   "merge": "b559dcc8372dd8c79a995f5b2829cedfef7e24b9",
+   "pr": 54647,
+   "kind": "squash",
+   "base": "b2c52f7bf3566259ae24427c6f6b5da9775dfed3",
+   "head": "ad596493b2316f35db2595a9c95f2bda9a31906e",
+   "merge_base": "6b568c5d16f7e0943cd30111353b1fe1966ebe36",
+   "title": "Actually return if we get a conn write error (#54647)",
+   "same_tree": true
+  },
+  {
+   "merge": "328a06172db5800b997fd96ef9b1550f67720cba",
+   "pr": 56315,
+   "kind": "squash",
+   "base": "e9036b52fcc7263253a962107cd98bc76dc58325",
+   "head": "def05a9f28f1df599202a0ad269668b0b4125ff8",
+   "merge_base": "9c6178f51f674a609f0ce00cab2a37af596fdb65",
+   "title": "Improve ingress address resolution in integration tests flow (#56315)",
+   "same_tree": true
+  },
+  {
+   "merge": "eba7550e4afe43bc7b16f5bb087deed48b49815a",
+   "pr": 54348,
+   "kind": "squash",
+   "base": "bb158e589f3ee8ff2d3ca31ec6373cbe4ca9a3a6",
+   "head": "f5beab219b0c39bffeb9acb6eb3d4b6e754ca081",
+   "merge_base": "200d751d48721b3ddb39653cc17b23b2ef502b09",
+   "title": "Adapt telemetry api \"registry-redirector\" tests to Openshift (#54348)",
+   "same_tree": true
+  },
+  {
+   "merge": "71c84bd010504e171e61801a50be7e19fd4abe7c",
+   "pr": 56093,
+   "kind": "squash",
+   "base": "1ae1dd8f3a33732bc81ce2ab562ebbaeb4df62ee",
+   "head": "17673a0e102853ccf078b9604462c2cbc7129be5",
+   "merge_base": "bc96211d058256ad6791b66497ad92bd8a2a697a",
+   "title": "Make tolerations in istio-cni configurable via helm values (#56093)",
+   "same_tree": true
+  },
+  {
+   "merge": "ca33bd7a754d38113fb6c8e4e9ab6ca3e5d146f5",
+   "pr": 54292,
+   "kind": "squash",
+   "base": "862ef25ae9eb194c55b9b28370e194574e09eb05",
+   "head": "4af3ad2c14fa6a1cbc001a363737d27058c6533f",
+   "merge_base": "58c6a89b62958c219734a27a796d4b863f1e5a79",
+   "title": "fix istioctl pc performance issue (#54292)",
+   "same_tree": true
+  },
+  {
+   "merge": "e9a18b108549edda99a002647d8ec76ef04e62cb",
+   "pr": 61896,
+   "kind": "squash",
+   "base": "9ce3b449d2da8e7b669f19028c80bbdb5a146dd2",
+   "head": "d9958377d15be5594bb7b3ddccdb577ae19e3a62",
+   "merge_base": "ca66c728d863be4a39db259e4c390e78f4d7e0d6",
+   "title": "precompute tcp configs once and use it across all headless instances (#61896)",
+   "same_tree": true
+  },
+  {
+   "merge": "d271248a7f966d6e47669e1ad5414d00ad777763",
+   "pr": 54217,
+   "kind": "squash",
+   "base": "10a92c07d6016c6447c75cc0180dff44d349e049",
+   "head": "8a52aa590cf89303cc60adaa5a58aa091d281423",
+   "merge_base": "f8b2c7004757120be51f8cd742f0db0be672d5a8",
+   "title": "Prep for iptables idempotency by making ipset ops (safely) idempotent by doubling-down on comments (#54217)",
+   "same_tree": true
+  },
+  {
+   "merge": "4f39d5f2daf626e3dd3145a64cd93e91549509dd",
+   "pr": 60096,
+   "kind": "squash",
+   "base": "9a426f892246e3e1cf9cf7cf82e5716e60834e71",
+   "head": "35f8fd86e3f19d884284333cba4bdfbdb246a9a2",
+   "merge_base": "3dcae099a428d35af705718d3e18432fd936502f",
+   "title": "Unskip passing gateway api conformance tests (#60096)",
+   "same_tree": true
+  },
+  {
+   "merge": "2c0f4972c4b3c897057d88a9a547687cda233380",
+   "pr": 58863,
+   "kind": "squash",
+   "base": "8a7ac6f6b06cd450a7338db8f88463d9adb1e75f",
+   "head": "a6057ed1d871880db2c6ca404ff3986a4a7f1e62",
+   "merge_base": "7edcd87d02b0b983126f20af6e6c8ae0bd43b4c7",
+   "title": "Automator: update istio/client-gomaster dependency in istio/istiomaster (#58863)",
+   "same_tree": true
+  },
+  {
+   "merge": "784ffec3be0f835aa6d87cc3beaec7be7f430c1e",
+   "pr": 62156,
+   "kind": "squash",
+   "base": "a093e3f84412b343d1bc3cb7a4c2cfb3305bc3e4",
+   "head": "394228b59153d6eb74a26707d2ba8e404f2d52bd",
+   "merge_base": "e4350fd4d6c9905d9b5fe6d5c85ca7c521e45daa",
+   "title": "validation: warn on catch-all and very broad ServiceEntry addresses (#62156)",
+   "same_tree": true
+  },
+  {
+   "merge": "4d978e3a6c27cc88c2b231d88348938d6e916b8d",
+   "pr": 57286,
+   "kind": "squash",
+   "base": "19c51e3393f7825c1f164abcf333bc11f1d4ff86",
+   "head": "571470b9f63cea7f8ae19036af6b15d4686364c6",
+   "merge_base": "c8889153a751c226951fdc271472cb909e8cd3f8",
+   "title": "Automator: update common-filesmaster in istio/istiomaster (#57286)",
+   "same_tree": true
+  },
+  {
+   "merge": "d7fbd84290a88fafa39f2846466b2ebfc174480d",
+   "pr": 55046,
+   "kind": "squash",
+   "base": "3ad17647eee5b3a5b77c8f6e8229fa962cecb811",
+   "head": "4fcc2faa0fd5b10fa48634da7fd6da98f29dcb27",
+   "merge_base": "cf37b2f305d5c8a51092a849bbb7ddb7017f52d7",
+   "title": "trafficDistribution: align Envoy behavior with ambient (#55046)",
+   "same_tree": true
+  },
+  {
+   "merge": "b59d3f59928046f3a0cc64563004f70152530888",
+   "pr": 55136,
+   "kind": "squash",
+   "base": "fa1ddc106da91f1faf8a2e5dcd159c1c23149216",
+   "head": "7060037fdd7d22fc9e845e815dc56d2979e9a072",
+   "merge_base": "76571f362c475c3550fdba56e940cae9674ed284",
+   "title": "mcp: implement CRL and SAN validation for certs (#55136)",
+   "same_tree": true
+  },
+  {
+   "merge": "85bea8c9b0ae796c37dc48cf994a71be7cd1df53",
+   "pr": 55756,
+   "kind": "squash",
+   "base": "29a636f8c7df2378e3fbd16276ec437d5576bfa9",
+   "head": "6d0a7452e091c452eecc943ec5ed755b57befc4e",
+   "merge_base": "60f7f3b93370b4992a9a951ef8be9af58ebf9708",
+   "title": "make gen with latest protoc (#55756)",
+   "same_tree": true
+  },
+  {
+   "merge": "30efb2b4173e1c2d941019d5169a24d44235d434",
+   "pr": 59993,
+   "kind": "squash",
+   "base": "66e29a48247bcfa4443e8fa1d121be9a79bdc972",
+   "head": "567995ca576bc48584006706fc384e5070254833",
+   "merge_base": "c9cab83bc475896b9dbc6b843367b3fc7fbc561b",
+   "title": "Add WaypointBound status condition for WorkloadEntries (#59993)",
+   "same_tree": true
+  },
+  {
+   "merge": "960ee0da8ba06ce6d91ff9168937df6d6b93f290",
+   "pr": 61781,
+   "kind": "squash",
+   "base": "3c1a7eea42430df724f8a78f0e702778a4aa0917",
+   "head": "e2ab0e3a853ad8711e21e460b61e358e70f9e391",
+   "merge_base": "fb837ecdda01790c8dc3fbaf855d93ccf39045f2",
+   "title": "Automator: update common-filesmaster in istio/istiomaster (#61781)",
+   "same_tree": true
+  },
+  {
+   "merge": "8d5988954446622f8d58b4a074d7dec35c50fd95",
+   "pr": 62623,
+   "kind": "squash",
+   "base": "399ef1bff5261a01708c13b73a93cdc20189b08a",
+   "head": "492480b0ca5a94defcb50393e302b64b8d6a8266",
+   "merge_base": "6ecc966869fad55930e4b433e96047a0b01154fb",
+   "title": "test: embed promv1.API in mockPromAPI (#62623)",
+   "same_tree": true
+  },
+  {
+   "merge": "6dcaa0206bcaf20e3e3b4e45e9376f0f96365571",
+   "pr": 55739,
+   "kind": "squash",
+   "base": "1af31b43f16463487ec42e26c1df82218ec2359e",
+   "head": "ad6f00c2667942e19f7d9ecb1026fefea68fbe41",
+   "merge_base": "915c9e97678dc7a916ab376c52a07a7123be857a",
+   "title": "Automator: update proxymaster in istio/istiomaster (#55739)",
+   "same_tree": true
+  },
+  {
+   "merge": "130443a36a8251a601d24fd7728e424095d48ac1",
+   "pr": 57016,
+   "kind": "squash",
+   "base": "750c4effd3d03ddede72320dae2f0dedc10f06ba",
+   "head": "5a511e76546dc2f25f520eb83a1044c0eced5acb",
+   "merge_base": "7d14c80240c3de7e320a23e989c2bf6efac17d16",
+   "title": "Automator: update proxymaster in istio/istiomaster (#57016)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "7acad55d1e0ac8aefd07d84387fcb82ecb524636",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f73b4068e1f208e43a25e85347c8cfa78bca8285",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "dd6b11dc8fc67fec23d52d6c2740ac2ace50ec6c",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "5c125ce97947bf87965168e6e7ca33485337f22f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "77bfdc743714c3565c181c9b1d842af4c77fa931",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "49a80442ee0a735bce44158162c2ba010fa97493",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a029fe974ba45f9034e7302b3e8bf93a5772396b",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "51d9879758e665ab6be2f7077e526b77ce469cc2",
+   "reason": "main had not moved"
+  }
+ ]
+}

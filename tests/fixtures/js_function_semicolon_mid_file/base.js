@@ -1,0 +1,11 @@
+exports.version = '1.0.0';
+
+function a(x) {
+  return x + 1;
+};
+
+function b(x) {
+  return x * 2;
+};
+
+exports.done = true;

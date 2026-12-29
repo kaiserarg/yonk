@@ -1,0 +1,16 @@
+apiVersion: v2
+name: yonk-runner
+description: >-
+  Self-hosted Yonk runner: runs `yonk ci` in a git checkout on a
+  PersistentVolumeClaim, with all ingress and egress denied. The Helm form of
+  packaging/runner/kubernetes.yaml.
+type: application
+# The chart's own version; bump it when the templates or values change.
+version: 0.1.0
+# The Yonk release the default image tag points at. Bumped with the workspace
+# version (docs/RELEASING.md, section 2).
+appVersion: "0.0.1"
+home: https://github.com/kaiserarg/yonk
+sources:
+  - https://github.com/kaiserarg/yonk/tree/main/packaging/runner
+keywords: [yonk, merge, ci, runner]

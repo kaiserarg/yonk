@@ -1,0 +1,1152 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "novuhq/novu",
+ "head": "e23950204388dda93cce071a9160dc2f2b5c86c7",
+ "first_parent_commits": 4590,
+ "matched": {
+  "repair": 27,
+  "revert": 28
+ },
+ "dropped": {
+  "old_target": 2,
+  "nothing_in_window": 13
+ },
+ "repair": [
+  {
+   "sha": "df1c0355cb270726f6ad2efd433fec4945ea1131",
+   "group": "repair",
+   "pr": 8197,
+   "time": 1745504121,
+   "title": "fix(api-service): build (#8197)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3db367fbf5d1df46de94d07e6e49cd8fe64ca563",
+     "pr": 8186,
+     "hours_before": 6.6,
+     "title": "refactor(root): convert logger to singleton and app context (#8186)"
+    },
+    {
+     "sha": "3567e9bec47de0f76539857b912ed9cbea6343a3",
+     "pr": null,
+     "hours_before": 28.7,
+     "title": "chore(api): Align folder naming for dtos"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "878b1b538414df8d6414b9be16c359cc80351ff4",
+   "group": "repair",
+   "pr": 7885,
+   "time": 1741611086,
+   "title": "fix(novu): update subproject commit reference to fix build (#7885)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f96b4871084aed390637f805b60f93817c5982fc",
+     "pr": 7802,
+     "hours_before": 16.7,
+     "title": "fix(api-service): missing 'overrides' from get notification by id endpoint (#7802)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "31fa54f5eaeea16a3b71ca4e4f119cf0bed7ee81",
+   "group": "repair",
+   "pr": 8743,
+   "time": 1753028152,
+   "title": "fix(dashboard,api): translation master json upload (#8743)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a89dc884a8239526973a1d38990effc2f870e157",
+     "pr": 8741,
+     "hours_before": 0.8,
+     "title": "fix(dashboard,api): remove redundant translations endpoint (#8741)"
+    },
+    {
+     "sha": "e7230f567de70a238596c0bfc67b2b21785aa0e1",
+     "pr": 8733,
+     "hours_before": 22.3,
+     "title": "fix(api,dashboard): translation improvements & fixes NV-6222 (#8733)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "3e712e0442dd309e9160cdddd264084136dcddc1",
+   "group": "repair",
+   "pr": 13218,
+   "time": 1793893309,
+   "title": "fix(root): fix type errors in five tsup packages and type-check them in build fixes NV-9324 (#13218)",
+   "files": 18,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "105655c63bfcf1d9f55935cd8834dd982c5205d4",
+     "pr": 13186,
+     "hours_before": 28.0,
+     "title": "chore(root): upgrade tsup to 9 and drop the dts ignoreDeprecations fixes NV-9317 (#13186)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "80df2481f67aeca28fd10ad40732200329341033",
+   "group": "repair",
+   "pr": null,
+   "time": 1748364122,
+   "title": "fix: pnpm approved builds",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ba24087ff884f7610cd4ac3033736e3d54dbc4d3",
+     "pr": 8388,
+     "hours_before": 28.1,
+     "title": "feat(api-service): adjust locale testing groups to v2 (#8388)"
+    },
+    {
+     "sha": "65109279efc21dd6b91a932bdae27d21c4a49638",
+     "pr": null,
+     "hours_before": 33.8,
+     "title": "fix: pnpm 10 repo"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "866bd2859bca46c68b9daed9a13b8d01bfefc556",
+   "group": "repair",
+   "pr": 13208,
+   "time": 1793879982,
+   "title": "ci(root): type-check backend test files and fix their type errors fixes NV-9330 (#13208)",
+   "files": 68,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2c6546f62fa8d064887e3b65bdd13d338bfaf22b",
+     "pr": 13209,
+     "hours_before": 0.4,
+     "title": "ci(root): remove novu/ee-api's empty test setup so the public packages unit tests pass fixes NV-9340 (#13209)"
+    },
+    {
+     "sha": "6189be7c975c22874d1fa9b3cead4acfb93003ca",
+     "pr": 13200,
+     "hours_before": 16.7,
+     "title": "ci(root): read the affected project lists correctly so backend unit tests run again fixes NV-9335 (#13200)"
+    },
+    {
+     "sha": "acdb6195f07303163a710117d1be64fb2ba94bbf",
+     "pr": 13201,
+     "hours_before": 18.1,
+     "title": "chore(root): remove unused ts-loader, webpack configs and cpx fixes NV-9332 (#13201)"
+    },
+    {
+     "sha": "84237075b0414851235ba08a0aa8ac7cf74058c3",
+     "pr": 13199,
+     "hours_before": 18.3,
+     "title": "chore(root): upgrade backend Mocha to 11 so test globs work again fixes NV-9334 (#13199)"
+    },
+    {
+     "sha": "105655c63bfcf1d9f55935cd8834dd982c5205d4",
+     "pr": 13186,
+     "hours_before": 24.3,
+     "title": "chore(root): upgrade tsup to 9 and drop the dts ignoreDeprecations fixes NV-9317 (#13186)"
+    },
+    {
+     "sha": "223d4a70b553ed4d1e854b48d926fce6ac7eb78b",
+     "pr": 13190,
+     "hours_before": 29.7,
+     "title": "fix(root): resolve moderate lodash.omit prototype pollution vulnerability fixes NV-9326 (#13190)"
+    },
+    {
+     "sha": "51906fc8bba3a871d201a8ead2dcfb07c3e28da4",
+     "pr": 13188,
+     "hours_before": 40.1,
+     "title": "chore(api-service): drop the redundant swc-node/register Mocha loader fixes NV-9323 (#13188)"
+    },
+    {
+     "sha": "56c6ecc51dfeda5df673b7240be91f1b4bcfb259",
+     "pr": 13187,
+     "hours_before": 43.6,
+     "title": "chore(root): remove the unused provider generator fixes NV-9322 (#13187)"
+    },
+    {
+     "sha": "259b503351d9409bf1637d097f287b75fc0f205a",
+     "pr": 13183,
+     "hours_before": 44.6,
+     "title": "chore(api-service): bump novu/thalamus to 0.1.0-alpha.21 fixes NV-9318 (#13183)"
+    },
+    {
+     "sha": "d9687a8195bcb1bbf57c6aa948bd109a94d2fbc2",
+     "pr": 12978,
+     "hours_before": 47.1,
+     "title": "feat(api-service,mcp-server): move the MCP server into the monorepo and let the Copilot use its tools fixes NV-9111 (#12978)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "fd719e25a9aa222b825ef565d7ebc37c15768399",
+   "group": "repair",
+   "pr": 12884,
+   "time": 1791884296,
+   "title": "fix(root): type-check playground/nextjs and check it in CI fixes NV-9045 (#12884)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7f491f96ddbc9e027be9b1218c5bcae67ca1ebc0",
+     "pr": 12877,
+     "hours_before": 22.8,
+     "title": "chore(root): update sveltejs/kit to 2.70.2, vitest to 4.1.11, and nodemailer to 10.0.9 across multiple packages (#12877)"
+    },
+    {
+     "sha": "d7c8f0db1a1a85284b49cdbc677292c85f8f03d7",
+     "pr": 12865,
+     "hours_before": 26.4,
+     "title": "fix(root): resolve high next and moderate opentelemetry/instrumentation-* vulnerabilities fixes NV-9023 NV-9024 NV-9025 (#12865)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2481ce520e38d5b18c2d9a4cced1204ee897534a",
+   "group": "repair",
+   "pr": 8950,
+   "time": 1755428997,
+   "title": "fix(root): ci testing (#8950)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "abba0cf21969a5ebf15599e0346ce1ed66969b3a",
+     "pr": 8947,
+     "hours_before": 0.5,
+     "title": "fix(api-service): Update trace-log queries to contain order key (#8947)"
+    },
+    {
+     "sha": "50487a0b5acc40d1c96d18a484273bf5fad0fb6b",
+     "pr": 8940,
+     "hours_before": 4.3,
+     "title": "chore(root): Update biome to latest version 2.2.0 (#8940)"
+    },
+    {
+     "sha": "9c85445d88eac2be52e1fc4bac704bf7da211576",
+     "pr": 8912,
+     "hours_before": 4.3,
+     "title": "feat(dashboard): Command K palette for unified navigation and actions fixes NV-6516 (#8912)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "6736e40c62411388ca9aca69ed24dde04b3d4c6e",
+   "group": "repair",
+   "pr": null,
+   "time": 1738257462,
+   "title": "fix(api-service): Fix linter",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d8ba65eb8301913cba77ce35a779a3c71d376106",
+     "pr": null,
+     "hours_before": 1.3,
+     "title": "fix(api-service): Fix typo"
+    },
+    {
+     "sha": "95d2fab768c625460c89e38929c84907804c0d55",
+     "pr": null,
+     "hours_before": 2.0,
+     "title": "fix(api): Exclude support controller from OpenAPI"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5fa7fd1977d21e16ec83801ab5fe246838fd6107",
+   "group": "repair",
+   "pr": 8529,
+   "time": 1750092217,
+   "title": "fix(root): eslint errors when compiling (#8529)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "182e7c058dc9b11dd6a247474bc8bb5ae27351ca",
+     "pr": 8525,
+     "hours_before": 1.9,
+     "title": "feat(dashboard,api-service): html editor format code (#8525)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3eb546335e0fe5da1e9c5958242c99b2e244750b",
+   "group": "repair",
+   "pr": null,
+   "time": 1781598147,
+   "title": "fix(dashboard): build for vite",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "27eba6ad04955da5b512eeaf75ab13b9d8789f32",
+     "pr": 11554,
+     "hours_before": 21.8,
+     "title": "fix(root): resolve high esbuild vulnerability fixes NV-8040 (#11554)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "336e752eae69a50669cfd83c3f9299e146f01376",
+   "group": "repair",
+   "pr": 7217,
+   "time": 1733388805,
+   "title": "fix(api): next build (#7217)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "780c05c232515491faa7abb002a1c86987b585b7",
+     "pr": 7140,
+     "hours_before": 15.0,
+     "title": "fix(api): step naming (#7140)"
+    },
+    {
+     "sha": "4b0e6e204b06634c8f2cb715552c8472531aa0bc",
+     "pr": 7190,
+     "hours_before": 47.4,
+     "title": "feat(api): gracefully preview (#7190)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5428505b41a22bdcf2e0e9551631354460b4ed43",
+   "group": "repair",
+   "pr": 7373,
+   "time": 1735054294,
+   "title": "fix(dashboard): build (#7373)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cee5ac384400130e8451e44dfcfd60fc770c6810",
+     "pr": 7367,
+     "hours_before": 2.0,
+     "title": "fix(dashboard): Crate with fixes (#7367)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5de6ee78bd6e53cd1c3eff0320cad9d17c75f8f0",
+   "group": "repair",
+   "pr": 10655,
+   "time": 1776081711,
+   "title": "fix(root): exclude libs/internal-sdk from lint-staged biome formatting (#10655)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5f5efe00122d58f35cbf8e0c3a39f6c988a026e1",
+     "pr": 10666,
+     "hours_before": 21.0,
+     "title": "fix(root): resolve moderate langsmith vulnerability (#10666)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "e8efe38edf81262e696a54bb7417af8aacf3ed57",
+   "group": "revert",
+   "pr": 11101,
+   "time": 1778662599,
+   "title": "revert(dashboard): managed-runtime UI changes from #11058 fixes NV-7643 (#11101)",
+   "files": 18,
+   "target": "a9ee5c65b846ca347da0b641b23bd09b1de6a073",
+   "same_files": [
+    {
+     "sha": "a9ee5c65b846ca347da0b641b23bd09b1de6a073",
+     "pr": 11058,
+     "hours_before": 11.4,
+     "title": "feat(api-service): managed-runtime mode with Claude Platform integration fixes NV-7618 (#11058)"
+    },
+    {
+     "sha": "5414857656b3a112c049a8663cfd8ee4f079cc47",
+     "pr": 11074,
+     "hours_before": 24.7,
+     "title": "chore(dashboard): dispatch - reuse existing agent routes fixes NV-7624 (#11074)"
+    },
+    {
+     "sha": "b8b6cd479320bec2c996bf9c676e48e708e84b0f",
+     "pr": 11065,
+     "hours_before": 43.6,
+     "title": "feat(dashboard): use org name in agent creation modal placeholders (fixes NV-7622) (#11065)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "3f0efc02bc34ebdc73033cb3055d0ab4148466da",
+   "group": "revert",
+   "pr": 7466,
+   "time": 1736354909,
+   "title": "Revert \"feat(root, api-service, worker, ws, webhook): migrate from aws ssm to aws secret manager\" (#7466)",
+   "files": 19,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3abfb01d85e989fb9bcb1c3cebf9ae2b0bc4b9f9",
+     "pr": 7409,
+     "hours_before": 3.8,
+     "title": "feat(root, api-service, worker, ws, webhook): migrate from aws ssm to aws secret manager (#7409)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8579d89e135d0822d3b9e588210936100fc1bcd3",
+   "group": "revert",
+   "pr": null,
+   "time": 1738692899,
+   "title": "Revert \"fix(js): Await read action in Inbox (#7653)\"",
+   "files": 13,
+   "target": "2a2d18820e2e11dd2504be57279129c59ad2e86b",
+   "same_files": [
+    {
+     "sha": "2a2d18820e2e11dd2504be57279129c59ad2e86b",
+     "pr": 7653,
+     "hours_before": 1.3,
+     "title": "fix(js): Await read action in Inbox (#7653)"
+    },
+    {
+     "sha": "6982d94f91f104301ccc9acf9da344852386865b",
+     "pr": 7640,
+     "hours_before": 7.3,
+     "title": "refactor(api-service): centralize auth into novu/api and reduce DI complexity (#7640)"
+    },
+    {
+     "sha": "5a8df5295575a3619cf8b28c3d3592a42e4e82cf",
+     "pr": null,
+     "hours_before": 8.5,
+     "title": "fix(root): Specify a specific Node LTS version to stop the corepack issue"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "8eafa29bb29c885bae1d67a7a20cc55c18f69fbd",
+   "group": "revert",
+   "pr": null,
+   "time": 1774437456,
+   "title": "Revert \"fix(js): bundle Solid ecosystem deps to prevent React is not defined error (#10429)\"",
+   "files": 4,
+   "target": "2c6db4b9f1e3991b93aef1a8677e9b3d9759376c",
+   "same_files": [
+    {
+     "sha": "2c6db4b9f1e3991b93aef1a8677e9b3d9759376c",
+     "pr": 10429,
+     "hours_before": 1.5,
+     "title": "fix(js): bundle Solid ecosystem deps to prevent React is not defined error (#10429)"
+    },
+    {
+     "sha": "f1838ea8455441d359d65a413ed1cbe6202c02a5",
+     "pr": 10432,
+     "hours_before": 1.5,
+     "title": "fix(root): resolve devalue, langsmith, and svelte vulnerabilities (#10432)"
+    },
+    {
+     "sha": "ed9fb50f70087fd56b1745901d259176206367b7",
+     "pr": 10442,
+     "hours_before": 2.4,
+     "title": "fix(root): resolve octokit/request-error, octokit/plugin-paginate-rest, and octokit/request vulnerabilities (#10442)"
+    },
+    {
+     "sha": "8609dc2226caecd626a94e5e6e1f570515877baf",
+     "pr": 10455,
+     "hours_before": 2.4,
+     "title": "fix(root): resolve braces and fast-xml-parser dependency vulnerabilities (#10455)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "79fc7b27f7cb981fe4e436de834e1b9d4b236ee5",
+   "group": "revert",
+   "pr": null,
+   "time": 1742552145,
+   "title": "Revert \"fix(api-service): remove-lock-from-cached-entity (#7923)\"",
+   "files": 46,
+   "target": "20258daa87b1d439b588d84b4cbc2145cb43af6a",
+   "same_files": [
+    {
+     "sha": "01908ff322bc3917fc15280ac163d88ed76bf320",
+     "pr": 7921,
+     "hours_before": 16.7,
+     "title": "refactor(root): html sanitization (#7921)"
+    },
+    {
+     "sha": "20258daa87b1d439b588d84b4cbc2145cb43af6a",
+     "pr": 7923,
+     "hours_before": 18.8,
+     "title": "fix(api-service): remove-lock-from-cached-entity (#7923)"
+    },
+    {
+     "sha": "bcc4f421545c545a34c61e8b38914363cf5e38b5",
+     "pr": 7935,
+     "hours_before": 21.1,
+     "title": "feat(api-service): convert email css classes to inline styles (#7935)"
+    },
+    {
+     "sha": "1e3a688907e63b119eeed61d670eb7facf4ced86",
+     "pr": 6945,
+     "hours_before": 22.0,
+     "title": "feat(framework): add class-validator support (#6945)"
+    },
+    {
+     "sha": "14d66feaaad6a62808f28f32f1fec6b99b0a298b",
+     "pr": null,
+     "hours_before": 36.2,
+     "title": "fix(dashboard): Add Inline image to available blocks"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "7be2e739085cec3cc08f71c3c46425ad38ec8ef9",
+   "group": "revert",
+   "pr": null,
+   "time": 1747864839,
+   "title": "Revert \"fix: cacheable op\"",
+   "files": 14,
+   "target": "2c345c5f11247bdd0d5a87dd81f3e35453dae989",
+   "same_files": [
+    {
+     "sha": "2c345c5f11247bdd0d5a87dd81f3e35453dae989",
+     "pr": null,
+     "hours_before": 1.6,
+     "title": "fix: cacheable op"
+    },
+    {
+     "sha": "16ea11e93557103b33a424407471ee6d687b4077",
+     "pr": null,
+     "hours_before": 1.7,
+     "title": "Revert \"ci(api-service): remove --skip-nx-cache for optimized builds (#8365)\""
+    },
+    {
+     "sha": "a16f91980e151b6daf00aaa1d8b48e4e05c41470",
+     "pr": 8365,
+     "hours_before": 2.2,
+     "title": "ci(api-service): remove --skip-nx-cache for optimized builds (#8365)"
+    },
+    {
+     "sha": "9d0ae2ceea844be080b24dd6d0e40b538fea697c",
+     "pr": 8361,
+     "hours_before": 5.6,
+     "title": "feat(root): upgrade nx to v21.0.4 and update nx.json configuration (#8361)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "e410af25bd1549c606cda9f21d36af2004e25f32",
+   "group": "revert",
+   "pr": null,
+   "time": 1748165993,
+   "title": "Revert \"Reapply \"chore(root): upgrade pnpm to v10.11.0 (#8374)\"\"",
+   "files": 11,
+   "target": "68b247de2ad32160416e1d3921b0d6e0f4461475",
+   "same_files": [
+    {
+     "sha": "68b247de2ad32160416e1d3921b0d6e0f4461475",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "Reapply \"chore(root): upgrade pnpm to v10.11.0 (#8374)\""
+    },
+    {
+     "sha": "4891941aa6136b5b7ae17327a52d767c5f47c53b",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "Revert \"chore(root): upgrade pnpm to v10.11.0 (#8374)\""
+    },
+    {
+     "sha": "10145307d44cb13c560134b6a943862d48e65ed1",
+     "pr": 8374,
+     "hours_before": 3.6,
+     "title": "chore(root): upgrade pnpm to v10.11.0 (#8374)"
+    },
+    {
+     "sha": "3a2e3e9fcab00632657d4de0594f91fe163ff228",
+     "pr": 8373,
+     "hours_before": 21.3,
+     "title": "ci(root): Fix reusable cache with nx (#8373)"
+    },
+    {
+     "sha": "79d8daebd931232d8f41ef01b91ed552251c1250",
+     "pr": 8363,
+     "hours_before": 46.6,
+     "title": "fix(api): Update mocha configuration to use SWC instead of ts-node (#8363)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "d33b2d235699e924e43e9a9af698480f54866d90",
+   "group": "revert",
+   "pr": null,
+   "time": 1781595756,
+   "title": "Revert \"Update generate-managed-agent.usecase.ts\"",
+   "files": 1,
+   "target": "bcb8cbca61f3924e1e8c70d774f421e18f9de4c9",
+   "same_files": [
+    {
+     "sha": "bcb8cbca61f3924e1e8c70d774f421e18f9de4c9",
+     "pr": null,
+     "hours_before": 47.8,
+     "title": "Update generate-managed-agent.usecase.ts"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1dee06e512345e9df62422ff8a65c2feba648a11",
+   "group": "revert",
+   "pr": null,
+   "time": 1743029007,
+   "title": "Revert \"chore(deps-dev): bump vite from 4.5.2 to 4.5.10 (#7999)\"",
+   "files": 4,
+   "target": "4cb7e5b4f877916742a13775b6051c48e5fbe5f9",
+   "same_files": [
+    {
+     "sha": "4cb7e5b4f877916742a13775b6051c48e5fbe5f9",
+     "pr": 7999,
+     "hours_before": 0.0,
+     "title": "chore(deps-dev): bump vite from 4.5.2 to 4.5.10 (#7999)"
+    },
+    {
+     "sha": "b2ee12580ecaeda21b836ff779d31479d2bc4ed9",
+     "pr": 7998,
+     "hours_before": 30.7,
+     "title": "fix(dashboard): email editor alignment fallback (#7998)"
+    },
+    {
+     "sha": "6c1bb309b61743cebc9cbb7c9982f5727e9edce8",
+     "pr": 7996,
+     "hours_before": 35.7,
+     "title": "fix(dashboard): show preview only if item visible in menu (#7996)"
+    },
+    {
+     "sha": "263f1ee09d3f285e94c3c77df46faacd3443b7a2",
+     "pr": 7989,
+     "hours_before": 37.4,
+     "title": "chore(api-service,dashboard): bump Maily version (#7989)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "4891941aa6136b5b7ae17327a52d767c5f47c53b",
+   "group": "revert",
+   "pr": null,
+   "time": 1748164730,
+   "title": "Revert \"chore(root): upgrade pnpm to v10.11.0 (#8374)\"",
+   "files": 11,
+   "target": "10145307d44cb13c560134b6a943862d48e65ed1",
+   "same_files": [
+    {
+     "sha": "10145307d44cb13c560134b6a943862d48e65ed1",
+     "pr": 8374,
+     "hours_before": 3.2,
+     "title": "chore(root): upgrade pnpm to v10.11.0 (#8374)"
+    },
+    {
+     "sha": "3a2e3e9fcab00632657d4de0594f91fe163ff228",
+     "pr": 8373,
+     "hours_before": 20.9,
+     "title": "ci(root): Fix reusable cache with nx (#8373)"
+    },
+    {
+     "sha": "79d8daebd931232d8f41ef01b91ed552251c1250",
+     "pr": 8363,
+     "hours_before": 46.2,
+     "title": "fix(api): Update mocha configuration to use SWC instead of ts-node (#8363)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "852db32993168ae98c9b0095fda7678b5918617a",
+   "group": "revert",
+   "pr": 9938,
+   "time": 1769697702,
+   "title": "revert(api-service): migration 3 changes (#9938)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "92e2666daaed1706e217e25744f74c8cf42614e8",
+     "pr": 9927,
+     "hours_before": 1.8,
+     "title": "refactor(api-service): analytics data remodeling (#9927)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1240b6e69ca14cbafe150d0ced5118d0fd07f67d",
+   "group": "revert",
+   "pr": 8083,
+   "time": 1744033506,
+   "title": "Revert \"fix(js,react,next): Named type exports\" (#8083)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "143662774258c1a39a3e589d0d93262f802d68f0",
+     "pr": 8080,
+     "hours_before": 0.1,
+     "title": "fix(js,react,next): Named type exports (#8080)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "adde8dd899d826abad39e9ab13c2b62f6321ba69",
+   "group": "revert",
+   "pr": 7206,
+   "time": 1733259694,
+   "title": "Revert \"fix(js): Remove novu/shared dependency\" (#7206)",
+   "files": 13,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8a2352086a027f0ee5775f58f980ccb1c3064047",
+     "pr": 6906,
+     "hours_before": 5.9,
+     "title": "fix(js): Remove novu/shared dependency (#6906)"
+    },
+    {
+     "sha": "c89d5d6ad94226b72e24c514ee2d413a90e90dff",
+     "pr": 7193,
+     "hours_before": 11.8,
+     "title": "refactor(dashboard): use the update motion library instead of framer-motion (#7193)"
+    },
+    {
+     "sha": "d8a7db6015fdac4e217546a28734c0de270fd51f",
+     "pr": 7166,
+     "hours_before": 24.0,
+     "title": "feat(api): converted bulk trigger to use SDK (#7166)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "16ea11e93557103b33a424407471ee6d687b4077",
+   "group": "revert",
+   "pr": null,
+   "time": 1747858658,
+   "title": "Revert \"ci(api-service): remove --skip-nx-cache for optimized builds (#8365)\"",
+   "files": 13,
+   "target": "a16f91980e151b6daf00aaa1d8b48e4e05c41470",
+   "same_files": [
+    {
+     "sha": "a16f91980e151b6daf00aaa1d8b48e4e05c41470",
+     "pr": 8365,
+     "hours_before": 0.5,
+     "title": "ci(api-service): remove --skip-nx-cache for optimized builds (#8365)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4a94bea1bf808344aaaada974857ce102b1654fb",
+   "group": "revert",
+   "pr": null,
+   "time": 1757861223,
+   "title": "Revert \"perf(api-service): Refactor preference merging and template selection logic (#9132)\"",
+   "files": 17,
+   "target": "ef41079d6b987928b94e6a0558b2b6d5c3a3ce35",
+   "same_files": [
+    {
+     "sha": "ef41079d6b987928b94e6a0558b2b6d5c3a3ce35",
+     "pr": 9132,
+     "hours_before": 1.2,
+     "title": "perf(api-service): Refactor preference merging and template selection logic (#9132)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ff93a41a3e24ccaa0fe5400f0b95cd21e523414c",
+   "group": "revert",
+   "pr": null,
+   "time": 1770973836,
+   "title": "Revert \"fix(dashboard): enhance workflow step control management with override functionality (#10029)\"",
+   "files": 6,
+   "target": "617cbf74c26228bdde88ba94a260ad862493ceb6",
+   "same_files": [
+    {
+     "sha": "617cbf74c26228bdde88ba94a260ad862493ceb6",
+     "pr": 10029,
+     "hours_before": 0.7,
+     "title": "fix(dashboard): enhance workflow step control management with override functionality (#10029)"
+    },
+    {
+     "sha": "5a814b2fdf1089fb9c36c82df60eeb8de5b35721",
+     "pr": 10018,
+     "hours_before": 1.8,
+     "title": "fix(dashboard): Override defaults toggle save fixes NV-7112 (#10018)"
+    },
+    {
+     "sha": "92342022a0887539fada49e7983a416631b24ef1",
+     "pr": 10021,
+     "hours_before": 17.8,
+     "title": "refactor(api-service, worker): Preference optimization flows (#10021)"
+    },
+    {
+     "sha": "1a6981616d807d0b8177ccf41a50a8905d148a6f",
+     "pr": 10013,
+     "hours_before": 36.8,
+     "title": "fix(dashboard): email step block editor content not saved after refresh fixes NV-7106 (#10013)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "700dd7983e6f8413bc842e394a8bdcbeb17f28c2",
+   "group": "revert",
+   "pr": 13482,
+   "time": 1795620355,
+   "title": "revert(root): remove toolsets from the hosted MCP server fixes NV-9600 (#13482)",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a9338365c2ce138c0540b44a4023590d6bc502ab",
+     "pr": 13475,
+     "hours_before": 1.5,
+     "title": "feat(root): add toolsets to the hosted MCP server fixes NV-9600 (#13475)"
+    },
+    {
+     "sha": "4e05ba7bdcd4a3abc781bcaba63c8256acb5851e",
+     "pr": 13409,
+     "hours_before": 4.6,
+     "title": "feat(root): add a subscriber reachability tool to the MCP server fixes NV-9541 (#13409)"
+    },
+    {
+     "sha": "88135c99e9219feb955b407ed86b394bceb22842",
+     "pr": 13408,
+     "hours_before": 21.7,
+     "title": "feat(api-service,dashboard): Copilot on the Integrations page fixes NV-9540 (#13408)"
+    },
+    {
+     "sha": "2e89d84473a0da973f334944a5d9da816811780a",
+     "pr": 13406,
+     "hours_before": 25.4,
+     "title": "feat(dashboard,api-service,shared): open the Copilot on the Activity page fixes NV-9538 (#13406)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "f74d062c42a6e8ec9abee9efe6bee18c8aefadff",
+   "group": "revert",
+   "pr": 10858,
+   "time": 1777123756,
+   "title": "revert(dashboard): revert \"clean up dangling integration links on provider switch\" fixes NV-7408 (#10858)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "65263aea7ebd472b482c9c11cb327c2abcc17f22",
+     "pr": 10857,
+     "hours_before": 0.5,
+     "title": "fix(dashboard): clean up dangling integration links on provider switch in setup guide fixes NV-7408 (#10857)"
+    },
+    {
+     "sha": "33aa8cc5320223b8929ce55afa33ccf58e68cf75",
+     "pr": 10842,
+     "hours_before": 27.2,
+     "title": "fix(dashboard): persist agent provider selection across page navigation fixes NOV-7404 (#10842)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7e61bcaf8bc1a4d9eccb3ca941c393d597938be8",
+   "group": "revert",
+   "pr": null,
+   "time": 1755672982,
+   "title": "revert: revert MRK-1000 commit that caused code deletion",
+   "files": 190,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7e641c04164fab6b44d8d5ef7e5133981900a0e8",
+     "pr": 8933,
+     "hours_before": 18.5,
+     "title": "chore(api-service,dashboard): removed layouts and html editor feature flags (#8933)"
+    },
+    {
+     "sha": "a06435e7e30fd4eaa5ac9a5c06898c0a3dc361de",
+     "pr": 8945,
+     "hours_before": 19.8,
+     "title": "feat(dashboard): edited the product onboarding fixes MRK-1000 (#8945)"
+    },
+    {
+     "sha": "fd79df93a48f7a6dbaa5fcd91d70ea70b4da1830",
+     "pr": 8941,
+     "hours_before": 35.7,
+     "title": "fix(dashboard): email editor focus loss on first character fixes NV-6511 (#8941)"
+    },
+    {
+     "sha": "9488f6dec901f61cbf4498408300dc927ae6df48",
+     "pr": 8961,
+     "hours_before": 35.7,
+     "title": "fix(dashboard): Delay activity refetch by 5 seconds for async inserts (#8961)"
+    },
+    {
+     "sha": "c15ba07db471eed5ad26148c7d713ace261163bb",
+     "pr": null,
+     "hours_before": 36.3,
+     "title": "feat: adjust base docker image"
+    },
+    {
+     "sha": "c5434a60bfc862805f3f7429a6d1d1a9dca80e65",
+     "pr": null,
+     "hours_before": 38.3,
+     "title": "fix(root): simplify container setup"
+    },
+    {
+     "sha": "7f592f8bc2b991772014ec3180f1c69e71e2e5c2",
+     "pr": 8962,
+     "hours_before": 40.4,
+     "title": "chore(js): inbox adjust severity colors (#8962)"
+    },
+    {
+     "sha": "70ccc22ec45157efd78b0e7e2d07152b9f647648",
+     "pr": null,
+     "hours_before": 42.2,
+     "title": "fix(dashboard): remove webhooks and schema beta flags"
+    },
+    {
+     "sha": "bb5f24a25c668a02a4f086dfc89a7045a798c549",
+     "pr": 8960,
+     "hours_before": 42.3,
+     "title": "fix(dashboard): Fix Auth type on requests logs  fixes NV-6528 (#8960)"
+    },
+    {
+     "sha": "f9c21722bfa754a17b832b88bef8745ae2d9b52f",
+     "pr": 8959,
+     "hours_before": 43.3,
+     "title": "feat(dashboard): modified the source from which the changelog entries are being fetched fixes MRK-1001 (#8959)"
+    },
+    {
+     "sha": "81be0ea1ce56b38613796e3bff80259569e80a5b",
+     "pr": null,
+     "hours_before": 43.7,
+     "title": "fix(): api path for curl command"
+    },
+    {
+     "sha": "ebe7bde0f5d3ab961a85da6c140f6d28c3182f78",
+     "pr": 8956,
+     "hours_before": 45.8,
+     "title": "feat(api-service): enhance activity feed request with traces fixes NV-6523 (#8956)"
+    }
+   ],
+   "same_files_total": 12
+  },
+  {
+   "sha": "eb19786a05b35633f3799f8514326501814554e5",
+   "group": "revert",
+   "pr": null,
+   "time": 1778855165,
+   "title": "Revert \"chore(root): add pnpm options to .npmrc-cloud fixes NV-7670 (#11137)\"",
+   "files": 1,
+   "target": "95b4e42ba7597affa88a44f0d6c90dbf23ef310d",
+   "same_files": [
+    {
+     "sha": "95b4e42ba7597affa88a44f0d6c90dbf23ef310d",
+     "pr": 11137,
+     "hours_before": 1.7,
+     "title": "chore(root): add pnpm options to .npmrc-cloud fixes NV-7670 (#11137)"
+    },
+    {
+     "sha": "2ebf4589dc43105ef08a0aecd5a689a702b74a11",
+     "pr": 11130,
+     "hours_before": 3.0,
+     "title": "chore(root): upgrade pnpm to v11.0.9 across the monorepo fixes NV-7625 (#11130)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6b6a4c6e9c70371306824a3643a6c9b7f62deb39",
+   "group": "revert",
+   "pr": null,
+   "time": 1742822202,
+   "title": "Revert \"fix(root): Stop updating lock-file when releasing new packages\"",
+   "files": 1,
+   "target": "2107336ae251a3b8908933d6b264b7c12e70dedc",
+   "same_files": [
+    {
+     "sha": "2107336ae251a3b8908933d6b264b7c12e70dedc",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "fix(root): Stop updating lock-file when releasing new packages"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d29e07227bc54e475acfe9fd67246be0537f6143",
+   "group": "revert",
+   "pr": null,
+   "time": 1757601236,
+   "title": "Revert \"fix(api-service): update ENTRYPOINT command in Dockerfile to remove p… (#9122)\"",
+   "files": 1,
+   "target": "05f8ab781cf055b056c386d75e42212e5d8e5bc3",
+   "same_files": [
+    {
+     "sha": "05f8ab781cf055b056c386d75e42212e5d8e5bc3",
+     "pr": 9122,
+     "hours_before": 0.4,
+     "title": "fix(api-service): update ENTRYPOINT command in Dockerfile to remove p… (#9122)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f5d32d7850f3d514d6e162aee82efed23d2a434a",
+   "group": "revert",
+   "pr": 9593,
+   "time": 1764683983,
+   "title": "Revert \"fix(workflows): conditionally create pull request based on nightly input (#9592)\" (#9593)",
+   "files": 1,
+   "target": "181ae7ef86e97ea97d099083b2f566897b27cafb",
+   "same_files": [
+    {
+     "sha": "181ae7ef86e97ea97d099083b2f566897b27cafb",
+     "pr": 9592,
+     "hours_before": 2.4,
+     "title": "fix(workflows): conditionally create pull request based on nightly input (#9592)"
+    },
+    {
+     "sha": "90e206af12965aad38de1ecb7565f65e62f19fd7",
+     "pr": 9591,
+     "hours_before": 2.5,
+     "title": "fix(workflows): update nightly publish command to include --tag argument (#9591)"
+    },
+    {
+     "sha": "474f9cfa9686ff9e2dd1e3fbd807349f915024b7",
+     "pr": 9588,
+     "hours_before": 2.8,
+     "title": "chore(workflows): update release-packages.yml to add NX_CLOUD_ACCESS_TOKEN environment variable (#9588)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "981ecb3d1c5a48f28de6f37daf5b7c8728d4270a",
+   "group": "revert",
+   "pr": null,
+   "time": 1751195928,
+   "title": "Revert \"fix(dashboard): Remove testData prop from TestWorkflowDrawer (#8607)\"",
+   "files": 3,
+   "target": "412aa422ce53e42ff9e8c85d6728c0029c01ce66",
+   "same_files": [
+    {
+     "sha": "412aa422ce53e42ff9e8c85d6728c0029c01ce66",
+     "pr": 8607,
+     "hours_before": 3.4,
+     "title": "fix(dashboard): Remove testData prop from TestWorkflowDrawer (#8607)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d1c386585c731ec5b91b0384eb62157ea8045865",
+   "group": "revert",
+   "pr": null,
+   "time": 1733316609,
+   "title": "Revert \"Revert \"fix(js): Remove novu/shared dependency\" (#7206)\"",
+   "files": 13,
+   "target": "adde8dd899d826abad39e9ab13c2b62f6321ba69",
+   "same_files": [
+    {
+     "sha": "a3db1b3c05b1c1ff3ad6b4056640587a6a9ff916",
+     "pr": 7154,
+     "hours_before": 1.0,
+     "title": "feat(dashboard): Inbox starter onboarding page (#7154)"
+    },
+    {
+     "sha": "adde8dd899d826abad39e9ab13c2b62f6321ba69",
+     "pr": 7206,
+     "hours_before": 15.8,
+     "title": "Revert \"fix(js): Remove novu/shared dependency\" (#7206)"
+    },
+    {
+     "sha": "8a2352086a027f0ee5775f58f980ccb1c3064047",
+     "pr": 6906,
+     "hours_before": 21.7,
+     "title": "fix(js): Remove novu/shared dependency (#6906)"
+    },
+    {
+     "sha": "c89d5d6ad94226b72e24c514ee2d413a90e90dff",
+     "pr": 7193,
+     "hours_before": 27.6,
+     "title": "refactor(dashboard): use the update motion library instead of framer-motion (#7193)"
+    },
+    {
+     "sha": "d8a7db6015fdac4e217546a28734c0de270fd51f",
+     "pr": 7166,
+     "hours_before": 39.9,
+     "title": "feat(api): converted bulk trigger to use SDK (#7166)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "fb2183f24123a6d03c3123a70975bcea425935ae",
+   "group": "revert",
+   "pr": 11304,
+   "time": 1779801553,
+   "title": "revert(api-service): Set managed agent default permission to always_ask (#11304)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0f38e8939efe62050465f3fc9211de1364e0600a",
+     "pr": 11276,
+     "hours_before": 19.7,
+     "title": "fix(shared): default managed-agent MCP toolsets to always_allow fixes NV-7809 (#11276)"
+    },
+    {
+     "sha": "34b3841c2756eddb5741f020a54a841f18cc8fbf",
+     "pr": 11266,
+     "hours_before": 22.2,
+     "title": "fix(shared): separate MCP toolsets from builtin tools in Anthropic parsing fixes NV-7798 (#11266)"
+    },
+    {
+     "sha": "a95db0dc4039f190d24563a72e1e5177287a98f2",
+     "pr": 11264,
+     "hours_before": 22.8,
+     "title": "feat(worker, api-service): add AWS Claude managed runtime with API key auth fixes NV-7788 (#11264)"
+    }
+   ],
+   "same_files_total": 3
+  }
+ ]
+}

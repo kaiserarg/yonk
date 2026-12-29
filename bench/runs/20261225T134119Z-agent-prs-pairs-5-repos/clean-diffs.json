@@ -1,0 +1,11 @@
+[
+ {
+  "tool": "yonk",
+  "repo": "microsoft/vscode+pairs",
+  "merge": "6cbbb9e415d8f8219ad912994b238a844495087c",
+  "path": "src/vs/workbench/contrib/chat/browser/chatWidget.ts",
+  "verdict": "right",
+  "reason": "same code as git's merge; one import line and one field with a literal initial value stand in another place, and nothing depends on their order",
+  "result_sha256": "151f18fd8a445e08377ecd6f7dc34a8fdeb5868498b42447816479953c6bb909"
+ }
+]

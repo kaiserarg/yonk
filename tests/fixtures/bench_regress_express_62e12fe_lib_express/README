@@ -1,0 +1,9 @@
+expressjs/express merge 62e12fe (https://github.com/expressjs/express/commit/62e12fe7105b552e70f32a9b288dcaf695f04737), file lib/express.js, full files as the benchmark replays them: the false clean merge of bead yonk-slg.40, pinned unminimised (bead yonk-slg.41). Yonk must conflict. expected.js is git's conflicted merge-file result.
+expect: conflict
+
+Ours (5.x) deletes the top-level `[ 'bodyParser', ... ].forEach(...)`
+statement that makes removed middleware names throw. Theirs (4.x) edits it
+and adds `exports.urlencoded = bodyParser.urlencoded` on the line above.
+Git conflicts (delete versus modify). Yonk on main before yonk-slg.40 merged
+these cleanly and silently kept the deleted statement; the minimised case is
+bench_regress_express_62e12fe_removed_middleware.

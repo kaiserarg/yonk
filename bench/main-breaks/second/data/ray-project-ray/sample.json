@@ -1,0 +1,221 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "ray-project/ray",
+ "pool": 9612,
+ "merges": [
+  {
+   "merge": "7beea563a67fa6c9685643db0735aae4a9da8028",
+   "pr": 52458,
+   "kind": "squash",
+   "base": "683ad33eae163aaa797bd088da74751cb97721d4",
+   "head": "34c49a417fc5dd8719e7cbd876924ae70da84c2f",
+   "merge_base": "5823180225065671c76f8c4e14e25059eab64cae",
+   "title": "[core][autoscaler] always add `Total` to ray status section titles (#52458)",
+   "same_tree": true
+  },
+  {
+   "merge": "d6d50a35eb6f8225662372762ae5e8158911203c",
+   "pr": 57859,
+   "kind": "squash",
+   "base": "6cbe29d1dcdb93f9a84d16187572fb3950ff6d36",
+   "head": "d5a1d48613ae452d822c4ebcba6354da2bbbb78c",
+   "merge_base": "1e38c9408caa92c675f0aa3e8bb60409c2d9159f",
+   "title": "[Data] Fix type annotation for `actor_location_tracker` arg of `_MapWorker` (#57859)",
+   "same_tree": true
+  },
+  {
+   "merge": "ad8f30291137efce9e463fb23e6821f4c7c74a9c",
+   "pr": 57090,
+   "kind": "squash",
+   "base": "15393edbe72f5079279d3a0e46b72adc7496cdfc",
+   "head": "27cc79d416da1ecd4d68a9c1d7b9c9063a991976",
+   "merge_base": "584f5acdf804b1ba097ff7fa5d78a0bfd63c682b",
+   "title": "[core] Use graceful shutdown path when actor OUT_OF_SCOPE (`del actor`) (#57090)",
+   "same_tree": true
+  },
+  {
+   "merge": "a1c342f70a552ebad323d9cc7ad366568faeb1fc",
+   "pr": 64614,
+   "kind": "squash",
+   "base": "95a8dc5a93db4ce90bbc07c3a5923464cb79948f",
+   "head": "549098eb463288c354baf36fbe5b10160287613c",
+   "merge_base": "c2e8875b691ce06e60cb24e95fccf50e544c0bf2",
+   "title": "[chore][dashboard] Fix \"automaticaly\" typo in Grafana dashboard descriptions (#64614)",
+   "same_tree": true
+  },
+  {
+   "merge": "4f05aa5f3709792381a2836dfe1076053bb66288",
+   "pr": 50487,
+   "kind": "squash",
+   "base": "c5d5eae4479dc8bc0dc46c581a9242a7554976ba",
+   "head": "f60fa227c69cdb9ac647f4cc260a9cc4339281e0",
+   "merge_base": "8a70768ddfb7994cf1cbd60ec701ec9a14b2f0c5",
+   "title": "[rllib] mark test_offline_prelearner test as manual (#50487)",
+   "same_tree": true
+  },
+  {
+   "merge": "f87f04ed55a08a0ded44e8731383f9c7416999f4",
+   "pr": 50458,
+   "kind": "squash",
+   "base": "c5286a8e3af7108bfe2159c7c50639682be1ffba",
+   "head": "f5d5b3c5b5d5c8da87ca39f966ce9e70999b630f",
+   "merge_base": "47495ad0e16483de87cf809916bc233688f372e6",
+   "title": "[tune] Update Ray Tune doc examples off of `ray.train` APIs (#50458)",
+   "same_tree": true
+  },
+  {
+   "merge": "be4889928d3a396d7a1476d1bac3288dac72f9ab",
+   "pr": 64654,
+   "kind": "squash",
+   "base": "58cf8ed6762c6c04cdef0057bc11137ae60777bc",
+   "head": "9f175dfead28fcbff199778477d0586b931a9ba8",
+   "merge_base": "1a8e1f964f9680507acb84af770c69feddd5b8fe",
+   "title": "[serve] Reuse the autoscaling decision request aggregate for the scale log (#64654)",
+   "same_tree": true
+  },
+  {
+   "merge": "2532941b5920ea70d273844ee4e7ade2a1dfa64a",
+   "pr": 60475,
+   "kind": "squash",
+   "base": "4835851cba129c57e73db42b42f8fb312340075c",
+   "head": "2bad71741d2af801e376d5366d7ccbd75ef4005b",
+   "merge_base": "a2080a6d85f9d7d892f7810902e1198a585a9451",
+   "title": "[Data] Clean Outdated `ray.air` comments (#60475)",
+   "same_tree": true
+  },
+  {
+   "merge": "0905c77db5acd286a6ba84a907c60ad2b15416dd",
+   "pr": 58516,
+   "kind": "squash",
+   "base": "0bbd8fd22e0447ec66c12e67afc973e95523451b",
+   "head": "4f79e6e47da84bb72764ebd16e080c0c9522ca4b",
+   "merge_base": "e713b3de319afd437f2de7435f5a2870167fa99a",
+   "title": "[ci] doc check: remove dependency on `ray_ci` (#58516)",
+   "same_tree": true
+  },
+  {
+   "merge": "ff5b581e41405641000364bb546cf4920d56b9a4",
+   "pr": 53135,
+   "kind": "squash",
+   "base": "565c054bf2f8e6c2064b3876e75746382649f1d9",
+   "head": "14610387fb3f1d1520dc3bdfecfa002754e6ac9b",
+   "merge_base": "021cc47b76aed911e3808b4fed9f2e741d000a41",
+   "title": "feat(runtime_env): add Azure Blob Storage support (#53135)",
+   "same_tree": true
+  },
+  {
+   "merge": "fe0c6eb64e161511c5f44d2aad3cbcf7382a421e",
+   "pr": 56172,
+   "kind": "squash",
+   "base": "f2d046bdcd4df4520b7f7fba52a2b2ff681e747f",
+   "head": "9475512f7255da107ffb32a384e35daea0b7ad81",
+   "merge_base": "248d069405b76d714377e078d875e65782e1b682",
+   "title": "[deps] changing compile llm requirements image (#56172)",
+   "same_tree": true
+  },
+  {
+   "merge": "9c7028b8a3fcb78209a34a644b72443e5b3b8c2f",
+   "pr": 56275,
+   "kind": "squash",
+   "base": "5278961d5a56d1a42d850dbdbab0894e3d38ae8e",
+   "head": "8b7d4de6df4abe9e1f2a62d3fb967d545e87a18d",
+   "merge_base": "31e1fb2276de05c50d5a04b567bf4367bc6ef673",
+   "title": "[CORE][DOC] Fix documentation typos, grammar, and formatting issues in ray-core directories  (#56275)",
+   "same_tree": true
+  },
+  {
+   "merge": "52bef607fd4349e70a1874fb2d6a8a9f6d447111",
+   "pr": 54579,
+   "kind": "squash",
+   "base": "32304ab50a5f1c94504d2610a338fef1e84ecef7",
+   "head": "cd7d3d4ab955a8e8828bce78bd6449e9d36668b7",
+   "merge_base": "64feab4b01583023cec89bc2d199b0ff0de4c3cd",
+   "title": "[Serve.llm] Add LMCacheConnectorV1 support for kv_transfer_config (#54579)",
+   "same_tree": true
+  },
+  {
+   "merge": "05770ef88950cda49e890d1ce2372b30af126133",
+   "pr": 64749,
+   "kind": "squash",
+   "base": "3468664692cfab0a86fb0b61674f0ef84d6be0bb",
+   "head": "f734b1b1de989b149effb36f193846bac4574131",
+   "merge_base": "9ec37571b876176eb2063cfd01487ee14f2531fe",
+   "title": "[core][1/N] warn the usage on the deprecated dynamic generator (#64749)",
+   "same_tree": true
+  },
+  {
+   "merge": "8c0879008f82afd284c4f136d488ca1410ae3881",
+   "pr": 67331,
+   "kind": "squash",
+   "base": "4d12b23a57015e127031878d636463a9be946adb",
+   "head": "080d3784ec5dd9e50b6c6ab719d9dd893dd2cebb",
+   "merge_base": "7023d1114372bd213135daa86d06887bd62d0fdd",
+   "title": "[jobs] Test the Jobs API OpenAPI spec against JobHead (#67331)",
+   "same_tree": true
+  },
+  {
+   "merge": "e629be1cb48f59a3b34ac5cbe095832cd8c38e98",
+   "pr": 52883,
+   "kind": "squash",
+   "base": "b094f84690be3e8648aa93e5f28cb11c01dce2b6",
+   "head": "03d422bdf593d05a81db248646b011263a78f69a",
+   "merge_base": "fba9084aae34f5339b8db7858364321eb3a18419",
+   "title": "[pydoclint] data docstring minimal format errors (#52883)",
+   "same_tree": true
+  },
+  {
+   "merge": "4b067744d800b4961877501a2b07714d386556e3",
+   "pr": 67026,
+   "kind": "squash",
+   "base": "8f8e42666ba47ba39a89232ca155cef39419d145",
+   "head": "a46eeac92409e3dc31b444ecc52f9dfe67f83a0d",
+   "merge_base": "35661db2a39ec003c838b4fb7facd5077713173f",
+   "title": "[core][sandbox] Pull private images with the node's Docker credentials (#67026)",
+   "same_tree": true
+  },
+  {
+   "merge": "93bf1d149db41d05870487ff032df2d4c1f0349c",
+   "pr": 49873,
+   "kind": "squash",
+   "base": "d72373097591eb22dd3e7b75c418298ae8bdcca8",
+   "head": "8077432ab52a1c5a84073943f18ce4b4ddf99dde",
+   "merge_base": "f9bea3dc19b66230c9746a161c4ce7ef3aa59e13",
+   "title": "[core] [easy] [no-op] Minor optimization on task move (#49873)",
+   "same_tree": true
+  },
+  {
+   "merge": "17f5bc346fd5b57e16e94c06c915cda2742de203",
+   "pr": 63460,
+   "kind": "squash",
+   "base": "9225dc99d65e9de20b61e662b453b7de3022bc0e",
+   "head": "b258189521c46992175add7a6d0f21a724ee2dcd",
+   "merge_base": "d11c24a70dd89b54b4222c0a3f2587cea4593077",
+   "title": "[Docs] Restructure Tune example pages (#36167) (#63460)",
+   "same_tree": true
+  },
+  {
+   "merge": "3cea1a437564640fccae5a11d6cedb0021d2801d",
+   "pr": 55965,
+   "kind": "squash",
+   "base": "36eb2c547a27ebeecdbb078752ab6fc2432911a9",
+   "head": "01ddf16ce8a4eb83df48dc1f12effc552d7b8bb3",
+   "merge_base": "4f95dfb29b06a9a4baf2896aee96200588d2c9ae",
+   "title": "[core] Cleanup dead grpc server code (#55965)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "c59932a8be5bcbcf676449f179c0dbb4d99fb473",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "481efca01aa56f4c50ef33f30dec2bcf46a40722",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "18f2a69a4bc38bca49b67eea1df9ef61794e832d",
+   "reason": "main had not moved"
+  }
+ ]
+}

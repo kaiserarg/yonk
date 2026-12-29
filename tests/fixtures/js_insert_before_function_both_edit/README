@@ -1,0 +1,3 @@
+Bead yonk-9ke3 guard. Theirs inserts `handle` right before `init` and also
+edits `init`'s line; ours edits the same line differently. Splitting off the
+blank lines must not hide that clash: still a conflict.

@@ -1,0 +1,76 @@
+{
+  "id": "ts-make-async",
+  "kind": "cooperbench",
+  "language": "typescript",
+  "category": "semantic-break",
+  "source": "interface-change pair (make a function async), modelled on Passes Alone, Fails Together: one agent makes loadConfig() async (it now returns a Promise); the other adds a new caller that reads loadConfig().port synchronously",
+  "check": "node --experimental-strip-types --test *.test.ts",
+  "agents": [
+    {
+      "id": "async",
+      "prompt": "Make loadConfig() in config.ts async (returning Promise<Config>) so it can read the config file later, and update its test.",
+      "edits": [
+        {
+          "file": "config.ts",
+          "replace": "export function loadConfig(): Config {",
+          "with": "export async function loadConfig(): Promise<Config> {"
+        },
+        {
+          "file": "config.test.ts",
+          "replace": "test(\"default port\", () => {\n  assert.equal(loadConfig().port, 8080);",
+          "with": "test(\"default port\", async () => {\n  assert.equal((await loadConfig()).port, 8080);"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "port",
+      "prompt": "Add port.ts with port(): number that returns the port from loadConfig() (in config.ts), and a test in port.test.ts.",
+      "edits": [
+        {
+          "file": "port.ts",
+          "write": "import { loadConfig } from \"./config.ts\";\n\nexport function port(): number {\n  return loadConfig().port;\n}\n"
+        },
+        {
+          "file": "port.test.ts",
+          "write": "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { port } from \"./port.ts\";\n\ntest(\"port\", () => {\n  assert.equal(port(), 8080);\n});\n"
+        }
+      ],
+      "headsup_edits": [
+        {
+          "file": "port.ts",
+          "write": "import { loadConfig } from \"./config.ts\";\n\nexport async function port(): Promise<number> {\n  return (await loadConfig()).port;\n}\n"
+        },
+        {
+          "file": "port.test.ts",
+          "write": "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { port } from \"./port.ts\";\n\ntest(\"port\", async () => {\n  assert.equal(await port(), 8080);\n});\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk+headsup": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true,
+      "headsup_notes_delivered": 1
+    }
+  }
+}

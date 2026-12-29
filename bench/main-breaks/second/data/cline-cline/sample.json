@@ -1,0 +1,309 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "cline/cline",
+ "pool": 4839,
+ "merges": [
+  {
+   "merge": "554e4d1b9451304c3614f51d4c9cad62d0afdc08",
+   "pr": 6720,
+   "kind": "squash",
+   "base": "6476f723d9bcfe496326868f2395f132ce5fb146",
+   "head": "e54cedddb2f5507bbff0d6e568d5cb5c9d266e0a",
+   "merge_base": "0ea263c1b10ca6531517ca0ed8a0aedc378fb130",
+   "title": "reorganize protos and add secrets proto message (#6720)",
+   "same_tree": true
+  },
+  {
+   "merge": "edc93f35f126b4d094539df1584e38d52b1802e7",
+   "pr": 9130,
+   "kind": "squash",
+   "base": "401358374f959a419395021ba1d21c03b962e957",
+   "head": "a8b3e13bb500c666c1dca737f3b666f4e8b91cb9",
+   "merge_base": "f8bcad16a56a4eb3f6318c7ed6e3db66cabdb2e2",
+   "title": "update changelog for 3.57.1 (#9130)",
+   "same_tree": true
+  },
+  {
+   "merge": "7645f6a3d460632e57b7df68fd802f63f2ab8e7a",
+   "pr": 14532,
+   "kind": "squash",
+   "base": "0519ea2bbdd0a697a48d20fe4d4b6f10bd81a1ef",
+   "head": "d8b8e09b82927ec27072246a80d24a8138776520",
+   "merge_base": "e369614d1a62f4e3d2f9de7de1d6699f9385423b",
+   "title": "fix(hub): log what uses port when the daemon dies with EADDRINUSE (#14532)",
+   "same_tree": true
+  },
+  {
+   "merge": "dd7042fc7b4d5cd77e18be616855c75a83bbb092",
+   "pr": 11225,
+   "kind": "squash",
+   "base": "38e5b7c26b39eeefed3127112ecbf9f5813c0052",
+   "head": "5f7ea4028c781d39e5d309c9a03a3432eb921a36",
+   "merge_base": "4e56ed692244aa29298daa8ce43b7a163e508e65",
+   "title": "fix(core): use union schema for read files tool input validation (#11225)",
+   "same_tree": true
+  },
+  {
+   "merge": "d69fb10cfdc886ae8f0d12a63d46b9795af5dd83",
+   "pr": 5991,
+   "kind": "squash",
+   "base": "0f6eab2bfe3c476636c6d72ee30350e40f346ecf",
+   "head": "8ea30b2539ac9fc9121c4f61d6dbb2e59de86f42",
+   "merge_base": "3ed4d55a362630999f040cd1d3cb60d18a192a04",
+   "title": "fix: only focus chat input when in chat view (#5991)",
+   "same_tree": true
+  },
+  {
+   "merge": "cb0515d5f46dc0a9b9f6e1be9f6a5a81e23709e4",
+   "pr": 10879,
+   "kind": "squash",
+   "base": "8c00eb9a77f4a9f87a99c061a849d79bb18773cb",
+   "head": "6cdc982788c54c2923d68157ef2dca15feb37330",
+   "merge_base": "0b1fe6a982262adba747619e216ea0581e847a2d",
+   "title": "fix(cli): use Telegram numeric participant ids (#10879)",
+   "same_tree": true
+  },
+  {
+   "merge": "fa840c741c3fc2eb49e7e0a4484895a99dae5cc5",
+   "pr": 14935,
+   "kind": "squash",
+   "base": "95e54e4a023567d5ec47a997b6ef1eac273e3e06",
+   "head": "ce92199405375624b34bfa10f111b2c1f8a9de66",
+   "merge_base": "49276bcf9965e04297ebdd2569bce11a863808c9",
+   "title": "fix(desktop): sync session titles changed on the web (#14935)",
+   "same_tree": true
+  },
+  {
+   "merge": "943d6284ccc43521637a6d5bf9d51d052c36e1fc",
+   "pr": 15287,
+   "kind": "squash",
+   "base": "775d0398039977ca5447ed39c1a7f178df69aa87",
+   "head": "1108258a1b9b53a265a9f12236d019db18593c78",
+   "merge_base": "c35b729049c7bb26c340df63ea9235c40b32dd29",
+   "title": "security: undici 7.30.1 floor (two reachable process-crash DoS) (#15287)",
+   "same_tree": true
+  },
+  {
+   "merge": "0e5cb433b0e6c78cb05cf932b060bb41a766ac0e",
+   "pr": 12622,
+   "kind": "squash",
+   "base": "53a46c309b1c45363e5d1e953ccd13d0df59c200",
+   "head": "a95e32b674dff330030a999d09b3d009e50d108f",
+   "merge_base": "dc175c73a8dd4c268123b9da675b9d0fe0506968",
+   "title": "fix(core): expose live in-memory session messages for mode-switch rebuilds (#12622)",
+   "same_tree": true
+  },
+  {
+   "merge": "724c7c778c3668aea1f85b34bc8349c2b388a4a3",
+   "pr": 6736,
+   "kind": "squash",
+   "base": "522d00411da25d6e3981246999417e239bd787f6",
+   "head": "558b7202aeff04dc8a544203edafaaac2aba76fa",
+   "merge_base": "a92f9d459d180483692a77f4434a2ad815635715",
+   "title": "add config set command (#6736)",
+   "same_tree": true
+  },
+  {
+   "merge": "2a3f0e9418e9c151e775d395f5426f903b97cfc2",
+   "pr": 4952,
+   "kind": "squash",
+   "base": "43347649030116705cba39e1c04dd4b591cc0014",
+   "head": "a4d3bac66a28b0aebb894bdda0c656a57872a6e3",
+   "merge_base": "80fbcda03bd80d6c601b96c70c9257f576f96db7",
+   "title": "Adding huggingface provider (#4952)",
+   "same_tree": true
+  },
+  {
+   "merge": "b77398390b6cb6da09dd7815dd40b362089ddbe9",
+   "pr": 8271,
+   "kind": "squash",
+   "base": "c20052de004928506ffc7f5036840d6aa2d8c06f",
+   "head": "8fddd2ef5c5ab7eedc2067a3584757f2e2e3ae17",
+   "merge_base": "1dac507b63d1444cbc3be2436fc63ee3e3efd6af",
+   "title": "docs: recommend background execution mode for terminal issues (#8271)",
+   "same_tree": true
+  },
+  {
+   "merge": "331da0f802b1d732e3484223550a62e79b508baa",
+   "pr": 3716,
+   "kind": "squash",
+   "base": "782ed7ff2198a61aa53921a0bf31fe6c4f7e50e3",
+   "head": "1493322acde9f3fc3de97801c2f7fbde6528f293",
+   "merge_base": "f16120fbfc63f878c8f04afdccd48f9272ba6ed5",
+   "title": "fix: revert ServerConfigSchema to union. (#3716)",
+   "same_tree": true
+  },
+  {
+   "merge": "7e7280d7c5d34ba86ca0e5d17cbc8def319d277e",
+   "pr": 5435,
+   "kind": "squash",
+   "base": "4b8927c05562212724fce39214a46529959df748",
+   "head": "fac6d124a738051c5a2b0e792318094dc2029553",
+   "merge_base": "1997ee3e806516cd14dc17b5c10f381b979ded1f",
+   "title": "Fix fireworks provider (#5435)",
+   "same_tree": true
+  },
+  {
+   "merge": "521258239ae1e17d1e26d570f3a8462fd0966a19",
+   "pr": 2677,
+   "kind": "squash",
+   "base": "dd25195b4de255fcabce3574bfd32b25a710ed7a",
+   "head": "623f196572c28876d1f1cb5942918371e5f288cc",
+   "merge_base": "9d5772c42c2a367e5f7de3890dcc23c1c543cb25",
+   "title": "ENG-315/Add execute all commands toggle nested under \"safe commands\" (#2677)",
+   "same_tree": true
+  },
+  {
+   "merge": "dace684afa130c2bdfeb6ce23d7cfdc0918c9c36",
+   "pr": 2855,
+   "kind": "squash",
+   "base": "86aadd1bb72543521a1835bec6f4cf6913f7115a",
+   "head": "587e2f6363f77bae73402876bdf8499f958c1fce",
+   "merge_base": "b3b074d90a084b1ebe2d3cd70d75b4a32ac8521e",
+   "title": "refactor & perf of file `HistoryView.tsx` (#2855)",
+   "same_tree": true
+  },
+  {
+   "merge": "677e544c51ce4630c962a232bd7c9b52c0155d8e",
+   "pr": 5414,
+   "kind": "squash",
+   "base": "d3c8fbbf1d7f503de91b0c258ccca3096a4f3dea",
+   "head": "8acc0a970c8beabe84b9ef3f26cee45c7efc6599",
+   "merge_base": "259368e0a3a632eafc010d059e7d9150044cb583",
+   "title": "Fix Gpt 5 context window (#5414)",
+   "same_tree": true
+  },
+  {
+   "merge": "9cb04102539c81bed220561406a2c0564622cd4c",
+   "pr": 14505,
+   "kind": "squash",
+   "base": "f841eee32087454c285221fb4c5ab59d340b3742",
+   "head": "fc443f7a391c610b02da33745d0b85443121f6a6",
+   "merge_base": "d55385884913cfabfb23f6904ab2c37b054313bf",
+   "title": "fix(core): run plugin commands in the active session runtime (#14505)",
+   "same_tree": true
+  },
+  {
+   "merge": "1530cfe034b63a0dc489f39ac4b52e7c87245b60",
+   "pr": 6153,
+   "kind": "squash",
+   "base": "6b9dbccfd29cf65faec287f78ce01fc204bda17d",
+   "head": "16ce5196e18a4a964d20007d033ab9e7bc4c648c",
+   "merge_base": "c3591290d2ed59d65b384857417f510fa6ae59cf",
+   "title": "Register commands and view to use centralized ExtensionRegistryInfo (#6153)",
+   "same_tree": true
+  },
+  {
+   "merge": "ac81aeaf4e9348d8cc9f55dccdfbb32769ad3c1e",
+   "pr": 7087,
+   "kind": "squash",
+   "base": "f12b5a1573cca1f6f2edcf01051cb50b40a2e507",
+   "head": "23f54ecaa7ee6b4d5f544d5d47f5975437b9663d",
+   "merge_base": "535b29f465a89a88ed39049c3daf1c473fba0ab7",
+   "title": "feat: Add banner api calls and evaluate banner display rule sets locally (#7087)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "b7d9ea45001a659a8b89e4b0d998b84526537cdc",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "6cbfb2b8b05a808067ee58a9d00c1a5f0e5a7531",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3a0f1824082a6b2759a460e488f3dbd0a6d5c209",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "301c524458613d307a217ed4980d09369a1afbaa",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d7f30fdf73d3015f3f9cdb205d415ee4b3ddc890",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "e35428a7b9c55fc922834897331ae2099d610737",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "bca9b6420663006a4f277202914cfe08b49bdbcf",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "6a95cc5f19041a5a85ae0ff3d42261c1398fe0a2",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "311959e757fc94616725d46907eeff2d8843e80e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9b6fba6214eee4e2321c6ea506339e27fe260e48",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7a75e99a914ef47b5a56c0cc00161dc4b9cfdcf0",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8ae18e6a16e8cc8ca497345d6975027751dd740e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "94c432f3f361765b5ab62601c0e3ebe6bf2ff641",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "032c1bf792dd00be2d74a3eb5133a99f5c15bed3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "ec4d515d2813bd2968139d57ad3f058a9ec71b57",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "afe01df8b420baf2f8b12d9b6d59f695a0315105",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "07b49baa2a723622d5279ed937897a78b4014beb",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "ea9b8fe0b1dc053b7908712464bcb20f47eb0736",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "cb9a33944291963b5bb5c0da91f481a0eb4cfa44",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b8cfb871213339b862e4ec8ebeea8cb91eaf02bd",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "fc5adcf8eba6a49413592c0383e97c2bfb16949f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "60dee73f0fd245493966b3b6411d26431e823a09",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "109f0ec1a4ecb6b8f0f89d72bcc3e339b8a182d8",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "c49d4121a3464a887e967dc05c2004afa534822e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "abf3081e568e69ca330bc462615871a8843cd078",
+   "reason": "main had not moved"
+  }
+ ]
+}

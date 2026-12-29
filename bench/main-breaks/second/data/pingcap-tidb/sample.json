@@ -1,0 +1,221 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "pingcap/tidb",
+ "pool": 3931,
+ "merges": [
+  {
+   "merge": "f1434df8b00d09fdcd5eee34b6b7db32a1fe6812",
+   "pr": 67653,
+   "kind": "squash",
+   "base": "5733f22554601d92cefd961a2d727290404bb701",
+   "head": "c24f182d3358e84e438fc2214faa4a6db295279a",
+   "merge_base": "e0b4e44570cd8f7e92aedfff599aa34386e8bd62",
+   "title": "ttl: harden running-job iteration test session usage (#67653)",
+   "same_tree": true
+  },
+  {
+   "merge": "579d0c569dda65faa53124fa5542da6dd8a94fdd",
+   "pr": 65464,
+   "kind": "squash",
+   "base": "03713e7496c9b3701dda1b738a02be1638d645ec",
+   "head": "10731596fdfb75c3d125d900998d8fe7c05ffeda",
+   "merge_base": "173879176634d1deb5ba4b1c7b51b064c25fe54f",
+   "title": "server: fix `kill query` incorrectly killing idle connections (#65464)",
+   "same_tree": true
+  },
+  {
+   "merge": "221d76f9ebd32bb4853e6f7d019bb8a7048875d7",
+   "pr": 61808,
+   "kind": "squash",
+   "base": "cc70f143dab1ce84559565beb358fcaa7e492317",
+   "head": "0bc8ad136c6e59df6f2fae7ea09e3abaa30de890",
+   "merge_base": "0e9f58c740214ad932cfb7da186b6ab767799cd4",
+   "title": "executor: fix nil buffer in basePartialResult4GroupConcat when hash aggregation is spilled (#61808)",
+   "same_tree": true
+  },
+  {
+   "merge": "25e31b84fda0418f8ef74187af4da55fa3ae89e7",
+   "pr": 61360,
+   "kind": "squash",
+   "base": "1e65712d7dd731fec1f4adbb0dc195485fcaa4d8",
+   "head": "ece503f9296ec3b7874d282b92c97d5189fc6f5c",
+   "merge_base": "842c88bf7c9b6c58d0021476d8e85e542fc367ef",
+   "title": "planner: add tpc-h Q22 test (#61360)",
+   "same_tree": true
+  },
+  {
+   "merge": "c2588e15644e09660f370730ef3e3fcbe6ee3f9b",
+   "pr": 59683,
+   "kind": "squash",
+   "base": "b31b12d57456dab794fb63e7b838a8e92d5f8d18",
+   "head": "c2003505c35d6b4096bbff5b598f0f5c6d85d222",
+   "merge_base": "0fc14123902083ff95b28203e39cff3729afb99b",
+   "title": "br: error out if pitr with table filter has exchange partition in/out filter range (#59683)",
+   "same_tree": true
+  },
+  {
+   "merge": "3a5407df20048b6061763ee999bd1f6bfdd3929d",
+   "pr": 70196,
+   "kind": "squash",
+   "base": "f1b78c1959744fa7b39abb34ddaad2b18c1ecc68",
+   "head": "b0956d76215afa0980610a65ad1826c0d33d1ec1",
+   "merge_base": "8512729023d6f5dda75945df4083f3ecce001e99",
+   "title": "dumpling: support column filters for table exports (#70196)",
+   "same_tree": true
+  },
+  {
+   "merge": "cf9095a53684db53e3c2f92a30d9366605f1a760",
+   "pr": 64680,
+   "kind": "squash",
+   "base": "9b517a1b66ed2bbaa46da3820d96c947e530d463",
+   "head": "9d57131368340fd9e63723c30349dbc6d1d7e59b",
+   "merge_base": "47d17123d6dba6147c585173b93b5b1995c8e9f3",
+   "title": "autoid: fix missing id rebase after rename table between database (#64680)",
+   "same_tree": true
+  },
+  {
+   "merge": "f21e3942794089f0d787814e778e62d8ba283356",
+   "pr": 62507,
+   "kind": "squash",
+   "base": "ae50e33986d349dcc787c820f5d991bc95ddf00e",
+   "head": "faee78144bc8dd3bdfa722d8f9231987995b26ad",
+   "merge_base": "f2534055f29fdd0f62c7ed3b4ea746e60754a74f",
+   "title": "planner: simplify predicate with the static prune (#62507)",
+   "same_tree": true
+  },
+  {
+   "merge": "bd29228a42a842fbc1a58368f1466f4852a0f8ea",
+   "pr": 61972,
+   "kind": "squash",
+   "base": "b8063d54f341b92a855c88b3c995e857122f67da",
+   "head": "efcddfa5a3a15aba7a4df1d7be55a0cf6e5a0917",
+   "merge_base": "22fe893c88d3c51de74f20af9584d3bae7613be6",
+   "title": "util: fix panic when processing invalid utf8 runes (#61972)",
+   "same_tree": true
+  },
+  {
+   "merge": "3b69f59094f7b3cb1fb4f9763de94fff54a4de0f",
+   "pr": 66241,
+   "kind": "squash",
+   "base": "f6f6d2e968e4c24af7798bb00485e21324d854b6",
+   "head": "292513e8ba8dca762cfa90041d3f53f2e8d6f6bf",
+   "merge_base": "cbb1898ccfebaac674438927157df8cc8e9247fa",
+   "title": "planner: fix the can't find column error for nested join with agg converted from apply (#66241)",
+   "same_tree": true
+  },
+  {
+   "merge": "75172b9519cb62f33f3a586a48bf150e53080311",
+   "pr": 73494,
+   "kind": "squash",
+   "base": "9b984f056b2977d90bdf280be1a6191a5541d83f",
+   "head": "80f1b84c2df6da5010f492d762e7619c1a49921a",
+   "merge_base": "b0bd16048934d29fa6c95c3d237bce514a69f262",
+   "title": "tests: move clustered index plan checks to TestKit (#73494)",
+   "same_tree": true
+  },
+  {
+   "merge": "4b98d4e74c0db18eb34ed18cfa055e269141dddf",
+   "pr": 52531,
+   "kind": "squash",
+   "base": "77d35b9f0f52849e19e14ef6f7bab99f7fe44ef8",
+   "head": "d427956194ace48069ff252f27fc4e1a612be91f",
+   "merge_base": "5ed9e6331ba6365aaef66db14925e925b15ff395",
+   "title": "br: complete the list of unrecoverable tables (#52531)",
+   "same_tree": true
+  },
+  {
+   "merge": "3b0df600a5f8b001b9d8f3fb21c1b69e418b4963",
+   "pr": 60405,
+   "kind": "squash",
+   "base": "ced1490db2653b7f7c1027ea96123189bb2627ef",
+   "head": "b87a52671a68937313c98f58b0e958fd996cdb84",
+   "merge_base": "d9fb3a53376157be49b5a7941e6e689a33c81eb0",
+   "title": "statistics: increase batchInsertSize from 10 to 8192 for improved performance (#60405)",
+   "same_tree": true
+  },
+  {
+   "merge": "381ac705f95701562d0e598ac068e3e3ef09dc3e",
+   "pr": 70425,
+   "kind": "squash",
+   "base": "6331b8787b4203a91aafe49ee1dc801ee497bf98",
+   "head": "7f618ade88b7a7e73d57e3cec8ce44ed315c69a0",
+   "merge_base": "31c9768698c5b15ef3a277a7db38b995db82ce87",
+   "title": "stmtsummary, executor: Add IA remote-read execution count (#70425)",
+   "same_tree": true
+  },
+  {
+   "merge": "d5973687617a13572e0bc2d98a40cbd64245649b",
+   "pr": 70919,
+   "kind": "squash",
+   "base": "4f6d275f3ece7b94f3c1bc14cc882c342ba8d267",
+   "head": "20a593131d8fce54c38b9e0a5258d8e47abd990b",
+   "merge_base": "a514a92784c9654502686e6ee6efc9e0aeda8afa",
+   "title": "ddl: allow explicit region split options when split-table is disabled (#70919)",
+   "same_tree": true
+  },
+  {
+   "merge": "e8ae09d88e8b990e999f3474152c2d642de9bf61",
+   "pr": 65704,
+   "kind": "squash",
+   "base": "a24d6220721a3a41893215bec7663c689100fe51",
+   "head": "208740d8c10fd41f1b7af1c8639a0b6e205f8969",
+   "merge_base": "1d5ac06189e0db899070b47b21e56bdebe0312de",
+   "title": "executor: Support rank topn (#65704)",
+   "same_tree": true
+  },
+  {
+   "merge": "78c20a04ac04275b299512a93c0381d08fb85d71",
+   "pr": 60994,
+   "kind": "squash",
+   "base": "c4ff9c39675aeb89211fece55990938ab893841d",
+   "head": "81cea8a7242a0b0a893682493b74eecb597bdfbc",
+   "merge_base": "ad7da11f3f1c0e773cca0c7231a00be060ed6edc",
+   "title": "br: adjust auto analyze (#60994)",
+   "same_tree": true
+  },
+  {
+   "merge": "e53ec591b2c601755b63b6be0242fe4eb990313d",
+   "pr": 58261,
+   "kind": "squash",
+   "base": "3e28938322a34b24b158657a0e0259722de3751e",
+   "head": "5b06b96bf598378795cf40e1842bbbefafb0de22",
+   "merge_base": "68d6b9932b615194f53fa431e1f426e8b46fb85c",
+   "title": "planner: extend predicate simplification for subquery and nested expressions (#58261)",
+   "same_tree": true
+  },
+  {
+   "merge": "4240ce4acc90cef2ba3f624aefd5f660dc6abeb6",
+   "pr": 58637,
+   "kind": "squash",
+   "base": "448e302b39bd204855aa894abbc4776425f2b06f",
+   "head": "7ae26a64d0010e7435ba68a905fa786b1afb833a",
+   "merge_base": "23ed0dfd6ed0bf86f8a06f2f14af817b3caca11e",
+   "title": "ddl: Remove explicit exclude for \"engine\" notIn \"tiflash\" (#58637)",
+   "same_tree": true
+  },
+  {
+   "merge": "57e57c75e727ab7f349ca2db261ba642d075f770",
+   "pr": 70623,
+   "kind": "squash",
+   "base": "2cddafd320d730942c558609a83eaa92a0750222",
+   "head": "30ec2ee7354eaf6ccb5b7329b6e54d2699a78a91",
+   "merge_base": "70b0c5d4072cc5729ad5991e196f461f8216d124",
+   "title": "importinto: add conflict-row cleanup package (#70623)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "7ed615cacd270c3075f298ae4250e45b2e1035eb",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "914e4ce8d855a83646e3565080a5c8e93691e18c",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7670ef5ff229c8a477b55030fe550a11ad33c747",
+   "reason": "main had not moved"
+  }
+ ]
+}

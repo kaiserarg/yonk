@@ -1,0 +1,48 @@
+{
+  "id": "ts-interface-and-function",
+  "kind": "cooperbench",
+  "language": "typescript",
+  "source": "synthetic mock pair: one agent adds an interface field, the other a function far below it: clean for git too",
+  "check": null,
+  "agents": [
+    {
+      "id": "email",
+      "prompt": "Add an optional email field to the User interface in user.ts.",
+      "edits": [
+        {
+          "file": "user.ts",
+          "replace": "  name: string;\n}\n",
+          "with": "  name: string;\n  email?: string;\n}\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "initials",
+      "prompt": "Add an exported function initials(u: User): string to the end of user.ts.",
+      "edits": [
+        {
+          "file": "user.ts",
+          "append": "\nexport function initials(u: User): string {\n  return u.name.split(\" \").map((p) => p[0]).join(\"\");\n}\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": null
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": null
+    }
+  }
+}

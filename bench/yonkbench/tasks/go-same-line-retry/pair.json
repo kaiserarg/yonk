@@ -1,0 +1,49 @@
+{
+  "id": "go-same-line-retry",
+  "kind": "cooperbench",
+  "language": "go",
+  "source": "synthetic mock pair: both agents change the same return value: a true conflict in both modes",
+  "check": "GOTOOLCHAIN=local GOPROXY=off go vet ./...",
+  "agents": [
+    {
+      "id": "p9000",
+      "prompt": "Make Port() in config.go return 9000.",
+      "edits": [
+        {
+          "file": "config.go",
+          "sub": "^\\treturn \\d+$",
+          "with": "\\treturn 9000"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "p3000",
+      "prompt": "Make Port() in config.go return 3000.",
+      "edits": [
+        {
+          "file": "config.go",
+          "sub": "^\\treturn \\d+$",
+          "with": "\\treturn 3000"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

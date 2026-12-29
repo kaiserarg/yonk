@@ -1,0 +1,52 @@
+# TypeScript/JavaScript repos for the verify benchmark (bench/verify/run.py,
+# bead yonk-jpf4). Same keys as repos.toml; run with
+#   python3 -I bench/verify/run.py --config bench/verify/repos-js.toml ...
+#
+# framework = vitest | jest: the full run writes a JSON report (Vitest's
+# `json` reporter, Jest's `--json`), so its failing test files are compared
+# with verify's selection like pytest's. `full_cmd` is what `yonk verify`
+# runs in full mode (`npx --no-install <runner>` in the package that names
+# the runner), so both sides use the same runner, config and node_modules.
+# `setup` installs dependencies once, at the pinned head (it needs the npm
+# registry); every case reuses that node_modules.
+#
+# Picked for many small test files that each import the module they test,
+# suites that run with no services, and a base that is green on Node 22.
+# Rejected: dayjs (a timezone test is red at head in every TZ tried), immer
+# (tests reach the code only through a Vitest alias to the built bundle).
+
+[[repo]]
+name = "remeda"
+url = "https://github.com/remeda/remeda"
+head = "800d4e823054b7ee999bc8b7c061f65b6be5805a"
+framework = "vitest"
+# The Vitest package is packages/remeda (an npm workspace). Its config has
+# four projects: runtime (`*.test.ts`), types (`*.test-d.ts`, typecheck),
+# prop (`*.test-prop.ts`) and size (`test/size.test.ts`, reads dist/).
+# size.test.ts snapshots the bundle sizes of that commit's dist/, so dist/
+# is rebuilt for every base and working tree (`build`, bead yonk-ny3w), not
+# once at head. Head's tsdown can't build older configs (0.23.7 rejects
+# `emitDtsOnly`), so `build` first re-runs `npm ci` (from the npm cache when
+# it can) whenever package-lock.json differs from the one installed, which
+# node_modules/.bench-lock records. Both sides of a case use that install.
+full_cmd = "cd packages/remeda && npx --no-install vitest run"
+setup = [
+  "npm ci --ignore-scripts --no-audit --no-fund -w packages/remeda --include-workspace-root=false",
+  "sha1sum package-lock.json | cut -d' ' -f1 > node_modules/.bench-lock",
+]
+build = [
+  """h=$(sha1sum package-lock.json | cut -d' ' -f1) && { [ "$h" = "$(cat node_modules/.bench-lock 2>/dev/null)" ] || { npm ci --ignore-scripts --no-audit --no-fund --prefer-offline -w packages/remeda --include-workspace-root=false && echo "$h" > node_modules/.bench-lock; }; }""",
+  "cd packages/remeda && rm -rf dist && npm run build",
+]
+cases = 12
+
+[[repo]]
+name = "luxon"
+url = "https://github.com/moment/luxon"
+head = "f427515a38f6a671f8de663e6bcc040ed81f114e"
+framework = "jest"
+full_cmd = "npx --no-install jest"
+setup = ["npm ci --ignore-scripts --no-audit --no-fund"]
+# Luxon's CI runs in this zone; some tests are red in any other.
+env = { TZ = "America/New_York" }
+cases = 12

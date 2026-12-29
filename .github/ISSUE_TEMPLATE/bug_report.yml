@@ -1,0 +1,92 @@
+name: Bug report
+description: Yonk crashed, produced a wrong merge, or reported a wrong conflict.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. The most useful report has the three merge inputs
+        (base, ours, theirs) and the output Yonk produced, as small as you can
+        make them while the bug still shows. They become a test fixture.
+
+        A merge Yonk reported as clean but got wrong is our most serious kind
+        of bug; please say so below.
+
+        If you can run `yonk report`, the "Bad merge" and "False clean merge"
+        forms are quicker: the bundle it writes holds all of the above. If Yonk
+        reported a conflict that it should have resolved, use the "False
+        conflict" form instead.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong?
+      options:
+        - Wrong clean merge (Yonk said merged, but the result is wrong)
+        - Wrong conflict content or markers
+        - Crash, panic or error message
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: path
+    attributes:
+      label: File path
+      description: The file's path in the repo (Git's %P). Yonk picks the language from its extension.
+      placeholder: src/api.ts
+    validations:
+      required: true
+  - type: textarea
+    id: base
+    attributes:
+      label: Base (common ancestor)
+      description: The file as it was before either branch changed it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: ours
+    attributes:
+      label: Ours (current branch)
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: theirs
+    attributes:
+      label: Theirs (branch being merged in)
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Wrong output
+      description: What Yonk produced, including any conflict markers, and its exit code or error message.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected output
+      description: What the merge should have produced (or "a conflict").
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Yonk version
+      description: Output of `yonk --version`, or the commit you built from.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Git version, and how Yonk was invoked (git merge driver, jj, `yonk merge` by hand).
+      placeholder: "Linux, git 2.47, merge driver via yonk setup"
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Steps to reproduce, logs, or a link to a public repo and merge commit.

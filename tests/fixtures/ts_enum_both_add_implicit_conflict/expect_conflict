@@ -1,0 +1,1 @@
+Status has implicit numeric values: members both sides add would shift each other's values, so the enum stays one entity and both adds conflict.

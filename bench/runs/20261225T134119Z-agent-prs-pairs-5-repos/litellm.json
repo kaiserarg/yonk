@@ -1,0 +1,915 @@
+{
+ "notes": [
+  "Bead yonk-l9lm5: BerriAI/litellm of the agent-PR corpus, landed merges and pairs, with git 2.43.0, Yonk main 63c3e3010619583603805b1a288eecc1c944b7d9 (release build, 0.0.1, the build of the 2026-12-24 run and of beads yonk-rk03r's and yonk-5yb3j's), weave-driver 0.7.1 and mergiraf 0.20.0. bench/run.sh, one tool at a time, --jobs 1, --why.",
+  "The second merge left the same files conflicted every time."
+ ],
+ "generated_at": "2026-12-25T23:12:22+00:00",
+ "jobs": 1,
+ "repos": [
+  {
+   "added": 0,
+   "caught_breaks": 0,
+   "clean_merges_refused": 0,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "git_conflicts": 0,
+    "yonk_conflicts": 0
+   },
+   "commit": "1a183efaa1a2108aed7e1bed8d445d93bd1aa60d",
+   "differs_from_human_commits": [],
+   "git_conflicts": 0,
+   "head": "1a183efaa1",
+   "human": {
+    "differences": {
+     "content": 0,
+     "human_only_edit": 0,
+     "order_only": 0,
+     "whitespace_only": 0
+    },
+    "differs_from_human": 0,
+    "false_clean_candidates": [],
+    "files_compared": 0,
+    "matches_human": 0,
+    "matches_human_ws": 0
+   },
+   "language": "python",
+   "max_merges": 18,
+   "merges": 18,
+   "name": "BerriAI/litellm",
+   "removed": 0,
+   "removed_by_bump": 0,
+   "repo": "BerriAI/litellm",
+   "seconds": 39.8,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [],
+     "config": [],
+     "docs": [],
+     "generated": [],
+     "lockfile": [],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 0,
+    "conflicts_added": 0,
+    "conflicts_removed": 0,
+    "conflicts_removed_percent": null,
+    "crossfile_caught": 0,
+    "crossfile_findings": 0,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 0,
+    "git_conflicted_merges": 0,
+    "git_conflicts": 0,
+    "git_hunks": 0,
+    "matches_human": 0,
+    "merges": 18,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 0,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 0,
+    "yonk_conflicts": 0,
+    "yonk_hunks": 0,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/BerriAI/litellm",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 0,
+      "other": 0,
+      "overridden_attribute": 0,
+      "parse_error": 0,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 0,
+      "structured_clash": 0,
+      "toplevel_region": 0,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [],
+      "other": [],
+      "overridden_attribute": [],
+      "parse_error": [],
+      "repo_attribute": [],
+      "same_entity_both_sides": [],
+      "structured_clash": [],
+      "toplevel_region": [],
+      "unsupported_file": []
+     },
+     "files": 0
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 0,
+     "other": 0,
+     "overridden_attribute": 0,
+     "parse_error": 0,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 0,
+     "structured_clash": 0,
+     "toplevel_region": 0,
+     "unsupported_file": 0
+    },
+    "files": 0
+   }
+  },
+  {
+   "added": 4,
+   "caught_breaks": 0,
+   "clean_merges_refused": 3,
+   "code": {
+    "caught_breaks": 0,
+    "clean_merges_refused": 3,
+    "conflicts_added": 3,
+    "conflicts_removed": 9,
+    "git_conflicts": 25,
+    "yonk_conflicts": 19
+   },
+   "commit": "54a6758f0f6f7581b0c4065ae6666cce7784eb59",
+   "differs_from_human_commits": [],
+   "git_conflicts": 32,
+   "head": "54a6758f0f",
+   "human": null,
+   "language": "python",
+   "max_merges": 80,
+   "merges": 80,
+   "name": "BerriAI/litellm+pairs",
+   "removed": 13,
+   "removed_by_bump": 0,
+   "repo": "BerriAI/litellm+pairs",
+   "seconds": 2423.4,
+   "status": "ok",
+   "summary": {
+    "by_file": {
+     "changelog": [],
+     "code": [
+      {
+       "added": 0,
+       "file": "transformation.py",
+       "git_conflicts": 2,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "EntityUsage.test.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "EntityUsage.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "ModelHubTable.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "UsagePageView.test.tsx",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "UsagePageView.tsx",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "_lazy_features.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "authenticator.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "common_utils.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "factory.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "models.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "parallel_request_limiter_v3.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "router.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "schema.d.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "success_handler.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "test_llm_pass_through_endpoints.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "test_mcp_oauth_flows.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "test_proxy_client.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "test_redact_messages.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "types.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "utils.py",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "utils.ts",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "vertex_ai.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "vertex_and_google_ai_studio_gemini.py",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 2,
+       "file": "core.py",
+       "git_conflicts": 0,
+       "removed": 0
+      },
+      {
+       "added": 1,
+       "file": "proxy_server.py",
+       "git_conflicts": 0,
+       "removed": 0
+      }
+     ],
+     "config": [
+      {
+       "added": 0,
+       "file": "model_prices_and_context_window.json",
+       "git_conflicts": 2,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "model_prices_and_context_window_backup.json",
+       "git_conflicts": 2,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "_lazy_openapi_snapshot.json",
+       "git_conflicts": 1,
+       "removed": 1
+      },
+      {
+       "added": 0,
+       "file": "contracts.json",
+       "git_conflicts": 1,
+       "removed": 0
+      },
+      {
+       "added": 0,
+       "file": "eslint-suppressions.json",
+       "git_conflicts": 1,
+       "removed": 1
+      }
+     ],
+     "docs": [],
+     "generated": [],
+     "lockfile": [
+      {
+       "added": 1,
+       "file": "uv.lock",
+       "git_conflicts": 0,
+       "removed": 0
+      }
+     ],
+     "other": []
+    },
+    "by_kind": {
+     "changelog": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "code": {
+      "added": 3,
+      "git_conflicts": 25,
+      "removed": 9,
+      "removed_by_bump": 0
+     },
+     "config": {
+      "added": 0,
+      "git_conflicts": 7,
+      "removed": 4,
+      "removed_by_bump": 0
+     },
+     "docs": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "generated": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "lockfile": {
+      "added": 1,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     },
+     "other": {
+      "added": 0,
+      "git_conflicts": 0,
+      "removed": 0,
+      "removed_by_bump": 0
+     }
+    },
+    "caught_breaks": 0,
+    "clean_diffs": 0,
+    "clean_diffs_git_matches_human": 0,
+    "clean_diffs_yonk_matches_human": 0,
+    "clean_merges_refused": 3,
+    "conflicts_added": 4,
+    "conflicts_removed": 13,
+    "conflicts_removed_percent": 40.6,
+    "crossfile_caught": 0,
+    "crossfile_findings": 1,
+    "crossfile_flagged": 0,
+    "differs_from_human": 0,
+    "git_conflict_lines": 2281,
+    "git_conflicted_merges": 14,
+    "git_conflicts": 32,
+    "git_hunks": 65,
+    "matches_human": 0,
+    "merges": 80,
+    "removed_by_bump": 0,
+    "removed_differ_human": 0,
+    "removed_flagged": 0,
+    "removed_match_human": 0,
+    "skipped": 0,
+    "validation_rejected": 0,
+    "yonk_conflict_lines": 23825,
+    "yonk_conflict_lines_git_markerless": 0,
+    "yonk_conflicted_merges": 15,
+    "yonk_conflicts": 23,
+    "yonk_hunks": 58,
+    "yonk_hunks_git_markerless": 0
+   },
+   "url": "https://github.com/BerriAI/litellm",
+   "why": {
+    "code": {
+     "counts": {
+      "caught_break": 0,
+      "crossfile_kept": 0,
+      "delete_vs_change": 0,
+      "delete_vs_edit": 1,
+      "other": 1,
+      "overridden_attribute": 0,
+      "parse_error": 2,
+      "repo_attribute": 0,
+      "same_entity_both_sides": 12,
+      "structured_clash": 0,
+      "toplevel_region": 3,
+      "unsupported_file": 0
+     },
+     "examples": {
+      "caught_break": [],
+      "crossfile_kept": [],
+      "delete_vs_change": [],
+      "delete_vs_edit": [
+       {
+        "commit": "607fc4d1bf883a9658c4d136a6392053d2456737",
+        "detail": null,
+        "path": "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/EntityUsage/EntityUsage.tsx"
+       }
+      ],
+      "other": [
+       {
+        "commit": "7d954bfaf775118f9a248d4b2c30a7d66ff3a0e7",
+        "detail": "too_large",
+        "path": "litellm/ui/litellm-dashboard/src/lib/http/schema.d.ts"
+       }
+      ],
+      "overridden_attribute": [],
+      "parse_error": [
+       {
+        "commit": "aef4f43ae72437cd77d5b4499d6c839cb8a3835d",
+        "detail": null,
+        "path": "ui/litellm-dashboard/src/components/AIHub/ModelHubTable.tsx"
+       },
+       {
+        "commit": "607fc4d1bf883a9658c4d136a6392053d2456737",
+        "detail": null,
+        "path": "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/UsagePageView.test.tsx"
+       }
+      ],
+      "repo_attribute": [],
+      "same_entity_both_sides": [
+       {
+        "commit": "2be01c3021189277ce6e696a95a39e1a388c4f8a",
+        "detail": null,
+        "path": "litellm/router_rust/core.py"
+       },
+       {
+        "commit": "02c1a30bdfa91af874e9ba6c9127bb61d7178268",
+        "detail": null,
+        "path": "litellm/proxy/management_helpers/utils.py"
+       },
+       {
+        "commit": "7e1f17b503188867968091a1a1d605a88b4f1b9a",
+        "detail": null,
+        "path": "litellm/proxy/_lazy_features.py"
+       }
+      ],
+      "structured_clash": [],
+      "toplevel_region": [
+       {
+        "commit": "906ed3cad5cf051d95ad14ae4a9112c0ed4e6ef4",
+        "detail": null,
+        "path": "tests/e2e/test_proxy_client.py"
+       },
+       {
+        "commit": "8b29f960d679c6a53e41540b57597da31d73796a",
+        "detail": null,
+        "path": "litellm/llms/github_copilot/authenticator.py"
+       },
+       {
+        "commit": "e1981b453b95fbe956f3cdf3f8a2c2ee5d540445",
+        "detail": null,
+        "path": "tests/unit/litellm_core_utils/test_redact_messages.py"
+       }
+      ],
+      "unsupported_file": []
+     },
+     "files": 19
+    },
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 1,
+     "delete_vs_edit": 1,
+     "other": 1,
+     "overridden_attribute": 0,
+     "parse_error": 2,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 12,
+     "structured_clash": 3,
+     "toplevel_region": 3,
+     "unsupported_file": 0
+    },
+    "files": 23
+   }
+  }
+ ],
+ "tools": {
+  "repos": [
+   {
+    "name": "BerriAI/litellm",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 46.1,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 39.6,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 0,
+       "conflicts_removed": 0,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 0,
+       "merges": 18
+      },
+      "error": null,
+      "seconds": 39.8,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/BerriAI/litellm"
+   },
+   {
+    "name": "BerriAI/litellm+pairs",
+    "runs": {
+     "mergiraf": {
+      "counts": {
+       "conflicts_added": 1,
+       "conflicts_removed": 8,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 32,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 1266.8,
+      "status": "ok"
+     },
+     "weave": {
+      "counts": {
+       "conflicts_added": 3,
+       "conflicts_removed": 7,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 32,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 1745.3,
+      "status": "ok"
+     },
+     "yonk": {
+      "counts": {
+       "conflicts_added": 4,
+       "conflicts_removed": 13,
+       "differs_from_human": 0,
+       "driver_errors": 0,
+       "false_clean_merges": 0,
+       "git_conflicts": 32,
+       "merges": 80
+      },
+      "error": null,
+      "seconds": 2423.4,
+      "status": "ok"
+     }
+    },
+    "url": "https://github.com/BerriAI/litellm"
+   }
+  ],
+  "tools": [
+   {
+    "driver": null,
+    "name": "git",
+    "note": null,
+    "status": "ok",
+    "version": "git version 2.43.0"
+   },
+   {
+    "driver": null,
+    "name": "yonk",
+    "note": null,
+    "status": "ok",
+    "version": "yonk 0.0.1"
+   },
+   {
+    "driver": "'weave-driver' %O %A %B %L %P",
+    "name": "weave",
+    "note": null,
+    "status": "ok",
+    "version": "weave-driver 0.7.1"
+   },
+   {
+    "driver": "'mergiraf' merge --git %O %A %B -p %P -l %L",
+    "name": "mergiraf",
+    "note": null,
+    "status": "ok",
+    "version": "mergiraf 0.20.0"
+   }
+  ],
+  "totals": {
+   "mergiraf": {
+    "conflicts_added": 1,
+    "conflicts_removed": 8,
+    "differs_from_human": 0,
+    "driver_errors": 0,
+    "false_clean_merges": 0,
+    "git_conflicts": 32,
+    "merges": 98,
+    "repos_run": 2,
+    "seconds": 1312.9
+   },
+   "weave": {
+    "conflicts_added": 3,
+    "conflicts_removed": 7,
+    "differs_from_human": 0,
+    "driver_errors": 0,
+    "false_clean_merges": 0,
+    "git_conflicts": 32,
+    "merges": 98,
+    "repos_run": 2,
+    "seconds": 1784.9
+   },
+   "yonk": {
+    "conflicts_added": 4,
+    "conflicts_removed": 13,
+    "differs_from_human": 0,
+    "driver_errors": 0,
+    "false_clean_merges": 0,
+    "git_conflicts": 32,
+    "merges": 98,
+    "repos_run": 2,
+    "seconds": 2463.2
+   }
+  }
+ },
+ "totals": {
+  "caught_breaks": 0,
+  "clean_merges_refused": 3,
+  "code_caught_breaks": 0,
+  "code_clean_merges_refused": 3,
+  "code_conflicts_added": 3,
+  "code_conflicts_removed": 9,
+  "code_conflicts_removed_percent": 36.0,
+  "code_git_conflicts": 25,
+  "code_yonk_conflicts": 19,
+  "conflicts_removed": 13,
+  "conflicts_removed_percent": 40.6,
+  "differs_from_human": 0,
+  "git_conflicted_merges": 14,
+  "git_conflicts": 32,
+  "human": {
+   "differences": {
+    "content": 0,
+    "human_only_edit": 0,
+    "order_only": 0,
+    "whitespace_only": 0
+   },
+   "differences_repos": 1,
+   "differs_from_human": 0,
+   "files_compared": 0,
+   "matches_human": 0,
+   "matches_human_ws": 0,
+   "repos": 1
+  },
+  "matches_human": 0,
+  "merges": 98,
+  "repos_run": 2,
+  "repos_selected": 2,
+  "seconds": 2463.2,
+  "skipped": 0,
+  "why": {
+   "code": {
+    "counts": {
+     "caught_break": 0,
+     "crossfile_kept": 0,
+     "delete_vs_change": 0,
+     "delete_vs_edit": 1,
+     "other": 1,
+     "overridden_attribute": 0,
+     "parse_error": 2,
+     "repo_attribute": 0,
+     "same_entity_both_sides": 12,
+     "structured_clash": 0,
+     "toplevel_region": 3,
+     "unsupported_file": 0
+    },
+    "examples": {
+     "caught_break": [],
+     "crossfile_kept": [],
+     "delete_vs_change": [],
+     "delete_vs_edit": [
+      {
+       "commit": "607fc4d1bf883a9658c4d136a6392053d2456737",
+       "detail": null,
+       "path": "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/EntityUsage/EntityUsage.tsx",
+       "repo": "BerriAI/litellm+pairs"
+      }
+     ],
+     "other": [
+      {
+       "commit": "7d954bfaf775118f9a248d4b2c30a7d66ff3a0e7",
+       "detail": "too_large",
+       "path": "litellm/ui/litellm-dashboard/src/lib/http/schema.d.ts",
+       "repo": "BerriAI/litellm+pairs"
+      }
+     ],
+     "overridden_attribute": [],
+     "parse_error": [
+      {
+       "commit": "aef4f43ae72437cd77d5b4499d6c839cb8a3835d",
+       "detail": null,
+       "path": "ui/litellm-dashboard/src/components/AIHub/ModelHubTable.tsx",
+       "repo": "BerriAI/litellm+pairs"
+      },
+      {
+       "commit": "607fc4d1bf883a9658c4d136a6392053d2456737",
+       "detail": null,
+       "path": "ui/litellm-dashboard/src/app/(dashboard)/usage/_components/components/UsagePageView.test.tsx",
+       "repo": "BerriAI/litellm+pairs"
+      }
+     ],
+     "repo_attribute": [],
+     "same_entity_both_sides": [
+      {
+       "commit": "2be01c3021189277ce6e696a95a39e1a388c4f8a",
+       "detail": null,
+       "path": "litellm/router_rust/core.py",
+       "repo": "BerriAI/litellm+pairs"
+      },
+      {
+       "commit": "02c1a30bdfa91af874e9ba6c9127bb61d7178268",
+       "detail": null,
+       "path": "litellm/proxy/management_helpers/utils.py",
+       "repo": "BerriAI/litellm+pairs"
+      },
+      {
+       "commit": "7e1f17b503188867968091a1a1d605a88b4f1b9a",
+       "detail": null,
+       "path": "litellm/proxy/_lazy_features.py",
+       "repo": "BerriAI/litellm+pairs"
+      }
+     ],
+     "structured_clash": [],
+     "toplevel_region": [
+      {
+       "commit": "906ed3cad5cf051d95ad14ae4a9112c0ed4e6ef4",
+       "detail": null,
+       "path": "tests/e2e/test_proxy_client.py",
+       "repo": "BerriAI/litellm+pairs"
+      },
+      {
+       "commit": "8b29f960d679c6a53e41540b57597da31d73796a",
+       "detail": null,
+       "path": "litellm/llms/github_copilot/authenticator.py",
+       "repo": "BerriAI/litellm+pairs"
+      },
+      {
+       "commit": "e1981b453b95fbe956f3cdf3f8a2c2ee5d540445",
+       "detail": null,
+       "path": "tests/unit/litellm_core_utils/test_redact_messages.py",
+       "repo": "BerriAI/litellm+pairs"
+      }
+     ],
+     "unsupported_file": []
+    },
+    "files": 19,
+    "fixable": 18,
+    "real": 1
+   },
+   "counts": {
+    "caught_break": 0,
+    "crossfile_kept": 0,
+    "delete_vs_change": 1,
+    "delete_vs_edit": 1,
+    "other": 1,
+    "overridden_attribute": 0,
+    "parse_error": 2,
+    "repo_attribute": 0,
+    "same_entity_both_sides": 12,
+    "structured_clash": 3,
+    "toplevel_region": 3,
+    "unsupported_file": 0
+   },
+   "files": 23,
+   "repos": 2
+  },
+  "yonk_conflicted_merges": 15,
+  "yonk_conflicts": 23
+ },
+ "version": 1,
+ "yonk_version": "yonk 0.0.1"
+}

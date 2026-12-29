@@ -1,0 +1,12 @@
+nestjs/nest merge f0c95c8 (https://github.com/nestjs/nest/commit/f0c95c8d8a8c1db2486cc60aa6c8617dbde0c238), file packages/microservices/test/serializers/nats-record.serializer.spec.ts: git merged it cleanly, Yonk 0.0.1 left a conflict (benchmark of 2026-12-12). Since bead yonk-1a81 Yonk conflicts on purpose: a caught real break, not a false conflict. expected.ts is git's merge (ort) result.
+expect: caught
+caught: jsonCodec
+
+Ours moves the spec to @nats-io/nats-core and deletes
+`const jsonCodec = nats.JSONCodec();` with its uses (now `JSON.stringify`).
+Theirs adds a test that reads `jsonCodec.encode(...)`. Git's clean merge
+keeps that test without the constant: `jsonCodec` is unbound, a
+ReferenceError when the test runs. The human resolution rewrote the new
+test with `JSON.stringify`. Yonk's deleted-definition check (beads
+yonk-pxp6 and yonk-1a81, merge/unbound.rs) conflicts on the deleted
+`const` so the person merging sees it; keep that conflict.

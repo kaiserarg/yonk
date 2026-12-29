@@ -1,0 +1,485 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "novuhq/novu",
+ "yonk": "2f5a90bf4e018ad05d7191e4a5245ffadae8ba27",
+ "breaks": [
+  {
+   "candidate": "336e752eae69a50669cfd83c3f9299e146f01376",
+   "merge": "780c05c232515491faa7abb002a1c86987b585b7",
+   "pr": 7140,
+   "kind": "squash",
+   "base": "17eaa7508459b0bf3e2c33f545042c834233bb07",
+   "head": "768f67123dbaf0fbcee049e30d491603bca17128",
+   "merge_base": "a2e772a205633e09d0b8cd5628f3ce49a21778cd",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 200,
+   "findings": [
+    {
+     "path": "apps/api/src/app/workflows-v2/usecases/generate-preview/generate-preview.usecase.ts",
+     "kind": "broken-reference",
+     "symbol": "identifierOrInternalId",
+     "side": "theirs",
+     "message": "`identifierOrInternalId` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+     "line": 79
+    },
+    {
+     "path": "apps/api/src/app/workflows-v2/usecases/generate-preview/generate-preview.usecase.ts",
+     "kind": "broken-reference",
+     "symbol": "stepDatabaseId",
+     "side": "theirs",
+     "message": "`stepDatabaseId` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+     "line": 80
+    },
+    {
+     "path": "apps/dashboard/src/components/welcome/progress-section.tsx",
+     "kind": "broken-reference",
+     "symbol": "stepId",
+     "side": "theirs",
+     "message": "`stepId` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+     "line": 50
+    },
+    {
+     "path": "apps/dashboard/src/components/workflow-editor/steps/in-app/in-app-editor-preview.tsx",
+     "kind": "broken-reference",
+     "symbol": "stepId",
+     "side": "theirs",
+     "message": "`stepId` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+     "line": 30
+    }
+   ],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "df1c0355cb270726f6ad2efd433fec4945ea1131",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cdfc46423732c43c514788c25238600a90c84aa5",
+   "status": "ok",
+   "exit": 0,
+   "files": 19,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "00e7b5cb8a09d199e15baec7f4b469661b6817ed",
+   "status": "ok",
+   "exit": 0,
+   "files": 311,
+   "findings": [
+    {
+     "path": "apps/api/src/app/workflows-v2/workflow.controller.e2e.ts",
+     "kind": "both-edited",
+     "symbol": "describe('Workflow Controller E2E API Testing %23novu-v2')",
+     "side": null,
+     "message": "both sides edited `describe('Workflow Controller E2E API Testing %23novu-v2')`; the combined change was never seen by either side, review it",
+     "line": null
+    },
+    {
+     "path": "libs/application-generic/src/usecases/upsert-workflow/upsert-workflow.usecase.ts",
+     "kind": "both-edited",
+     "symbol": "UpsertWorkflowUseCase.buildSteps",
+     "side": null,
+     "message": "both sides edited `UpsertWorkflowUseCase.buildSteps`; the combined change was never seen by either side, review it",
+     "line": 169
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "bd8ead4d1df1fb8f92b8cd4671edb1ba0f9e6262",
+   "status": "ok",
+   "exit": 0,
+   "files": 259,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f9e18d8918c77679268e35511ecfb6b5d650cb47",
+   "status": "ok",
+   "exit": 2,
+   "files": 610,
+   "findings": [
+    {
+     "path": "apps/api/src/app/activity/dtos/get-requests.dto.ts",
+     "kind": "broken-reference",
+     "symbol": "Number",
+     "side": "ours",
+     "message": "`Number` was renamed or deleted by ours, but theirs added 7 uses of it that the merge kept",
+     "line": 16
+    },
+    {
+     "path": "apps/api/src/app/activity/dtos/get-requests.dto.ts",
+     "kind": "broken-reference",
+     "symbol": "String",
+     "side": "ours",
+     "message": "`String` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
+     "line": 16
+    },
+    {
+     "path": "apps/api/src/app/activity/dtos/workflow-run-response.dto.ts",
+     "kind": "broken-reference",
+     "symbol": "Date",
+     "side": "ours",
+     "message": "`Date` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
+     "line": 44
+    },
+    {
+     "path": "apps/api/src/app/activity/dtos/workflow-runs-request.dto.ts",
+     "kind": "broken-reference",
+     "symbol": "Number",
+     "side": "ours",
+     "message": "`Number` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 7
+    },
+    {
+     "path": "apps/api/src/app/activity/e2e/get-requests.e2e.ts",
+     "kind": "broken-reference",
+     "symbol": "Date",
+     "side": "ours",
+     "message": "`Date` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+     "line": 30
+    },
+    {
+     "path": "apps/api/src/app/activity/e2e/get-workflow-run.e2e.ts",
+     "kind": "broken-reference",
+     "symbol": "EmailBlockTypeEnum",
+     "side": "ours",
+     "message": "`EmailBlockTypeEnum` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
+     "line": 3
+    },
+    {
+     "path": "apps/api/src/app/activity/e2e/get-workflow-run.e2e.ts",
+     "kind": "broken-reference",
+     "symbol": "StepTypeEnum",
+     "side": "ours",
+     "message": "`StepTypeEnum` was renamed or deleted by ours, but theirs added 3 uses of it that the merge kept",
+     "line": 3
+    },
+    {
+     "path": "apps/api/src/app/activity/e2e/get-workflow-runs.e2e.ts",
+     "kind": "broken-reference",
+     "symbol": "Date",
+     "side": "ours",
+     "message": "`Date` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+     "line": 71
+    },
+    {
+     "path": "apps/api/src/app/activity/e2e/get-workflow-runs.e2e.ts",
+     "kind": "broken-reference",
+     "symbol": "EmailBlockTypeEnum",
+     "side": "ours",
+     "message": "`EmailBlockTypeEnum` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
+     "line": 3
+    },
+    {
+     "path": "apps/api/src/app/activity/e2e/get-workflow-runs.e2e.ts",
+     "kind": "broken-reference",
+     "symbol": "StepTypeEnum",
+     "side": "ours",
+     "message": "`StepTypeEnum` was renamed or deleted by ours, but theirs added 5 uses of it that the merge kept",
+     "line": 3
+    },
+    {
+     "path": "apps/api/src/app/activity/shared/mappers.ts",
+     "kind": "broken-reference",
+     "symbol": "Date",
+     "side": "ours",
+     "message": "`Date` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 8
+    },
+    {
+     "path": "apps/api/src/app/activity/shared/mappers.ts",
+     "kind": "broken-reference",
+     "symbol": "logger",
+     "side": "ours",
+     "message": "`logger` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 96
+    },
+    {
+     "path": "apps/api/src/app/activity/usecases/get-requests/get-requests.usecase.ts",
+     "kind": "broken-reference",
+     "symbol": "Date",
+     "side": "ours",
+     "message": "`Date` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 43
+    },
+    {
+     "path": "apps/api/src/app/activity/usecases/get-workflow-run/get-workflow-run.usecase.ts",
+     "kind": "broken-reference",
+     "symbol": "Date",
+     "side": "ours",
+     "message": "`Date` was renamed or deleted by ours, but theirs added 8 uses of it that the merge kept",
+     "line": 184
+    },
+    {
+     "path": "apps/api/src/app/activity/usecases/get-workflow-run/get-workflow-run.usecase.ts",
+     "kind": "broken-reference",
+     "symbol": "ExecutionDetailsSourceEnum",
+     "side": "ours",
+     "message": "`ExecutionDetailsSourceEnum` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
+     "line": 10
+    },
+    {
+     "path": "apps/api/src/app/activity/usecases/get-workflow-run/get-workflow-run.usecase.ts",
+     "kind": "broken-reference",
+     "symbol": "ExecutionDetailsStatusEnum",
+     "side": "ours",
+     "message": "`ExecutionDetailsStatusEnum` was renamed or deleted by ours, but theirs added 8 uses of it that the merge kept",
+     "line": 10
+    },
+    {
+     "path": "apps/api/src/app/activity/usecases/get-workflow-run/get-workflow-run.usecase.ts",
+     "kind": "broken-reference",
+     "symbol": "logger",
+     "side": "ours",
+     "message": "`logger` was renamed or deleted by ours, but theirs added 5 uses of it that the merge kept",
+     "line": 25
+    },
+    {
+     "path": "apps/api/src/app/activity/usecases/get-workflow-runs/get-workflow-runs.usecase.ts",
+     "kind": "broken-reference",
+     "symbol": "Date",
+     "side": "ours",
+     "message": "`Date` was renamed or deleted by ours, but theirs added 9 uses of it that the merge kept",
+     "line": 98
+    },
+    {
+     "path": "apps/api/src/app/activity/usecases/get-workflow-runs/get-workflow-runs.usecase.ts",
+     "kind": "broken-reference",
+     "symbol": "logger",
+     "side": "ours",
+     "message": "`logger` was renamed or deleted by ours, but theirs added 6 uses of it that the merge kept",
+     "line": 41
+    },
+    {
+     "path": "apps/dashboard/src/api/activity.ts",
+     "kind": "broken-reference",
+     "symbol": "Boolean",
+     "side": "ours",
+     "message": "`Boolean` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 234
+    },
+    {
+     "path": "apps/dashboard/src/api/activity.ts",
+     "kind": "broken-reference",
+     "symbol": "Date",
+     "side": "ours",
+     "message": "`Date` was renamed or deleted by ours, but theirs added 4 uses of it that the merge kept",
+     "line": 250
+    },
+    {
+     "path": "apps/dashboard/src/components/side-navigation/side-navigation.tsx",
+     "kind": "both-edited",
+     "symbol": "SideNavigation",
+     "side": null,
+     "message": "both sides edited `SideNavigation`; the combined change was never seen by either side, review it",
+     "line": 108
+    },
+    {
+     "path": "apps/dashboard/src/main.tsx",
+     "kind": "both-edited",
+     "symbol": "router",
+     "side": null,
+     "message": "both sides edited `router`; the combined change was never seen by either side, review it",
+     "line": 4
+    },
+    {
+     "path": "apps/dashboard/src/pages/activity-feed.tsx",
+     "kind": "both-edited",
+     "symbol": "ActivityFeed",
+     "side": null,
+     "message": "both sides edited `ActivityFeed`; the combined change was never seen by either side, review it",
+     "line": 15
+    },
+    {
+     "path": "libs/application-generic/src/services/analytic-logs/workflow-run/workflow-run.repository.ts",
+     "kind": "broken-reference",
+     "symbol": "Date",
+     "side": "ours",
+     "message": "`Date` was renamed or deleted by ours, but theirs added 5 uses of it that the merge kept",
+     "line": 196
+    },
+    {
+     "path": "libs/application-generic/src/services/analytic-logs/workflow-run/workflow-run.repository.ts",
+     "kind": "broken-reference",
+     "symbol": "Error",
+     "side": "ours",
+     "message": "`Error` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 82
+    },
+    {
+     "path": "libs/application-generic/src/services/analytic-logs/workflow-run/workflow-run.repository.ts",
+     "kind": "broken-reference",
+     "symbol": "logger",
+     "side": "ours",
+     "message": "`logger` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 40
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "c7d19752ef5fc57768c4d2170489b7bd1b0e3d45",
+   "status": "ok",
+   "exit": 0,
+   "files": 38,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4f69c7ca0355b3dd00b00d79992c9e01975bb4aa",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4684a4920b7c35f22d07224bc588ca629519aa6e",
+   "status": "ok",
+   "exit": 0,
+   "files": 2413,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cb6fdda93f859d6ce59e4609f012c82c284d66eb",
+   "status": "ok",
+   "exit": 0,
+   "files": 20,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e2fe87a4e580617eac98170d8ca5f0c66c070489",
+   "status": "ok",
+   "exit": 0,
+   "files": 201,
+   "findings": [
+    {
+     "path": "libs/internal-sdk/src/funcs/notificationsList.ts",
+     "kind": "both-edited",
+     "symbol": "notificationsList",
+     "side": null,
+     "message": "both sides edited `notificationsList`; the combined change was never seen by either side, review it",
+     "line": 37
+    },
+    {
+     "path": "libs/internal-sdk/src/react-query/notificationsList.ts",
+     "kind": "both-edited",
+     "symbol": "useNotificationsList",
+     "side": null,
+     "message": "both sides edited `useNotificationsList`; the combined change was never seen by either side, review it",
+     "line": 36
+    },
+    {
+     "path": "libs/internal-sdk/src/react-query/notificationsList.ts",
+     "kind": "both-edited",
+     "symbol": "useNotificationsListSuspense",
+     "side": null,
+     "message": "both sides edited `useNotificationsListSuspense`; the combined change was never seen by either side, review it",
+     "line": 56
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "efe7029374c5c245b17d858fc629bad510329be9",
+   "status": "ok",
+   "exit": 0,
+   "files": 129,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "57fa19682b1729f7f1e1280949ba4579c86d9533",
+   "status": "ok",
+   "exit": 0,
+   "files": 477,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fe007f44a4d85f0b46f9b7935439c9cd827d0140",
+   "status": "ok",
+   "exit": 0,
+   "files": 106,
+   "findings": [
+    {
+     "path": "apps/dashboard/src/components/subscribers/subscriber-overview-form.tsx",
+     "kind": "both-edited",
+     "symbol": "SubscriberOverviewForm",
+     "side": null,
+     "message": "both sides edited `SubscriberOverviewForm`; the combined change was never seen by either side, review it",
+     "line": 57
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "189322ea2df86c01ce3159ada3f98ba6e9b53002",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3ce11115995de4f6d8c36b7f10966bce2081ff72",
+   "status": "ok",
+   "exit": 0,
+   "files": 59,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "990dc187ac7a52847c116ea577d50da94da42a60",
+   "status": "ok",
+   "exit": 0,
+   "files": 41,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "877b37b51f59c917b38f909bb5a5b4e47c94e461",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "318a68127046a6c331d8b94e692dd1d87187a050",
+   "status": "ok",
+   "exit": 0,
+   "files": 24,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0d71489ffc3d4cb53352966693f94dde96ad982d",
+   "status": "ok",
+   "exit": 0,
+   "files": 102,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "99ef8c4164a2fcd918e83a7b65ce721af3b51d2b",
+   "status": "ok",
+   "exit": 0,
+   "files": 49,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

@@ -1,0 +1,2 @@
+chartjs/Chart.js merge 148c66f (https://github.com/chartjs/Chart.js/commit/148c66fe957e1211d65f975b72945a66118a514e), file src/core/core.controller.js: git merged it cleanly, Yonk 0.0.1 left a conflict (benchmark of 2026-12-12). expected.js is git's merge (ort) result.
+expect: clean

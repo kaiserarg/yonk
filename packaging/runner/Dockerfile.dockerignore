@@ -1,0 +1,10 @@
+# BuildKit reads this file for packaging/runner/Dockerfile (build context: repo root).
+*
+!Cargo.toml
+!Cargo.lock
+!README.md
+!crates
+crates/**/target/
+!packaging/runner/yonk-runner
+# For `--target prebuilt`: put the binary at packaging/runner/dist/yonk.
+!packaging/runner/dist

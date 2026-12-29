@@ -1,0 +1,5 @@
+expressjs/express merge f9256ef36fa9 (https://github.com/expressjs/express/commit/f9256ef36fa97da0c1f2b90e789a694e97fa59de), file package.json.
+base.json is the merge base 82fc12a with the version the 4.x line branched from (4.19.2, as in 2177f67, the base of the 4.20.0 merge into 5.0);
+ours.json is e5feb9f with its committed conflict on "version" resolved to master's side (4.20.0); theirs.json is 0264908; expected.json is the human merge f9256ef.
+Both sides bumped "merge-descriptors" (1.0.3 vs ^2.0.0) and "version" (4.20.0 vs 5.0.0-beta.3); the human kept the higher of each.
+expect: clean

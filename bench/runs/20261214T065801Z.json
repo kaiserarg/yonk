@@ -1,0 +1,897 @@
+{
+  "timestamp": "20261214T065801Z",
+  "yonk_main": "ab9f0fd5",
+  "limit": 300,
+  "git": "2.43",
+  "parallel": "one repo (expressjs/express); yonk bench --jobs 2; debug build (seconds are not comparable with release runs)",
+  "notes": [
+    "Express-only rerun (bead yonk-vhs2), `bench/run.sh --only expressjs/express --limit 300 --jobs 2 --why`, main ab9f0fd5, debug build, to confirm the code-files-only cross-file rule (yonk-d6fw).",
+    "crossfile_caught 0 (20261214T010530Z / bench/latest.json, before yonk-d6fw: 6, all History.md changelog merges). crossfile_findings 6, crossfile_flagged 0. No History.md file is linked or kept conflicted by the cross-file rule: 75 merges conflict History.md with git, Yonk leaves 3 (e5feb9fcc9ab, 8ccceacf91bf, 6ac6305b533d), each `structured_clash` changelog:line_merge.",
+    "Removed 162 of 350 (latest.json: 155; 20261214T051027Z on 905f8a32: 161), added 0, caught breaks 1, removed by the bump rule 68. The +1 over 905f8a32 is db4a061ed624 test/app.js (#898, a renamed suite matched as a rename), which matches the human merge exactly; checked by replaying the same clone with a 905f8a32 build: no other file changed."
+  ],
+  "generated_at": "2026-12-14T06:58:01+00:00",
+  "jobs": 2,
+  "repos": [
+    {
+      "added": 0,
+      "caught_breaks": 1,
+      "clean_merges_refused": 0,
+      "code": {
+        "caught_breaks": 1,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 21,
+        "git_conflicts": 176,
+        "yonk_conflicts": 156
+      },
+      "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+      "differs_from_human_commits": [
+        "60fb1d2acd7fbee2bbcc2e0702709cc0a7be40dd",
+        "19c8d64855d83e24164bc83e40ebacc24179f32a",
+        "9848645a8e2d5b3c02d54cab4070d51710603d3e",
+        "40f4ac3cb3d6099444a3c386924966cbbbcfaae5",
+        "c73d7650b5c708ddef110f505adf82fc5f5ab606",
+        "82689d68cf39226aebf838aecb54e42a4aa4ac18",
+        "e3e41a1118469e300e721983ad5ac5ec47b897d6",
+        "b8c8ecebb710891ae362ab3832ef1f7b85745e3c",
+        "b2518fe1353c89fb3afdfa800202e60d9250297b",
+        "a3115882d48181dc09b40c952fd88ca225986f6a",
+        "66801323927426a47bf022e9f8ef7e2038f86ecf",
+        "19abf7684bfa9e173660663fb25a96b39e5989dc",
+        "d8237b976b64e11978b194191ef14f916475144e",
+        "454c4b2350011bca6374c70d0264fa42a27e1552",
+        "2901bd6916f90accfcf0f1ae1ae3acf48de61038"
+      ],
+      "git_conflicts": 350,
+      "head": "43fca52d28",
+      "human": {
+        "differences": {
+          "content": 25,
+          "human_only_edit": 41,
+          "order_only": 6,
+          "whitespace_only": 3
+        },
+        "differs_from_human": 72,
+        "false_clean_candidates": [
+          {
+            "class": "content",
+            "commit": "e5feb9fcc9ab2c8a770a5380d79e135d86889a4c",
+            "path": "package.json"
+          },
+          {
+            "class": "content",
+            "commit": "dde1f7d6e8d8058edb8c95c8a75a5a58444369de",
+            "path": "test/res.clearCookie.js"
+          },
+          {
+            "class": "content",
+            "commit": "6415f7035b3675ec4eaee3b91973d7d3b0464ca9",
+            "path": "History.md"
+          },
+          {
+            "class": "content",
+            "commit": "60fb1d2acd7fbee2bbcc2e0702709cc0a7be40dd",
+            "path": "History.md"
+          },
+          {
+            "class": "content",
+            "commit": "e9f9aaeebd13d0ca57e59828a96eb88cb61888bd",
+            "path": "package.json"
+          },
+          {
+            "class": "human_only_edit",
+            "commit": "318fd4b543ffbebf97bf0b6c49188afae45741f5",
+            "path": "History.md"
+          },
+          {
+            "class": "content",
+            "commit": "318fd4b543ffbebf97bf0b6c49188afae45741f5",
+            "path": "package.json"
+          },
+          {
+            "class": "human_only_edit",
+            "commit": "c7d528cdc00c2b1b8a40e89b607d73247c602d8c",
+            "path": "History.md"
+          },
+          {
+            "class": "human_only_edit",
+            "commit": "121fe9982b62d2b1760ec9cb148c19bc5f17255b",
+            "path": "History.md"
+          },
+          {
+            "class": "content",
+            "commit": "302a6152b4f655bf7f49fe32f5b5676483efb159",
+            "path": "History.md"
+          },
+          {
+            "class": "human_only_edit",
+            "commit": "62e12fe7105b552e70f32a9b288dcaf695f04737",
+            "path": "History.md"
+          },
+          {
+            "class": "order_only",
+            "commit": "62e12fe7105b552e70f32a9b288dcaf695f04737",
+            "path": "lib/utils.js"
+          },
+          {
+            "class": "content",
+            "commit": "19c8d64855d83e24164bc83e40ebacc24179f32a",
+            "path": "History.md"
+          },
+          {
+            "class": "human_only_edit",
+            "commit": "c319fe260ade6c05321948960cb9185fdbbf2487",
+            "path": "History.md"
+          },
+          {
+            "class": "human_only_edit",
+            "commit": "c319fe260ade6c05321948960cb9185fdbbf2487",
+            "path": "lib/utils.js"
+          },
+          {
+            "class": "content",
+            "commit": "c319fe260ade6c05321948960cb9185fdbbf2487",
+            "path": "package.json"
+          },
+          {
+            "class": "human_only_edit",
+            "commit": "e5dbb0cb4e3a1a8cb7278e889d09156ec34d13e4",
+            "path": "History.md"
+          },
+          {
+            "class": "human_only_edit",
+            "commit": "501e24e0a941fb43b1d0b4a0363386111535cd31",
+            "path": "History.md"
+          },
+          {
+            "class": "content",
+            "commit": "501e24e0a941fb43b1d0b4a0363386111535cd31",
+            "path": "lib/application.js"
+          },
+          {
+            "class": "content",
+            "commit": "501e24e0a941fb43b1d0b4a0363386111535cd31",
+            "path": "package.json"
+          }
+        ],
+        "files_compared": 162,
+        "matches_human": 87,
+        "matches_human_ws": 3
+      },
+      "language": "javascript",
+      "max_merges": 500,
+      "merges": 300,
+      "name": "expressjs/express",
+      "removed": 162,
+      "removed_by_bump": 68,
+      "repo": "expressjs/express",
+      "seconds": 404.2,
+      "status": "ok",
+      "summary": {
+        "by_file": {
+          "changelog": [
+            {
+              "added": 0,
+              "file": "History.md",
+              "git_conflicts": 75,
+              "removed": 72
+            }
+          ],
+          "code": [
+            {
+              "added": 0,
+              "file": "index.js",
+              "git_conflicts": 26,
+              "removed": 4
+            },
+            {
+              "added": 0,
+              "file": "response.js",
+              "git_conflicts": 22,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "utils.js",
+              "git_conflicts": 19,
+              "removed": 4
+            },
+            {
+              "added": 0,
+              "file": "application.js",
+              "git_conflicts": 10,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "res.sendFile.js",
+              "git_conflicts": 10,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "request.js",
+              "git_conflicts": 7,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "express.js",
+              "git_conflicts": 6,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "res.send.js",
+              "git_conflicts": 6,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "app.js",
+              "git_conflicts": 5,
+              "removed": 3
+            },
+            {
+              "added": 0,
+              "file": "app.param.js",
+              "git_conflicts": 5,
+              "removed": 2
+            },
+            {
+              "added": 0,
+              "file": "init.js",
+              "git_conflicts": 4,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "req.acceptsLanguage.js",
+              "git_conflicts": 4,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "app.router.js",
+              "git_conflicts": 3,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "query.js",
+              "git_conflicts": 3,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "req.acceptsEncoding.js",
+              "git_conflicts": 3,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "req.param.js",
+              "git_conflicts": 3,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "route.js",
+              "git_conflicts": 3,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "Router.js",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "app.options.js",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "app.routes.error.js",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "app.use.js",
+              "git_conflicts": 2,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "req.acceptsCharset.js",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "res.charset.js",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "res.cookie.js",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "res.sendfile.js",
+              "git_conflicts": 2,
+              "removed": 2
+            },
+            {
+              "added": 0,
+              "file": "app.del.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "app.listen.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "app.render.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "app.routes.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "auth.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "exports.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "layer.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "middleware.basic.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "redis.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "req.accepted.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "req.acceptedCharsets.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "req.acceptedEncodings.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "req.acceptedLanguages.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "req.auth.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "req.signedCookies.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "res.clearCookie.js",
+              "git_conflicts": 1,
+              "removed": 1
+            },
+            {
+              "added": 0,
+              "file": "res.format.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "res.json.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "res.jsonp.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "res.location.js",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "res.render.js",
+              "git_conflicts": 1,
+              "removed": 0
+            }
+          ],
+          "config": [
+            {
+              "added": 0,
+              "file": "package.json",
+              "git_conflicts": 78,
+              "removed": 69
+            },
+            {
+              "added": 0,
+              "file": ".github/workflows/*",
+              "git_conflicts": 4,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": ".npmignore",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": ".travis.yml",
+              "git_conflicts": 2,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "appveyor.yml",
+              "git_conflicts": 2,
+              "removed": 0
+            }
+          ],
+          "docs": [
+            {
+              "added": 0,
+              "file": "Readme.md",
+              "git_conflicts": 5,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "LICENSE",
+              "git_conflicts": 1,
+              "removed": 0
+            }
+          ],
+          "lockfile": [],
+          "other": [
+            {
+              "added": 0,
+              "file": "express",
+              "git_conflicts": 3,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "connect",
+              "git_conflicts": 1,
+              "removed": 0
+            },
+            {
+              "added": 0,
+              "file": "edit.jade",
+              "git_conflicts": 1,
+              "removed": 0
+            }
+          ]
+        },
+        "by_kind": {
+          "changelog": {
+            "added": 0,
+            "git_conflicts": 75,
+            "removed": 72,
+            "removed_by_bump": 0
+          },
+          "code": {
+            "added": 0,
+            "git_conflicts": 176,
+            "removed": 21,
+            "removed_by_bump": 0
+          },
+          "config": {
+            "added": 0,
+            "git_conflicts": 88,
+            "removed": 69,
+            "removed_by_bump": 68
+          },
+          "docs": {
+            "added": 0,
+            "git_conflicts": 6,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "lockfile": {
+            "added": 0,
+            "git_conflicts": 0,
+            "removed": 0,
+            "removed_by_bump": 0
+          },
+          "other": {
+            "added": 0,
+            "git_conflicts": 5,
+            "removed": 0,
+            "removed_by_bump": 0
+          }
+        },
+        "caught_breaks": 1,
+        "clean_diffs": 0,
+        "clean_diffs_git_matches_human": 0,
+        "clean_diffs_yonk_matches_human": 0,
+        "clean_merges_refused": 0,
+        "conflicts_added": 0,
+        "conflicts_removed": 162,
+        "conflicts_removed_percent": 46.2,
+        "crossfile_caught": 0,
+        "crossfile_findings": 6,
+        "crossfile_flagged": 0,
+        "differs_from_human": 15,
+        "git_conflict_lines": 34128,
+        "git_conflicted_merges": 85,
+        "git_conflicts": 350,
+        "git_hunks": 545,
+        "matches_human": 17,
+        "merges": 300,
+        "removed_by_bump": 68,
+        "removed_differ_human": 75,
+        "removed_flagged": 0,
+        "removed_match_human": 87,
+        "skipped": 0,
+        "validation_rejected": 1,
+        "yonk_conflict_lines": 4459,
+        "yonk_conflict_lines_git_markerless": 0,
+        "yonk_conflicted_merges": 53,
+        "yonk_conflicts": 189,
+        "yonk_hunks": 287,
+        "yonk_hunks_git_markerless": 0
+      },
+      "url": "https://github.com/expressjs/express",
+      "why": {
+        "code": {
+          "counts": {
+            "caught_break": 1,
+            "delete_vs_change": 41,
+            "delete_vs_edit": 43,
+            "other": 0,
+            "overridden_attribute": 0,
+            "parse_error": 1,
+            "repo_attribute": 0,
+            "same_entity_both_sides": 51,
+            "structured_clash": 0,
+            "toplevel_region": 19,
+            "unsupported_file": 0
+          },
+          "examples": {
+            "caught_break": [
+              {
+                "commit": "8a5ecd3d893482bb04de44368d3b95825ab3de41",
+                "detail": null,
+                "path": "lib/request.js"
+              }
+            ],
+            "delete_vs_change": [
+              {
+                "commit": "e9f9aaeebd13d0ca57e59828a96eb88cb61888bd",
+                "detail": null,
+                "path": "lib/router/index.js"
+              },
+              {
+                "commit": "e9f9aaeebd13d0ca57e59828a96eb88cb61888bd",
+                "detail": null,
+                "path": "lib/router/route.js"
+              },
+              {
+                "commit": "e9f9aaeebd13d0ca57e59828a96eb88cb61888bd",
+                "detail": null,
+                "path": "test/req.acceptsLanguage.js"
+              }
+            ],
+            "delete_vs_edit": [
+              {
+                "commit": "6415f7035b3675ec4eaee3b91973d7d3b0464ca9",
+                "detail": null,
+                "path": "lib/response.js"
+              },
+              {
+                "commit": "e9f9aaeebd13d0ca57e59828a96eb88cb61888bd",
+                "detail": null,
+                "path": "lib/response.js"
+              },
+              {
+                "commit": "e9f9aaeebd13d0ca57e59828a96eb88cb61888bd",
+                "detail": null,
+                "path": "test/exports.js"
+              }
+            ],
+            "other": [],
+            "overridden_attribute": [],
+            "parse_error": [
+              {
+                "commit": "db4448dda88f23dccb6f4f6f19481dda0b39e31a",
+                "detail": null,
+                "path": "examples/cookie-sessions/index.js"
+              }
+            ],
+            "repo_attribute": [],
+            "same_entity_both_sides": [
+              {
+                "commit": "dde1f7d6e8d8058edb8c95c8a75a5a58444369de",
+                "detail": null,
+                "path": "lib/response.js"
+              },
+              {
+                "commit": "c96c690dc087d121137c97318215e03a432395c5",
+                "detail": null,
+                "path": "lib/response.js"
+              },
+              {
+                "commit": "c96c690dc087d121137c97318215e03a432395c5",
+                "detail": null,
+                "path": "test/res.location.js"
+              }
+            ],
+            "structured_clash": [],
+            "toplevel_region": [
+              {
+                "commit": "121fe9982b62d2b1760ec9cb148c19bc5f17255b",
+                "detail": null,
+                "path": "lib/request.js"
+              },
+              {
+                "commit": "302a6152b4f655bf7f49fe32f5b5676483efb159",
+                "detail": null,
+                "path": "lib/response.js"
+              },
+              {
+                "commit": "62e12fe7105b552e70f32a9b288dcaf695f04737",
+                "detail": null,
+                "path": "lib/response.js"
+              }
+            ],
+            "unsupported_file": []
+          },
+          "files": 156
+        },
+        "counts": {
+          "caught_break": 1,
+          "delete_vs_change": 46,
+          "delete_vs_edit": 43,
+          "other": 0,
+          "overridden_attribute": 0,
+          "parse_error": 1,
+          "repo_attribute": 0,
+          "same_entity_both_sides": 51,
+          "structured_clash": 22,
+          "toplevel_region": 19,
+          "unsupported_file": 6
+        },
+        "files": 189
+      }
+    }
+  ],
+  "totals": {
+    "caught_breaks": 1,
+    "clean_merges_refused": 0,
+    "code_caught_breaks": 1,
+    "code_clean_merges_refused": 0,
+    "code_conflicts_added": 0,
+    "code_conflicts_removed": 21,
+    "code_conflicts_removed_percent": 11.9,
+    "code_git_conflicts": 176,
+    "code_yonk_conflicts": 156,
+    "conflicts_removed": 162,
+    "conflicts_removed_percent": 46.2,
+    "differs_from_human": 15,
+    "git_conflicted_merges": 85,
+    "git_conflicts": 350,
+    "human": {
+      "differences": {
+        "content": 25,
+        "human_only_edit": 41,
+        "order_only": 6,
+        "whitespace_only": 3
+      },
+      "differences_repos": 1,
+      "differs_from_human": 72,
+      "files_compared": 162,
+      "matches_human": 87,
+      "matches_human_ws": 3,
+      "repos": 1
+    },
+    "matches_human": 17,
+    "merges": 300,
+    "repos_run": 1,
+    "repos_selected": 1,
+    "seconds": 404.2,
+    "skipped": 0,
+    "why": {
+      "code": {
+        "counts": {
+          "caught_break": 1,
+          "delete_vs_change": 41,
+          "delete_vs_edit": 43,
+          "other": 0,
+          "overridden_attribute": 0,
+          "parse_error": 1,
+          "repo_attribute": 0,
+          "same_entity_both_sides": 51,
+          "structured_clash": 0,
+          "toplevel_region": 19,
+          "unsupported_file": 0
+        },
+        "examples": {
+          "caught_break": [
+            {
+              "commit": "8a5ecd3d893482bb04de44368d3b95825ab3de41",
+              "detail": null,
+              "path": "lib/request.js",
+              "repo": "expressjs/express"
+            }
+          ],
+          "delete_vs_change": [
+            {
+              "commit": "e9f9aaeebd13d0ca57e59828a96eb88cb61888bd",
+              "detail": null,
+              "path": "lib/router/index.js",
+              "repo": "expressjs/express"
+            },
+            {
+              "commit": "e9f9aaeebd13d0ca57e59828a96eb88cb61888bd",
+              "detail": null,
+              "path": "lib/router/route.js",
+              "repo": "expressjs/express"
+            },
+            {
+              "commit": "e9f9aaeebd13d0ca57e59828a96eb88cb61888bd",
+              "detail": null,
+              "path": "test/req.acceptsLanguage.js",
+              "repo": "expressjs/express"
+            }
+          ],
+          "delete_vs_edit": [
+            {
+              "commit": "6415f7035b3675ec4eaee3b91973d7d3b0464ca9",
+              "detail": null,
+              "path": "lib/response.js",
+              "repo": "expressjs/express"
+            },
+            {
+              "commit": "e9f9aaeebd13d0ca57e59828a96eb88cb61888bd",
+              "detail": null,
+              "path": "lib/response.js",
+              "repo": "expressjs/express"
+            },
+            {
+              "commit": "e9f9aaeebd13d0ca57e59828a96eb88cb61888bd",
+              "detail": null,
+              "path": "test/exports.js",
+              "repo": "expressjs/express"
+            }
+          ],
+          "other": [],
+          "overridden_attribute": [],
+          "parse_error": [
+            {
+              "commit": "db4448dda88f23dccb6f4f6f19481dda0b39e31a",
+              "detail": null,
+              "path": "examples/cookie-sessions/index.js",
+              "repo": "expressjs/express"
+            }
+          ],
+          "repo_attribute": [],
+          "same_entity_both_sides": [
+            {
+              "commit": "dde1f7d6e8d8058edb8c95c8a75a5a58444369de",
+              "detail": null,
+              "path": "lib/response.js",
+              "repo": "expressjs/express"
+            },
+            {
+              "commit": "c96c690dc087d121137c97318215e03a432395c5",
+              "detail": null,
+              "path": "lib/response.js",
+              "repo": "expressjs/express"
+            },
+            {
+              "commit": "c96c690dc087d121137c97318215e03a432395c5",
+              "detail": null,
+              "path": "test/res.location.js",
+              "repo": "expressjs/express"
+            }
+          ],
+          "structured_clash": [],
+          "toplevel_region": [
+            {
+              "commit": "121fe9982b62d2b1760ec9cb148c19bc5f17255b",
+              "detail": null,
+              "path": "lib/request.js",
+              "repo": "expressjs/express"
+            },
+            {
+              "commit": "302a6152b4f655bf7f49fe32f5b5676483efb159",
+              "detail": null,
+              "path": "lib/response.js",
+              "repo": "expressjs/express"
+            },
+            {
+              "commit": "62e12fe7105b552e70f32a9b288dcaf695f04737",
+              "detail": null,
+              "path": "lib/response.js",
+              "repo": "expressjs/express"
+            }
+          ],
+          "unsupported_file": []
+        },
+        "files": 156,
+        "fixable": 71,
+        "real": 84
+      },
+      "counts": {
+        "caught_break": 1,
+        "delete_vs_change": 46,
+        "delete_vs_edit": 43,
+        "other": 0,
+        "overridden_attribute": 0,
+        "parse_error": 1,
+        "repo_attribute": 0,
+        "same_entity_both_sides": 51,
+        "structured_clash": 22,
+        "toplevel_region": 19,
+        "unsupported_file": 6
+      },
+      "files": 189,
+      "repos": 1
+    },
+    "yonk_conflicted_merges": 53,
+    "yonk_conflicts": 189
+  },
+  "version": 1,
+  "yonk_version": "yonk 0.0.1"
+}

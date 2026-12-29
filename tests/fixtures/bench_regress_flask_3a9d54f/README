@@ -1,0 +1,2 @@
+pallets/flask merge 3a9d54f (https://github.com/pallets/flask/commit/3a9d54f3da1de540adfdf6f1e2dea6fc0006e15d), file src/flask/ctx.py: git merged it cleanly, Yonk 0.0.1 left a conflict (benchmark of 2026-12-12). expected.py is git's merge (ort) result.
+expect: clean

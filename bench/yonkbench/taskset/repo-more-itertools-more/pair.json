@@ -1,0 +1,23 @@
+{
+  "id": "repo-more-itertools-more",
+  "kind": "repo",
+  "language": "python",
+  "category": "false-conflict",
+  "source": "YonkBench task set v1: pinned public repository; two feature requests written for YonkBench that touch the same files (more_itertools/more.py, more.pyi, docs/api.rst, tests/test_more.py)",
+  "check": "python3 -m unittest -q",
+  "repo": {
+    "url": "https://github.com/more-itertools/more-itertools",
+    "rev": "8c1a6ef241b51ff055e89219f050ccf4f15f37f6",
+    "ref": "v10.8.0"
+  },
+  "agents": [
+    {
+      "id": "running-max",
+      "prompt": "Add a new function running_max(iterable, *, key=None) to more_itertools/more.py that yields the largest item seen so far for each input item. Export it in __all__, add its type stub to more_itertools/more.pyi, list it in docs/api.rst next to similar functions, and add tests to tests/test_more.py."
+    },
+    {
+      "id": "count-unique",
+      "prompt": "Add a new function count_unique(iterable, key=None) to more_itertools/more.py that returns the number of distinct items (by key, if given), supporting unhashable items. Export it in __all__, add its type stub to more_itertools/more.pyi, list it in docs/api.rst, and add tests to tests/test_more.py."
+    }
+  ]
+}

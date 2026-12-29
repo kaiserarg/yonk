@@ -1,0 +1,23 @@
+# Scripts
+
+## Build
+
+```bash
+# build everything
+make all -j4
+```
+
+## Test
+
+~~~python
+# not a heading
+## nor this
+run()
+~~~
+
+## Deploy
+
+```bash
+# deploy
+./deploy.sh
+```

@@ -1,0 +1,52 @@
+TAP version 13
+# Subtest: adds 0
+ok 1 - adds 0
+  ---
+  duration_ms: 0.664425
+  type: 'test'
+  ...
+# Subtest: adds 1
+ok 2 - adds 1
+  ---
+  duration_ms: 0.104615
+  type: 'test'
+  ...
+# Subtest: adds 2
+ok 3 - adds 2
+  ---
+  duration_ms: 0.057125
+  type: 'test'
+  ...
+# Subtest: adds 3
+ok 4 - adds 3
+  ---
+  duration_ms: 0.198775
+  type: 'test'
+  ...
+# Subtest: adds 4
+ok 5 - adds 4
+  ---
+  duration_ms: 0.075618
+  type: 'test'
+  ...
+# Subtest: adds negatives
+ok 6 - adds negatives
+  ---
+  duration_ms: 1.22801
+  type: 'test'
+  ...
+# Subtest: slow
+ok 7 - slow # SKIP slow
+  ---
+  duration_ms: 0.146381
+  type: 'test'
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 154.876552

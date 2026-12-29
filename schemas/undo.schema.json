@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk undo --json",
+  "description": "One line of JSON on stdout after `yonk undo --json`. With --list: `ops` is the op log, newest first (`n` is what `yonk undo N` takes), and `target` and `plan` are null. Otherwise: `ops` are the ops undone (newest first), `target` the op whose recorded state is restored, `plan` what changes (HEAD, index, merge state, worktree files, conflict packets) and `undone` whether it was applied (false with --dry-run). A refused undo is a `yonk/error` document instead.",
+  "schema_version": 1,
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "list",
+    "dry_run",
+    "undone",
+    "ops",
+    "target",
+    "plan"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "yonk/undo"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "list": {
+      "type": "boolean"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "undone": {
+      "type": "boolean"
+    },
+    "ops": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/op"
+      }
+    },
+    "target": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/op"
+        }
+      ]
+    },
+    "plan": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/plan"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "op": {
+      "type": "object",
+      "required": [
+        "n",
+        "seq",
+        "command",
+        "time",
+        "commit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "command": {
+          "type": "string"
+        },
+        "time": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "commit": {
+          "type": "string"
+        }
+      }
+    },
+    "head": {
+      "type": "object",
+      "required": [
+        "branch",
+        "head",
+        "rebase"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rebase": {
+          "type": "boolean"
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "required": [
+        "noop",
+        "head_from",
+        "head_to",
+        "quits_rebase",
+        "index_changes",
+        "state_removed",
+        "state_restored",
+        "files",
+        "conflict_packets",
+        "kept"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "noop": {
+          "type": "boolean"
+        },
+        "head_from": {
+          "$ref": "#/$defs/head"
+        },
+        "head_to": {
+          "$ref": "#/$defs/head"
+        },
+        "quits_rebase": {
+          "type": "boolean"
+        },
+        "index_changes": {
+          "type": "boolean"
+        },
+        "state_removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "state_restored": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "action",
+              "path"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "restore",
+                  "delete",
+                  "revert"
+                ]
+              },
+              "path": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "conflict_packets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "action",
+              "path"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "restore",
+                  "clear"
+                ]
+              },
+              "path": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "kept": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

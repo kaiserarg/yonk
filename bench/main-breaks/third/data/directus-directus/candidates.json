@@ -1,0 +1,119 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "directus/directus",
+ "head": "7ef25318fc81c6d713b03e8ba2cc78ee1989facf",
+ "first_parent_commits": 1409,
+ "matched": {
+  "repair": 3,
+  "revert": 14
+ },
+ "dropped": {
+  "old_target": 7,
+  "nothing_in_window": 6
+ },
+ "repair": [],
+ "revert": [
+  {
+   "sha": "f118b89dee1b0fdf6e46f081fdf5479fe1b94dfb",
+   "group": "revert",
+   "pr": 25854,
+   "time": 1758054965,
+   "title": "Revert release workflow for v11.12.0 (#25854)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a9e354d8692888f1c7d7bfa6fb9cb5d5eaf3317e",
+     "pr": 25852,
+     "hours_before": 0.4,
+     "title": "Release 11.12.0 (#25852)"
+    },
+    {
+     "sha": "dde5b7baa1bef311b09e285679ce2ae7a5edba62",
+     "pr": 25851,
+     "hours_before": 0.5,
+     "title": "Checkout tag ref (#25851)"
+    },
+    {
+     "sha": "575aa031e453ba4e61295896e7244522b937c5b6",
+     "pr": 25840,
+     "hours_before": 4.3,
+     "title": "Automate release workflow (#25840)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "6772c85355903be3ba64545c642ad2bc4f06babd",
+   "group": "revert",
+   "pr": 24799,
+   "time": 1741356300,
+   "title": "Revert \"Update docs redirect for config options\" (#24799)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "34f28b2755dcffeee2caea669820ab93761f1ebc",
+     "pr": 24774,
+     "hours_before": 0.4,
+     "title": "Update docs redirect for config options"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "24f7f852668eb3ed737d03b63ebe7134c60373b6",
+   "group": "revert",
+   "pr": 26589,
+   "time": 1770316161,
+   "title": "Revert \"New Crowdin updates (#26495)\" (#26589)",
+   "files": 56,
+   "target": "0b5e9b388ed43b5e82125721aeda2b7510060917",
+   "same_files": [
+    {
+     "sha": "0b5e9b388ed43b5e82125721aeda2b7510060917",
+     "pr": 26495,
+     "hours_before": 0.3,
+     "title": "New Crowdin updates (#26495)"
+    },
+    {
+     "sha": "d8bd5d42f20cede9135de9b315a3c94799a1f3ee",
+     "pr": 26473,
+     "hours_before": 1.0,
+     "title": "Add deployment module with Vercel provider support (#26473)"
+    },
+    {
+     "sha": "50b496f0a57b3fe2e60d2a05d541b05866a44c70",
+     "pr": 26172,
+     "hours_before": 1.1,
+     "title": "Collaborative Editing Implementation (〃￣︶￣)人(￣︶￣〃) (#26172)"
+    },
+    {
+     "sha": "6a05cd7e48a948d26a2d0a29e67cc925da79ebab",
+     "pr": 26512,
+     "hours_before": 28.1,
+     "title": "Attach prompts, content items, and visual editor elements to AI Assistant Context (#26512)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "9d14784928483f9a7b63cec5a1ba5732c2415037",
+   "group": "revert",
+   "pr": 27798,
+   "time": 1782756655,
+   "title": "Revert \"Update domain for Directus Cloud in readme (#27796)\" (#27798)",
+   "files": 1,
+   "target": "8d88c2a51a7e304bcf1bf1119611eab3bd22594a",
+   "same_files": [
+    {
+     "sha": "8d88c2a51a7e304bcf1bf1119611eab3bd22594a",
+     "pr": 27796,
+     "hours_before": 1.3,
+     "title": "Update domain for Directus Cloud in readme (#27796)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

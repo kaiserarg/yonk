@@ -1,0 +1,225 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "open-telemetry/opentelemetry-collector-contrib",
+ "pool": 9628,
+ "merges": [
+  {
+   "merge": "59f4abc07be48cb40a33265af811acbd0721b3ab",
+   "pr": 38416,
+   "kind": "squash",
+   "base": "e0a37b027b4f42cef53ac9c86f4e60472f7cbeb3",
+   "head": "5a19dd152c9f389c1e71028c1a9ae93db1b53b2d",
+   "merge_base": "2337fc5d01930d820671790431eeaca5fa0d5229",
+   "title": "[chore] extension/observer: move Endpoints{Lister,Watcher} to a new package (#38416)",
+   "same_tree": true
+  },
+  {
+   "merge": "1450817c66b2f01fc4103598ab2473b135e73912",
+   "pr": 42575,
+   "kind": "squash",
+   "base": "dcdc2a99a805dd1cb14c81eaf87ab1644089c6da",
+   "head": "e2f12a2e52b65702ad8f37d3134da1ee945eef0b",
+   "merge_base": "ab268ae6b8b6033f45cb8c096ec42197495d03d9",
+   "title": "chore(deps): update github-actions deps (#42575)",
+   "same_tree": true
+  },
+  {
+   "merge": "13ba396daeab84152542086a9af9fbafd9a025b8",
+   "pr": 38078,
+   "kind": "squash",
+   "base": "2a21a4369d08f95690c284ff9e997d9ae9f1c15c",
+   "head": "3d3cceb723b56c850160ed3f14968ca00dd0c857",
+   "merge_base": "406aeab8f154b9c2c3daf1c458c69f581821fa9e",
+   "title": "[processor/resourcedetection] Allow resourcedetection processor to propagate errors (#38078)",
+   "same_tree": true
+  },
+  {
+   "merge": "e3474d7103f8ce90b5c0edb6cda19330bc14a95c",
+   "pr": 44539,
+   "kind": "squash",
+   "base": "c11af196d3fb24a0af0f25266476a028b72cc074",
+   "head": "722be8a0373c940164b8c723a34968a18466e657",
+   "merge_base": "71e259b93744bf00f02692e1bcc85af55f93137d",
+   "title": "[reveicer/prometheusreceiver] Add feature gate for extra scrape metrics in Prometheus receiver (#44539)",
+   "same_tree": true
+  },
+  {
+   "merge": "c967e0ce6c99aa2d69be6c5058f52776b0dc7e43",
+   "pr": 42089,
+   "kind": "squash",
+   "base": "189969e731ef3fec1fa7dd6a7ca1b1b3ac2a7058",
+   "head": "a1600b980132d664d06f0383acef3e8bb0d97336",
+   "merge_base": "c8edc8cfa57aeed74e0955dec98e48a2adc5128f",
+   "title": "[cmd/telemetrygen] Support custom metric names via --otlp-metric-name flag (#42089)",
+   "same_tree": true
+  },
+  {
+   "merge": "4c43203859a89af73021f5777f82f496f35b1159",
+   "pr": 43456,
+   "kind": "squash",
+   "base": "5c2cd8a1d417c3b14b6418262674b0d1ac4f5f63",
+   "head": "7eddd68586fcf50943fb10d0bef4efd488a2cb07",
+   "merge_base": "e51d2359745e6d728af2e57fa94362cfa024eb9a",
+   "title": "[chore][receiver/apachereceiver] sort metadata.yaml entries (#43456)",
+   "same_tree": true
+  },
+  {
+   "merge": "4e7f0eff8012ff217d9a389ae5060268521e034c",
+   "pr": 40054,
+   "kind": "squash",
+   "base": "88ed4f18918242ef8ab6f1039b0f3536c01c4aca",
+   "head": "d322b7468e60d770d737d2f49d5b80e612ceac61",
+   "merge_base": "67330969b9ce43ef5272ff2525fedc955e473f52",
+   "title": "[awss3receiver] Add SQS notifications support (#40054)",
+   "same_tree": true
+  },
+  {
+   "merge": "eb7bd76bc09bb0b984980570d34216ad6fbbd47d",
+   "pr": 40772,
+   "kind": "squash",
+   "base": "a1995366a0d402271c9ee2ad5ba94a1cc2d3d3a9",
+   "head": "b5780045400f9c534a5abf79d0833892c055abbd",
+   "merge_base": "5437fe694001f8fa60108fddc6d788c950d5df68",
+   "title": "fix(deps): update module github.com/samber/lo to v1.51.0 (#40772)",
+   "same_tree": true
+  },
+  {
+   "merge": "25fcc7b31ba6cd377fedfffc5c5392c243958119",
+   "pr": 52151,
+   "kind": "squash",
+   "base": "fa21b56aabbff411d5c6ae2fb556dae48fa4d72c",
+   "head": "1206b8a450e1a3b4014811c9823b47b00db4aeae",
+   "merge_base": "946a5181aa424caf38c7bbb52d8df78dfc74cdaa",
+   "title": "[receiver/google_cloud_spanner] Add user split points metrics (#52151)",
+   "same_tree": true
+  },
+  {
+   "merge": "cd4a481872e931058f4e0ab3bbc254c0caafd3fa",
+   "pr": 42264,
+   "kind": "squash",
+   "base": "adbd65ed00ff447a96ce9bdce1320424e5bb420d",
+   "head": "76c457e2b2c21df052a7cc6b17e5fa4ff714d943",
+   "merge_base": "37c961aec2ec507252893a8bf5453831330520e5",
+   "title": "Update module github.com/stretchr/testify to v1.11.1 (#42264)",
+   "same_tree": true
+  },
+  {
+   "merge": "607eaba68c1d2ac19fb413e50b49ef65bdba0096",
+   "pr": 48995,
+   "kind": "squash",
+   "base": "5c7c269814115b82770e9faa1b534a8066b87939",
+   "head": "856feb1eb275f18da6eabed0f61903d30c914549",
+   "merge_base": "f9cb0bf111277fc5789773eb07bfdf2c7b51b371",
+   "title": "Updated dbname and service name for both query sample and top query log events (#48995)",
+   "same_tree": true
+  },
+  {
+   "merge": "685f2b384d1aff1f6866766f898787bf5377fb3a",
+   "pr": 39311,
+   "kind": "squash",
+   "base": "ede318986a4e3440b779d3b33e6c31546aa81fe5",
+   "head": "84a88c05e02b5369f03bf9f8f6f9c2ad0a070e12",
+   "merge_base": "1fdf89ddedb0b6fe081ffe3341dea0eab893b658",
+   "title": "[receiver/postgresql] add basic query sample collection (#39311)",
+   "same_tree": true
+  },
+  {
+   "merge": "efe69ffc48ef6185db94c3c9384a12e8f437e5f1",
+   "pr": 49366,
+   "kind": "squash",
+   "base": "4c95cd3a97419fa1e5ba095f8a6e2691ff6ac680",
+   "head": "0b17c58e00558e80f61ce0b83611e406575c3ffc",
+   "merge_base": "e64fdc529da07a4839dc4dcece50901de81e27db",
+   "title": "Update All github.com/aws packages (#49366)",
+   "same_tree": true
+  },
+  {
+   "merge": "9201554228085d33c1bb40b314e0d6a17eed8cc1",
+   "pr": 53028,
+   "kind": "squash",
+   "base": "a02ae78f68715ac53506eb9134ec9aed01b58862",
+   "head": "f21464878119c80fde54f41afa57f65e69fa6397",
+   "merge_base": "e86c23826bca522629afe0ecc982d459ff961d53",
+   "title": "[exporter/prometheusremotewrite] Sort native histograms by timestamp when batching remote write requests (#53028)",
+   "same_tree": true
+  },
+  {
+   "merge": "cbb74993e4e0f5447850d9b739f5420d24158c93",
+   "pr": 46732,
+   "kind": "squash",
+   "base": "66b5eb36e7e9de64e87b2ef623412ed49e713936",
+   "head": "50257bbe10a527d671537fcd3766dedb3f2d1337",
+   "merge_base": "e935b97979f3fdb08ac7a464b8a77e68dba9aa94",
+   "title": "[CHORE] Bump Prometheus dependency to 3.10 (#46732)",
+   "same_tree": true
+  },
+  {
+   "merge": "f8cfe87913a578b930b6711e3d2981d91de167e5",
+   "pr": 36724,
+   "kind": "squash",
+   "base": "c4d8b9d1308641e686eb590af89f6eb4cc895ae8",
+   "head": "f3444bb4f7c56d1d398d548c18ed44ea50b1095e",
+   "merge_base": "421d710d3d8ceb28e375f57109ae976423713f9d",
+   "title": "[chore][extension/awsproxy] use configtls.NewDefaultClientConfig (#36724)",
+   "same_tree": true
+  },
+  {
+   "merge": "cc3bf7d0ab0731a20b0b4b9c1ce7b0a2bb8b4936",
+   "pr": 39007,
+   "kind": "squash",
+   "base": "be97cf9fa97b8affe6dfdc513a70079d3d81a039",
+   "head": "89a6f8a427c87a2e0ff8738c6b33096f27d3b201",
+   "merge_base": "0796f50aeb428e4fe0c7b2921289ed89ad4bf500",
+   "title": "[receiver/awscloudwatchreceiver] enable storage extension (#39007)",
+   "same_tree": true
+  },
+  {
+   "merge": "243501fa1b101c4cc6b2f175ec601023441e96d7",
+   "pr": 38027,
+   "kind": "squash",
+   "base": "75f5b58d36944aaf86b2271ebcb8552c15f59da3",
+   "head": "97393c3d5f8bf35fd6ff93ee134d5cd46edcd11e",
+   "merge_base": "ec119a238bbbc76b8034e545811126c3d49dacde",
+   "title": "fix(deps): update module google.golang.org/api to v0.221.0 (#38027)",
+   "same_tree": true
+  },
+  {
+   "merge": "ab8022a4ba6bfa32e4ed0681c15b86dd5a86e3ad",
+   "pr": 40800,
+   "kind": "squash",
+   "base": "0beecf9860edf153684b99dd26ba9286e9d8e6c0",
+   "head": "f9b6072fcd0f28aedc1de94922843a2a0d4711be",
+   "merge_base": "e9aa752b8568208ca80715b6b9f899a3f9df9abf",
+   "title": "[translator/faro] Add Timestamp, ObservedTimestamp, SpanId, and TraceId fields to Log Record (#40800)",
+   "same_tree": true
+  },
+  {
+   "merge": "ecc8f1ec1e1a1003f052340e498f31fd1530012e",
+   "pr": 44085,
+   "kind": "squash",
+   "base": "9d14b59990b740245a629019dab1a652bdd04ea2",
+   "head": "cfb12aab8bb33de4b655eb6d014ecba2a2a0de03",
+   "merge_base": "e4bb1afb110e54c288357644fdf846645a814dd3",
+   "title": "[receiver/googlepubsubpush] Add skeleton (#44085)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "20c327d0804079e802651b3f792071a985ea13cc",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f34d9f27a8fb6a14ca57ec03b3d152661f2513bc",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9cd3a366bc9634ce485641043dfc3f8206e07eb6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "53f460a472cd3b55f0be8c5c023ab77690a9c803",
+   "reason": "main had not moved"
+  }
+ ]
+}

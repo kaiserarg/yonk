@@ -1,0 +1,72 @@
+# Seeded-bug benchmark (bench/verify/mutants.py, bead yonk-z9wn5.10).
+#
+# The five repos pytest-astgraph reports on, at commits pinned before the
+# first run. Don't swap a repo, a commit or the seed after seeing a result.
+#   seed, bugs   the seed of the order bugs are tried in, and how many bugs
+#                that make a test fail to collect per repo
+#   max_tries    stop after this many bugs tried, detected or not
+#   astgraph     the pytest-astgraph version `setup` must have installed
+#   package      the code bugs are seeded in (test files under it are skipped)
+#   setup        shell commands run once per clone. UV_PYTHON is the venv's
+#                Python: without it `uv sync` replaces the venv when a repo
+#                asks for another version (rich got a 3.15 beta).
+
+seed = 0
+bugs = 40
+max_tries = 400
+astgraph = "0.1.1"
+
+[[repo]]
+name = "boltons"
+url = "https://github.com/mahmoud/boltons"
+head = "d31d821d56c8f7756af9c30a864077f2e5855321"
+package = "boltons"
+setup = [
+    "python3 -m venv {dir}/venv",
+    "uv pip install -q -e . pytest==9.1.1",
+    "uv pip install -q --no-deps pytest-astgraph==0.1.1",
+]
+
+[[repo]]
+name = "rich"
+url = "https://github.com/Textualize/rich"
+head = "7d1483398facc2a90e7dd247cf5a355980fb2d97"
+package = "rich"
+setup = [
+    "python3 -m venv {dir}/venv",
+    "uv sync -q --locked --active --no-default-groups --group dev",
+    "uv pip install -q --no-deps pytest-astgraph==0.1.1",
+]
+
+[[repo]]
+name = "starlette"
+url = "https://github.com/encode/starlette"
+head = "a82d6354056b4a4e6454d95868677077b7fbb60d"
+package = "starlette"
+setup = [
+    "python3 -m venv {dir}/venv",
+    "uv sync -q --locked --active --no-default-groups --group dev",
+    "uv pip install -q --no-deps pytest-astgraph==0.1.1",
+]
+
+[[repo]]
+name = "click"
+url = "https://github.com/pallets/click"
+head = "656c391b60c93f2cb052967f7e9c66a8d678900d"
+package = "src/click"
+setup = [
+    "python3 -m venv {dir}/venv",
+    "uv sync -q --locked --active --no-default-groups --group tests",
+    "uv pip install -q --no-deps pytest-astgraph==0.1.1",
+]
+
+[[repo]]
+name = "werkzeug"
+url = "https://github.com/pallets/werkzeug"
+head = "48d43973bb934b4dd918a071f88c59deea84fdf0"
+package = "src/werkzeug"
+setup = [
+    "python3 -m venv {dir}/venv",
+    "uv sync -q --locked --active --no-default-groups --group tests",
+    "uv pip install -q --no-deps pytest-astgraph==0.1.1",
+]

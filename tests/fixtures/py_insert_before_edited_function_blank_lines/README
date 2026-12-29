@@ -1,0 +1,3 @@
+Bead yonk-9ke3. Theirs inserts `handle` before `init` with one blank line
+between them (two before), ours edits `init`'s first line: theirs' blank
+lines, ours' code.

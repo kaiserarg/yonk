@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "yonk orient --budget 300 2>/dev/null || true",
+            "statusMessage": "yonk orient: loading the session brief",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

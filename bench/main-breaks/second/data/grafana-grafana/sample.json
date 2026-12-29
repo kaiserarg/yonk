@@ -1,0 +1,208 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "grafana/grafana",
+ "pool": 21411,
+ "merges": [
+  {
+   "merge": "3ed13f987d94179c47112d2ce75f7f324a1870a3",
+   "pr": 121879,
+   "kind": "squash",
+   "base": "d08974752547bdbff62c3798c8ea7258e921f53f",
+   "head": "fdfcadc1bed0d52066e92842ef01b17573d3ca85",
+   "merge_base": "ca1f2735310bdd4c0fc2b48b4a49296dd50d82c4",
+   "title": "Chore(deps): Bump github.com/gohugoio/hugo from 0.147.6 to 0.159.2 in /.citools/src/air (#121879)",
+   "same_tree": true
+  },
+  {
+   "merge": "1795a2b4e3a88d0fcdf562d6fdfffbd47ef8bdab",
+   "pr": 99722,
+   "kind": "squash",
+   "base": "1048e23872e3d5df42afe184b4bb0cf4025da0f6",
+   "head": "5a43e0ccbfad5157c94b5613782bbef10dd5d591",
+   "merge_base": "dddfce2df76e571fe2090bd545d1d48f53d2f65a",
+   "title": "Bar Gauge: Add extra padding for scrollbar (#99722)",
+   "same_tree": true
+  },
+  {
+   "merge": "eaadd24ca1025f791a66749c637cda0dbea25c1f",
+   "pr": 138472,
+   "kind": "squash",
+   "base": "853782e3ad689a81c8f818159f50f1de7c9f2ca2",
+   "head": "0d6a0ff639fdb6c39ddfcd4906a88928030b9cc1",
+   "merge_base": "a4b8958795aec2653bc1411dca4bbfdcd3a6f6dd",
+   "title": "Alerting: Fix flaky RuleInspector and ImportToGMA tests (#138472)",
+   "same_tree": true
+  },
+  {
+   "merge": "c0574832126357dd554b14f1d0120b717edaec2e",
+   "pr": 129133,
+   "kind": "squash",
+   "base": "54ee507e836d84cc5621585df0ece65ec2ce5c62",
+   "head": "4b1224288244c35487f6bf669831af756013a430",
+   "merge_base": "e3842dc00d04c459e859771e91bfad3c1b76745e",
+   "title": "Alerting: Fix custom recovery threshold with \"Is equal to\" condition (#129133)",
+   "same_tree": true
+  },
+  {
+   "merge": "69eda7bcd4f8b721951a21f7b5835f98eaadbfa0",
+   "pr": 108839,
+   "kind": "squash",
+   "base": "724c775babdf272ce76d80e9325a0502635f3050",
+   "head": "5f4ab742516025aa851d546f30def13766d1f7ab",
+   "merge_base": "a84c56e1ef7d4cf42957d090b5a37cc2d7a615fb",
+   "title": "Update dependency grafana/assistant to v0.0.12 (#108839)",
+   "same_tree": true
+  },
+  {
+   "merge": "3c6146fd95835a2d7365b7491ff24ce32ec6d65b",
+   "pr": 106108,
+   "kind": "squash",
+   "base": "0d695bba92503861203721ee61fc7dec94f2b53b",
+   "head": "d66a58b78d28ab2fe418709743bce80ba059351f",
+   "merge_base": "0178de310967dc78a833f7905dc1777632dce1fa",
+   "title": "Docs: Adding clarification for resetting admin password (#106108)",
+   "same_tree": true
+  },
+  {
+   "merge": "8ec162afec5a16073ea0cff99a0c79062615530c",
+   "pr": 112007,
+   "kind": "squash",
+   "base": "a6f92d44877d84c68e3e00e99c7da3c93fdb1ea5",
+   "head": "853fd0ad5d7958ba77c7f5d75e42c58d862e7adf",
+   "merge_base": "2424b1cee9ee235fb009ec730f07eb1c7f6b74d5",
+   "title": "chore(tracing): Initialize tracing early, before wire (#112007)",
+   "same_tree": true
+  },
+  {
+   "merge": "2f785a14c8ccdc0c4f2f93eb32a765ec2d3f60ff",
+   "pr": 132068,
+   "kind": "squash",
+   "base": "b5bf4a6e30d4e69719e89f91173bf5f44f479d48",
+   "head": "466e642e91c33c47e0743f68137b058d2c71f59e",
+   "merge_base": "1d213687f8c1923a65e1c77ce9e653a3f32e463c",
+   "title": "App/Plugins: Generate OpenAPI from command line (#132068)",
+   "same_tree": true
+  },
+  {
+   "merge": "65f4203d945cec207a133acafbe12976b1d6e10a",
+   "pr": 134125,
+   "kind": "squash",
+   "base": "9355e0f8427cfa2b271359aea2fb6429b7f0b527",
+   "head": "4594d0ab00a67b0b848c8f878925cb18e9505358",
+   "merge_base": "9646fa732bd155b44c78b529d55a42eec9efce5a",
+   "title": "Alerting: fix search in notification policies (#134125)",
+   "same_tree": true
+  },
+  {
+   "merge": "f2d8356875ed9e13e4e855b9a6167081189cbfec",
+   "pr": 130665,
+   "kind": "squash",
+   "base": "13ffe5a1e85710785cc49630d320621fd145b56f",
+   "head": "7c85f9c3800ffa26df8aa55869ddbd3e99797100",
+   "merge_base": "2d604c2643411daca9b9dd8e85dbdefa42a98c20",
+   "title": "CloudWatch: Migrate ConfigEditor to getDataSourceInstance (#130665)",
+   "same_tree": true
+  },
+  {
+   "merge": "04ac3960def3c9a7adbcb45cf0ac74a6a191ed5a",
+   "pr": 103459,
+   "kind": "squash",
+   "base": "6f0daae0d8450878791d72ca4575d22941b5cd74",
+   "head": "88e549b1e484625dbfb70660dc723cd9d60a9ed9",
+   "merge_base": "3766deed34f643ce5d5058e39658e7455c8a1d63",
+   "title": "anonstore: Fix more test failures in anonstore package. (#103459)",
+   "same_tree": true
+  },
+  {
+   "merge": "51629f6d44d849b3ac93c3b1fb00161416bedb46",
+   "pr": 107192,
+   "kind": "squash",
+   "base": "5abc5997aee99f5de268cef4f0d5d0f4258cd8e1",
+   "head": "7306e38e41c5468226ae77638a861d5eb22ee73c",
+   "merge_base": "1f97c0db8caf4c990d2cb1d72900de40b3d8bea7",
+   "title": "CI: Remove concurrency from release-build.yml (#107192)",
+   "same_tree": true
+  },
+  {
+   "merge": "8f465f12492461c7f32e7d4b7babd018fd77f9f7",
+   "pr": 101297,
+   "kind": "squash",
+   "base": "a669e004aee8cd7173ae8019c1116622dd5ca200",
+   "head": "2d4d99a294ccdef231cb3923c80f6548165b5f7c",
+   "merge_base": "03dcd25a3213255930b14ce0e0285c593ce14933",
+   "title": "Plugins: Add confirmation modal for uninstalling updateable plugin (#101297)",
+   "same_tree": true
+  },
+  {
+   "merge": "43d9fbc0563c829a7fdbd596bdd9730a1c68d580",
+   "pr": 116136,
+   "kind": "squash",
+   "base": "7b80c44ac7b1874d83e85751d1f759217c9cebdd",
+   "head": "a7b29c50ecbca645be2b12d66269495539d264c5",
+   "merge_base": "bec4d225b378c81ac95b4d00ca822da0f2eb3beb",
+   "title": "Tempo: Fix search streaming queries (#116136)",
+   "same_tree": true
+  },
+  {
+   "merge": "31d0c5334a665f46acba362fe05b754afe2c0879",
+   "pr": 125531,
+   "kind": "squash",
+   "base": "4715b2910a3541d250bffdd0d4c931ff66a2993f",
+   "head": "9c004a6aa6004f30f9616866743fc7a5d0e457ed",
+   "merge_base": "09d9dc305d2b45a18a4e8307d6f80095ab8c2220",
+   "title": "Search: split snapshot store interface into file + manifest methods (#125531)",
+   "same_tree": true
+  },
+  {
+   "merge": "d2c82807ee32e2f31c977f9f8f9ccca79d490fd8",
+   "pr": 117261,
+   "kind": "squash",
+   "base": "079e259d84cba6d76aa8220e0dbe6411edcd0c26",
+   "head": "2ba45c4f0ccce0e602d3f0eaf3c61eee8735b7f2",
+   "merge_base": "98d21760f82d8b4dc8e54b1bf5d4f1c90f55bd3b",
+   "title": "Gauge: Fix percentage thresholds (#117261)",
+   "same_tree": true
+  },
+  {
+   "merge": "d0ee5744217db6ffe374530058d156b913db1fa2",
+   "pr": 124839,
+   "kind": "squash",
+   "base": "7e1ce459d5d58944bb71da58c1369740efbd0d06",
+   "head": "3bbd963e5c6b9a85ac2e6bd188cdb7e655f1f2ac",
+   "merge_base": "77e08a2f8f4f02b579264c91b703981c5b5e34ee",
+   "title": "Create sqlExpressionsCodeMirror feature flag (#124839)",
+   "same_tree": true
+  },
+  {
+   "merge": "0e4f06d4528d52516ef1b6cf259f3adb0918ef39",
+   "pr": 104680,
+   "kind": "squash",
+   "base": "eff86c66844f69f9128556a40c7a8e526931973a",
+   "head": "2965ee5fb125d4882075a5bd7e18a4f5d89df0c2",
+   "merge_base": "970dceab8c4ce3df3b7f5bbd954a2d78d83ea58c",
+   "title": "TraceView: Resource attributes links extension point (#104680)",
+   "same_tree": true
+  },
+  {
+   "merge": "7bc97d5fa8af96a32aaf9787fd5a492253b069cf",
+   "pr": 112276,
+   "kind": "squash",
+   "base": "628664d5878d8bdf86bc87ef73b9db52b9eec5a1",
+   "head": "236f07ffae2cd0872e3ba53d3394b6af20d863be",
+   "merge_base": "b5613b37249f42e18ef62f987202ba43858e5992",
+   "title": "Docs: Add contact point specific text formatting examples (#112276)",
+   "same_tree": true
+  },
+  {
+   "merge": "f85df2e4968f54df8aa291ef84b1c164d3c7bd62",
+   "pr": 134237,
+   "kind": "squash",
+   "base": "9aa60d5ac33c88d30da29c18a2256886c30874b1",
+   "head": "1fe655a9f09dc27db95b578c4002af8f47cc2d22",
+   "merge_base": "cc56be1ebe6863b3a18077be330b8e522efdc6b4",
+   "title": "Search: take written keys for the global index straight from NATS (#134237)",
+   "same_tree": true
+  }
+ ],
+ "skipped": []
+}

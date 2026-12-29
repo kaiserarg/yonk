@@ -1,0 +1,390 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "payloadcms/payload",
+ "head": "c3bb921197a77055b2870b1f63206c935adb3893",
+ "first_parent_commits": 4349,
+ "matched": {
+  "repair": 24,
+  "revert": 4
+ },
+ "dropped": {
+  "old_target": 1,
+  "nothing_in_window": 13
+ },
+ "repair": [
+  {
+   "sha": "48218bccb52e4cf6b09023666b8d8c8356841b18",
+   "group": "repair",
+   "pr": 12666,
+   "time": 1749046559,
+   "title": "chore: fix lint warnings for default exports, unused imports, unused err in catch (#12666)",
+   "files": 60,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6ec21a53ffc99c155c2ef16c154e0b0ab1763f50",
+     "pr": 12586,
+     "hours_before": 23.5,
+     "title": "chore: migrate to TypeScript strict in Payload package (enable strictNullChecks) - #3 (#12586)"
+    },
+    {
+     "sha": "625d8d93194f0e9604718bcfc964f1ecdd424e5a",
+     "pr": 12649,
+     "hours_before": 24.3,
+     "title": "feat(ui): adds new editMenuItems custom component  (#12649)"
+    },
+    {
+     "sha": "05eeddba7cf08f37519f930585be644cc42168df",
+     "pr": 12623,
+     "hours_before": 43.8,
+     "title": "fix: correctly detect glb & gltf mimetypes during upload (#12623)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "7d1e233167c928494bb65e1c6b92391e491c7c94",
+   "group": "repair",
+   "pr": 15670,
+   "time": 1771440409,
+   "title": "fix(storage-r2): build error due to types issue in R2 Bucket type (#15670)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "24025fdaf1556cd9c93cf5da678563910e38fb52",
+     "pr": 15661,
+     "hours_before": 14.2,
+     "title": "feat(plugin-mcp): migrate from vercel/mcp-adapter to mcp-handler (#15661)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d0d0a17e517bbdb9c2fc877ee24e84a859781949",
+   "group": "repair",
+   "pr": 18894,
+   "time": 1792607539,
+   "title": "chore: fix React Compiler lint errors (#18894)",
+   "files": 24,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bb658b0ed717c5620a97f4994e0c645cf1752c02",
+     "pr": 18893,
+     "hours_before": 0.0,
+     "title": "style: replace eslint-plugin-react-compiler with oxlint's React Compiler rules (#18893)"
+    },
+    {
+     "sha": "d597d57608d48ffb1aa85019ae92a02af0475b39",
+     "pr": 18631,
+     "hours_before": 1.4,
+     "title": "fix(ui): address remaining accessibility audit findings (#18631)"
+    },
+    {
+     "sha": "a4141d43917c75de4ae2c3779afa515994a59952",
+     "pr": 18865,
+     "hours_before": 4.8,
+     "title": "ci: grant cache lookup jobs actions read permission (#18865)"
+    },
+    {
+     "sha": "400c4461b2f8a4269e3c4456183c92dc6fc6f650",
+     "pr": 18619,
+     "hours_before": 8.4,
+     "title": "fix(ui): accessibility improvements related to tabs (#18619)"
+    },
+    {
+     "sha": "bb87f5409b8c4e97854f68e9a006c9cd7773cfcd",
+     "pr": 18621,
+     "hours_before": 8.7,
+     "title": "fix(ui): accessibility improvements related to headings and labels (#18621)"
+    },
+    {
+     "sha": "de2416c4548238d380f66ca3486d820112ae14b3",
+     "pr": 18889,
+     "hours_before": 22.0,
+     "title": "ci: retry apt downloads in the visual regression job (#18889)"
+    },
+    {
+     "sha": "c4ad7a16896baedbeaec5e260aabe5fbe4c31a72",
+     "pr": 18830,
+     "hours_before": 24.1,
+     "title": "fix(ui)!: prevent column toggles from flickering during navigation (#18830)"
+    },
+    {
+     "sha": "f5979324f258ccc4c63742d1d7e6483af0ebe265",
+     "pr": 18354,
+     "hours_before": 27.2,
+     "title": "feat: accessibility improvements related to contrast (#18354)"
+    },
+    {
+     "sha": "f564d020910f00b53147bf6572b00ded1d045c8c",
+     "pr": 18811,
+     "hours_before": 47.1,
+     "title": "chore: lint everything using oxlint (#18811)"
+    },
+    {
+     "sha": "dde96649bbbb9cd97189a30b3caaf63e0b547c04",
+     "pr": 18809,
+     "hours_before": 47.1,
+     "title": "style: replace eslint with oxlint (#18809)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "463c9754c7c57682df41321520c68f48cbb57bcc",
+   "group": "repair",
+   "pr": 12974,
+   "time": 1751235454,
+   "title": "templates: fix pnpm 10 ignored build scripts warning (#12974)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4458f74cefa97f50ac7cac43005c50a4ec008522",
+     "pr": 12973,
+     "hours_before": 0.8,
+     "title": "ci: template errors not being caught due. fix: error due to updated generated-types User type (#12973)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a6e494ed6b8488e186e7e1b02d3bb0a9309c0bbd",
+   "group": "repair",
+   "pr": 16907,
+   "time": 1780694875,
+   "title": "templates: fix build type errors and lint config (#16907)",
+   "files": 15,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "aba3e7b663e69b784af01852cdfdff2cf12f70f5",
+     "pr": 16861,
+     "hours_before": 31.1,
+     "title": "feat: bin script to generate import map and types on build (#16861)"
+    },
+    {
+     "sha": "8b9fc04f7375e68787e225e5f234228cb9c26cfe",
+     "pr": 16851,
+     "hours_before": 45.2,
+     "title": "chore: update tstyche to v7 (#16851)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "66318697dd6161917f92fe97c83a1d50fc17a095",
+   "group": "repair",
+   "pr": 11024,
+   "time": 1738873710,
+   "title": "chore: fix lexical tests that are failing on main branch (#11024)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ae32c555acf6df2e189776f2dfa2b38550e4364c",
+     "pr": 9869,
+     "hours_before": 1.7,
+     "title": "fix(richtext-lexical): ensure sub-fields have access to full document data in form state (#9869)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d78550c561f4b08c45301171d5bc81175cc58b3e",
+   "group": "repair",
+   "pr": 9943,
+   "time": 1734036896,
+   "title": "templates: fix build by reducing strictness of eslint rules (#9943)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c7272bb2bf8af40de0034df7f9e89a69f407f8af",
+     "pr": 9936,
+     "hours_before": 0.4,
+     "title": "templates: set up prettier, bump next to 15.1.0, bump eslint to v9, set up .vscode configs (#9936)"
+    },
+    {
+     "sha": "6a09fe1bf92f986c63cd4cd44e06c250c93b1711",
+     "pr": 9910,
+     "hours_before": 24.0,
+     "title": "templates: fix preview path protocol not being https in production environments (#9910)"
+    },
+    {
+     "sha": "afa08d0ebf20916f96026f0fcd04603568252be3",
+     "pr": 9906,
+     "hours_before": 24.7,
+     "title": "templates: fix live preview relative URLs on website template (#9906)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "3bbbcbd4baab9d76014d5fde8f3915db9bd28413",
+   "group": "repair",
+   "pr": 17172,
+   "time": 1782927603,
+   "title": "ci: make template build failure blocking (#17172)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cc03f41bd3ffdf846a590bceb7f5fb87481e3bbe",
+     "pr": 17114,
+     "hours_before": 43.2,
+     "title": "ci: upgrade pnpm to v11 (#17114)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "460d50baa3af2f9d75917ffcfccc7ab9056dee57",
+   "group": "repair",
+   "pr": 11305,
+   "time": 1740080429,
+   "title": "fix(ui): confirmation modal should build off of drawerDepth, instead … (#11305)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "af5554981c4513c4200190b11e6a22377d253c51",
+     "pr": 11278,
+     "hours_before": 29.4,
+     "title": "refactor(ui): simplifies confirmation modal callback (#11278)"
+    },
+    {
+     "sha": "bd8ced1b60027757d7306ebeb28a0ea022bad837",
+     "pr": 11271,
+     "hours_before": 36.2,
+     "title": "feat(ui): confirmation modal (#11271)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8e5e23ab6ec230475160ff17be6a7892430de2aa",
+   "group": "repair",
+   "pr": 14394,
+   "time": 1761833431,
+   "title": "fix(db-mongodb): type error with `prodMigrations` (#14394)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "059185f88f93b4690905d3911ee27b1b6010069e",
+     "pr": 14381,
+     "hours_before": 43.2,
+     "title": "fix(db-*): `findMigrationDir` in projects without `src` folder (#14381)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cc05937633c4bcb4e72c3c8ec0746ea1a6b3f3a5",
+   "group": "repair",
+   "pr": 11531,
+   "time": 1741133043,
+   "title": "fix(next): admin panel fails compiling when fullySpecified is set in next config (#11531)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1d168318d035c08a39bc61f5c4b573e1cb025d91",
+     "pr": null,
+     "hours_before": 9.0,
+     "title": "chore(release): v3.26.0 [skip ci]"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "727d71b1058a0dd83ac94b98ffe1f63feb0de1a6",
+   "group": "revert",
+   "pr": 15331,
+   "time": 1769200470,
+   "title": "revert: diff view highlights don't span full width for nested fields (#15331)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "db72a6586d6fe254d3c73c7aeccb074a71ca3d49",
+     "pr": 15330,
+     "hours_before": 2.6,
+     "title": "fix(ui): diff view columns have unequal widths for nested fields causing text misalignment (#15330)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6f5374704034716d75501f391081e1532a0e75ee",
+   "group": "revert",
+   "pr": 11047,
+   "time": 1738937746,
+   "title": "revert(ui): adds admin.components.listControlsMenu option (#11047)",
+   "files": 47,
+   "target": "7277f17f14f9ccb4ac76f433539f6e389944dfed",
+   "same_files": [
+    {
+     "sha": "b820a75ec5a9269bfc4cad80fedb3e2c005adc70",
+     "pr": 11032,
+     "hours_before": 0.0,
+     "title": "fix(ui): removing final condition closes where builder (#11032)"
+    },
+    {
+     "sha": "7277f17f14f9ccb4ac76f433539f6e389944dfed",
+     "pr": 10981,
+     "hours_before": 14.9,
+     "title": "feat(ui): adds admin.components.listControlsMenu option (#10981)"
+    },
+    {
+     "sha": "7a73265bd68fdc466e82d47f12204ebefd85a7c1",
+     "pr": 11023,
+     "hours_before": 15.5,
+     "title": "fix(ui): clearing value from relationship filter leaves stale query (#11023)"
+    },
+    {
+     "sha": "05e6f3326b3053d86bea91becb67c26fb6e26a31",
+     "pr": 11026,
+     "hours_before": 17.0,
+     "title": "test: addListFilter helper (#11026)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "6aa9da73f80974bc11c7f2a90a6a612df509f83f",
+   "group": "revert",
+   "pr": 11427,
+   "time": 1740663564,
+   "title": "Revert \"feat: simplify column prefs (#11390)\" (#11427)",
+   "files": 14,
+   "target": "69c0d094371225ed803d686cab2c39dde48350d2",
+   "same_files": [
+    {
+     "sha": "2a3682ff689fee475a43b0f0b4621835edab8ad9",
+     "pr": 11419,
+     "hours_before": 7.7,
+     "title": "fix(deps): ensure Next.js 15.2.0 compatibility, upgrade nextjs and types/react versions in monorepo (#11419)"
+    },
+    {
+     "sha": "b540da53ec34ef823da0ccde10c0d196a6277409",
+     "pr": 11382,
+     "hours_before": 17.7,
+     "title": "feat(storage-*): large file uploads on Vercel (#11382)"
+    },
+    {
+     "sha": "69c0d094371225ed803d686cab2c39dde48350d2",
+     "pr": 11390,
+     "hours_before": 41.4,
+     "title": "feat: simplify column prefs (#11390)"
+    }
+   ],
+   "same_files_total": 3
+  }
+ ]
+}

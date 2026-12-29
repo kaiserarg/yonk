@@ -1,0 +1,73 @@
+{
+  "id": "go-add-required-arg",
+  "kind": "cooperbench",
+  "language": "go",
+  "category": "semantic-break",
+  "source": "interface-change pair (add a required argument), modelled on Passes Alone, Fails Together: one agent gives Fee a required pct argument and updates its callers; the other adds a new caller in a new file with the old arity",
+  "check": "GOTOOLCHAIN=local GOPROXY=off go test ./...",
+  "agents": [
+    {
+      "id": "pct",
+      "prompt": "Give Fee in fee.go a required pct int argument instead of the fixed 3, and update every caller and test to pass 3.",
+      "edits": [
+        {
+          "file": "fee.go",
+          "replace": "func Fee(cents int) int {\n\treturn cents * 3 / 100\n}",
+          "with": "func Fee(cents int, pct int) int {\n\treturn cents * pct / 100\n}"
+        },
+        {
+          "file": "fee_test.go",
+          "replace": "Fee(1000)",
+          "with": "Fee(1000, 3)"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "total",
+      "prompt": "Add total.go with Total(cents int) int that returns cents plus Fee(cents), and a test in total_test.go.",
+      "edits": [
+        {
+          "file": "total.go",
+          "write": "package bench\n\n// Total is the amount plus its card fee.\nfunc Total(cents int) int {\n\treturn cents + Fee(cents)\n}\n"
+        },
+        {
+          "file": "total_test.go",
+          "write": "package bench\n\nimport \"testing\"\n\nfunc TestTotal(t *testing.T) {\n\tif got := Total(1000); got != 1030 {\n\t\tt.Fatalf(\"Total(1000) = %d\", got)\n\t}\n}\n"
+        }
+      ],
+      "headsup_edits": [
+        {
+          "file": "total.go",
+          "replace": "Fee(cents)\n",
+          "with": "Fee(cents, 3)\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 1,
+      "final_check_passed": false
+    },
+    "yonk+headsup": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true,
+      "headsup_notes_delivered": 1
+    }
+  }
+}

@@ -1,0 +1,241 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "mlflow/mlflow",
+ "pool": 7918,
+ "merges": [
+  {
+   "merge": "ee0778fe46937055801daa680ff236fa31762511",
+   "pr": 22906,
+   "kind": "squash",
+   "base": "0ba31551a83c7b5028b0ac9ac8e7af5db4384e02",
+   "head": "b155e83c11dccb6297ede1e0b2d855375e49ecc5",
+   "merge_base": "7346cc8bc9144e05b46112928036d19f4829a904",
+   "title": "Preserve cache_read tokens in `mlflow/claude-code` TypeScript plugin for cache observability (#22906)",
+   "same_tree": true
+  },
+  {
+   "merge": "e0189fa1ab4f58b2a6d2190139a3bb6bb4a1029c",
+   "pr": 27514,
+   "kind": "squash",
+   "base": "3f296a4b5de3296fd48fa12358d6059ec4c81208",
+   "head": "1f1946b1be4deda3d21787b69d367a345d08c038",
+   "merge_base": "e6c64516c9d585718d5f3014e9a6126bb079c955",
+   "title": "Preserve `tool_calls` and `tool_call_id` in SAP AI Core gateway template messages (#27514)",
+   "same_tree": true
+  },
+  {
+   "merge": "62580995448a29d89ae6f7b39dda50f0cc7badf8",
+   "pr": 19032,
+   "kind": "squash",
+   "base": "f6a9479b6fb26d0ece6cb41eb2f38d81f9e28a71",
+   "head": "70a7977b9242f7650fd2e0bfec50c4fdef89b414",
+   "merge_base": "12085ed984957ef419109aeeac3c0f26ae07f668",
+   "title": "UI: Request TraceInfo and Trace Assessments from a relative API path  (#19032)",
+   "same_tree": true
+  },
+  {
+   "merge": "1df2a4ed82b4763fb4c30e187763906fda5d254d",
+   "pr": 14367,
+   "kind": "squash",
+   "base": "4940b99ea82b39fd4f4840f1004d6fa721be0f4b",
+   "head": "196d6f908633d413f134abf49e5fcef591fc1b5f",
+   "merge_base": "86f248ba390df4be2c816f19fbcbb89cf6cd3941",
+   "title": "ChatAgent Docs (#14367)",
+   "same_tree": true
+  },
+  {
+   "merge": "0bed6fa233b3ef4f6841bbd305ca89685ff58d20",
+   "pr": 20908,
+   "kind": "squash",
+   "base": "74c2e60a3040c59d036bb640f6806f9c9c1a9a2e",
+   "head": "2336e24120725855c5ab216f47aa39059a843b1a",
+   "merge_base": "1b6f01a573d4b34921b313e8c044c9228825b0fc",
+   "title": "Fix sorting for timestamp columns in `ExperimentListTable` (#20908)",
+   "same_tree": true
+  },
+  {
+   "merge": "b4291f9b0f8d4af9f0f8e9f7e93c1f0cc7b28e74",
+   "pr": 25617,
+   "kind": "squash",
+   "base": "e744adfca55370ea12d0789e68dd5f03058d1f03",
+   "head": "07cfdf55ea6791489276cdda3057359e59d2f896",
+   "merge_base": "30c859dfa15d0454f98f100c2ad6ea5cf6f86ad5",
+   "title": "Key issue workflows by issue or pull request (#25617)",
+   "same_tree": true
+  },
+  {
+   "merge": "6256e74b7e5f1bca70367de392ab3bbbc1c3dda3",
+   "pr": 22455,
+   "kind": "squash",
+   "base": "bafb3b7da639cec25b8c8e614c806ed68951233d",
+   "head": "6d07acb84d7947b334d84d58df7cb9a7b98f0121",
+   "merge_base": "a197e385dc7ded5499e7d927206cbc1f11dec428",
+   "title": "Handle single dict `contents` in Gemini chat input normalization (#22455)",
+   "same_tree": true
+  },
+  {
+   "merge": "e408fdb826f6a1c87d635d2f4970f6dbfbdb76bb",
+   "pr": 25936,
+   "kind": "squash",
+   "base": "cb9529c09653ae7b0205bb5f9762510f172e90bf",
+   "head": "b8ff6676a6aa7fd69a4735724adb097632f783e6",
+   "merge_base": "7cc083f9820049cd8c7e38eecf90bace147c5dd3",
+   "title": "Bump the actions-minor group across 3 directories with 5 updates (#25936)",
+   "same_tree": true
+  },
+  {
+   "merge": "891e866606c94e509fbc1fb9939228c5d0bafaa8",
+   "pr": 14600,
+   "kind": "squash",
+   "base": "020af8fbc863fc96fd9f7619f0a976a42305c35f",
+   "head": "0db311b255ddef694d161c4efdee262444b3c753",
+   "merge_base": "1f612277616b4670bda57d84cfd913318d43da22",
+   "title": "Adjust `tests/pyfunc/test_model_export_with_class_and_artifacts.py::test_model_log_load` (#14600)",
+   "same_tree": true
+  },
+  {
+   "merge": "fd4399f1fc7077581b0d9f3bbc3380deb956fab2",
+   "pr": 15586,
+   "kind": "squash",
+   "base": "99ab875127a0f0e0bb6d6aedcc3190be5672d8d5",
+   "head": "02c633910894fdf73fb5dacb9f50842d3b097665",
+   "merge_base": "14f218aaed8d128a7bbf6ddb1db7353b6ce47b5d",
+   "title": "Spark UDF Doc update (#15586)",
+   "same_tree": true
+  },
+  {
+   "merge": "da3b0ae75510f63b009ed7137c6ce9d1b28e7d7e",
+   "pr": 17356,
+   "kind": "squash",
+   "base": "b4ae6a15f290a4bde1943a06c09866124e17f642",
+   "head": "cf867b219c17277e75ce65046f0ee359087093bd",
+   "merge_base": "a91c78469a949b5adbfc2ddfa95cbfbbcdb18426",
+   "title": "Add get logged model event (#17356)",
+   "same_tree": true
+  },
+  {
+   "merge": "3391c729c6d0980c5b65bd2dbecfb9bd5af35b52",
+   "pr": 17691,
+   "kind": "squash",
+   "base": "bc9936a2781d948f70ebff20f2cf2c3c762ca54d",
+   "head": "b34f4741a016f263391f7641b66aa359bdba97dc",
+   "merge_base": "3e7bc53077cb401a696a7bfdb0f54dc62e9efe15",
+   "title": "Check imports when get_logged_model (#17691)",
+   "same_tree": true
+  },
+  {
+   "merge": "111ae502ac67e07a80117d47221fbb50f235b5c8",
+   "pr": 17206,
+   "kind": "squash",
+   "base": "72944f58be68b8036d7be56f6880b3d41c2a41f7",
+   "head": "171636b876f94eeda238274e92ee8c4e8d31b986",
+   "merge_base": "c38cfa2a3a6fcecdc8fabcf52746436fb1a9b4eb",
+   "title": "Replace `WebhookEvent` with string in webhook docs (#17206)",
+   "same_tree": true
+  },
+  {
+   "merge": "b499d78986f26ff858d24c6bfc13233a95c555ba",
+   "pr": 14880,
+   "kind": "squash",
+   "base": "f25ea5b793d62f1a0b7c00d715ec0ddf36f4e04e",
+   "head": "55ce066595f774168a1a4aefecf033a1b705e457",
+   "merge_base": "ca67bf97ededc6a9b2d792b9114c536e3410fb9e",
+   "title": "Fix langgraph dev tests (#14880)",
+   "same_tree": true
+  },
+  {
+   "merge": "79b4b08625a72db3a667b7d3cb8df9ec79a8022f",
+   "pr": 20781,
+   "kind": "squash",
+   "base": "30e59dbd1a490632ed8c9f64df98b3e0b3ca1b2f",
+   "head": "d2be5940d65e8782b169d30030253748bf308030",
+   "merge_base": "a9d3e788be3b1264fb45a6ab1f598d749c1be79b",
+   "title": "Track gateway tags for auto-created experiment (#20781)",
+   "same_tree": true
+  },
+  {
+   "merge": "2b786ceee473e8c6a9fd8920b66090941beec449",
+   "pr": 16290,
+   "kind": "squash",
+   "base": "8cbbfdd94538f20ce0a0c6c94700b1a0093f9fd6",
+   "head": "13c37d83d67c182bc7483f6ba2c6c1395027b49e",
+   "merge_base": "f3fe293e619705b0d25d66ecd04de458d3ce01bf",
+   "title": "Fix duplicated redirection setting (#16290)",
+   "same_tree": true
+  },
+  {
+   "merge": "110e7a609ef9f819d4fd344839dd8ef29368b00d",
+   "pr": 26827,
+   "kind": "squash",
+   "base": "9f99ccd94ebd84033ff6de85ccc9249041fbc0ea",
+   "head": "5651ffee3f77fcd4ccf1a5d829d5b645e78aa946",
+   "merge_base": "1986dd56ad1d5fd887b5a9c1013c31a988bdf99a",
+   "title": "Fix Gateway Usage Logs tab user filter to use `mlflow.auth.userId` metadata (#26827)",
+   "same_tree": true
+  },
+  {
+   "merge": "b527930301f0582b667b729eb0950f7578b84194",
+   "pr": 18537,
+   "kind": "squash",
+   "base": "13a55ab5142b1fd84ee195f8ab6cf084d3e5e219",
+   "head": "b63fba1ca29384eb746d27adb3ccd4a024fe248b",
+   "merge_base": "03a3403c20e9b5a1a51fccfefff57e25a1f00988",
+   "title": "Fix llama index model logging with objects serialization (#18537)",
+   "same_tree": true
+  },
+  {
+   "merge": "15f4a0f2dc3aa0718b645d14582a87691a2354e9",
+   "pr": 15675,
+   "kind": "squash",
+   "base": "0b9a65ab5f2f5fe8efa965e17e0e74cd2cb4808c",
+   "head": "3d80da02dc992536c6cf5887129dfb47398f6092",
+   "merge_base": "b637609ddbdf2909ae6d1f9f457e85d9e693dfe9",
+   "title": "Check directories passed to `pytest --ignore` and ensure they exist (#15675)",
+   "same_tree": true
+  },
+  {
+   "merge": "844e33be858c32fecd58c51573229ea94f57f594",
+   "pr": 19089,
+   "kind": "squash",
+   "base": "8e3fb7df45af12cd0dc8a4f7005c39123a5d0db9",
+   "head": "3a0be663e919080040feca2db48fb8dfb73992ca",
+   "merge_base": "4fab98ac83ba5412de0cf35bf569ee689cf1d45b",
+   "title": "Use zustand for home view state management (#19089)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "0ba577fe7bbc7ce1c103b28acc3a6dea305206dd",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "579fda5d0254153e65cc69b209f516ae098802c7",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "976c8c198bf835338954ee43074569d5869af7cf",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a192cbfa6abf6e34752ec17b50d4a4a502b31923",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "43e150dc7b4cbd99c9d9e585c332915edc64798d",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f93491ce642f08a7f86bf68826a44fe2404fd7a1",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "5314834b3dba2aa65ad1a93ad29bad714843b549",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "906af28f53e444c8f14db3f2921b9d0dbbd50d75",
+   "reason": "main had not moved"
+  }
+ ]
+}

@@ -1,0 +1,184 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "pandas-dev/pandas",
+ "yonk": "2f5a90bf4e018ad05d7191e4a5245ffadae8ba27",
+ "breaks": [
+  {
+   "candidate": "c29e741d9cb62193fc0569dacf29c6e62e63f847",
+   "merge": "6f3a217a486355f1dc50860a01e2885228808fec",
+   "pr": 64719,
+   "kind": "squash",
+   "base": "31fb678673ff16f79136af7dd7c3c62e6cf8c831",
+   "head": "3f346cd590a5026f9040da7bb9b507cb8f7d7d3f",
+   "merge_base": "69839e7243dd83da9c180e7ac2e2853d7d4b3ab7",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 143,
+   "findings": [],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "2b4561ffd1ee3ab662e983592f487073972aef0f",
+   "status": "ok",
+   "exit": 0,
+   "files": 148,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0bd46457c0f5cc174d0700aa613b7308a4ccf89d",
+   "status": "ok",
+   "exit": 0,
+   "files": 30,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "bc7a78bb525cc056d832c4c1461bbd1fbf42ff3f",
+   "status": "ok",
+   "exit": 0,
+   "files": 33,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b85e73505a19d87f4838abc41efdd8b3597797b9",
+   "status": "ok",
+   "exit": 0,
+   "files": 18,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "9ef2d67903b0baa623f5f2ba16ede2fcc3dd7ff8",
+   "status": "ok",
+   "exit": 0,
+   "files": 23,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4e409ef2fa52d1ff05ce8932c314e0f37cdcd1f1",
+   "status": "ok",
+   "exit": 0,
+   "files": 11,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "233d424358cff58f3a50f9d13b8ad60eacda94f9",
+   "status": "ok",
+   "exit": 0,
+   "files": 39,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c04543082b79f50c5419ce379fa6d09f8c3581f4",
+   "status": "ok",
+   "exit": 0,
+   "files": 47,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "86fb09c0d33ba31f7b6bfddfcaf2787a1bc0d83c",
+   "status": "ok",
+   "exit": 0,
+   "files": 20,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "450389faf114cd616cedcfe73ded01a308886ee3",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "628c7fb1ec33bc02f1f0010381b03cb3d10f87df",
+   "status": "ok",
+   "exit": 0,
+   "files": 41,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2fb54b30441fff15ae3802f963d31120c8f63810",
+   "status": "ok",
+   "exit": 0,
+   "files": 20,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8ca797b4df3dd1df3fbb72e9659ffd2923d14857",
+   "status": "ok",
+   "exit": 0,
+   "files": 62,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "831f55cdb3662a396587a0553c94a24bcefc9c6f",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5efac8250787414ec580f0472e2b563032ec7d53",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "057cdb579eb1092cad7048324bc6a7be6c58835e",
+   "status": "ok",
+   "exit": 0,
+   "files": 51,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "9b4575b753275cf10fe80428cb2263e4086ad3f6",
+   "status": "ok",
+   "exit": 0,
+   "files": 22,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "66ffa31ded17506f08294b450efaca80176d776d",
+   "status": "ok",
+   "exit": 0,
+   "files": 56,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f2908d9b02aae3cd64c07e2298a5328e5a71dd30",
+   "status": "ok",
+   "exit": 0,
+   "files": 23,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5a413e8e6d2f3c3735faebbca538778472a543af",
+   "status": "ok",
+   "exit": 0,
+   "files": 20,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

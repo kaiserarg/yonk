@@ -1,0 +1,15 @@
+# Template: packaging/winget/render-manifests.sh fills @VERSION@ and the checksum.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: kaiserarg.yonk
+PackageVersion: "@VERSION@"
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: yonk.exe
+    PortableCommandAlias: yonk
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/kaiserarg/yonk/releases/download/v@VERSION@/yonk-x86_64-pc-windows-msvc.zip
+    InstallerSha256: "@SHA256_X86_64_PC_WINDOWS_MSVC@"
+ManifestType: installer
+ManifestVersion: 1.6.0

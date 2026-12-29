@@ -1,0 +1,76 @@
+# Seeded-bug benchmark for TypeScript monorepos (bench/verify/mutants.py, bead
+# yonk-z9wn5.11). Same rules as mutants.toml. Committed before the first run:
+# don't swap a repo, a commit or the seed after seeing a result.
+#
+# The rule for choosing repos. All of:
+#   - a permissive licence (MIT, BSD, Apache-2.0);
+#   - pnpm, npm, Yarn or Bun workspaces;
+#   - Vitest or Jest (all three here use Vitest, so there is no Jest support);
+#   - at least 5 workspace packages that import each other by name;
+#   - a clean full run that passes, without services or built output that hides
+#     a bug, in under 10 minutes on this 4-core machine;
+#   - at least one of the three uses a path alias (all three do).
+# Fallbacks, in this order, if one failed the rule: statelyai/xstate,
+# facebook/lexical. Neither was needed.
+#
+# Checked on the pinned commits before the first run (Node 24.22.2):
+#   core           189 test files, 4,501 tests, 69 s with 2 workers
+#   trpc           284 test files, 194 s with 4 workers; needs Node 24 (its
+#                  `engines`): on Node 22 two tests fail
+#   apollo-server  40 test files, 685 tests, 15 s with 2 workers; 6 packages
+#
+# Keys, besides those of mutants.toml:
+#   lang         "ts" selects the TypeScript mode
+#   typescript   the version that finds the places for bugs
+#   node         the Node every suite and `vitest --changed` runs on
+#   code         globs of the code bugs are seeded in (`*` also matches `/`;
+#                test files and .d.ts files are skipped)
+#   exclude      globs taken out of `code`
+#   vitest_args  added to `vitest run` and `vitest list --changed`
+# Half of the bugs at least go in packages that non-test code of another
+# package imports by name.
+
+lang = "ts"
+seed = 0
+bugs = 40
+max_tries = 400
+typescript = "6.0.3"
+node = "24.22.2"
+
+[[repo]]
+name = "core"
+url = "https://github.com/vuejs/core"
+head = "cb2be66e95121a26a3ed27eda0810cd397b95ac5"
+code = ["packages/*/src/*"]
+# A renderer that exists to test the other packages.
+exclude = ["packages/runtime-test/*"]
+# The repo's own `test-unit`. The e2e projects need a browser and a build.
+vitest_args = ["--project", "unit*"]
+setup = ["pnpm install --frozen-lockfile --ignore-scripts"]
+
+[[repo]]
+name = "trpc"
+url = "https://github.com/trpc/trpc"
+head = "cc244082da130563811707d8d3bd0bbfef1c99dd"
+code = ["packages/*/src/*"]
+setup = ["pnpm install --frozen-lockfile --ignore-scripts"]
+
+[[repo]]
+name = "apollo-server"
+url = "https://github.com/apollographql/apollo-server"
+head = "a1803e74b8039cfb0b470a112e48d326ddb73e93"
+code = ["packages/*/src/*"]
+exclude = [
+    "packages/integration-testsuite/*",      # test code
+    "packages/usage-reporting-protobuf/*",   # generated
+    # Two test files load this package's dist/, where a bug would not show.
+    "packages/cache-control-types/*",
+]
+# rollup.test.ts bundles packages/server/dist, which is deleted below.
+vitest_args = ["--exclude", "packages/server/src/__tests__/rollup.test.ts"]
+setup = [
+    "npm ci --ignore-scripts --no-audit --no-fund",
+    "npm run compile",
+    # Built output of code bugs go in would hide them.
+    "for d in packages/*/dist; do [ $d = packages/cache-control-types/dist ] || rm -rf $d; done",
+]

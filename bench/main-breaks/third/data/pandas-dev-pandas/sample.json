@@ -1,0 +1,213 @@
+{
+ "config": "f6e26f761ddc90fcdce51dc93c2bdaa238cd88e4da41861d23789081a00a0063",
+ "repo": "pandas-dev/pandas",
+ "pool": 4203,
+ "merges": [
+  {
+   "merge": "2b4561ffd1ee3ab662e983592f487073972aef0f",
+   "pr": 63223,
+   "kind": "squash",
+   "base": "11c8fbe2cfbc51b30514c37d0e8450ffff0fe175",
+   "head": "d8f1043f3d87a098d1f8042f4ac4cbc4fae57e1b",
+   "merge_base": "1b5b02c08bef32dd93c2ee3553c9d93be1a71818",
+   "title": "TST: Add regression test for DatetimeIndex.union across DST boundary (#62915) (#63223)",
+   "same_tree": true
+  },
+  {
+   "merge": "0bd46457c0f5cc174d0700aa613b7308a4ccf89d",
+   "pr": 71096,
+   "kind": "squash",
+   "base": "c204ed40acbeb62bab383aa77261bc7578a4936b",
+   "head": "b54b36ebaa47b86a49900f40cb20bd321ab7fffd",
+   "merge_base": "11198f84f0ba9ddf8d8b8aeadc08a5cf8af61253",
+   "title": "BUG: don't use numexpr for integer pow (GH#54546) (#71096)",
+   "same_tree": true
+  },
+  {
+   "merge": "bc7a78bb525cc056d832c4c1461bbd1fbf42ff3f",
+   "pr": 64955,
+   "kind": "squash",
+   "base": "310fea147f25492b9bf2582e944d931a25b095a2",
+   "head": "375f2567818165e107d4b4d541b9868c9b3a9a78",
+   "merge_base": "8d19a613ee32cc0c992459c775e7e214b9fa02b1",
+   "title": "BUG: SparseArray.astype(\"Sparse[int64]\") silently replaced NaT fill_value with 0 (#64955)",
+   "same_tree": true
+  },
+  {
+   "merge": "b85e73505a19d87f4838abc41efdd8b3597797b9",
+   "pr": 71685,
+   "kind": "squash",
+   "base": "112170e80138f1d841d8cc97e8344c49a74c4a3d",
+   "head": "8e559084593c26ea149bdd782dbce7a039efef42",
+   "merge_base": "5bf39a452551015818e009f23eaac73554023c96",
+   "title": "BUG: datetimes on a sharex/twinx sibling of a time-series plot drawn off-screen (GH#40470) (#71685)",
+   "same_tree": true
+  },
+  {
+   "merge": "9ef2d67903b0baa623f5f2ba16ede2fcc3dd7ff8",
+   "pr": 65433,
+   "kind": "squash",
+   "base": "0c90bcc87208fc095225b749dd86168470f6c159",
+   "head": "41fd69b2d1ff1063f5161441b953631c61f4132e",
+   "merge_base": "d9998e52f241af9a2767f97b34e3a70a72c30441",
+   "title": "CI: Update pixi.lock (#65433)",
+   "same_tree": true
+  },
+  {
+   "merge": "4e409ef2fa52d1ff05ce8932c314e0f37cdcd1f1",
+   "pr": 65744,
+   "kind": "squash",
+   "base": "f99bac28db8630c12b728084d3fb34913be456a7",
+   "head": "88cabc717060be0a287a52ab4c84c1549b64ef63",
+   "merge_base": "6860bf32c92969480fe138e5fcff92ba00d45dff",
+   "title": "BUG/CLN: clean-up get_values logic in objToJSON (#65744)",
+   "same_tree": true
+  },
+  {
+   "merge": "233d424358cff58f3a50f9d13b8ad60eacda94f9",
+   "pr": 65060,
+   "kind": "squash",
+   "base": "4b6cd005b61c615f1d0eb232b0df62292417951a",
+   "head": "0e75360b66f83922a737fd8b7925bfdd577a0cf3",
+   "merge_base": "635936b0165a98c99ab1f04667bf2cda73f995c7",
+   "title": "TST: Add regression test for read_csv memory_map with multi-char sep (#65060)",
+   "same_tree": true
+  },
+  {
+   "merge": "c04543082b79f50c5419ce379fa6d09f8c3581f4",
+   "pr": 66321,
+   "kind": "squash",
+   "base": "95f2d5a36f15951b97fca68abe328a3eccc098ba",
+   "head": "e4a9571a679e3d9aa0b8ba9ada470adbddad5cf7",
+   "merge_base": "f7c1a27ade86b038985b3b04fda91652d26c5836",
+   "title": "BUG: nullable/arrow EA setitem silently storing out-of-range values (GH#47776) (#66321)",
+   "same_tree": true
+  },
+  {
+   "merge": "86fb09c0d33ba31f7b6bfddfcaf2787a1bc0d83c",
+   "pr": 64376,
+   "kind": "squash",
+   "base": "1c5eb6dcce58d7331a5c4295d03d253637517cd9",
+   "head": "86f8a3c6106c2378f4059643ac6ae1d5edaf7b61",
+   "merge_base": "b20357ac47336f9e7918aa68f3014298e8b3be97",
+   "title": "PERF: fix slow DatetimeIndex plotting for multiplied frequencies (#64376)",
+   "same_tree": true
+  },
+  {
+   "merge": "450389faf114cd616cedcfe73ded01a308886ee3",
+   "pr": 63731,
+   "kind": "squash",
+   "base": "9f8967ff3de03746b3381277fb0417ac7087f4d1",
+   "head": "ce01c5c85b615bfcef03c09f0df85d2da96ba0ac",
+   "merge_base": "501c5052ca637a7f215a84403588c2cff9a4ed56",
+   "title": "DOC: Fix SA01,EX01 for pandas.tseries.offsets.DateOffset.rollforward (#63731)",
+   "same_tree": true
+  },
+  {
+   "merge": "628c7fb1ec33bc02f1f0010381b03cb3d10f87df",
+   "pr": 61892,
+   "kind": "squash",
+   "base": "68644ac4720132432c3cd6e04827e0a988162c2c",
+   "head": "f0684dccf4854520bc55bd6038e3f619327a1643",
+   "merge_base": "90b1c5d54544d1d22116b60aa5273e9696c757e4",
+   "title": "WEB: Remove Roadmap points pending a PDEP section from Roadmap (#61892)",
+   "same_tree": true
+  },
+  {
+   "merge": "2fb54b30441fff15ae3802f963d31120c8f63810",
+   "pr": 67965,
+   "kind": "squash",
+   "base": "4018f34f63ceaa91332cb0bad75b451ebe2e5b7b",
+   "head": "fa0036979efe822a23d3bd3d1e434e9a316acf64",
+   "merge_base": "bf48e6c16aff4c903665bdd1314b67ecce997dbd",
+   "title": "DOC: add whatsnew section about deprecation of inplace (PDEP-8) (#67965)",
+   "same_tree": true
+  },
+  {
+   "merge": "8ca797b4df3dd1df3fbb72e9659ffd2923d14857",
+   "pr": 65922,
+   "kind": "squash",
+   "base": "c23f6ca02dcdb7c73bf8ad06886a55fe9bc6e258",
+   "head": "d191e18532c969d2325ca3c6dc83751cfbd6f60c",
+   "merge_base": "d57b53693bb01efeba9e51281e6e676c226ba1ae",
+   "title": "PERF: vectorize is_range_indexer and is_sequence_range scans (#65922)",
+   "same_tree": true
+  },
+  {
+   "merge": "831f55cdb3662a396587a0553c94a24bcefc9c6f",
+   "pr": 71876,
+   "kind": "squash",
+   "base": "99ffc16ed176a17cdcd15ad4df4773ff28fcc3cd",
+   "head": "697a397a264219d6515ae92e4e25133eff3d37e6",
+   "merge_base": "0370b0e9121098ce8d3bbfcd94434ddf168a3b5b",
+   "title": "TST: plotting tz-aware values with NaT for pyarrow, x-axis and axis units (#71876)",
+   "same_tree": true
+  },
+  {
+   "merge": "5efac8250787414ec580f0472e2b563032ec7d53",
+   "pr": 60716,
+   "kind": "squash",
+   "base": "ae42f3e1c1b7af55059921b41fd61710fe2dd785",
+   "head": "c2e6ab0226f38791c2a508f0ce1d2aab3c45c062",
+   "merge_base": "b98336653128790661d4c66d398f3e44d481dd3b",
+   "title": "Update PyArrow conversion and arrow/parquet tests for pyarrow 19.0 (#60716)",
+   "same_tree": true
+  },
+  {
+   "merge": "057cdb579eb1092cad7048324bc6a7be6c58835e",
+   "pr": 65585,
+   "kind": "squash",
+   "base": "fec7b3d0e1bb7b5edbc055ab5039af1aee5a06f8",
+   "head": "57862933888f7b1e12efafbca842ce26b161f17c",
+   "merge_base": "0f3d8295e2dd6d5c1e8bf2a44ef25712b7e84f4e",
+   "title": "BUG: fix is_monotonic_increasing/decreasing properties for ExtensionArrays (#65585)",
+   "same_tree": true
+  },
+  {
+   "merge": "9b4575b753275cf10fe80428cb2263e4086ad3f6",
+   "pr": 69406,
+   "kind": "squash",
+   "base": "f913ed73f3344138a25c4ac0341e40dcca7753c9",
+   "head": "c2c22a5dc275769b00b74b6902db8e4e435928f7",
+   "merge_base": "7d287a5a8368259c96daec9606691070245bfe2d",
+   "title": "DOC: Fix read_hdf example to pass key as keyword argument (#69255) (#69406)",
+   "same_tree": true
+  },
+  {
+   "merge": "66ffa31ded17506f08294b450efaca80176d776d",
+   "pr": 64743,
+   "kind": "squash",
+   "base": "497fe85391793659986641261ad25df0e7fa6b4b",
+   "head": "1e88ba3edaa532f672962eefa389476debcbe7ad",
+   "merge_base": "5524386c5235e746a6ec52a6b5f449ebf314712f",
+   "title": "TST: add regression test for loc setitem with DatetimeIndex and str column name (#64743)",
+   "same_tree": true
+  },
+  {
+   "merge": "f2908d9b02aae3cd64c07e2298a5328e5a71dd30",
+   "pr": 63740,
+   "kind": "squash",
+   "base": "e3898bc80a473c8af3f4ed81be15caf6a9c78e7e",
+   "head": "f6f52d580d0b6ba810a8d191731599d2d70692e8",
+   "merge_base": "95ea58f201981422fe6094601dd936d7d4a45aa0",
+   "title": "DEP: Require NumPy 2.3.3 on Python>=3.14 (#63740)",
+   "same_tree": true
+  },
+  {
+   "merge": "5a413e8e6d2f3c3735faebbca538778472a543af",
+   "pr": 69970,
+   "kind": "squash",
+   "base": "c7327f2d5ecefefae8c0c9f181a58c829b6be8f4",
+   "head": "b63f8f2ab7d30fbe979984b1f1db38fec1131947",
+   "merge_base": "5f1c66a58519fe5c3b9a38760a8cae2d2b52e49c",
+   "title": "DEPR: update inplace deprecation with link to whatsnew section instead of full PDEP text (#69970)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "3e65f480641f5631f88c3590d45febdf19f3472b",
+   "reason": "main had not moved"
+  }
+ ]
+}

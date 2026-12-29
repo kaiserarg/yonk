@@ -1,0 +1,19 @@
+prometheus/prometheus merge f6beddd492fd (bead yonk-x81i), file
+promql/parser/ast.go, trimmed to two of its three structs. Git conflicts on
+one hunk; Yonk merges cleanly to ours. The clean merge is correct.
+
+- ours adds a field `unquotedUTF8Names` to AggregateExpr, BinaryExpr and a
+  third struct, with a blank line before it (and, in AggregateExpr, after).
+- theirs' only change to the file is one blank line in AggregateExpr, after
+  `Without`: the same blank line ours adds there.
+
+So theirs' change is contained in ours' and expected.go is ours. Git
+conflicts only because both sides insert at the same point (a blank line
+against blank + field + blank); it merges the field into the other structs
+cleanly.
+
+The human merge drops the field from all three structs, because theirs
+removed the feature in other files. That is a decision no per-file merge can
+derive from this file: git keeps the field in two of the three structs
+anyway, so Yonk is never worse than git here. An unused unexported struct
+field compiles, and the merged tree has no reference to it that breaks.

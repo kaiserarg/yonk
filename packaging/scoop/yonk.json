@@ -1,0 +1,38 @@
+{
+    "version": "@VERSION@",
+    "description": "Semantic merge driver for Git: merges code function by function so parallel AI agents stop hitting false conflicts.",
+    "homepage": "https://github.com/kaiserarg/yonk",
+    "license": "Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/kaiserarg/yonk/releases/download/v@VERSION@/yonk-x86_64-pc-windows-msvc.zip",
+            "hash": "@SHA256_X86_64_PC_WINDOWS_MSVC@"
+        },
+        "arm64": {
+            "url": "https://github.com/kaiserarg/yonk/releases/download/v@VERSION@/yonk-aarch64-pc-windows-msvc.zip",
+            "hash": "@SHA256_AARCH64_PC_WINDOWS_MSVC@"
+        }
+    },
+    "bin": "yonk.exe",
+    "checkver": {
+        "github": "https://github.com/kaiserarg/yonk"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/kaiserarg/yonk/releases/download/v$version/yonk-x86_64-pc-windows-msvc.zip",
+                "hash": {
+                    "url": "https://github.com/kaiserarg/yonk/releases/download/v$version/SHA256SUMS",
+                    "regex": "$sha256\\s+\\*?$basename"
+                }
+            },
+            "arm64": {
+                "url": "https://github.com/kaiserarg/yonk/releases/download/v$version/yonk-aarch64-pc-windows-msvc.zip",
+                "hash": {
+                    "url": "https://github.com/kaiserarg/yonk/releases/download/v$version/SHA256SUMS",
+                    "regex": "$sha256\\s+\\*?$basename"
+                }
+            }
+        }
+    }
+}

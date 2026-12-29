@@ -1,0 +1,294 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "microsoft/typescript-go",
+ "head": "89d5d5b2849a0db0957065889ca58536fa6d2e4a",
+ "first_parent_commits": 2388,
+ "matched": {
+  "repair": 13,
+  "revert": 6
+ },
+ "dropped": {
+  "old_target": 1,
+  "nothing_in_window": 6
+ },
+ "repair": [
+  {
+   "sha": "9918c7bc4117fd35456916daa4c7bcc77e35b0ee",
+   "group": "repair",
+   "pr": 2659,
+   "time": 1770146013,
+   "title": "Fix generate CI task flakes (#2659)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dcca7aca2353c49b660f7d44b287df0456d8213e",
+     "pr": 2645,
+     "hours_before": 2.2,
+     "title": "Add first-class unused baseline tracking (#2645)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "41ced9aa7609379f87be6694aae28c7f1d02c515",
+   "group": "repair",
+   "pr": 1626,
+   "time": 1755892843,
+   "title": "Fix incorrect passing of compile times (#1626)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "15ae26cccfb7cd863aa009d0171715721d6785e1",
+     "pr": 1623,
+     "hours_before": 15.5,
+     "title": "Release program after finishing program emit, Only cache dts and json source files (#1623)"
+    },
+    {
+     "sha": "7fbbe042e1f47171fc70146f22b3635b3ba55a72",
+     "pr": 1484,
+     "hours_before": 20.5,
+     "title": "Build mode (#1484)"
+    },
+    {
+     "sha": "a6bad901bcd97d0c591cdd8b5c5b4ab64ed6880b",
+     "pr": 1505,
+     "hours_before": 25.2,
+     "title": "Snapshot LSP (#1505)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "296001557af25b267a611980f367f11b4d4bfbae",
+   "group": "repair",
+   "pr": 4658,
+   "time": 1785366112,
+   "title": "Fix build mode setup stall on large solutions (#4658)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "04f7f3db2bf2b3fe51eedba2aafcb05a907ffa94",
+     "pr": 4399,
+     "hours_before": 2.1,
+     "title": "Watcher performance improvements (#4399)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "63a2365d9e432abc00568407087ffc82f5609cb5",
+   "group": "repair",
+   "pr": 905,
+   "time": 1747874584,
+   "title": "Fix release build issues (#905)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "990e6b8dc5b453a1c6eaf7f880a4d92574d39bd0",
+     "pr": 876,
+     "hours_before": 2.3,
+     "title": "Create preview builds for publishing to npm and VS Code marketplace (#876)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "677e0f31edeef20c9bb89fd1fb52ff1165a876ef",
+   "group": "repair",
+   "pr": 462,
+   "time": 1742223401,
+   "title": "Fix misspell lint issues (#462)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "60651108b2418dbe9cf73ab216242efda2843165",
+     "pr": 641,
+     "hours_before": 1.9,
+     "title": "Fix multiple issues uncovered by test suites (#641)"
+    },
+    {
+     "sha": "96d74d87045aed37fe058e198d8f0d0f6449c6e6",
+     "pr": 599,
+     "hours_before": 8.3,
+     "title": "Fix: replace deprecated method (#599)"
+    },
+    {
+     "sha": "e0e893cb5e761b78856dc0538effeba45e80c3c3",
+     "pr": 612,
+     "hours_before": 11.2,
+     "title": "Re-introduce preemptive caching of CouldContainTypeVariables (#612)"
+    },
+    {
+     "sha": "94bdf1312fbedad15636d2c38d51390337033113",
+     "pr": 559,
+     "hours_before": 42.0,
+     "title": "Fix typos (#559)"
+    },
+    {
+     "sha": "c44629bcc50d9fdccf10abfcbb5e10ad57a0a2a4",
+     "pr": 617,
+     "hours_before": 42.2,
+     "title": "Remove unnecessary configurations from .golangci.yml (#617)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "123f8efb914f1d0c9408bad00e39c0df2150c359",
+   "group": "repair",
+   "pr": 390,
+   "time": 1740640524,
+   "title": "Fix main after noLib update (#390)",
+   "files": 18,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "87b1d82df978f0f5e7217e040b0665755514b05d",
+     "pr": 275,
+     "hours_before": 8.4,
+     "title": "Compiler tests diff runner (#275)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2fdc423d994a341225f2de6a6d4aaf11662dba8c",
+   "group": "repair",
+   "pr": 4879,
+   "time": 1786467005,
+   "title": "Fix Darwin realpath test lint failures (#4879)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "71f04bbdb78ebe8e40e1fcd2711734bbaf552afb",
+     "pr": 4867,
+     "hours_before": 16.0,
+     "title": "Remove macOS realpath fast path (#4867)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "abb4f59e295397642409f15fae3f8fb8302ee935",
+   "group": "revert",
+   "pr": 446,
+   "time": 1741641955,
+   "title": "Revert __importStar helper to match version in _submodules/TypeScript (#446)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "36805e8ff47fae085662722be0f4c8d80c04d72e",
+     "pr": 438,
+     "hours_before": 3.2,
+     "title": "Fix emit for reference to exported enum (#438)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b328a8fea26716ce9b4dd53a0a9f01ca2dc88bb6",
+   "group": "revert",
+   "pr": 1764,
+   "time": 1759169465,
+   "title": "Revert back to isObjectLiteralType check (#1764)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "206bc9cebfbc0443061d4dba3da20dd9cf7aefc6",
+     "pr": 1759,
+     "hours_before": 21.3,
+     "title": "Types with extra properties are never subtypes of fresh object literals (#1759)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2437fa43e85103d2a18e8e41e1a2a994d0708ccf",
+   "group": "revert",
+   "pr": 2412,
+   "time": 1766080852,
+   "title": "Revert \"Simplify quick profiling\" (#2412)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c15e7649ca152ac52d424558abae7addd3f43801",
+     "pr": 2404,
+     "hours_before": 21.7,
+     "title": "Simplify quick profiling (#2404)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "62844250978675f651e65ba468aa423c81f97e21",
+   "group": "revert",
+   "pr": 3587,
+   "time": 1777059950,
+   "title": "Revert \"fix: invalidate symlinked packages in auto-import cache\" (#3587)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "81504556338cf5d55741bb3e6b66eb77c7c8cb95",
+     "pr": 3057,
+     "hours_before": 3.2,
+     "title": "fix: invalidate symlinked packages in auto-import cache (#3057)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "75f9ba95bfd701742e278844df4fab0377325085",
+   "group": "revert",
+   "pr": 3425,
+   "time": 1776357094,
+   "title": "Revert \"Make LS checkers time out after being idle, segment based on use\" (#3425)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "18ce0c0e043e598bc56fff91467015e59d02a766",
+     "pr": 3363,
+     "hours_before": 15.0,
+     "title": "Make LS checkers time out after being idle, segment based on use (#3363)"
+    },
+    {
+     "sha": "adb346370c3b4d3feca49594002bad06a66bc033",
+     "pr": 1990,
+     "hours_before": 15.0,
+     "title": "Implement semantic tokens (#1990)"
+    },
+    {
+     "sha": "9340f07c606627e870187ba9fa5a1eab4d90f135",
+     "pr": 3409,
+     "hours_before": 21.2,
+     "title": "Fix nil-config project crash during project tree loading (#3409)"
+    },
+    {
+     "sha": "7800e66c00e9afe0b4dd7569235c851abea4e7b0",
+     "pr": 3358,
+     "hours_before": 41.7,
+     "title": "Implement LSP-based code edits with file renaming (#3358)"
+    },
+    {
+     "sha": "e63879fd9d6d807e140641c4115170c92ed72a08",
+     "pr": 3395,
+     "hours_before": 43.2,
+     "title": "Fix watching files outside the workspace and realpaths symlinked into programs (#3395)"
+    }
+   ],
+   "same_files_total": 5
+  }
+ ]
+}

@@ -1,0 +1,2 @@
+socketio/socket.io merge 751cc71 (https://github.com/socketio/socket.io/commit/751cc712bd58712f2da29e26db760d665cea227f), file gulpfile.js: git merged it cleanly, Yonk 0.0.1 left a conflict (benchmark of 2026-12-12). expected.js is git's merge (ort) result.
+expect: clean

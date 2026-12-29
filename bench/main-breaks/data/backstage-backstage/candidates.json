@@ -1,0 +1,456 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "backstage/backstage",
+ "head": "c0844327254fe8386e500a28a1ebd3f93fabbee9",
+ "first_parent_commits": 5791,
+ "matched": {
+  "repair": 15,
+  "revert": 17
+ },
+ "dropped": {
+  "old_target": 2,
+  "nothing_in_window": 12
+ },
+ "repair": [
+  {
+   "sha": "26b5f7a5f99221e512bc5710b14dab497d9132d5",
+   "group": "repair",
+   "pr": null,
+   "time": 1773232861,
+   "title": "chore: fix main build",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e9b6e978f10e1489c3d0acfedcdacc1de2bb59b9",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "Merge commit from fork"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "394fa9f40a3d600753f8eeefff5d6d4d1a0ebbeb",
+   "group": "repair",
+   "pr": 37192,
+   "time": 1795779149,
+   "title": "fix(auth-backend): type-check the OIDC revocation client tests",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ecbec098837c7e544bcda19ed28a44394a12b7c7",
+     "pr": null,
+     "hours_before": 1.7,
+     "title": "fix(auth-backend): match URL pattern paths case-sensitively"
+    },
+    {
+     "sha": "84bf4e5bae0201526ed56a1da0f5477fab342783",
+     "pr": null,
+     "hours_before": 1.7,
+     "title": "fix(backend-defaults,integration): build reader base URLs from parsed URL components"
+    },
+    {
+     "sha": "1f44c7ed52d11aa58ca9d3a3ff6048b8c4105d79",
+     "pr": null,
+     "hours_before": 1.8,
+     "title": "fix(integration): reject traversal and URL delimiters in decoded SCM URL components"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "fa6dd7a611e5938b42f7ee4f9792fba487012c5c",
+   "group": "repair",
+   "pr": 33264,
+   "time": 1773159569,
+   "title": "chore: fix build (#33264)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "26fa44767aba539c6eabd915cc53439903704642",
+     "pr": 31989,
+     "hours_before": 0.9,
+     "title": "feat: add log download btn for LogViewer"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a62111c8056c0a393c711a64206cc885e239bc7d",
+   "group": "repair",
+   "pr": 29317,
+   "time": 1742562245,
+   "title": "Fix for repo lint max-warnings options",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dd78d08ec48ea31b7a4c08ec23fb758245daee0f",
+     "pr": 29320,
+     "hours_before": 2.1,
+     "title": "CLI: start command allow multiple require options"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ff159f929b067db2461e55e81f14ffa08b51dc44",
+   "group": "repair",
+   "pr": 31633,
+   "time": 1762341963,
+   "title": "Fix docs-ui build",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b72372a18ae1b2b709559766e09b996ae780ccb9",
+     "pr": 31622,
+     "hours_before": 0.4,
+     "title": "BUI Docs updates"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "84bf4e5bae0201526ed56a1da0f5477fab342783",
+   "group": "repair",
+   "pr": null,
+   "time": 1795772861,
+   "title": "fix(backend-defaults,integration): build reader base URLs from parsed URL components",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1f44c7ed52d11aa58ca9d3a3ff6048b8c4105d79",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(integration): reject traversal and URL delimiters in decoded SCM URL components"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5f0254515f6c64fdc2438c2eaa9673b0a849e570",
+   "group": "repair",
+   "pr": 33469,
+   "time": 1774012260,
+   "title": "unbreak reports in master",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7e163ab4706dbdb3baaffe8e12737bd13f809f96",
+     "pr": 33437,
+     "hours_before": 5.1,
+     "title": "feat(techdocs): migrate alpha plugin pages to BUI header system"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "d06ba3a58ec93f854c3ad01a1e80215a379bfe35",
+   "group": "revert",
+   "pr": null,
+   "time": 1774904711,
+   "title": "Revert \"Bump glob to v13 and rollup to v4.59+ to fix security vulnerabilities\"",
+   "files": 11,
+   "target": "91b359ee5fb2fb0a9183639e695eb6fed8160565",
+   "same_files": [
+    {
+     "sha": "91b359ee5fb2fb0a9183639e695eb6fed8160565",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Bump glob to v13 and rollup to v4.59+ to fix security vulnerabilities"
+    },
+    {
+     "sha": "3bd006e7f554062b8d0d25e83f8f33d6a2a64012",
+     "pr": 33683,
+     "hours_before": 0.3,
+     "title": "chore(deps): update dependency undici to v7.24.6"
+    },
+    {
+     "sha": "b678af1a206da3d71df4062e5de3f819bafe02c5",
+     "pr": 33679,
+     "hours_before": 1.2,
+     "title": "chore(deps): update dependency mini-css-extract-plugin to v2.10.2"
+    },
+    {
+     "sha": "cd0a7b58cc8af448ca94439a87d5a6bfcbba0bfb",
+     "pr": 33581,
+     "hours_before": 5.7,
+     "title": "plugins: add title and icon to NFS plugin definitions"
+    },
+    {
+     "sha": "ac9286767c9ce308d6d5a041c329fa73cf40d92b",
+     "pr": 33673,
+     "hours_before": 10.5,
+     "title": "Improve BUI manifest"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "c47d2efd3f5ad3a093ae7f2f0d9b20dc28bcf501",
+   "group": "revert",
+   "pr": 32564,
+   "time": 1769687313,
+   "title": "Revert API conflict warning change",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3d963ae749008c3f2affed71e01175ce001c6046",
+     "pr": 32527,
+     "hours_before": 47.6,
+     "title": "frontend-plugin-api: plugins now have pluginId"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0419acede2161aee565576c2a6182f423d69991a",
+   "group": "revert",
+   "pr": null,
+   "time": 1774905077,
+   "title": "Revert \"Bump glob to v13 and rollup to v4.59+ to fix security vulnerabilities\"",
+   "files": 12,
+   "target": "6d76b1729bf8f2337a6e04c871f3c6cc040dc66d",
+   "same_files": [
+    {
+     "sha": "6d76b1729bf8f2337a6e04c871f3c6cc040dc66d",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Bump glob to v13 and rollup to v4.59+ to fix security vulnerabilities"
+    },
+    {
+     "sha": "d06ba3a58ec93f854c3ad01a1e80215a379bfe35",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "Revert \"Bump glob to v13 and rollup to v4.59+ to fix security vulnerabilities\""
+    },
+    {
+     "sha": "91b359ee5fb2fb0a9183639e695eb6fed8160565",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "Bump glob to v13 and rollup to v4.59+ to fix security vulnerabilities"
+    },
+    {
+     "sha": "3bd006e7f554062b8d0d25e83f8f33d6a2a64012",
+     "pr": 33683,
+     "hours_before": 0.4,
+     "title": "chore(deps): update dependency undici to v7.24.6"
+    },
+    {
+     "sha": "b678af1a206da3d71df4062e5de3f819bafe02c5",
+     "pr": 33679,
+     "hours_before": 1.3,
+     "title": "chore(deps): update dependency mini-css-extract-plugin to v2.10.2"
+    },
+    {
+     "sha": "cd0a7b58cc8af448ca94439a87d5a6bfcbba0bfb",
+     "pr": 33581,
+     "hours_before": 5.8,
+     "title": "plugins: add title and icon to NFS plugin definitions"
+    },
+    {
+     "sha": "ac9286767c9ce308d6d5a041c329fa73cf40d92b",
+     "pr": 33673,
+     "hours_before": 10.6,
+     "title": "Improve BUI manifest"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "c1d0512d566fde772bc68bbc7a2e279ca818b565",
+   "group": "revert",
+   "pr": 32395,
+   "time": 1768942747,
+   "title": "Revert \"fix(create-app): pin memfs to 4.51.1 to fix e2e test failures\"",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3659aceaaca6a5288aff89ebb7ecc70c3a58b983",
+     "pr": 32380,
+     "hours_before": 9.2,
+     "title": "fix(create-app): pin memfs to 4.51.1 to fix e2e test failures"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "201add3d17ef6aecc9f769d27939f233ced2edb3",
+   "group": "revert",
+   "pr": 29652,
+   "time": 1744884348,
+   "title": "Revert \"fix(scaffolder): make EntityPicker display consistent between dropdown and selected value\"",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1bd21b75357cca1003f5cd240dd92c0766a9d45e",
+     "pr": 29601,
+     "hours_before": 22.8,
+     "title": "fix(scaffolder): make EntityPicker display consistent between dropdown and selected value"
+    },
+    {
+     "sha": "319a897d45ac9765f2d64a8117d34103bc299e7d",
+     "pr": 29625,
+     "hours_before": 23.1,
+     "title": "fix(scaffolder): enable markdown rendering for EntityPicker description"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2bb6cdc6a6dc9bd4658edc41f5265b42911c5ae3",
+   "group": "revert",
+   "pr": 31431,
+   "time": 1760532875,
+   "title": "Revert \"feat(user-settings): add storage api blueprint for nfs\"",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6fb48a27545d0b5f528940dc8d290f10b50187c9",
+     "pr": 31413,
+     "hours_before": 24.6,
+     "title": "feat(user-settings): add storage api blueprint for nfs"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "714bbb67e0987ffcf1b48f871e73aa815c87275a",
+   "group": "revert",
+   "pr": 30578,
+   "time": 1752835499,
+   "title": "Revert PR #30573: catalog info column sticky positioning",
+   "files": 2,
+   "target": "61be0f71d7b20ee6d68e5ae5e091f7b80f7a387d",
+   "same_files": [
+    {
+     "sha": "61be0f71d7b20ee6d68e5ae5e091f7b80f7a387d",
+     "pr": 30573,
+     "hours_before": 24.9,
+     "title": "catalog: eager info column scroll"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5c3ebdbff5c813f8c0bfa48e3e7aada1070b8511",
+   "group": "revert",
+   "pr": 29437,
+   "time": 1743512669,
+   "title": "Revert \"Fix default catalog table search\"",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1dab78977a9669724d517cd2ce9c3a203defe2c4",
+     "pr": 29410,
+     "hours_before": 2.9,
+     "title": "Fix default catalog table search"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4eddd492247d289208af2275de5b9e98533130d8",
+   "group": "revert",
+   "pr": 28464,
+   "time": 1736848121,
+   "title": "Revert \"refactor: replace keyv/redis with keyv/valkey\"",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "24fcd73feb8fec86e4b51c410515219e807c718d",
+     "pr": 28461,
+     "hours_before": 0.1,
+     "title": "Bump nanoid from 3.3.7 to 3.3.8"
+    },
+    {
+     "sha": "2a8fdc088a77f3ef0e086503b37f14b8b541a5eb",
+     "pr": 28085,
+     "hours_before": 0.7,
+     "title": "feat(GitHubOrgEntityProvider): adds throttling and rate limit handling to GithubOrgEntityProvider"
+    },
+    {
+     "sha": "95ac0e94baf114dd1900f8827a556a7a831d6e8b",
+     "pr": 28444,
+     "hours_before": 0.9,
+     "title": "refactor: replace keyv/redis with keyv/valkey"
+    },
+    {
+     "sha": "e8f405d1f1830f154b7d4d1b271f1577123c6778",
+     "pr": 28096,
+     "hours_before": 1.5,
+     "title": "chore(deps): update dependency globals to v15.14.0"
+    },
+    {
+     "sha": "f93b85180f0fb6ccb4f9ccb2622ceef4bce80f90",
+     "pr": 28351,
+     "hours_before": 1.9,
+     "title": "Remove EXPERIMENTAL_VITE flag"
+    },
+    {
+     "sha": "803c6cb239e2f92164d54b8b16d0c2f16fa9a9ce",
+     "pr": 28360,
+     "hours_before": 1.9,
+     "title": "chore(deps): update dependency eslint-plugin-storybook to v0.11.2"
+    },
+    {
+     "sha": "c3baacf11c57a80a41d95054fc434b07e53c7d58",
+     "pr": 27257,
+     "hours_before": 2.3,
+     "title": "Add proxyEndpointsExtensionPoint"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "55009be8a4917a65200ae4b562aeb9747f1538dc",
+   "group": "revert",
+   "pr": 34413,
+   "time": 1779882523,
+   "title": "Revert protobufjs seed lockfile unpin",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0f5286f23c72d9101c06a9856a481657a81d0d22",
+     "pr": 34393,
+     "hours_before": 23.0,
+     "title": "try to remove protojs pins"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "12ad422d0d76e2cb63f248668fadd30056cfba62",
+   "group": "revert",
+   "pr": 32887,
+   "time": 1771346444,
+   "title": "Revert configurable DCR token expiration and favor `refresh_tokens` instead",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "31de2c9b3a72136d4e7a7c5c7c66b1529952afa8",
+     "pr": 32307,
+     "hours_before": 0.7,
+     "title": "feat(auth-backend): add experimental CIMD support (#32307)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

@@ -1,0 +1,49 @@
+{
+  "id": "py-docstring-and-body",
+  "kind": "cooperbench",
+  "language": "python",
+  "source": "synthetic mock pair: one agent documents a function, the other changes its body: the same function, different lines (git conflicts; Yonk merges the docstring before the rewritten return)",
+  "check": "python3 -m unittest discover -q",
+  "agents": [
+    {
+      "id": "doc",
+      "prompt": "Add a docstring to to_f() in temp.py.",
+      "edits": [
+        {
+          "file": "temp.py",
+          "replace": "def to_f(c):\n",
+          "with": "def to_f(c):\n    \"\"\"Celsius to Fahrenheit.\"\"\"\n"
+        }
+      ],
+      "fake_delay": 0.0
+    },
+    {
+      "id": "round",
+      "prompt": "Make to_f() in temp.py round its result to one decimal.",
+      "edits": [
+        {
+          "file": "temp.py",
+          "replace": "    return c * 9 / 5 + 32\n",
+          "with": "    return round(c * 9 / 5 + 32, 1)\n"
+        }
+      ],
+      "fake_delay": 0.5
+    }
+  ],
+  "expect": {
+    "git": {
+      "tasks_merged": 2,
+      "conflicts": 1,
+      "retries": 1,
+      "broken_merges": 0,
+      "final_check_passed": true
+    },
+    "yonk": {
+      "tasks_merged": 2,
+      "conflicts": 0,
+      "retries": 0,
+      "broken_merges": 0,
+      "final_check_passed": true
+    }
+  }
+}

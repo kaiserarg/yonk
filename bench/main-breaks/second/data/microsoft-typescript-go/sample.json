@@ -1,0 +1,237 @@
+{
+ "config": "0872297b8411949b3383f9d074c689dd14e61736f707c65f00fdb9ba61752e08",
+ "repo": "microsoft/typescript-go",
+ "pool": 2386,
+ "merges": [
+  {
+   "merge": "a74f64bc45663c1a817377024dfffd6fe62884b4",
+   "pr": 4577,
+   "kind": "squash",
+   "base": "04f7f3db2bf2b3fe51eedba2aafcb05a907ffa94",
+   "head": "f0821ff183088f7713dfdd2db740ca83bd93dcd0",
+   "merge_base": "551b02d6c10e78610fc5ca7c23b77c9d531ee59b",
+   "title": "Fix stack overflow in inherited JSDoc resolution (#4577)",
+   "same_tree": true
+  },
+  {
+   "merge": "8f53d32680afe3644e682711d613367a455dc955",
+   "pr": 549,
+   "kind": "squash",
+   "base": "c7ed60164222e722e1809c81db0950a101766f16",
+   "head": "5f8f966d46800ae17a73f01ca6e9db8265f21716",
+   "merge_base": "0354434bfee11d60af345e593b4ccbeef789bbc1",
+   "title": "Add semver tests (#549)",
+   "same_tree": true
+  },
+  {
+   "merge": "e82299401a34fb312e225cb8fba4a97bec1a5f00",
+   "pr": 2663,
+   "kind": "squash",
+   "base": "6650699a70c41a015f0ed1e0c96089fcaad1714f",
+   "head": "bf718505964417501fcb199e551b0bf705c97a45",
+   "merge_base": "9918c7bc4117fd35456916daa4c7bcc77e35b0ee",
+   "title": "Sort index types by indexFlags, not flags again (#2663)",
+   "same_tree": true
+  },
+  {
+   "merge": "01d9399d9cd79fc014ffd54474624f1a74903b63",
+   "pr": 4685,
+   "kind": "squash",
+   "base": "be911e2565d2a4f823f721e73d04f2c9275a2e8a",
+   "head": "61447d508ed59bd8fe4d5c5db70f90a0de74ac4d",
+   "merge_base": "f209df30b6ece1eee7b9264bfd8a68d06fd226c4",
+   "title": "fix(4677): preserve JSDoc for mapped type properties in hover (#4685)",
+   "same_tree": true
+  },
+  {
+   "merge": "87dd83df0703754b091a6661f224438d15aaff15",
+   "pr": 2983,
+   "kind": "squash",
+   "base": "5be6aab742ab037c78c5cdc52ed7764be770faa8",
+   "head": "fe9516e1b4e99487c6c27945f5d3929900f735fe",
+   "merge_base": "14bb8823cf6e295d64784bf1784b0a2e3847765e",
+   "title": "Add DO NOT EDIT comment to generated fourslash files (#2983)",
+   "same_tree": true
+  },
+  {
+   "merge": "0a3c816da9be581f3b567df9f05b73533f5c9384",
+   "pr": 1649,
+   "kind": "squash",
+   "base": "1182233f6baba67c4e0421bbbbadd1c0045070ad",
+   "head": "05ddd626305290cad0c163e930ef10130123be85",
+   "merge_base": "5d1d69a77a4c0f098f62c61329bc9f1d54628af2",
+   "title": "Fix error filtering by comment directives for program diagnostics (#1649)",
+   "same_tree": true
+  },
+  {
+   "merge": "eebe33a6ab59ff40f74e7d123fdbeba4ab1c7f3e",
+   "pr": 2614,
+   "kind": "squash",
+   "base": "62596ef8577af0e6b21f5042fcf7441d064964ed",
+   "head": "172405f394c3895d318cae590caa0cbdbedfbe3e",
+   "merge_base": "df42721271c080d61c999751cdc166c51f884873",
+   "title": "fix: use typeRoot instead of candidate when resolving types references from config (#2614)",
+   "same_tree": true
+  },
+  {
+   "merge": "a78bc7ee9f4fd2a9144cac7002ed44577bd1bcd8",
+   "pr": 2465,
+   "kind": "squash",
+   "base": "1c64fe105d6b652225254ce4d45d6c6b13640ee1",
+   "head": "1a4483c69b63e74633607f5d70e755a7b788625e",
+   "merge_base": "43313db8eeb49e4ecd6cc1079cff8b041a8c09ba",
+   "title": "Update LSP client to 10.0.0-next.19 (#2465)",
+   "same_tree": true
+  },
+  {
+   "merge": "7f337376819499df40666341b1e31c090590167e",
+   "pr": 3155,
+   "kind": "squash",
+   "base": "38460a00c05d9ccabe0bcf2ad636360738c33055",
+   "head": "66d517d5ee4b5aca99dfae27ab26f1aad4bbee19",
+   "merge_base": "d7a2186582eeeb4554e6b0dc56987dfbdba041b3",
+   "title": "Fix `resolvePackageJsonExports: false` being ignored in module specifier generation (#3155)",
+   "same_tree": true
+  },
+  {
+   "merge": "988462e77ed531e3543c211737787edec1012993",
+   "pr": 2563,
+   "kind": "squash",
+   "base": "00961e4d038c8d5c20ccb9d9f06ae6981319fc46",
+   "head": "0adac2ca72a9bc495adf436135f388491f7a7c14",
+   "merge_base": "953d6935ad0543b4785d2ed5011b77e61ef837eb",
+   "title": "Don't request auto imports in untitled files (#2563)",
+   "same_tree": true
+  },
+  {
+   "merge": "a7b568522ca53f73db0f6fc57c145879d3d77fd8",
+   "pr": 2435,
+   "kind": "squash",
+   "base": "5be82003278c0320f04d423cf4acebd6992b16e0",
+   "head": "adba69986d6cb0b820846123c506db20b8028ffb",
+   "merge_base": "1611cc951fa772cfca09c38fe2d981f6da5d20b8",
+   "title": "Support identifier location in inlay hints (#2435)",
+   "same_tree": true
+  },
+  {
+   "merge": "07196f28573f67f84954b05b4222423e1162235a",
+   "pr": 4231,
+   "kind": "squash",
+   "base": "e90bfe22bdbebfd436b46387bebeb91983db6013",
+   "head": "54f90e9a9ea6bde744596f9b9386aa2eec348010",
+   "merge_base": "1f955e97ae01ad4f47b6a3b0bf5942b330ae6ef3",
+   "title": "Skip trivia after '<' in type-argument arity error spans (#4231)",
+   "same_tree": true
+  },
+  {
+   "merge": "af2ec353e7a6bfbcac2e71393b1b4f92d0e2f552",
+   "pr": 1152,
+   "kind": "squash",
+   "base": "d145105c4d208ce9102600a833551a2476d1560d",
+   "head": "2466d819b011008c86a8812d953d0690616f5226",
+   "merge_base": "9cf6764c67542f4b764d227d5195cdf348a03702",
+   "title": "Fix data race via RequiresAddingImplicitUndefined (#1152)",
+   "same_tree": true
+  },
+  {
+   "merge": "f60e5fc23ad7b5de5bb85e174c7bd8c3b5b7bd0f",
+   "pr": 4329,
+   "kind": "squash",
+   "base": "072f7f720064d1b1f9cff0cd1c53f7c8fee2b9be",
+   "head": "d00df6934752860382a19f747cd177a301f3dd2e",
+   "merge_base": "01cbcdd8643cfa17cc8156b60849559c56324601",
+   "title": "Paged link stores with fallback from array to map representation (#4329)",
+   "same_tree": true
+  },
+  {
+   "merge": "7ee8b4e44f88f92c5691683f4a0fb8c8c9bfdffd",
+   "pr": 1904,
+   "kind": "squash",
+   "base": "30cbd102b372758990b8f22e08f9b9eec5767dce",
+   "head": "a586c9521fb82782e5f0af3133a585b4808dd592",
+   "merge_base": "7dd4ae509d61a019cdc9bcc74b770d2d11a3ea0b",
+   "title": "Consistently error on full circle of circular import aliases (#1904)",
+   "same_tree": true
+  },
+  {
+   "merge": "49eb28a37a9df49bf8906c0221304b8333a6e5b0",
+   "pr": 2946,
+   "kind": "squash",
+   "base": "7f8651c47bd86ba6e064ecef6dfb34ca202e1502",
+   "head": "bbd32acde0f0ad4d9bf5584e38305a8e21b90e13",
+   "merge_base": "14bb8823cf6e295d64784bf1784b0a2e3847765e",
+   "title": "Improve CommonJS support, round 2 (#2946)",
+   "same_tree": true
+  },
+  {
+   "merge": "a35bda0f7371f11a40fb8b0041591e638e05e142",
+   "pr": 4896,
+   "kind": "squash",
+   "base": "bbdf7a24bee7ff1c9358c9f8921359966b762f1a",
+   "head": "515bb44d50fddc870a5802e499e155388addd7c4",
+   "merge_base": "37357ae666e7af11989d4ba416a763f2da590dee",
+   "title": "Keep LSP server alive after response marshal failures (#4896)",
+   "same_tree": true
+  },
+  {
+   "merge": "ab14d131a70c25a09f713506345a2c130fec4be1",
+   "pr": 3933,
+   "kind": "squash",
+   "base": "52d3d0ff095128a84c07d53d0cd85a8c67db3820",
+   "head": "f8bb62d9c5b6de634e259a1927f37c0fdfc2e918",
+   "merge_base": "0d82a2cd2ea643ba7abb99d8dbe937921287b5b1",
+   "title": "Fix declaration emit dropping readonly from `as const` object literal properties (#3933)",
+   "same_tree": true
+  },
+  {
+   "merge": "de4267a77abb87a0a5be8d9a836982ff658c2392",
+   "pr": 3424,
+   "kind": "squash",
+   "base": "8499a520f811f369183ae6ff0c901e91ae1c9912",
+   "head": "140275c0cfffd6ddb793dc0ca99da525286f9aad",
+   "merge_base": "cc9b3e67b8d5d2189be3e3bd9bbf945dfe99fe98",
+   "title": "fix(3422): fix resolving signature docs on hover (#3424)",
+   "same_tree": true
+  },
+  {
+   "merge": "e783fa39d039b67271cc91f75af42a0b70d401c6",
+   "pr": 532,
+   "kind": "squash",
+   "base": "8e79d45220126c3a85d23f7148e712fca08b02a0",
+   "head": "981f93940a9cc8ea9413532d8fd6b2b2422668e1",
+   "merge_base": "712f07342caa5c5a2bf054f0d9a886229b209daf",
+   "title": "Align LabeledStatement emit with Strada (#532)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "ffa96d57ad5af333fe66f7cb1b7a4f3041000d8e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2995a7195a7824490bb686768ef2e0e6b2981c31",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "29b98d21afa51d8e381a7c2d71592665f435e0e3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "48e73d6a2d582b28137fc4bd125b2f0b9521095d",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "38d56348d1c77b8e1628bfd409019427a56487bd",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9641e3f88b45dd560b2d6ef4094daddee95241e8",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b53f521dabf7897cbb428ea822bb3d65bcfa515c",
+   "reason": "main had not moved"
+  }
+ ]
+}

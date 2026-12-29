@@ -1,0 +1,237 @@
+{
+ "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
+ "repo": "temporalio/temporal",
+ "pool": 3396,
+ "merges": [
+  {
+   "merge": "3277748d4bd690ecca329b82b6fb88b9292320e2",
+   "pr": 9460,
+   "kind": "squash",
+   "base": "ed7e5d2b9432547c4363eaeb3eea42fbb0ff95a2",
+   "head": "df298dd12334d5a0066c2850512e6b5b394686ee",
+   "merge_base": "29a0392865266565b4f5bc1238b9e2178e31e893",
+   "title": "Fix plugin metric to use NamespaceTag instead of NamespaceIDTag (#9460)",
+   "same_tree": true
+  },
+  {
+   "merge": "79666df482858aad8f65a64960427bc496f842d6",
+   "pr": 10518,
+   "kind": "squash",
+   "base": "10ceac254164a848f914f6fc8902459540e0477e",
+   "head": "86b482262641b488cfbfbf209dead0b9a0dc0d8e",
+   "merge_base": "e9ae575bfd00e0a530fa47bb1793edd17a2e45d3",
+   "title": "Add worker registry sizing metrics (#10518)",
+   "same_tree": true
+  },
+  {
+   "merge": "633096acc15cbaeb6f4d450a191717ed3837afb0",
+   "pr": 9567,
+   "kind": "squash",
+   "base": "0a152c25862fead2b69aeda76febd9411628685d",
+   "head": "d7883da20f75f4c2678525a9647228d9a7b497ee",
+   "merge_base": "262328988a4933ae7859106281b3cda17019eed8",
+   "title": "Nexus Standalone: Feature flag (#9567)",
+   "same_tree": false
+  },
+  {
+   "merge": "fdba2677847aba90002375b540198f31f31dc014",
+   "pr": 12490,
+   "kind": "squash",
+   "base": "08a3081088d7c10070147fd1431d317e4f228fc1",
+   "head": "0aeb17bb11247b479ff3fce60fecd537a82de087",
+   "merge_base": "e39e6249b7fcd8b5f86a87bd85a11a74643e737b",
+   "title": "Convert speculative workflow task to normal task when build id assignment makes the state dirty (#12490)",
+   "same_tree": true
+  },
+  {
+   "merge": "720505d527d06ff65aaa3758dde2bf6c58cc32cd",
+   "pr": 7065,
+   "kind": "squash",
+   "base": "a1a3b3a7b805e624b62fad27c429096a27beec2d",
+   "head": "c7810a2d87d6c792d06a78577ba2cbc87d186171",
+   "merge_base": "c49995f27b79918a3e520a0ebc1dfca9dcd41b72",
+   "title": "Refactor: use namespace.Name and namespace.ID in tests (#7065)",
+   "same_tree": true
+  },
+  {
+   "merge": "cdf09db14f9ad524ea377065aa75a71b19d4f2d7",
+   "pr": 6979,
+   "kind": "squash",
+   "base": "0400b64995b504a1b8f6c70f63a62ffe6c94b037",
+   "head": "ea41e26c51422174b38ca5cc60e29e819b4702e9",
+   "merge_base": "53b14255d4be6bc8560c2807afe3ec32169cad56",
+   "title": "add more activity timeout tests (#6979)",
+   "same_tree": true
+  },
+  {
+   "merge": "a370f4dced0c128d5e155a905bc923543a708e18",
+   "pr": 11909,
+   "kind": "squash",
+   "base": "9979699190e0da4559a420fc749fb5383e8ac391",
+   "head": "9b93306dfa795e7cd96013f81254f25260170aad",
+   "merge_base": "2792bc86cbcc957edda27e3b2eefafca31d46ae8",
+   "title": "Add improved poller scaling signals (opt-in) (#11909)",
+   "same_tree": true
+  },
+  {
+   "merge": "daaccbcb4e558a94c9c30b6bfc8a32ec4f056b99",
+   "pr": 7394,
+   "kind": "squash",
+   "base": "f0f1fd70428bbc7b5ccc5c5454b89a9ca70e1ff6",
+   "head": "4150267d36d270f005bdb5ad8fb9655770f47f30",
+   "merge_base": "8985dc38910128f7b569b2c74934f3eef601678b",
+   "title": "Remove schedule spec version (#7394)",
+   "same_tree": true
+  },
+  {
+   "merge": "9fcb27b76e4882e8ec5ebc1bfeff38ff17533482",
+   "pr": 7457,
+   "kind": "squash",
+   "base": "9b8188ab1607df361b93cd903c9834c5371194d7",
+   "head": "ba70ce44c71820fc6fe979fda243a9e353aa140d",
+   "merge_base": "920b62a77276bd661577be1197459919c29a658b",
+   "title": "Enable execution timeout timer by default (#7457)",
+   "same_tree": true
+  },
+  {
+   "merge": "4b5c135304d8368041b03fc712b17701fc16bcf5",
+   "pr": 8385,
+   "kind": "squash",
+   "base": "98e4a9022e3f52d1479f8d62276e4599bb15ad86",
+   "head": "c5199a144d1d1ea796b6193ee1d2fad54cc212f3",
+   "merge_base": "b12932cbafd78b1373ecef27eed0c2794c253f14",
+   "title": "Static softassert message (#8385)",
+   "same_tree": true
+  },
+  {
+   "merge": "bfb7f63405d104ede2d2008fd524c83a928a038a",
+   "pr": 11162,
+   "kind": "squash",
+   "base": "e5b6109020bd0a3140660e7065fda3a87088db84",
+   "head": "e3d42f6bc709d3783f2cd3e2f4eb7ac2d6c41abb",
+   "merge_base": "1039160f0f146116b93501cd0a29ebb7e4a0e2ca",
+   "title": "fix: scheduler: don't skip backfill range after a capacity-only stall (#11162)",
+   "same_tree": true
+  },
+  {
+   "merge": "b3ebf71b8a9feb896127df5c386fdea7efa0152a",
+   "pr": 12541,
+   "kind": "squash",
+   "base": "6a17938fd23ed6aa681af2689384b472c37952a6",
+   "head": "165c3bbab14a174c4b8fff5a209ec7332ff474d7",
+   "merge_base": "2ac4e9b64260a835a938dd379b18bcecfad13d4e",
+   "title": "time skipping handles past due chasm tasks (#12541)",
+   "same_tree": true
+  },
+  {
+   "merge": "3aec1dcef0c08a19868983c97f577eeeec3083fc",
+   "pr": 13069,
+   "kind": "squash",
+   "base": "d2d307a0e06eb83f15d1301d39249b1c7554530c",
+   "head": "edb4af94762969d107f68996df1968bcd8489385",
+   "merge_base": "a2e1ac0635f487b9def6996d094739cb20be8aa8",
+   "title": "Keep CHASM schedule buffers progressing after discarded or failed starts (#13069)",
+   "same_tree": true
+  },
+  {
+   "merge": "11c46ab9701204271a0a9e529cf6056801e1af3c",
+   "pr": 8628,
+   "kind": "squash",
+   "base": "3bc3b3eaf1c862e7c9974adfc13cdf9ef101cdfb",
+   "head": "c066ffd392eb5ceb350601aeb4f9f65e440bb1f1",
+   "merge_base": "4b035d52bae6a86848dfe2385e56edd9c6839354",
+   "title": "No metric for invalid tasks (#8628)",
+   "same_tree": true
+  },
+  {
+   "merge": "3dafaf9d3218ce2dc3770ba48de01b788648436a",
+   "pr": 12089,
+   "kind": "squash",
+   "base": "d8f9c6d86b2cd0ea5c27d0694a598da84c6d337d",
+   "head": "41a1628447d9f65b8d521a5d8dc47090f38f6e83",
+   "merge_base": "097ce3a12f118d209bb7b8e1ebb9e5d96e961eb6",
+   "title": "Scope method allow-lists by service, and let embedders extend them (#12089)",
+   "same_tree": true
+  },
+  {
+   "merge": "d175a77c544d3a2480d45ed8599df0f3f069ba54",
+   "pr": 12286,
+   "kind": "squash",
+   "base": "6dabfa33f62028646829a852ea47ea0afc10cfa5",
+   "head": "6dcc5a953403a97e60de2973d8f9684311f28fb2",
+   "merge_base": "e62e66f7998a8a87ff27c3d98e5af9f427eb3444",
+   "title": "Add aggregate callback validation to SANOs (#12286)",
+   "same_tree": false
+  },
+  {
+   "merge": "92a8402adae63c692e1535f76394f3d78a3773cc",
+   "pr": 11690,
+   "kind": "squash",
+   "base": "d899928abca0c039e80f28be605a0b7da509f652",
+   "head": "487bc22866283005c00c7c7268cb4414296e8247",
+   "merge_base": "7979ad0ef8311716716baeb19de62a4d6e4785eb",
+   "title": "XDC coverage for parent-child replication edge cases (#11690)",
+   "same_tree": true
+  },
+  {
+   "merge": "a5dde092b6d775022afe731950c8586163fd6516",
+   "pr": 9555,
+   "kind": "squash",
+   "base": "7c0a18f0340f9d285924c4b828f36ac96b5ae4a8",
+   "head": "d0130397cb0aa054915c902e0f611baed72abdd3",
+   "merge_base": "2b0cfac955632988f088b7facfdb40d3e0129a0d",
+   "title": "Migrate activity update tests to use TestEnv (#9555)",
+   "same_tree": true
+  },
+  {
+   "merge": "8fc8eedb3cf02dce19ab6b3d97734bfbdc0a6683",
+   "pr": 12620,
+   "kind": "squash",
+   "base": "42db7dafba0a6869a5cbe3a90d6ce7561c19e9d5",
+   "head": "8026845b57ac6ed02480ea203f3d69b0c9ecc59c",
+   "merge_base": "27897c1159267f091da9776e6d44c3954fff9859",
+   "title": "Skip tracing resource detection without span processors (#12620)",
+   "same_tree": true
+  },
+  {
+   "merge": "bed7fb1bd79108f5f47ef91c839576bd61183df6",
+   "pr": 11871,
+   "kind": "squash",
+   "base": "6d2a6b811aea21dd2b35f16a788b639983c826c8",
+   "head": "c0dca5840ba823b60f3138f4414562d734db3fe3",
+   "merge_base": "055370b3f08fe765f483e0f6215fd1c1a6218150",
+   "title": "Alert RelEng when a new go.mod lands on main (#11871)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "661ad8ce7cf4cdde2f6fc409cdf7fa0a305897c6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "138c8265c834211570f6ec504b97e6ec17a45e00",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "6bae93d37108e6a09ea94b60b96d0ab38075763e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "aaa291ba3e4a2d2ed71db0fa6fda4554fb81512e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9f82908653727c50a531a79fe00b397ce6d685b5",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "4be361f27657f9795fc62ee189cb0814a5acf8f0",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1d7f9399b888c1894c0eaa35b9fa6b012c109723",
+   "reason": "main had not moved"
+  }
+ ]
+}

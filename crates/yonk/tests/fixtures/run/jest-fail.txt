@@ -1,0 +1,23 @@
+FAIL ./calc.test.js
+  ● add › adds negatives
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: -5
+    Received: -4
+
+       6 |   }
+       7 |   test('adds negatives', () => {
+    >  8 |     expect(add(-2, -2)).toBe(-5);
+         |                         ^
+       9 |   });
+      10 |   test.skip('slow', () => {});
+      11 | });
+
+      at Object.toBe (calc.test.js:8:25)
+
+Test Suites: 1 failed, 1 passed, 2 total
+Tests:       1 failed, 2 skipped, 11 passed, 14 total
+Snapshots:   0 total
+Time:        0.777 s
+Ran all test suites matching calc.test.js|other.test.js.
