@@ -23,7 +23,7 @@ The benchmark run `bench/runs/20261225T134119Z-agent-prs-pairs-5-repos` added 67
 | M1 | One side moves code inside a function, the other edits it | 2 | one answer | yonk-cw5k9.14 (open) leaves them, [draft](#bead-m1) |
 | S1 | One side holds every change of the other and did more | 2 | one answer | yonk-uw5mj (open) for `.mdx`; yonk-cw5k9.9 (on main) leaves both; [draft](#bead-s1) |
 | W3 | Different sentences or words of one prose line | 2 | one answer | yonk-uw5mj (open) for `.mdx`; [draft](#bead-w3) for the sentence rule |
-| E2 | Both sides edit different places and one also reformats | 2 | one answer | yonk-cw5k9.31 (not built yet) |
+| E2 | Both sides edit different places and one also reformats | 2 | one answer | yonk-cw5k9.31 (on main) leaves both |
 | L1 | Plain-text lists: each side adds its own block | 1 | one answer | yonk-cw5k9.21 (open) leaves it |
 | O1 | One answer, single case | 1 | one answer | - |
 | R5 | Both sides rewrote the same code | 6 | leave it | - |
@@ -121,7 +121,7 @@ These need no new ticket. The cases below are worth adding to the ones that are 
 
 ### Other kinds without a draft
 
-- **E2** is what yonk-cw5k9.31 is for. Add its two files to that ticket.
+- **E2** is what yonk-cw5k9.31 is for. It is on main and leaves both files in conflict, on purpose: see [E2](#files-e2).
 - **L1** has one file. Add it to yonk-cw5k9.21: two package blocks added at the same place under different comment headings.
 - **O1** is a single case.
 
@@ -245,10 +245,12 @@ These need no new ticket. The cases below are worth adding to the ones that are 
 
 2 files. Verdict: one answer.
 
+Main `567e4b0b37`, with yonk-cw5k9.31, still leaves both in conflict: each was replayed with a real `git merge`, Yonk as the driver, in both side orders. In both files the two edits are in one statement or one tag, not in different places of the file. [reflowed_supabase.rs](../../crates/yonk-core/tests/reflowed_supabase.rs) holds both shapes.
+
 | Repo | Merge | File | Kind | Verdict | Note |
 |---|---|---|---|---|---|
-| supabase/supabase+pairs | 877fe2b5e7 | `apps/studio/components/interfaces/Explorer/__tests__/hooks.test.tsx` | E2 | one answer | ours adds a mock, theirs removes one and re-wraps the list |
-| supabase/supabase+pairs | 507f144f50 | `apps/studio/components/ui/AIAssistantPanel/AssistantChat.tsx` | E2 | one answer | ours adds a wrapper and re-indents, theirs removes two props |
+| supabase/supabase+pairs | 877fe2b5e7 | `apps/studio/components/interfaces/Explorer/__tests__/hooks.test.tsx` | E2 | one answer | ours adds a mock, theirs removes one and re-wraps the list. Conflicts: both change the entries of one `vi.hoisted` statement |
+| supabase/supabase+pairs | 507f144f50 | `apps/studio/components/ui/AIAssistantPanel/AssistantChat.tsx` | E2 | one answer | ours adds a wrapper and re-indents, theirs removes two props. Conflicts: both change the `AssistantChatForm` tag, which ours also moved into the new element |
 
 <a id="files-l1"></a>
 ### L1: Plain-text lists: each side adds its own block

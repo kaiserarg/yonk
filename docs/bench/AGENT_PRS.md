@@ -14,11 +14,43 @@ The run of 2026-12-25 adds repos the rerun left out; its loss table is in
 [its own section](#2026-12-25-the-repos-added-bead-yonk-rk03r). grafana and litellm were
 added later: see [grafana's](#2026-12-25-grafana-added-bead-yonk-5yb3j) and
 [litellm's](#2026-12-25-litellm-added-bead-yonk-l9lm5).
+The newest totals, all 19 repos on one build, are in
+[the last section](#2026-12-25-all-19-repos-on-one-build-bead-yonk-2f8rn):
+Yonk removes 166 of 493 conflicted files, with 2 false clean merges.
 
-No result of Yonk's was found to be a false clean merge: of 68 removed
-conflicts, 66 read as right and 2 as unsure (the table in
+In the run of 2026-12-23, no result of Yonk's was found to be a false clean
+merge: of 68 removed conflicts, 66 read as right and 2 as unsure (the table in
 BENCHMARK.md says why). Some losses below are conflicts Yonk is right to keep:
 3 of weave's results and 13 of Mergiraf's are false clean merges.
+
+## A Mergiraf result that depends on the machine's load
+
+`docs/api-reference/v2/openapi.json` in cal.com `93da4354864f` (three versions of
+760 to 800 KB) was conflicted for Mergiraf in the run of 2026-12-23 and merged
+in the later ones (bead yonk-socjm). The cause is Mergiraf's own time limit:
+`mergiraf merge` gives a structured merge 10 seconds by default, then returns
+git's line merge. It exits 1 with the warning "took too long, falling back to
+Git", so the bench counts a plain conflict, not a driver error. Its own 30-second
+`--driver-timeout` is never reached.
+
+Mergiraf 0.20.0 on this file, on a 4-core Linux machine:
+
+| Machine | `--timeout` | Time | Result |
+|---|---|--:|---|
+| idle (5 runs) | default | 4.5 to 4.7 s | merged, the same bytes each time |
+| 16 busy loops (5 runs) | default | 11.6 to 12.0 s | conflict, git's fallback |
+| 16 busy loops (2 runs) | `0` (no limit) | 22 to 26 s | merged, the same bytes as idle |
+| idle (1 run) | `100` | 0.5 s | conflict, git's fallback |
+
+The log of the 2026-12-23 run was not kept, so its load is not known. Its record
+fits the fallback: one hunk and 124 conflict lines, the same as git. So
+Mergiraf's count on large files can move with what else the machine runs. The
+bench's driver line (`bench/tools.sh`) passes no `--timeout`, which is also what
+Mergiraf's setup for git gives a user.
+
+To repeat it, take the file from the merge's base (`0cdd7c960531`) and parents
+(`889dd32df65c`, `885a880d39fc`) and run
+`mergiraf merge --git base ours theirs -p openapi.json`, idle and under load.
 
 ## The losses by reason
 
@@ -348,3 +380,39 @@ of the first table on this page; every rival result counted here was read by han
   required and wrapped the component in its tests, and ours added tests that render it bare.
   Mergiraf keeps both, and those tests no longer type-check.
 - The newer build of the 19-repo run leaves the same three files conflicted.
+
+## 2026-12-25: all 19 repos on one build (bead yonk-2f8rn)
+
+These are the newest numbers; the sections above are from older runs with older
+Yonk builds. The run and its totals are in
+[BENCHMARK.md](../BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn),
+and the data is in `bench/runs/20261225T164533Z-agent-prs-19-repos/`.
+
+Merging only the files git leaves conflicted, on all 19 repos, Yonk removes 166 of
+493 (33.6%), weave 131 (26.5%) and Mergiraf 178 (36.1%). Of Yonk's 166, all read
+by hand, 2 are false clean merges and 2 are unsure. The false clean merges are
+vscode `613fe2ad5a63` (`agentService.ts` keeps a call to a method the other side
+deleted) and litellm `ad95a9a7cd0a` (`vertex_ai.py` gives one class a field twice,
+with different types). Yonk should have kept the conflict in both.
+
+### The losses, on the 16 repos of the full bench
+
+The full bench finished on 16 of the 19 repos, not on BerriAI/litellm,
+getsentry/sentry or microsoft/vscode. This table is why Yonk leaves files that a
+rival merges there; the columns are those of the first table on this page. Only
+the results with a hand verdict are counted in the last three, which is a part of
+weave's and Mergiraf's.
+
+| Why Yonk leaves it | Files | weave merges | Mergiraf merges | Checked right | False clean | Unsure |
+|---|--:|--:|--:|--:|--:|--:|
+| same_entity_both_sides | 25 | 6 | 24 | 11 | 4 | 0 |
+| toplevel_region | 13 | 7 | 12 | 8 | 6 | 0 |
+| same_entity_both_sides / nested_insert | 7 | 7 | 2 | 7 | 2 | 0 |
+| crossfile_kept | 5 | 1 | 4 | 3 | 2 | 0 |
+| structured_clash / json_config | 5 | 3 | 2 | 3 | 0 | 0 |
+| same_entity_both_sides / both_inserted | 3 | 3 | 0 | 2 | 0 | 0 |
+| parse_error | 2 | 1 | 1 | 1 | 1 | 0 |
+| structured_clash / gha_pins | 2 | 0 | 2 | 1 | 0 | 0 |
+| delete_vs_edit | 1 | 0 | 1 | 1 | 0 | 0 |
+| structured_clash / requirements | 1 | 1 | 0 | 1 | 0 | 0 |
+| structured_clash / toml_config | 1 | 0 | 1 | 0 | 0 | 1 |

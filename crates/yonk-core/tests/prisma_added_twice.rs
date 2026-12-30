@@ -88,7 +88,9 @@ fn assert_conflicts(sides: &[String; 3], key: &str) {
         assert_eq!(*conflicts, 1);
         assert!(merged.contains(sides[1]), "keeps ours");
         assert!(merged.contains(sides[2]), "keeps theirs");
-        let marker = format!("<<<<<<< ours (yonk: git's line merge defines key `{key}` twice)");
+        let marker = format!(
+            "<<<<<<< ours (yonk: git's line merge doubles, misplaces or loses key `{key}`)"
+        );
         assert_eq!(merged.lines().next(), Some(marker.as_str()));
         assert!(r.refused_clean);
         assert_eq!(r.line_conflicts, Some(0));

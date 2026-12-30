@@ -23,7 +23,7 @@ catches the broken merges git lets through silently, before CI does.
 ([benchmark](docs/BENCHMARK.md), misses included).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh | sh
+npm install -g yonk-cli
 yonk demo
 ```
 
@@ -97,18 +97,18 @@ second is from `yonk demo`).
 
 ## Install
 
-Pick whatever you already have; every channel installs the same `yonk` binary
-at the same version.
+Yonk is in beta: these install `0.0.1-beta.1`. Pick whatever you already have;
+every channel installs the same `yonk` binary at the same version.
 
 | You have | Install | Notes |
 | --- | --- | --- |
-| Node 18+ | `npx yonk-cli setup` | or `npm i -g yonk-cli`; the command is `yonk` |
-| a shell | `curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh \| sh` | checksum-verified, into `~/.local/bin` |
-| Windows PowerShell | `irm https://raw.githubusercontent.com/kaiserarg/yonk/main/install.ps1 \| iex` | checksum-verified, into `%LOCALAPPDATA%\yonk\bin`; Scoop and winget manifests are [in `packaging/`](packaging/README.md#windows), not yet in a bucket |
-| cargo-binstall | `cargo binstall yonk` | downloads the release binary; `cargo install yonk` builds from source |
+| Node 18+ | `npm install -g yonk-cli` | the command is `yonk`; to try it without installing, `npx yonk-cli demo` |
+| a shell | `curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh \| YONK_VERSION=0.0.1-beta.1 sh` | checksum-verified, into `~/.local/bin` |
+| Windows PowerShell | `$env:YONK_VERSION='0.0.1-beta.1'; irm https://raw.githubusercontent.com/kaiserarg/yonk/main/install.ps1 \| iex` | checksum-verified, into `%LOCALAPPDATA%\yonk\bin`; Scoop and winget manifests are [in `packaging/`](packaging/README.md#windows), not yet in a bucket |
+| Rust | `cargo install yonk --version 0.0.1-beta.1` | builds from source; `cargo binstall yonk@0.0.1-beta.1` downloads the release binary |
 
-These work from the first release on. Until then, build from source (a few
-minutes with a Rust toolchain):
+The script and cargo skip betas unless you name the version. To build the
+newest code instead (a few minutes with a Rust toolchain):
 
 ```bash
 cargo install --git https://github.com/kaiserarg/yonk yonk
@@ -166,13 +166,10 @@ The honest part:
   whitespace) and 111 differ. Most differences we checked are import order,
   blank lines or edits the human made during the merge, but this is where
   false clean merges hide.
-- **Three known false clean merges are open.** In this replay, flask
+- **Two known false clean merges are open.** In this replay, flask
   `daca74d93a0e` `tests/test_basic.py`: Yonk merges cleanly but keeps 9 uses
   of the deprecated `request_ctx` that the human merge changed to `app_ctx`.
-  In a separate run on agent PRs, vscode `613fe2ad5a63` `agentService.ts`:
-  Yonk keeps a call to a method the other side deleted in another file, so the
-  result does not compile; `yonk check` flags it, but the merge driver does
-  not keep the conflict. On agent PRs too, litellm `ad95a9a7cd0a`
+  In a separate run on agent PRs, litellm `ad95a9a7cd0a`
   `vertex_ai.py`: both sides give one class a field of the same name with
   different types, and Yonk keeps both, which mypy and pyright reject.
   The 4 found by earlier runs of this replay conflict
@@ -182,6 +179,9 @@ The honest part:
   something that conflicts in another file of the same merge. Known is the
   word that matters: we compare every merged file with the human merge
   commit, and the differences above are where a new one would show up.
+- **One more on agent PRs is closed.** In vscode `613fe2ad5a63`, the result
+  called a method the other side deleted in another file; it now
+  [conflicts like git](docs/BENCHMARK.md#2026-12-29-vscode-613fe2ad5a63-now-conflicts-like-git-bead-yonk-5upw9).
 - **Yonk is slower than git per file**: a median of 6.6 ms against git's
   2.1 ms on real conflicted files (p95 41 ms against 4 ms), because it parses
   every version. Milliseconds per file, not per keystroke, but not free.
@@ -304,8 +304,8 @@ jobs:
       - uses: kaiserarg/yonk/action@main
 ```
 
-Until the first release, build Yonk in the workflow and pass the binary as
-`yonk-path`.
+While Yonk is in beta, add `with: { version: 0.0.1-beta.1 }`: the default,
+`latest`, skips pre-releases.
 
 **On every local merge.** Git calls a merge driver once per file, so a break
 that spans files still merges. `yonk setup` and `yonk init` therefore install
@@ -422,6 +422,9 @@ yonk dupes --similar-to src/util.ts::slugify
 only those; `yonk verify --json` hands the selection to a harness, and
 `yonk daemon` keeps the map warm.
 
+Before you let it skip anything, read
+[Run only the affected tests](docs/guides/affected-tests.md).
+
 ### Explain any merge
 
 `yonk explain <merge>` shows which side won in each function, `yonk blame
@@ -465,7 +468,7 @@ Gemini CLI from their config files and installs everything for each in one comma
 | Cursor | Project rule, MCP config, pre-edit hook |
 | OpenCode | Instructions file and `opencode.json` |
 | Grok Build | Pre-edit hook |
-| Gemini CLI | `GEMINI.md` snippet, MCP server, session-start brief (opt-in: `--orient-hook`) |
+| Gemini CLI | `GEMINI.md` snippet, radar pre-edit hook, MCP server, session-start brief (opt-in: `--orient-hook`) |
 | Any agent that reads `AGENTS.md` | Generic snippet |
 | Conductor, Vibe Kanban, OpenHands, Claude Squad | Worktree setup hook |
 
@@ -503,8 +506,8 @@ Adding a language is one [language pack](docs/LANGUAGE_PACKS.md).
 
 **Does it get anything wrong?**
 Yes, and we publish it. Every known false clean merge from the benchmark is in
-[`docs/BENCHMARK.md`](docs/BENCHMARK.md) with its fix status (three are
-open: flask `daca74d93a0e` and, on agent PRs, vscode `613fe2ad5a63` and litellm `ad95a9a7cd0a`), and the fixed ones are regression fixtures. If you find a merge Yonk gets wrong, please open
+[`docs/BENCHMARK.md`](docs/BENCHMARK.md) with its fix status (two are
+open: flask `daca74d93a0e` and, on agent PRs, litellm `ad95a9a7cd0a`), and the fixed ones are regression fixtures. If you find a merge Yonk gets wrong, please open
 an issue with the three versions (`yonk report` bundles them, redacted).
 
 **Does it send anything anywhere?**

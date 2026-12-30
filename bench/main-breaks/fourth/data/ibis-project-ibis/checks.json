@@ -1,0 +1,88 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "ibis-project/ibis",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "4164265eea9bd6c5008612b90f02f68f8b2d4cd0",
+   "status": "ok",
+   "exit": 0,
+   "files": 74,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "1be350940f3417f85e21094e60b19bec1858c9ad",
+   "status": "ok",
+   "exit": 0,
+   "files": 7,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "81819af0843a6388142dd1e5bd3d1d06f13e45c7",
+   "status": "ok",
+   "exit": 0,
+   "files": 2,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7192ded6d49694db51dc81307b937de2398900cf",
+   "status": "ok",
+   "exit": 0,
+   "files": 7,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "70de1a19f274828c7d1f8746b559a276eeb174f5",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6b9f80c78e70c9013633ef89e5073a2081c49990",
+   "status": "ok",
+   "exit": 0,
+   "files": 49,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a83cfef0f6b84f3dbb83ca55682100f32488d7c2",
+   "status": "ok",
+   "exit": 0,
+   "files": 60,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2b2b51143a6a69baf947ec8661ff6c5360ed8edf",
+   "status": "ok",
+   "exit": 0,
+   "files": 21,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "9eb90ace3969b026cae58ba8b974bb3814feb3ec",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3908d358086eedc7dba2c30384b70e7752a52b98",
+   "status": "ok",
+   "exit": 0,
+   "files": 7,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

@@ -217,7 +217,29 @@ fn check_driver(git: &Git, top: Option<&Path>) -> (Check, Option<PathBuf>) {
     };
     // git runs the driver from the top of the work tree.
     let base = top.map(Path::to_path_buf).unwrap_or_else(|| git.cwd.into());
-    let Some(bin) = resolve_program(&program, &base, std::env::var_os("PATH")) else {
+    let path = std::env::var_os("PATH");
+    // A bare `yonk` must still be there after `npx` and friends have ended.
+    let bare = !program.contains(['/', '\\']) && is_yonk_name(Path::new(&program));
+    let search = if bare {
+        lasting_path(path.clone())
+    } else {
+        path.clone()
+    };
+    let Some(bin) = resolve_program(&program, &base, search) else {
+        if let Some(bin) = resolve_program(&program, &base, path).filter(|_| bare) {
+            return (
+                Check::bad(
+                    NAME,
+                    Status::Fail,
+                    format!(
+                        "merge.yonk.driver runs `{program}`, found only at {}, in a folder a runner adds for one command: git won't find it later",
+                        bin.display()
+                    ),
+                    "install yonk (`npm install -g yonk-cli` or `cargo install yonk`)",
+                ),
+                None,
+            );
+        }
         return (
             Check::bad(
                 NAME,
@@ -571,6 +593,70 @@ fn resolve_program(program: &str, base: &Path, path: Option<OsString>) -> Option
         }
     }
     not_executable
+}
+
+/// Why git won't find `yonk` once this command has ended, or `None` when it
+/// will. `yonk setup` and `yonk init` refuse on it: the merge driver they
+/// register runs a bare `yonk`, and git's conflict without it has no markers,
+/// so the other side's change is easily lost.
+pub(crate) fn yonk_missing_later() -> Option<String> {
+    let path = std::env::var_os("PATH");
+    let base = Path::new(".");
+    let found = resolve_program("yonk", base, lasting_path(path.clone()));
+    if found.is_some_and(|bin| is_executable(&bin)) {
+        return None;
+    }
+    let why = match resolve_program("yonk", base, path) {
+        Some(bin) if bin.parent().is_some_and(is_runner_dir) => format!(
+            "it is only at {}, in a folder a runner such as npx adds for one command",
+            bin.display()
+        ),
+        _ => "it is not on your PATH".to_owned(),
+    };
+    Some(format!(
+        "git won't find `yonk` later: {why}. Install it first (`npm install -g yonk-cli` \
+         or `cargo install yonk`), then run this command again."
+    ))
+}
+
+/// `path` without the folders that are only there for one command.
+fn lasting_path(path: Option<OsString>) -> Option<OsString> {
+    let dirs = std::env::split_paths(&path?)
+        .filter(|d| !is_runner_dir(d))
+        .collect::<Vec<_>>();
+    std::env::join_paths(dirs).ok()
+}
+
+/// True for a `PATH` entry that a runner adds for one command: npx, `npm run`,
+/// `npm exec`, `pnpm dlx` and `bunx` (any `node_modules/.bin`), `yarn dlx`,
+/// `uvx` and `pipx run` (an environment in their cache).
+fn is_runner_dir(dir: &Path) -> bool {
+    let parts: Vec<String> = dir
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
+    match parts.as_slice() {
+        [.., "node_modules", ".bin"] => true,
+        // Yarn's temporary folder of wrappers: `xfs-1a2b3c4d`.
+        [.., last] if last.strip_prefix("xfs-").is_some_and(hex) => true,
+        [head @ .., "bin" | "scripts"] => {
+            // uv's cache: `uv/archive-v0/<id>/bin`.
+            let uv = head.iter().any(|p| {
+                ["archive-v", "environments-v", "builds-v"]
+                    .iter()
+                    .any(|k| p.strip_prefix(k).is_some_and(hex))
+            });
+            // pipx's cache: `pipx/.cache/<hash>/bin` and its other homes.
+            let pipx = matches!(
+                head,
+                [.., "pipx", ".cache" | "cache", _] | [.., ".cache" | "caches", "pipx", _]
+            ) || matches!(head, [.., ".cache", h] if h.len() == 15 && hex(h));
+            uv || pipx
+        }
+        _ => false,
+    }
 }
 
 /// True when the file can be run: on Unix, some executable bit is set
@@ -1270,6 +1356,7 @@ mod tests {
     fn driver_program_table() {
         let cases: &[(&str, Option<&str>)] = &[
             ("yonk merge --marker-size %L %O %A %B %P", Some("yonk")),
+            (crate::setup::DRIVER_CMD, Some("yonk")),
             ("  /opt/bin/yonk merge %O %A %B", Some("/opt/bin/yonk")),
             ("\"/a b/yonk\" merge %O", Some("/a b/yonk")),
             ("'./bin/yonk' merge", Some("./bin/yonk")),

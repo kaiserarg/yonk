@@ -1,0 +1,690 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "dagger/dagger",
+ "head": "a877e4d4edea8b1315181ce53aaa4c03e17bf735",
+ "first_parent_commits": 3212,
+ "matched": {
+  "repair": 22,
+  "revert": 17
+ },
+ "dropped": {
+  "old_target": 1,
+  "nothing_in_window": 12
+ },
+ "repair": [
+  {
+   "sha": "e7f0bd65125caeba26ecfce743152567894435cd",
+   "group": "repair",
+   "pr": 14782,
+   "time": 1792626037,
+   "title": "engine: fix two CI flakes (busy exec cgroup, attach-lease test panic)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f86e051aaa32190c398573b8d558d66d1c6914f1",
+     "pr": 14776,
+     "hours_before": 2.6,
+     "title": "engine: fixes for nested exec attachables, session-end telemetry, persistence reads and busy exports"
+    },
+    {
+     "sha": "58c9b73660d10c87d3bd3bc688cedc893cc5ce14",
+     "pr": 14763,
+     "hours_before": 23.7,
+     "title": "engine/engineutil: remove the runc-era busy cgroup recovery"
+    },
+    {
+     "sha": "e8fb09329c2832a80f8cfbd7a2e153d955a40727",
+     "pr": 14685,
+     "hours_before": 30.1,
+     "title": "engine: don't sync the whole state filesystem on graceful stop"
+    },
+    {
+     "sha": "4b386eaf314159a737132ebd9c9a87aed22f5466",
+     "pr": 14728,
+     "hours_before": 31.1,
+     "title": "engine: stop terminal commands losing their output under crun"
+    },
+    {
+     "sha": "23b004afe665eb4cc8a44767ba532fcb5cda2020",
+     "pr": 14746,
+     "hours_before": 32.0,
+     "title": "terminal: start when a bound service has exited, and report shell setup failures"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "5becb3e69e5bae13996d4c43f61ec44e7f69d986",
+   "group": "repair",
+   "pr": 14656,
+   "time": 1791925394,
+   "title": "cmd/dagger: fix build broken by #14290 using the Go SDK's old Workspace types",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "df8053379c6720e1d0af202bfc1bf7eef0785723",
+     "pr": 14290,
+     "hours_before": 1.3,
+     "title": "dagger ws doctor (#14290)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1cb8ef016cd4fb8e95accfc32e9a40c3aedf0d10",
+   "group": "repair",
+   "pr": null,
+   "time": 1783096150,
+   "title": "fix(ci): handle git-less CI workspaces",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "499b5fc3d15f6b9c8a196b81436a805cc6ec7f4e",
+     "pr": 13313,
+     "hours_before": 33.5,
+     "title": "Implements the version/build identity foundation from discussion #13287."
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d241a917ea3862494958d21ef1d4a68041f16ab3",
+   "group": "repair",
+   "pr": 10052,
+   "time": 1743555974,
+   "title": "docs: fix eslint error preventing CI to be green (#10052)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6ba88f7ed17cc07edcec05e228093f6c9517bcda",
+     "pr": 10031,
+     "hours_before": 8.8,
+     "title": "Docs v0.18.0 Update llm snippets (#10031)"
+    },
+    {
+     "sha": "09bf223e36418cbd601b196e5b0c31e4b05a4c18",
+     "pr": 10019,
+     "hours_before": 28.1,
+     "title": "docs: Update quickstarts (#10019)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "a6123c353b292d00e7c295eef056a91fd568615e",
+   "group": "repair",
+   "pr": 14411,
+   "time": 1790756686,
+   "title": "fix: update CI wiring and SDK generation settings",
+   "files": 40,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ab1ebdbfdce0e8dc8fafdc09f184715578cbaf86",
+     "pr": 14388,
+     "hours_before": 9.9,
+     "title": "remote cache protocol: the engine side of the engine-service protocol"
+    },
+    {
+     "sha": "63229f7d61df77a38c7e0f96e0cc827b6acd2936",
+     "pr": 14386,
+     "hours_before": 20.4,
+     "title": "lock: bump vito/agents and vito/editor"
+    },
+    {
+     "sha": "eb1bdc234e347abbdbfebcbcdbfa49879a374d23",
+     "pr": 14178,
+     "hours_before": 33.0,
+     "title": "Workspace artifacts"
+    },
+    {
+     "sha": "4baac19df4dc3d8babffe18e3f9073bfbdb36925",
+     "pr": 14358,
+     "hours_before": 35.4,
+     "title": "core/mcp: run batched tool calls in the order written (#14358)"
+    },
+    {
+     "sha": "fc902135006b8a9c2f69e1ceab277133473270fa",
+     "pr": 14329,
+     "hours_before": 39.9,
+     "title": "modules: move Alpine and Wolfi to standalone repositories"
+    },
+    {
+     "sha": "ad17f1534ef11746782c4c931294561e0fb1f360",
+     "pr": 14272,
+     "hours_before": 41.1,
+     "title": "feat: add selector-aware lock updates"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "4adae4936a4432f01f50b633a31f2c42d284bbee",
+   "group": "repair",
+   "pr": 14312,
+   "time": 1790198280,
+   "title": "fix: resolve rebind module provenance per call (repairs main build)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3f0299a03ab4a881bdaeb0b886b3c53327da4900",
+     "pr": 14243,
+     "hours_before": 0.7,
+     "title": "fix: retain module owners across session boundaries"
+    },
+    {
+     "sha": "baffaefbc570b873ba74a6196cdf445b3194bb4a",
+     "pr": 14254,
+     "hours_before": 17.0,
+     "title": "agents: preserve owned state when recomposing tools"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "0db779ceb137350aa553cb111ffa09127bfee554",
+   "group": "repair",
+   "pr": 9960,
+   "time": 1742851099,
+   "title": "docs: fix ts doc linter (#9960)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ed78c34b27844c03e9322a9c4a666b2c88333794",
+     "pr": 9941,
+     "hours_before": 5.7,
+     "title": "redo agent quickstart (#9941)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "63498dd9004bbeaf92239db7616adbc7fec4d153",
+   "group": "repair",
+   "pr": 9949,
+   "time": 1742836731,
+   "title": "chore: bump jwt package to fix scanning engine CI failure (#9949)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5ac76c8227b420c5b8656b2888dd4fee6045e55d",
+     "pr": 9929,
+     "hours_before": 1.2,
+     "title": "Improve releasing during v0.17.0 (#9929)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4c47db5e9f7fb1d3cf2c82afe8b2bbfab06e0048",
+   "group": "repair",
+   "pr": 11481,
+   "time": 1764022450,
+   "title": "fix hack/build after CI updates (#11481)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b842a4560693abdb397273c146997e450c6bbae0",
+     "pr": 11373,
+     "hours_before": 2.8,
+     "title": "Kill the monolith (#11373)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "86e613725a07223a2e20213eb5fd98fc1fd68664",
+   "group": "repair",
+   "pr": 9928,
+   "time": 1742519195,
+   "title": "ci: Fix docs lint function call in Alternative CI Runners (#9928)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "723bd4243f2fe7b7cd1f94859e3225f321310c8c",
+     "pr": 9886,
+     "hours_before": 36.4,
+     "title": "ci: Reduce the jobs that we run in Alternative CI Runners 1 (#9886)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6a2c1b9bf9aa4ba124d5f7fdb3517e1683c26259",
+   "group": "repair",
+   "pr": 9652,
+   "time": 1740170266,
+   "title": "reapply tsx bundling w/ fix for x-architecture builds (#9652)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6fa1d3a84fb8d2f92ddbbf6253ce6877dceb6d31",
+     "pr": 9555,
+     "hours_before": 5.7,
+     "title": "feat: add hack/build (#9555)"
+    },
+    {
+     "sha": "f612e646d7fe8abc272bf7fc8b02e160e5d8c067",
+     "pr": 9635,
+     "hours_before": 28.6,
+     "title": "chore: bump internal tooling to v0.16.1 (#9635)"
+    },
+    {
+     "sha": "191842e513bdbdce017684ce4a7c876fd1fbb989",
+     "pr": 9633,
+     "hours_before": 41.8,
+     "title": "Revert \"bundle tsx in the engine image to speed up the TS sdk's node-runtime module init (#9526)\" (#9633)"
+    },
+    {
+     "sha": "b6e0cb70d1834c15fdc6500e459397b93f23bc24",
+     "pr": 9526,
+     "hours_before": 47.9,
+     "title": "bundle tsx in the engine image to speed up the TS sdk's node-runtime module init (#9526)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "ae5fc75f5e7ecf23c99d0fec3aa9b8c7d62d4bdb",
+   "group": "repair",
+   "pr": 13103,
+   "time": 1778081182,
+   "title": "bump dang to fix init race typechecking errors (#13103)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "53f1ae3afdd93994b491ea81dfec19a3020ede6d",
+     "pr": 13098,
+     "hours_before": 17.5,
+     "title": "dang: upgrade dependency to fix a panic (#13098)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9f59bedb377b35332825ca6184c3546463b58814",
+   "group": "repair",
+   "pr": 14648,
+   "time": 1791912109,
+   "title": "core/integration: fix build broken by #14608 colliding with #14623",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "33310e94a845c17b9763949c611b9a2056a4d21e",
+     "pr": 14608,
+     "hours_before": 1.1,
+     "title": "engine: start nested sessions without making the command wait"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "9c30b614eaf2ac9b541281b2d03db92b093e4eda",
+   "group": "revert",
+   "pr": 14326,
+   "time": 1790262917,
+   "title": "Revert \"go-cli: keep home artifacts in the workspace\"",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1df338e914ae3ec4d6700b1b1750b05a80c55019",
+     "pr": 14322,
+     "hours_before": 13.4,
+     "title": "go-cli: keep home artifacts in the workspace"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2f792da097d2ff797ec23d1242b2fefe0884ed4f",
+   "group": "revert",
+   "pr": 11692,
+   "time": 1768431361,
+   "title": "Revert \"fix: support kernels without legacy xtables (6.17+) (#11608)\" (#11692)",
+   "files": 2,
+   "target": "79c2341d21f7499269a4667d093bb7f32e1d157d",
+   "same_files": [
+    {
+     "sha": "79c2341d21f7499269a4667d093bb7f32e1d157d",
+     "pr": 11608,
+     "hours_before": 3.9,
+     "title": "fix: support kernels without legacy xtables (6.17+) (#11608)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3e6f3215788362eb45f4fd7540103007cbf52e27",
+   "group": "revert",
+   "pr": 13748,
+   "time": 1785193643,
+   "title": "Revert \"skip nvidia publish momentarily (#13746)\" (#13748)",
+   "files": 1,
+   "target": "b16582775c862a48499e58a2381464770e11e778",
+   "same_files": [
+    {
+     "sha": "b16582775c862a48499e58a2381464770e11e778",
+     "pr": 13746,
+     "hours_before": 2.2,
+     "title": "skip nvidia publish momentarily (#13746)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f70c04afc27a1b09d238aa676793a9c7999cc063",
+   "group": "revert",
+   "pr": 11712,
+   "time": 1768605403,
+   "title": "revert: context for toolchains (#11712)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "29b2acb2e754732ebc54a3fbd611bf0655ec427e",
+     "pr": 11650,
+     "hours_before": 20.8,
+     "title": "Expose Checks on current environment (#11650)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b30af043d829afa91dc83ced67b60fd5ae96ccaa",
+   "group": "revert",
+   "pr": 12994,
+   "time": 1776368583,
+   "title": "Revert \"fix: builtin dang dependency module loading (#12975)\" (#12994)",
+   "files": 5,
+   "target": "4dba920e064c48dcfaf9e108949f5b4df8c11498",
+   "same_files": [
+    {
+     "sha": "983d5b03cbf3605f9709ab639a88aba23f8053fb",
+     "pr": 12890,
+     "hours_before": 4.5,
+     "title": "fix(elixir-sdk-dev): fix generate function in elixir-sdk (#12890)"
+    },
+    {
+     "sha": "4dba920e064c48dcfaf9e108949f5b4df8c11498",
+     "pr": 12975,
+     "hours_before": 7.4,
+     "title": "fix: builtin dang dependency module loading (#12975)"
+    },
+    {
+     "sha": "c41d6707df9ba6512dfb8e3ec06281282744c9b9",
+     "pr": 12983,
+     "hours_before": 36.7,
+     "title": "fix: make workspace module loading opt-in (#12983)"
+    },
+    {
+     "sha": "b35e37b0e042e8ca148e8580b52bec65846576b6",
+     "pr": 12980,
+     "hours_before": 37.2,
+     "title": "session: preserve legacy toolchain customizations for explicit -m modules (#12980)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "914ac800da704df8855dc36e0e7111a94f7c33ec",
+   "group": "revert",
+   "pr": 11614,
+   "time": 1767131579,
+   "title": "Revert \"fix plain output to filter unwanted spans in default verbosity (#11612)\" (#11614)",
+   "files": 2,
+   "target": "d2fe72edf17b034397a5d14ab938c608c0db4f6b",
+   "same_files": [
+    {
+     "sha": "d2fe72edf17b034397a5d14ab938c608c0db4f6b",
+     "pr": 11612,
+     "hours_before": 5.7,
+     "title": "fix plain output to filter unwanted spans in default verbosity (#11612)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "887d9b91e72c68d5b8893b9388a2f1976379c780",
+   "group": "revert",
+   "pr": 13148,
+   "time": 1778785455,
+   "title": "Revert \"separate telemetry between client and engine\" (#13148)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "25be7a162ff2ff8541869ab0645b39b238701582",
+     "pr": null,
+     "hours_before": 5.6,
+     "title": "separate telemetry between client and engine"
+    },
+    {
+     "sha": "31f3266e44b1f03ea19823e7a4fc4b60b8bd339e",
+     "pr": 13123,
+     "hours_before": 20.6,
+     "title": "engine: reduce containerd lease churn (#13123)"
+    },
+    {
+     "sha": "b5c5e427c359b6bd0471385d0093cb8d5b547f99",
+     "pr": 13119,
+     "hours_before": 43.6,
+     "title": "Use recipe IDs for module type generation (#13119)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "be827f99577b1aa97b6df467108a6936be2e31f3",
+   "group": "revert",
+   "pr": 13258,
+   "time": 1780011793,
+   "title": "Revert \"Set pinned as default lock mode (#13245)\" (#13258)",
+   "files": 8,
+   "target": "da5a7161c5cfdd04342db5dccb7981a9e42af873",
+   "same_files": [
+    {
+     "sha": "da5a7161c5cfdd04342db5dccb7981a9e42af873",
+     "pr": 13245,
+     "hours_before": 2.1,
+     "title": "Set pinned as default lock mode (#13245)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e73eb490c63a442cef06d18afeae69dc0782688e",
+   "group": "revert",
+   "pr": 12943,
+   "time": 1775761018,
+   "title": "Revert \"Make dagger connect faster (#11769)\" (#12943)",
+   "files": 47,
+   "target": "16ff23538faf7e4bf3c13305c457132311563589",
+   "same_files": [
+    {
+     "sha": "16ff23538faf7e4bf3c13305c457132311563589",
+     "pr": 11769,
+     "hours_before": 42.0,
+     "title": "Make dagger connect faster (#11769)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "191842e513bdbdce017684ce4a7c876fd1fbb989",
+   "group": "revert",
+   "pr": 9633,
+   "time": 1740019610,
+   "title": "Revert \"bundle tsx in the engine image to speed up the TS sdk's node-runtime module init (#9526)\" (#9633)",
+   "files": 6,
+   "target": "b6e0cb70d1834c15fdc6500e459397b93f23bc24",
+   "same_files": [
+    {
+     "sha": "b6e0cb70d1834c15fdc6500e459397b93f23bc24",
+     "pr": 9526,
+     "hours_before": 6.1,
+     "title": "bundle tsx in the engine image to speed up the TS sdk's node-runtime module init (#9526)"
+    },
+    {
+     "sha": "abe35c5543e49b25ee434668216f67b057b2d13b",
+     "pr": 9505,
+     "hours_before": 27.0,
+     "title": "fix module source cache invalidation + cleanup api (#9505)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "cb6b2fc6b63f8c7a7e5a37766a17d4dcd952a5a4",
+   "group": "revert",
+   "pr": 13811,
+   "time": 1785513785,
+   "title": "Revert \"core(telemetry): re-separate telemetry\" (#13811)",
+   "files": 20,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "93c944bbba50832925eb693cdca05591f15b8773",
+     "pr": 13651,
+     "hours_before": 19.6,
+     "title": "chore: dagger setup"
+    },
+    {
+     "sha": "10b63fce44e56c5e6c833da1385d5ad0bb681fa2",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "test: point silent-session cloud export at the engine"
+    },
+    {
+     "sha": "caf4f16d7dcb2d5ed20a2266a6eeba9856c6a74c",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "test: isolate unclean-shutdown client logs"
+    },
+    {
+     "sha": "9707f88cb0e88a0de54395ac53e9193fa797b5bb",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "fix: preserve golden trace parenting"
+    },
+    {
+     "sha": "cb8f52b5aab293acb8ab74bf09e43f7e568be36d",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "fix: isolate idtui golden telemetry"
+    },
+    {
+     "sha": "bb5846a0e631afb921d57a3c1a950d20bdfdf8f1",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "test: use plain progress for compat warning"
+    },
+    {
+     "sha": "61e80d1363627e9d76f04cec81b5b61d00908105",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "fix: bound shutdown telemetry flush best-effort"
+    },
+    {
+     "sha": "f626afb299d966f9ed949a9079759d332727a370",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "fix: flush shutdown telemetry before closing attachables"
+    },
+    {
+     "sha": "b6eae79dcd42dd7c51f5aefe45421f8bc7de0c6a",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "fix: refresh cloud OAuth tokens via the HTTP transport"
+    },
+    {
+     "sha": "4c6354a19071e8bc9dac329a6cd393c8d9182575",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "fix: create cloud exporters per session, not per client"
+    },
+    {
+     "sha": "79f63a79cbff32c22c264dc6e16f085817cd040f",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "fix: drain telemetry before tearing down the client"
+    },
+    {
+     "sha": "e575d923f8d3d30546bb54831e48b9747a2cd41b",
+     "pr": null,
+     "hours_before": 21.1,
+     "title": "fix: refresh cloud telemetry OAuth tokens from the engine"
+    }
+   ],
+   "same_files_total": 16
+  },
+  {
+   "sha": "2b40fc844248f06ab760bdae4429519721869acd",
+   "group": "revert",
+   "pr": 14030,
+   "time": 1788386358,
+   "title": "revert(dagql): remove NotReplayable recipe handling (#14030)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a9ae6ef089a7e03c2f625de13f8beebdbec665f6",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "core/llm: resolve model credentials per request"
+    },
+    {
+     "sha": "74985cb5fc12fa5360c063bd8585b4b20ef30514",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "review: tighten sandbox export test, dedupe comments"
+    },
+    {
+     "sha": "e7f9eafed080a6deebe489374368d2654e449955",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(core): Workspace.export writes to the current client only"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "5c42ad38f6a8e0b14d67a0638213e5e353e86579",
+   "group": "revert",
+   "pr": 10633,
+   "time": 1750764840,
+   "title": "Revert \"fix: ensure we compute the same cache key for different git auth (#10599)\" (#10633)",
+   "files": 1,
+   "target": "2bd28a44dc73c7a9f28d46b1ebd46ae0b585edb7",
+   "same_files": [
+    {
+     "sha": "2bd28a44dc73c7a9f28d46b1ebd46ae0b585edb7",
+     "pr": 10599,
+     "hours_before": 0.9,
+     "title": "fix: ensure we compute the same cache key for different git auth (#10599)"
+    },
+    {
+     "sha": "4997e9ab239548873be1102b489b62d90ab3af6d",
+     "pr": 10613,
+     "hours_before": 25.3,
+     "title": "Pass username from credential helper  (#10613)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ]
+}

@@ -1,0 +1,95 @@
+# What `yonk check` did with each break of verdicts.toml, written after the runs.
+# flagged: a finding other than both-edited names the actual break; an unrelated one
+# does not count. conflict: yonk leaves the breaking file in conflict. catchable (kept
+# breaks that were missed): a check could find it without new false alarms.
+
+[[break]]
+candidate = "53295a32ac206051b29f755cb17c22d0d6452ae7"
+flagged = true
+conflict = false
+why = "names the renamed function and the lines of the new test that still use it"
+
+[[break]]
+candidate = "4c24f8bdcfcdda9abba421e7b0c3102fe6ee0f9a"
+flagged = false
+conflict = false
+why = "a test expects the old value of a result"
+catchable = false
+catchable_why = "the code is legal; only running the test shows that the value changed"
+
+[[break]]
+candidate = "1e36b26e5582e4c6f6c5e3ef3e77e76cfc323bb2"
+flagged = false
+conflict = false
+why = "tests compare a whole result, which has a new field"
+catchable = false
+catchable_why = "the code is legal; only running the tests shows that the result has one more field"
+
+[[break]]
+candidate = "ed18394a4ecfbcae8ff88fdef7f27d72ecd987f5"
+flagged = false
+conflict = false
+why = "a new test's stream lacks what the code now requires"
+catchable = false
+catchable_why = "a change of behaviour; the data is a string inside a test"
+
+[[break]]
+candidate = "5becb3e69e5bae13996d4c43f61ec44e7f69d986"
+flagged = false
+conflict = false
+why = "the types the new test uses had moved to a package of their own, in a module that go.mod reaches by replace; yonk says nothing"
+catchable = true
+catchable_why = "the same move inside one module is flagged; only the replace to another module is not followed"
+kind = "A name moved out of a Go module reached by `replace`"
+
+[[break]]
+candidate = "4adae4936a4432f01f50b633a31f2c42d284bbee"
+flagged = true
+conflict = false
+why = "names the removed method and both lines that still call it"
+
+[[break]]
+candidate = "9f59bedb377b35332825ca6184c3546463b58814"
+flagged = false
+conflict = true
+why = "yonk leaves the file in conflict where git merges it cleanly, so the pull request could not merge unseen. The four findings are about another name and are wrong"
+
+[[break]]
+candidate = "57688a2055dec50001583ab57428a55794d46683"
+flagged = false
+conflict = true
+why = "yonk leaves the file in conflict where git merges it cleanly, so the pull request could not merge unseen"
+
+[[break]]
+candidate = "e69897f9b6b5c5ea986667a19971c38104191908"
+flagged = false
+conflict = true
+why = "yonk leaves the file in conflict where git merges it cleanly, so the pull request could not merge unseen"
+
+[[break]]
+candidate = "532cf8c880dcda38206e9399ecb262663d32cf43"
+flagged = false
+conflict = false
+why = "the field is missing from an object in a list, in JavaScript without types"
+catchable = false
+catchable_why = "nothing in the code says the field is required; only the page's sorting reads it"
+
+[[break]]
+candidate = "db07a342044973fad31ca13d6c6f5482988d1cc0"
+flagged = false
+conflict = false
+why = "the change that broke main has no pull request, so there is no branch to check"
+
+[[break]]
+candidate = "ad1a04ff193ce66ca91f5d60ea4c54db398f4bbd"
+flagged = false
+conflict = false
+why = "a fake object in a test lacks a method that the code now calls. The finding that fails the check is a stale lockfile, which is not this break"
+catchable = false
+catchable_why = "the fake is untyped, so nothing in the code says which methods it needs"
+
+[[break]]
+candidate = "09eb0124650bd5bca00b7d25b3a2c6db4fe61d72"
+flagged = true
+conflict = false
+why = "names the renamed constant and the component and test that still import it"

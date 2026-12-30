@@ -1,0 +1,117 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "influxdata/telegraf",
+ "pool": 2690,
+ "merges": [
+  {
+   "merge": "193b9391fd7a49e185ff026b2031c17bd3066c34",
+   "pr": 19473,
+   "kind": "squash",
+   "base": "96fccd46d2525a01c392bf1059355f24a432634f",
+   "head": "53075291a5a1761538e939741717f7edd0e4f5b3",
+   "merge_base": "0686d09ee2c128954f7337787b984650cbae69da",
+   "title": "chore(deps): Bump google.golang.org/protobuf from 1.36.12-0.20260120151049-f2248ac996af to 1.36.12 (#19473)",
+   "same_tree": true
+  },
+  {
+   "merge": "40e9afe57d46350ea20daefc0b369b8d56af86e5",
+   "pr": 18853,
+   "kind": "squash",
+   "base": "0a1df042bd10434da85b7998482ec07d59866fd8",
+   "head": "fc04bd69512b2cdaceab71ff3e6516db4831c019",
+   "merge_base": "106ad8c11ba4e2fdfda5241aeb70652361c759c6",
+   "title": "chore(deps): Bump github.com/apache/arrow-go/v18 from 18.5.2 to 18.6.0 (#18853)",
+   "same_tree": true
+  },
+  {
+   "merge": "b7c0e7591e3a3033938d83aa89e17f1591406fff",
+   "pr": 17151,
+   "kind": "squash",
+   "base": "798649d4f355c7b1d0ae8a1f8c36a40995a36f4e",
+   "head": "7a7219a71d5d8d72196b2ee3b9cb7778bd1f47b1",
+   "merge_base": "9faacd2b105bd1ffa713c04b642233d857b65964",
+   "title": "feat(migrations): Add option migration for inputs.gnmi (#17151)",
+   "same_tree": true
+  },
+  {
+   "merge": "1242012fc6fe6bf4115c6d95d8dc56190408bdbd",
+   "pr": 19839,
+   "kind": "squash",
+   "base": "33af88933351a55e9e724cf118106a86be8a003a",
+   "head": "920b4874cd5635292023c87677702f4aa63684d4",
+   "merge_base": "694fd89403a43d2279fbd8619568f0a54600841c",
+   "title": "chore(deps): Bump github.com/klauspost/pgzip from 1.2.6 to 1.2.7 (#19839)",
+   "same_tree": true
+  },
+  {
+   "merge": "b685a9fd0a8652d28c721b163608db1a96760609",
+   "pr": 19999,
+   "kind": "squash",
+   "base": "02f462091e8ca275965ddb6254f41200966dfaab",
+   "head": "725e087c472a1808d4f38742b454074bccbd884b",
+   "merge_base": "fa47dea8cc46195ac26f6e9b6e76b2e87b80d29c",
+   "title": "chore(deps): Bump google.golang.org/api from 0.307.0 to 0.308.0 (#19999)",
+   "same_tree": true
+  },
+  {
+   "merge": "e113d884ecb53da71bf436f86e67414a2d4e5629",
+   "pr": 17248,
+   "kind": "squash",
+   "base": "efc807d88f1b2ecc24e1e2c715ae07b588308ecc",
+   "head": "4473cb7e8cb744c26122d77c671b82d5bb459ac8",
+   "merge_base": "8fee6ce559595505be3e395606ccbb316e265eb7",
+   "title": "fix(agent): Add missing config flags for migrate command (#17248)",
+   "same_tree": true
+  },
+  {
+   "merge": "cad989f1bfeb930b7432001ea84fbc7c2b1c2ab8",
+   "pr": 17790,
+   "kind": "squash",
+   "base": "d08a4ee3bc903696a9504efb2f11e441994bf01c",
+   "head": "10ebdced74ba862036887db1a7605cd833b7cb75",
+   "merge_base": "10c0c975630b0a32a2f1caac8f338a89bb1f4119",
+   "title": "chore: Update Go to 1.25.2 (#17790)",
+   "same_tree": true
+  },
+  {
+   "merge": "5c287af9add567cf4bb70677cf0888c780cecba2",
+   "pr": 17898,
+   "kind": "squash",
+   "base": "c5728012a5b9cb79108459b14abe1627465cb834",
+   "head": "31ffcab488845a53427661feaa71c8708530b759",
+   "merge_base": "c1f5f6cfd74fc641b576a9241d3c905f0a67bdd3",
+   "title": "chore(deps): Bump github.com/aws/aws-sdk-go-v2/service/cloudwatch from 1.51.2 to 1.51.4 (#17898)",
+   "same_tree": true
+  },
+  {
+   "merge": "d72e579c7c0df6130c7a0fef98d38b0a6adc64e4",
+   "pr": 16760,
+   "kind": "squash",
+   "base": "c5939be91f9a8a74bb5c0ebd9267158c3f4190fd",
+   "head": "ca9cc2e95ad4f3cf986c680629e98d606c4dfd7f",
+   "merge_base": "8d369edc5719e5d8d59eef28813e6bc6c3a1c4a0",
+   "title": "chore(deps): Bump github.com/p4lang/p4runtime from 1.4.0 to 1.4.1 (#16760)",
+   "same_tree": true
+  },
+  {
+   "merge": "370f0502e86a88f8cb458d80f778699c845118e1",
+   "pr": 16999,
+   "kind": "squash",
+   "base": "418232c8ebabf47943f1ac8eb52667e4e1ba9785",
+   "head": "e684168afc462e92cf3308bb9929f6b4f8524ab6",
+   "merge_base": "9ecede86ef1c891d8486346d47bfea77cc0c150b",
+   "title": "feat(inputs.s7comm): Add support for LREAL and LINT data types (#16999)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "1c549196cc277067ce652f7e1c1c52ea46e7edc6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8d369edc5719e5d8d59eef28813e6bc6c3a1c4a0",
+   "reason": "main had not moved"
+  }
+ ]
+}

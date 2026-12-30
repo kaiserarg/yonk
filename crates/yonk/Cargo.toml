@@ -50,7 +50,8 @@ pypi-alias = []
 anyhow.workspace = true
 clap.workspace = true
 clap_complete = "4"
-ctrlc = "3"
+# `termination`: SIGTERM and SIGHUP clean up like Ctrl-C.
+ctrlc = { version = "3", features = ["termination"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 flate2 = "1"

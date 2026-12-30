@@ -5,6 +5,8 @@
 //!
 //! [`later_side`] is the per-file form of the walk, for one conflicted file of
 //! a merge in progress: `yonk resolve <path>` uses it (bead yonk-cw5k9.17).
+//! [`later_conflicts`] is the same question for the file's conflicts alone,
+//! when its other lines differ (bead yonk-cw5k9.75).
 //! [`longer_side`] is the answer for such a file when neither side ever held
 //! the other's, but one holds every change of the other (bead yonk-cw5k9.46).
 //!
@@ -150,6 +152,9 @@ pub enum Guard {
     NewFile,
     /// Every file git leaves in conflict matches in the same direction.
     AllConflicts,
+    /// Another conflicted file, not in the merge base, matches in the same
+    /// direction at the same commit.
+    NewFileToo,
 }
 
 /// [`later_side`]'s answer: one side started from the other's file.
@@ -176,7 +181,9 @@ type History = Vec<(String, Option<Entry>)>;
 /// A version file bumped on both sides can match by chance, so a match alone
 /// is not enough. Either the file is not in the merge base
 /// ([`Guard::NewFile`]), or every file git leaves in conflict (at least two)
-/// matches in the same direction ([`Guard::AllConflicts`]). And the other
+/// matches in the same direction ([`Guard::AllConflicts`]), or one of the other
+/// conflicted files is not in the merge base and the same commit held the
+/// other side's exact version of it too ([`Guard::NewFileToo`]). And the other
 /// side must never have held a version the later side held afterwards: then
 /// it went back to its file on purpose.
 ///
@@ -219,8 +226,41 @@ pub fn later_side(top: &Path, path: &str) -> Result<Result<Later, String>> {
     let guard = if !stages.contains_key(&1) && !tips[2].contains_key(path) {
         Guard::NewFile
     } else {
+        let mut unmatched = None;
         for odd in paths.iter().filter(|p| **p != path) {
-            if !matches!(find(odd)?, Ok((k, _)) if k == kept) {
+            match find(odd)? {
+                Ok((k, _)) if k == kept => {}
+                Ok(_) => stay!(
+                    "{} once held {}' exact file, but that can be chance: the file is in the merge \
+                     base and `{odd}`, also in conflict, does not match the same way",
+                    kept.label(),
+                    kept.other().label()
+                ),
+                Err(why) if why == NEITHER_LATER => stay!(
+                    "the file is in the merge base and `{odd}`, also in conflict, matches both \
+                     ways: {why}"
+                ),
+                Err(_) => unmatched = unmatched.or(Some(*odd)),
+            }
+        }
+        if let Some(odd) = unmatched {
+            let other = &tips[usize::from(kept == Kept::Ours)];
+            let mut proof = false;
+            for new in paths.iter().filter(|p| **p != path) {
+                if tips[2].contains_key(*new) || !matches!(find(new)?, Ok((k, _)) if k == kept) {
+                    continue;
+                }
+                let held = entries(top, &held_at, &[new])?;
+                let Some(entry) = other.get(*new).filter(|e| held.get(*new) == Some(*e)) else {
+                    continue;
+                };
+                // A file of a few short lines can be the same by chance.
+                if text(top, &entry.1).is_ok_and(|t| telling(t.lines(), "").len() >= MIN_TELLING) {
+                    proof = true;
+                    break;
+                }
+            }
+            if !proof {
                 stay!(
                     "{} once held {}' exact file, but that can be chance: the file is in the merge \
                      base and `{odd}`, also in conflict, does not match the same way",
@@ -228,22 +268,309 @@ pub fn later_side(top: &Path, path: &str) -> Result<Result<Later, String>> {
                     kept.other().label()
                 );
             }
-        }
-        if paths.len() < 2 {
+            Guard::NewFileToo
+        } else if paths.len() < 2 {
             stay!(
                 "{} once held {}' exact file, but that can be chance: the file is in the merge \
                  base and no other file is in conflict",
                 kept.label(),
                 kept.other().label()
             );
+        } else {
+            Guard::AllConflicts
         }
-        Guard::AllConflicts
     };
     Ok(Ok(Later {
         kept,
         held_at,
         guard,
     }))
+}
+
+/// The fewest telling lines ([`telling`]) that make a match more than chance.
+const MIN_TELLING: usize = 3;
+
+/// The lines of each side of a conflict that count as its place.
+const CONTEXT: usize = 2;
+
+/// The distinct lines, trimmed, that `base` lacks and that are long enough not
+/// to be written the same way by chance: at least 12 letters and digits.
+fn telling<'a>(lines: impl Iterator<Item = &'a str>, base: &str) -> BTreeSet<&'a str> {
+    let base: BTreeSet<&str> = base.lines().map(str::trim).collect();
+    lines
+        .map(str::trim)
+        .filter(|l| l.chars().filter(|c| c.is_alphanumeric()).count() >= 12 && !base.contains(l))
+        .collect()
+}
+
+/// One side's commits that changed a file, newest first, each with the file's
+/// entry and text there (`None`: it was deleted).
+type Versions = Vec<(String, Option<(Entry, String)>)>;
+
+/// The file the merge wrote, with every conflict taken as one side.
+pub struct SideText {
+    pub text: String,
+    /// The lines of `text`, counted from 0, that each conflict gave.
+    pub conflicts: Vec<Range<usize>>,
+}
+
+/// Of the conflicted file `path` in the merge in progress, the side that is
+/// later in every conflict. A conflict and the [`CONTEXT`] lines around it are
+/// its region; the other side may have no lines of its own there. One commit of
+/// the later side since the merge base held the other side's exact region of
+/// each conflict, and that side's own version now has none of those regions
+/// anywhere. Returns that side and commit. The inner `Err` says why the file
+/// has to stay a conflict; in doubt it does. `sides` is ours, then theirs, of
+/// the file as the merge wrote it.
+///
+/// Only the conflicts are taken from that side, so the rest of the file may
+/// differ. More guards:
+///
+/// - against chance, every region has a line of the other side's version that
+///   the merge base lacks ([`telling`]), [`MIN_TELLING`] in all;
+/// - no commit of the other side ever had the later side's region of a
+///   conflict, or a line it adds more often than now;
+/// - the other side never held a version of the file that the later side held
+///   afterwards;
+/// - in the other side's history, newest first, each of its regions is there
+///   once in one unbroken run of versions from its tip, so it never changed or
+///   deleted one and then put it back.
+///
+/// Only TypeScript, JavaScript, Python and Go files get an answer, as only
+/// their results can be checked.
+///
+/// `top` is the top of the work tree and `path` is relative to it.
+pub fn later_conflicts(
+    top: &Path,
+    path: &str,
+    sides: &[SideText; 2],
+) -> Result<Result<(Kept, String), String>> {
+    macro_rules! stay {
+        ($($why:tt)*) => { return Ok(Err(format!($($why)*))) };
+    }
+    if Language::from_path(Path::new(path)).is_none() {
+        stay!("its language can't be checked");
+    }
+    let merge = match merge_in_progress(top, path)? {
+        Ok(merge) => merge,
+        Err(why) => stay!("{why}"),
+    };
+    let (ours, theirs) = (merge.ours.as_str(), merge.theirs.as_str());
+    let (Some(stage2), Some(stage3)) = (merge.stages.get(&2), merge.stages.get(&3)) else {
+        stay!("one side does not have the file");
+    };
+    let tips = [
+        entries(top, ours, &[path])?,
+        entries(top, theirs, &[path])?,
+        entries(top, &merge.base, &[path])?,
+    ];
+    if tips[0].get(path) != Some(stage2)
+        || tips[1].get(path) != Some(stage3)
+        || tips[2].get(path) != merge.stages.get(&1)
+    {
+        stay!("the index does not hold the branches' own versions of it");
+    }
+    let modes = [Some(stage2), Some(stage3), merge.stages.get(&1)];
+    if modes
+        .into_iter()
+        .flatten()
+        .any(|(mode, _)| *mode != stage2.0 || (mode != "100644" && mode != "100755"))
+    {
+        stay!("its file mode changed, or it is not a regular file");
+    }
+    let base = match merge.stages.get(&1) {
+        Some((_, id)) => text(top, id),
+        None => Ok(String::new()),
+    };
+    let now = [text(top, &stage2.1), text(top, &stage3.1)];
+    let (Ok(base), [Ok(ours_now), Ok(theirs_now)]) = (base, now) else {
+        stay!("a version of it cannot be read as text");
+    };
+    let now = [ours_now, theirs_now];
+    let (Some(ours_past), Some(theirs_past)) = (
+        history(top, theirs, ours, path)?,
+        history(top, ours, theirs, path)?,
+    ) else {
+        stay!("one side changed it in more than {MAX_ABSORB_WALK} commits");
+    };
+    let mut read: [Versions; 2] = [Vec::new(), Vec::new()];
+    for (versions, past) in read.iter_mut().zip([ours_past, theirs_past]) {
+        for (commit, entry) in past {
+            let version = match entry {
+                Some(entry) => {
+                    let Ok(body) = text(top, &entry.1) else {
+                        stay!("a version of it in the history cannot be read as text");
+                    };
+                    Some((entry, body))
+                }
+                None => None,
+            };
+            versions.push((commit, version));
+        }
+    }
+
+    let views: [Vec<&str>; 2] = [0, 1].map(|i| sides[i].text.split_inclusive('\n').collect());
+    let blocks = [0, 1].map(|i| {
+        sides[i]
+            .conflicts
+            .iter()
+            .map(|r| views[i].get(r.clone()).unwrap_or_default())
+            .collect::<Vec<_>>()
+    });
+    if blocks[0].is_empty() || blocks[0].len() != blocks[1].len() {
+        stay!("it has no conflicts to take from one side");
+    }
+    // Each conflict of side `i` with the lines around it, and whether it is
+    // at the start or the end of the file.
+    let regions = [0, 1].map(|i| {
+        sides[i]
+            .conflicts
+            .iter()
+            .filter_map(|r| {
+                let from = r.start.checked_sub(CONTEXT);
+                let to = r.end.saturating_add(CONTEXT);
+                let lines = views[i].get(from.unwrap_or(0)..to.min(views[i].len()))?;
+                Some((lines, from.is_none(), to > views[i].len()))
+            })
+            .collect::<Vec<_>>()
+    });
+    if sides[0].conflicts.is_empty()
+        || sides[0].conflicts.len() != sides[1].conflicts.len()
+        || (0..2).any(|i| regions[i].len() != sides[i].conflicts.len())
+    {
+        stay!("it has no conflicts to take from one side");
+    }
+    // Where `body` has a region: how many times.
+    let times = |lines: &[&str], (want, first, last): &(&[&str], bool, bool)| {
+        if want.is_empty() {
+            return 0;
+        }
+        lines
+            .windows(want.len())
+            .enumerate()
+            .filter(|(at, w)| {
+                w == want && (!first || *at == 0) && (!last || at + want.len() == lines.len())
+            })
+            .count()
+    };
+    // Whether `body` has each region of side `i`, once.
+    let holds = |body: &str, i: usize| {
+        let lines: Vec<&str> = body.split_inclusive('\n').collect();
+        regions[i].iter().all(|r| times(&lines, r) == 1)
+    };
+    let mut found = None;
+    for kept in [Kept::Ours, Kept::Theirs] {
+        let (mine, other) = match kept {
+            Kept::Ours => (0, 1),
+            Kept::Theirs => (1, 0),
+        };
+        let Some(at) = read[mine]
+            .iter()
+            .position(|(_, v)| v.as_ref().is_some_and(|(_, body)| holds(body, other)))
+        else {
+            continue;
+        };
+        if found.is_some() {
+            stay!("each side once held the other's text of the conflicts, so neither is later");
+        }
+        found = Some((kept, mine, other, at));
+    }
+    let Some((kept, mine, other, at)) = found else {
+        stay!("no commit of one side held the other's text of every conflict at the same place");
+    };
+
+    let mut all = BTreeSet::new();
+    // Only lines of the other side's own version count: the rest is the later
+    // side's work, and says nothing about what it took from the other.
+    let theirs_own: BTreeSet<&str> = now[other].lines().map(str::trim).collect();
+    for (region, ..) in &regions[other] {
+        let mut own = telling(region.iter().copied(), &base);
+        own.retain(|l| theirs_own.contains(l));
+        if own.is_empty() {
+            stay!("a conflict matches in only common lines, which can be chance");
+        }
+        all.extend(own);
+    }
+    if all.len() < MIN_TELLING {
+        stay!("the conflicts match in only a few lines, which can be chance");
+    }
+    // Whether `body` has any region of side `i`, anywhere.
+    let any = |body: &str, i: usize| {
+        let lines: Vec<&str> = body.split_inclusive('\n').collect();
+        regions[i].iter().any(|r| times(&lines, r) > 0)
+    };
+    if any(&now[mine], other) {
+        stay!(
+            "{} still has {}' text of a conflict, so nothing shows that it changed it",
+            kept.label(),
+            kept.other().label()
+        );
+    }
+    let since: BTreeSet<&Entry> = read[mine][..at]
+        .iter()
+        .filter_map(|(_, v)| v.as_ref().map(|(e, _)| e))
+        .collect();
+    let others = || read[other].iter().filter_map(|(_, v)| v.as_ref());
+    if others().any(|(e, body)| any(body, mine) || since.contains(e)) {
+        stay!("each side's history holds a version the other moved on from, so neither is later");
+    }
+    let trimmed = |body: &str| -> BTreeMap<String, usize> {
+        let mut n = BTreeMap::new();
+        for line in body.lines() {
+            *n.entry(line.trim().to_owned()).or_default() += 1;
+        }
+        n
+    };
+    let lines_of = |i: usize| -> BTreeSet<&str> {
+        blocks[i]
+            .iter()
+            .flat_map(|b| b.iter())
+            .map(|l| l.trim())
+            .collect()
+    };
+    let extra: Vec<&str> = lines_of(mine)
+        .difference(&lines_of(other))
+        .copied()
+        .filter(|l| l.chars().any(char::is_alphanumeric))
+        .collect();
+    let (tip, start) = (trimmed(&now[other]), trimmed(&base));
+    let dropped = others().any(|(_, body)| {
+        let then = trimmed(body);
+        extra.iter().any(|l| {
+            let n = |of: &BTreeMap<String, usize>| of.get(*l).copied().unwrap_or(0);
+            n(&then) > n(&tip).max(n(&start))
+        })
+    });
+    if dropped {
+        stay!(
+            "{} had a line that {} adds in a conflict, and removed it",
+            kept.other().label(),
+            kept.label()
+        );
+    }
+    // The other side's versions, its tip first: once a region is not there, an
+    // older version that has it means that it came back.
+    let versions: Vec<Vec<&str>> = std::iter::once(Some(now[other].as_str()))
+        .chain(
+            read[other]
+                .iter()
+                .map(|(_, v)| v.as_ref().map(|(_, body)| body.as_str())),
+        )
+        .map(|body| body.map_or_else(Vec::new, |b| b.split_inclusive('\n').collect()))
+        .collect();
+    let came_back = regions[other].iter().any(|r| {
+        versions
+            .iter()
+            .skip_while(|v| times(v, r) == 1)
+            .any(|v| times(v, r) == 1)
+    });
+    if came_back {
+        stay!(
+            "a conflict's text of {} came back after it was changed or deleted",
+            kept.other().label()
+        );
+    }
+    Ok(Ok((kept, read[mine][at].0.clone())))
 }
 
 /// A merge in progress: its two sides' commits and their one merge base, and
@@ -1809,16 +2136,17 @@ fn direction(
         let since: BTreeSet<&Entry> = mine[..at].iter().filter_map(|(_, e)| e.as_ref()).collect();
         let went_back = |e: &Option<Entry>| e.as_ref().is_some_and(|e| since.contains(e));
         if found.is_some() || other.iter().any(|(_, e)| went_back(e)) {
-            return Ok(Err(
-                "each side's history holds a version the other moved on from, so neither is later"
-                    .into(),
-            ));
+            return Ok(Err(NEITHER_LATER.into()));
         }
         found = Some((kept, mine[at].0.clone()));
     }
     Ok(found
         .ok_or_else(|| "neither side's own commits ever held the other side's exact file".into()))
 }
+
+/// Why [`direction`] gives no side when both match.
+const NEITHER_LATER: &str =
+    "each side's history holds a version the other moved on from, so neither is later";
 
 /// The empty file's blob id, in SHA-1 and SHA-256 repositories.
 fn is_empty_blob(id: &str) -> bool {

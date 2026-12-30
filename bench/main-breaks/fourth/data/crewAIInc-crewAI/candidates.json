@@ -1,0 +1,204 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "crewAIInc/crewAI",
+ "head": "7122963e4f05905a6c9581f8669830f362b4c5a6",
+ "first_parent_commits": 2253,
+ "matched": {
+  "repair": 9,
+  "revert": 3
+ },
+ "dropped": {
+  "old_target": 2,
+  "nothing_in_window": 3
+ },
+ "repair": [
+  {
+   "sha": "b2969e9441e79b6603302af4cb040e2330b88b50",
+   "group": "repair",
+   "pr": 2686,
+   "time": 1745588040,
+   "title": "style: fix linter issue (#2686)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5b9606e8b6b46ecfe95913234ac7e14083a94fbf",
+     "pr": null,
+     "hours_before": 7.4,
+     "title": "fix contenxt windown"
+    },
+    {
+     "sha": "685d20f46cd8f4357e8a887f6b330107e936b22a",
+     "pr": 2609,
+     "hours_before": 43.2,
+     "title": "added gpt-4.1 models and gemini-2.0 and 2.5 pro models (#2609)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "cb7cd12d4eef8e41e236cd56c3332e9015c87434",
+   "group": "repair",
+   "pr": null,
+   "time": 1774417497,
+   "title": "fix: resolve mypy errors in crewai-files and add all packages to CI type checks",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d955203e55d42d6b25b7143b5b5fe75e27d5e40f",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "ci: add crewai-tools to mypy strict type checks"
+    },
+    {
+     "sha": "8a1424534e3ef1a0af755956ad27b4bfce1c58ae",
+     "pr": null,
+     "hours_before": 6.7,
+     "title": "ci: run mypy on full package instead of changed files only"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "ec8d444cfc542db26208f09112341e8736fecff7",
+   "group": "repair",
+   "pr": null,
+   "time": 1774389823,
+   "title": "fix: resolve all mypy errors across crewai package",
+   "files": 68,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7f5ffce057796bb86fe2e884c0e453710cface35",
+     "pr": 5042,
+     "hours_before": 7.0,
+     "title": "feat: native OpenAI-compatible providers (OpenRouter, DeepSeek, Ollama, vLLM, Cerebras, Dashscope) (#5042)"
+    },
+    {
+     "sha": "82a7c364c5e7767955fa231d89cdd1acb4f121e3",
+     "pr": 5040,
+     "hours_before": 7.5,
+     "title": "refactor: decouple internal plumbing from litellm (token counting, callbacks, feature detection, errors) (#5040)"
+    },
+    {
+     "sha": "b266cf7a3e622f98606a86386d1b5b89f2061033",
+     "pr": null,
+     "hours_before": 10.3,
+     "title": "ci: add PR size and title checks, configure commitizen"
+    },
+    {
+     "sha": "c542cc9f7046ae3b32c9cfc3d03db0c68321bcee",
+     "pr": null,
+     "hours_before": 10.7,
+     "title": "fix: raise value error on no file support"
+    },
+    {
+     "sha": "555ee462a31bd464155e39f42c9babe1242d5c2b",
+     "pr": null,
+     "hours_before": 11.0,
+     "title": "feat: agent skills"
+    },
+    {
+     "sha": "e88a8f2785d9d3eacf8ab68b6ddd29199cbfc8a9",
+     "pr": 4989,
+     "hours_before": 23.7,
+     "title": "fix: bump pypdf, tinytag, and langchain-core for security fixes (#4989)"
+    },
+    {
+     "sha": "85199e9ffcb5309cc194ba32533e148f7d7edc55",
+     "pr": 5029,
+     "hours_before": 24.3,
+     "title": "better serialization for human feedback in flow with models defined a… (#5029)"
+    },
+    {
+     "sha": "1704ccdfa817d4203c2bcb9ef3df717415ba20ea",
+     "pr": 5021,
+     "hours_before": 40.5,
+     "title": "feat: add flow_structure() serializer for Flow class introspection (#5021)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "d0959573dcfac3e1b418255b6f4dc52e137efd3e",
+   "group": "repair",
+   "pr": 2369,
+   "time": 1741932535,
+   "title": "Fix type check error: Remove duplicate property decorator for fingerprint in Crew class (#2369)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d42e58e199c90cc78a4f34e15bd06103d83346a6",
+     "pr": 2332,
+     "hours_before": 0.1,
+     "title": "adding fingerprints (#2332)"
+    },
+    {
+     "sha": "000bab4cf5b96cac99d08936a09483eb77e44ac4",
+     "pr": 2321,
+     "hours_before": 12.0,
+     "title": "Enhance Event Listener with Rich Visualization and Improved Logging (#2321)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "26953c88c22d27d128584568d109ef0b43fb1adf",
+   "group": "repair",
+   "pr": null,
+   "time": 1774415514,
+   "title": "fix: resolve all strict mypy errors across crewai-tools package",
+   "files": 109,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c92de53da7569bdd773c4504f56854e04a6967cc",
+     "pr": 5026,
+     "hours_before": 37.4,
+     "title": "refactor(rag): replace urllib with requests in pdf loader (#5026)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "98668c6f175e0640da699432f04e21a103f31f42",
+   "group": "repair",
+   "pr": 6800,
+   "time": 1785846613,
+   "title": "fix(ci): correctly skip code CI for docs-only PRs (#6800)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "766d71aefb5869aa8f33591f5221336fc496387f",
+     "pr": 6779,
+     "hours_before": 17.3,
+     "title": "feat: surface AMP in AGENTS.md and detect coding agents in telemetry (#6779)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "864f0a8a918c672611b4c94435a0a7d5e184b307",
+   "group": "revert",
+   "pr": 5668,
+   "time": 1777561497,
+   "title": "Revert \"feat(flow): support custom persistence key in persist (#5649)\" (#5668)",
+   "files": 14,
+   "target": "e2deac55751c180e215cccd0cf522698cff00420",
+   "same_files": [
+    {
+     "sha": "e2deac55751c180e215cccd0cf522698cff00420",
+     "pr": 5649,
+     "hours_before": 22.4,
+     "title": "feat(flow): support custom persistence key in persist (#5649)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

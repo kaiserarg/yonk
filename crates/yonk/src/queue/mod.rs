@@ -22,6 +22,8 @@
 //!   tests, so a PR that doesn't compile costs no full test run. Heads that
 //!   passed alone are kept in the messages of the queue ref until main moves.
 //!   Exit codes: 0 done, 2 error, 3 PRs are held because main is broken.
+//!   With `--method squash` each PR lands as one commit instead of a merge
+//!   commit; the commits are built before the tests.
 //! - `yonk queue status` and `yonk queue dequeue --pr N`. `status --pr N` says
 //!   why the PR was ejected: the failing tests, the end of the log, the clash.
 //!   `status --mine` says what became of the PRs this agent queued ([`mine`]).
@@ -41,7 +43,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use serde_json::json;
 use yonk_core::checks::FindingKind;
 use yonk_core::failure::{Report, Stage};
@@ -56,9 +58,26 @@ pub mod init;
 pub mod mine;
 pub mod stats;
 pub mod wait;
+pub mod watch;
 
 /// `yonk queue run` stopped with PRs held because main fails its own tests.
 const MAIN_BROKEN: u8 = 3;
+
+/// The values of `run --method`.
+#[derive(ValueEnum, Debug, Clone, Copy)]
+pub enum Method {
+    Merge,
+    Squash,
+}
+
+impl From<Method> for git::Method {
+    fn from(method: Method) -> git::Method {
+        match method {
+            Method::Merge => git::Method::Merge,
+            Method::Squash => git::Method::Squash,
+        }
+    }
+}
 
 #[derive(Args, Debug)]
 pub struct QueueArgs {
@@ -90,6 +109,16 @@ pub enum QueueCmd {
         /// The PR's head commit.
         #[arg(long, default_value = "HEAD")]
         head: String,
+        /// For an urgent PR: put it ahead of the queued PRs and of the halves
+        /// of a split batch, to be built next, with the same tests. The batch
+        /// being tested is not interrupted, and urgent PRs keep their order of
+        /// arrival.
+        #[arg(long)]
+        front: bool,
+        /// The PR's title, for its commit with `run --method squash` [default:
+        /// the subject of its first commit].
+        #[arg(long)]
+        title: Option<String>,
     },
     /// Take a PR out of the queue.
     Dequeue {
@@ -159,9 +188,19 @@ pub enum QueueCmd {
         /// Run one step only.
         #[arg(long)]
         once: bool,
+        /// How PRs land: `merge` keeps their commits under one merge commit
+        /// each; `squash` puts one commit per PR on main, with its title,
+        /// number and `Co-authored-by` lines. The tests run on those commits.
+        #[arg(long, value_enum, default_value_t = Method::Merge)]
+        method: Method,
         /// Eject PRs that `yonk check` finds would break main.
         #[arg(long)]
         strict_check: bool,
+        /// Try the queue: build and test as usual, and print what would land
+        /// and what would be sent back, and why. Main, the queue and the pull
+        /// requests stay as they are. The test commands do run.
+        #[arg(long)]
+        watch_only: bool,
     },
 }
 
@@ -190,7 +229,12 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
     };
     match args.cmd {
         QueueCmd::Init(_) => unreachable!("handled above"),
-        QueueCmd::Enqueue { pr, ref head } => {
+        QueueCmd::Enqueue {
+            pr,
+            ref head,
+            front,
+            ref title,
+        } => {
             let head = match git.rev_parse(head)? {
                 Some(h) => h,
                 None => bail!("unknown revision `{head}`"),
@@ -200,17 +244,25 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             let touches = git::touches(&git, &tip, &head)?;
             let n = touches.len();
             update(&git, remote, &format!("enqueue #{pr}"), |s| {
-                s.enqueue(Entry {
+                let entry = Entry {
                     pr,
                     head: head.clone(),
                     touches: touches.clone(),
-                })
+                };
+                match front {
+                    true => s.enqueue_front(entry),
+                    false => s.enqueue(entry),
+                }
+                if let Some(title) = title.as_deref().filter(|t| !t.trim().is_empty()) {
+                    s.titles.insert(pr, title.to_string());
+                }
             })?;
             // The PR is queued: a note that can't be written is no failure.
             if let Err(e) = mine::remember(&git, pr, &head, remote, main) {
                 eprintln!("yonk: warning: `yonk queue status --mine` won't show #{pr}: {e:#}");
             }
-            println!("queued #{pr} at {} ({n} touches)", short(&head));
+            let urgent = if front { ", urgent" } else { "" };
+            println!("queued #{pr} at {} ({n} touches){urgent}", short(&head));
             Ok(ExitCode::SUCCESS)
         }
         QueueCmd::Dequeue { pr } => {
@@ -267,7 +319,12 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                             None => t.path.clone(),
                         })
                         .collect();
-                    println!("  #{} {} {}", e.pr, short(&e.head), touches.join(" "));
+                    let urgent = match stored.state.urgent.contains(&e.pr) {
+                        true => "urgent ",
+                        false => "",
+                    };
+                    let touches = touches.join(" ");
+                    println!("  #{} {} {urgent}{touches}", e.pr, short(&e.head));
                 }
                 // Only a note: never fail `status` over it.
                 let flaky = stored
@@ -301,13 +358,21 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             max_steps,
             once,
             strict_check,
+            watch_only,
+            method,
         } => {
             if quick_cmd.as_ref().is_some_and(|cmd| cmd.trim().is_empty()) {
                 bail!("`--quick-cmd` is blank; leave it out to run no quick check");
             }
-            let mut backend = QuickBackend {
+            let real = QuickBackend {
                 inner: backend(test_cmd.clone(), strict_check)?,
                 quick_cmd: quick_cmd.clone(),
+                method: method.into(),
+            };
+            let test_cmd = real.inner.test_cmd.clone();
+            let mut backend: Box<dyn engine::Backend + '_> = match watch_only {
+                true => Box::new(watch::WatchBackend::new(real, &git)?),
+                false => Box::new(real),
             };
             let options = Options {
                 retries,
@@ -315,7 +380,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             };
             let steps = if once { 1 } else { max_steps };
             // A hold is only good for the tests that found main broken.
-            let mut tests = format!("{:?} {}", options.test_timeout, backend.inner.test_cmd);
+            let mut tests = format!("{:?} {test_cmd}", options.test_timeout);
             if let Some(cmd) = quick_cmd {
                 // No argument can hold a NUL, so no test command looks like this.
                 tests.push_str(&format!("\0{cmd:?}"));
@@ -332,8 +397,13 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             };
             let mut watch = MainWatch::default();
             let mut out_of_steps = true;
+            // A trial's queue, changed in memory only.
+            let mut trial: Option<state::Stored> = None;
             for n in 0..steps {
-                let stored = state::load(&git, remote)?;
+                let stored = match trial.take() {
+                    Some(stored) => stored,
+                    None => state::load(&git, remote)?,
+                };
                 if n == 0 {
                     let at = stored.commit.as_deref();
                     // Only saves work: never fail the run over it.
@@ -354,7 +424,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 let mut state = stored.state.clone();
                 let (progress, mut report) = engine::step_reported(
                     &mut state,
-                    &mut backend,
+                    &mut *backend,
                     max_batch,
                     &options,
                     &mut watch,
@@ -363,9 +433,25 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     Progress::Done(outcome) => outcome,
                     Progress::Held { ref main, .. } | Progress::Stopped(ref main) => {
                         let broken = describe_broken(main);
-                        match progress {
-                            Progress::Held { pr, .. } => println!("held #{pr}: {broken}"),
-                            _ => println!("{broken}; every queued PR is held"),
+                        let (hold, held) = match watch_only {
+                            true => ("would hold", "would be held"),
+                            false => ("held", "is held"),
+                        };
+                        let line = match progress {
+                            Progress::Held { pr, .. } => format!("{hold} #{pr}: {broken}"),
+                            _ => format!("{broken}; every queued PR {held}"),
+                        };
+                        watch::say(watch_only, &line);
+                        if watch_only {
+                            if matches!(progress, Progress::Stopped(_)) {
+                                out_of_steps = false;
+                                break;
+                            }
+                            trial = Some(state::Stored {
+                                state,
+                                commit: stored.commit,
+                            });
+                            continue;
                         }
                         let why = state::hold_message(&state::Hold {
                             main: main.clone(),
@@ -388,7 +474,20 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     functions.add_to(report, reason);
                 }
                 let note = flaky.as_ref().map(|f| flaky_note(&f.reason));
-                println!("{}{}", describe_step(&step), note.unwrap_or_default());
+                let line = watch_only.then(|| watch::would(&step)).flatten();
+                let line = line.unwrap_or_else(|| describe_step(&step));
+                watch::say(watch_only, &(line + &note.unwrap_or_default()));
+                if watch_only {
+                    if step == Step::Idle {
+                        out_of_steps = false;
+                        break;
+                    }
+                    trial = Some(state::Stored {
+                        state,
+                        commit: stored.commit,
+                    });
+                    continue;
+                }
                 let why = match (&step, &flaky) {
                     (Step::Idle, _) => {
                         out_of_steps = false;
@@ -420,8 +519,14 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             if out_of_steps {
                 // Loaded again: a PR may have been queued during the last step.
                 // Only a note: the steps are done, so never fail the run over it.
-                match state::load(&git, remote) {
-                    Ok(stored) => println!("{}", describe_stop(steps, &stored.state.entries)),
+                let left = match trial {
+                    Some(stored) => Ok(stored),
+                    None => state::load(&git, remote),
+                };
+                match left {
+                    Ok(stored) => {
+                        watch::say(watch_only, &describe_stop(steps, &stored.state.entries))
+                    }
                     Err(e) => {
                         let e = anyhow::Error::from(e);
                         eprintln!("yonk: warning: can't tell which PRs are still queued: {e:#}");
@@ -475,6 +580,8 @@ fn last_quick_passes(git: &Git, at: &str, id: &str) -> Option<(String, Vec<Strin
 /// What `yonk queue status --json` prints, with or without `--pr`.
 fn status_json(state: &engine::State, broken: Option<&BrokenMain>) -> serde_json::Value {
     let mut v = state::to_json(state);
+    // The stored version only warns older yonks; this document's stays 1.
+    v["version"] = json!(1);
     v["next_batch"] = json!(state.next_batch(8));
     v["main_broken"] = match broken {
         Some(BrokenMain { commit, reason }) => json!({"commit": commit, "reason": reason}),
@@ -524,7 +631,11 @@ fn pr_status(
         return Ok(ExitCode::SUCCESS);
     }
     if let Some(entry) = entry {
-        println!("#{pr} is queued at {}", short(&entry.head));
+        let urgent = match state.urgent.contains(&pr) {
+            true => ", urgent",
+            false => "",
+        };
+        println!("#{pr} is queued at {}{urgent}", short(&entry.head));
         if let Some(main) = broken {
             println!("{}", describe_broken(main));
         }

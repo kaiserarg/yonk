@@ -52,11 +52,23 @@ fn git(dir: &Path, args: &[&str]) -> Output {
         .expect("git is installed")
 }
 
+/// `PATH` with the built `yonk` first: `yonk setup` and `yonk init` refuse
+/// without one.
+fn path_with_built_yonk() -> std::ffi::OsString {
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_yonk"))
+        .parent()
+        .unwrap();
+    let system = std::env::var_os("PATH").unwrap_or_default();
+    std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&system)))
+        .unwrap()
+}
+
 fn run_script(dir: &Path, yonk_bin: &str) -> Output {
     Command::new("sh")
         .arg(repo_root().join(SCRIPT))
         .arg(dir)
         .env("YONK_BIN", yonk_bin)
+        .env("PATH", path_with_built_yonk())
         .env_remove("YONK_WORKTREE_STRICT")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -186,6 +198,7 @@ fn run_ps1(pwsh: &str, dir: &Path, yonk_bin: &str, strict: bool) -> Output {
         .arg(repo_root().join(PS1_SCRIPT))
         .arg(dir)
         .env("YONK_BIN", yonk_bin)
+        .env("PATH", path_with_built_yonk())
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE");
     if strict {

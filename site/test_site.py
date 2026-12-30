@@ -11,18 +11,18 @@ directory and check:
   names for links and buttons, lang, title, heading order, table headers,
   ARIA tab relations, colour contrast of every text/background pair,
   zoom not disabled);
-- the look follows the whiteboard's "Precision" design (dark only, its
-  colour tokens and type, the phosphor logo, green and red only in the
-  product views);
+- the look follows the brand (the goose, its palette, its two typefaces,
+  one colour each for agent A, agent B and a conflict);
 - nothing is loaded from a third party at runtime;
-- the benchmark table shows exactly the numbers in the data file, and the
-  by-kind table their sums (or nothing, when the data has no by_kind);
-- the hero's git and yonk results are what git merge-file and yonk merge
+- the benchmark tables and bars show exactly the numbers in the data files
+  (or nothing by kind, when the data has no by_kind);
+- the demo board is what `yonk demo` prints, and the hero's git and yonk results are what git merge-file and yonk merge
   really print for the hero's three files.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -53,8 +53,9 @@ KNOWN = VOID | BLOCK | {
     "html", "head", "body", "title", "style", "script", "a", "abbr", "b", "button", "caption",
     "code", "em", "i", "kbd", "li", "noscript", "p", "small", "span", "strong", "sub", "sup",
     "tbody", "td", "tfoot", "th", "thead", "tr", "img", "svg", "path", "time", "label",
+    "article", "dl", "dt", "dd", "blockquote", "select", "option", "textarea", "details", "summary", "defs", "symbol", "use", "clippath", "g", "rect", "circle", "text",
 }
-ARIA_ROLES = {"tab", "tablist", "tabpanel", "region", "navigation", "img", "note"}
+ARIA_ROLES = {"tab", "tablist", "tabpanel", "region", "navigation", "img", "note", "status"}
 
 
 class Element:
@@ -114,7 +115,8 @@ class Validator(HTMLParser):
             self.cur = el
 
     def handle_startendtag(self, tag, attrs):
-        if tag not in VOID:
+        # Inside <svg>, `<path/>` is an element with no content.
+        if tag not in VOID and not any(e.tag == "svg" for e in self.ancestors()):
             self.err(f"self-closing non-void element <{tag}/>")
         self.handle_starttag(tag, attrs)
         if tag not in VOID:
@@ -169,7 +171,7 @@ def contrast(a: str, b: str) -> float:
 
 
 def css_themes(css: str) -> list[dict[str, str]]:
-    blocks = re.findall(r":root\s*\{([^}]*)\}", css)
+    blocks = re.findall(r":root[^{]*\{([^}]*)\}", css)
     themes, base = [], {}
     for i, block in enumerate(blocks):
         vals = dict(re.findall(r"--([\w-]+)\s*:\s*(#[0-9a-fA-F]{3,6})\s*;", block))
@@ -180,26 +182,22 @@ def css_themes(css: str) -> list[dict[str, str]]:
 
 # Every foreground/background pair the stylesheet uses for text.
 TEXT_PAIRS = [
-    ("ink", "bg"), ("body", "bg"), ("muted", "bg"), ("accent", "bg"),
-    ("ink", "surface"), ("body", "surface"), ("muted", "surface"), ("accent", "surface"),
-    ("ink", "surface-2"), ("muted", "surface-2"), ("accent", "surface-2"),
-    ("ink", "code-bg"), ("body", "code-bg"), ("muted", "code-bg"),
-    ("btn-ink", "btn"), ("badge-ink", "badge-bg"),
-    ("add-ink", "add-bg"),
-    ("bad-ink", "bad-bg"), ("bad-ink", "surface"),
+    ("ink", "paper"), ("ink", "grey"), ("soft", "paper"), ("soft", "grey"), ("soft", "ok"),
+    ("ink", "a"), ("ink", "b"), ("a-ink", "grey"), ("b-ink", "grey"), ("night", "bill"), ("bill", "night"),
+    ("bad-ink", "bad"), ("white", "night"), ("paper", "ink"), ("night-soft", "night"),
 ]
+def yonk_binary() -> Path | None:
+    candidates = [os.environ.get("YONK_BIN"), ROOT / "target" / "debug" / "yonk",
+                  ROOT / "target" / "release" / "yonk", shutil.which("yonk")]
+    return next((Path(c) for c in candidates if c and Path(c).is_file()), None)
 
-# The whiteboard's "Precision" frame (page "Web product page and website
-# designs", "Yonk website: Precision, desktop 1440"): its colour tokens.
-PRECISION_TOKENS = {
-    "bg": "#08090a", "surface": "#0c0d0f", "surface-2": "#0e0f12", "ink": "#ededeb",
-    "body": "#a3a8b0", "muted": "#8b9099", "rule": "#1a1c1f", "rule-strong": "#2a2d31",
-    "btn": "#ededeb", "btn-ink": "#08090a", "accent": "#6fcf87",
-    "badge-bg": "#14301c", "badge-ink": "#8fe0a2", "add-ink": "#a6e3b3", "bad-ink": "#e5848a",
-}
-# Green and red belong to the product views and the logo only.
-PRODUCT_COLOURS = ("--accent", "--add-", "--bad-", "--badge-")
-PRODUCT_SELECTORS = (".merge", ".pip", ".result", ".line", ".win", ".eyebrow")
+
+BRAND = [
+    {"night": "#0f1112", "paper": "#0f1112", "grey": "#17191b", "ink": "#f4f5f5",
+     "bill": "#ff7a3d", "a": "#1b2c52", "b": "#35265c"},
+    {"night": "#0f1112", "paper": "#ffffff", "grey": "#f4f5f5", "ink": "#0f1112",
+     "bill": "#ff7a3d", "a": "#dfe9ff", "b": "#ece4fc"},
+]
 
 
 # --------------------------------------------------------------- tests
@@ -209,11 +207,24 @@ class SiteTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="yonk-site-"))
-        cls.out = build_site.build(cls.tmp / "dist")
+        cls.out = build_site.build(cls.tmp / "dist", playground=cls.with_bundle())
         cls.html = (cls.out / "index.html").read_text(encoding="utf-8")
         cls.doc = parse(cls.html)
+        cls.pages = {p.relative_to(cls.out).parent.as_posix().removeprefix("."): parse(p.read_text(encoding="utf-8"))
+                     for p in sorted(cls.out.rglob("index.html"))}
+        cls.bench = (cls.out / "benchmark/index.html").read_text(encoding="utf-8")
         cls.els = list(cls.doc.root.iter())
         cls.ids = {e.attrs["id"] for e in cls.els if "id" in e.attrs}
+
+    @classmethod
+    def with_bundle(cls) -> Path:
+        """The playground with a stand-in WebAssembly bundle, so that its page is checked too."""
+        src = cls.tmp / "playground"
+        shutil.copytree(build_site.PLAYGROUND, src, ignore=shutil.ignore_patterns("pkg", "test"))
+        (src / "pkg").mkdir()
+        for f in ("yonk_wasm.js", "yonk_wasm_bg.wasm"):
+            (src / "pkg" / f).write_text("stand-in")
+        return src
 
     @classmethod
     def tearDownClass(cls):
@@ -231,7 +242,8 @@ class SiteTest(unittest.TestCase):
         r = subprocess.run(["sh", str(SITE / "build.sh"), "--out", str(out)],
                            capture_output=True, text=True, env=env, cwd="/")
         self.assertEqual(r.returncode, 0, r.stderr)
-        for name in ("index.html", "style.css", "tabs.js", "favicon.svg", "demo.gif", "llms.txt",
+        for name in ("index.html", "style.css", "site.js", "favicon.svg", "theme.js", "flock.svg", "social-preview.png", "llms.txt",
+                     "fonts/instrument-sans.woff2", "fonts/LICENSE.txt",
                      "llms-full.txt", ".nojekyll"):
             self.assertTrue((out / name).is_file(), name)
 
@@ -245,7 +257,7 @@ class SiteTest(unittest.TestCase):
 
     def test_llms_txt_is_the_repo_file(self):
         self.assertEqual((self.out / "llms.txt").read_bytes(), (ROOT / "llms.txt").read_bytes())
-        self.assertIn('href="llms.txt"', self.html)
+        self.assertIn('href="./llms.txt"', self.html)
 
     # HTML validity -------------------------------------------------------
 
@@ -280,7 +292,9 @@ class SiteTest(unittest.TestCase):
 
     def test_images_have_alt_and_size(self):
         for img in self.find("img"):
-            self.assertTrue(img.attrs.get("alt", "").strip(), img.attrs)
+            # alt="" marks decoration, which only the geese are.
+            self.assertTrue(img.attrs.get("alt", "").strip() or img.attrs["src"] == "./flock.svg", img.attrs)
+            self.assertIn("alt", img.attrs)
             self.assertTrue(img.attrs.get("width") and img.attrs.get("height"), img.attrs)
 
     def test_links_and_buttons_have_names(self):
@@ -314,20 +328,14 @@ class SiteTest(unittest.TestCase):
                 self.assertEqual(e.attrs.get("tabindex"), "0")
                 self.assertTrue(e.attrs.get("aria-labelledby") or e.attrs.get("aria-label"))
 
-    def test_tabs_follow_the_aria_pattern(self):
-        tabs = [e for e in self.els if e.attrs.get("role") == "tab"]
-        panels = [e for e in self.els if e.attrs.get("role") == "tabpanel"]
-        self.assertEqual(len(tabs), 5)
-        self.assertEqual(len(tabs), len(panels))
-        self.assertEqual([t.attrs.get("aria-selected") for t in tabs].count("true"), 1)
-        for tab in tabs:
-            self.assertEqual(tab.parent.attrs.get("role"), "tablist")
-            panel = next(p for p in panels if p.attrs["id"] == tab.attrs["aria-controls"])
-            self.assertEqual(panel.attrs["aria-labelledby"], tab.attrs["id"])
-            self.assertEqual(tab.attrs.get("type"), "button")
-        js = (self.out / "tabs.js").read_text()
-        for key in ("ArrowRight", "ArrowLeft", "Home", "End", "aria-selected"):
-            self.assertIn(key, js)
+    def test_copy_buttons_copy_the_command_beside_them(self):
+        buttons = [b for b in self.find("button") if "data-copy" in b.attrs]
+        self.assertGreaterEqual(len(buttons), 4)
+        for b in buttons:
+            code = next(c for c in b.parent.children if isinstance(c, Element) and c.tag == "code")
+            self.assertEqual(b.attrs["data-copy"], code.text())
+            self.assertEqual(b.attrs.get("type"), "button")
+            self.assertIn("hidden", b.attrs)  # site.js shows it
 
     def test_no_positive_tabindex(self):
         for e in self.els:
@@ -337,55 +345,68 @@ class SiteTest(unittest.TestCase):
     def test_colour_contrast_meets_wcag_aa(self):
         css = (self.out / "style.css").read_text()
         themes = css_themes(css)
-        self.assertEqual(len(themes), 1, "one :root block: the Precision design is dark only")
+        self.assertEqual(len(themes), 2, "dark, then light")
         for i, theme in enumerate(themes):
             for fg, bg in TEXT_PAIRS:
                 ratio = contrast(theme[fg], theme[bg])
                 self.assertGreaterEqual(ratio, 4.5, f"scheme {i}: --{fg} on --{bg} is {ratio:.2f}")
         self.assertIn(":focus-visible", css)
 
-    # Precision design -----------------------------------------------------
+    # Brand ---------------------------------------------------------------
 
-    def test_precision_is_dark_only(self):
-        css = (self.out / "style.css").read_text()
-        metas = {m.attrs.get("name"): m.attrs.get("content") for m in self.find("meta")}
-        self.assertEqual(metas.get("color-scheme"), "dark")
-        self.assertRegex(css, r":root\s*\{[^}]*color-scheme:\s*dark;")
-        self.assertNotIn("prefers-color-scheme", css)
+    def test_brand_palette_and_type(self):
+        self.assertNotIn(":root", (SITE / "playground/playground.css").read_text(), "it uses the site's")
+        for name in ("src/style.css",):
+            css = (SITE / name).read_text()
+            themes = css_themes(css)
+            self.assertEqual(len(themes), len(BRAND), name)
+            for theme, brand in zip(themes, BRAND):
+                for colour, value in brand.items():
+                    self.assertEqual(theme[colour], value, f"{name}: --{colour}")
+            # Dark without any choice or JavaScript; light only when picked.
+            self.assertRegex(css, r":root\s*\{\s*color-scheme:\s*dark;", name)
+            self.assertIn(':root[data-theme="light"]', css, name)
+            self.assertNotIn("prefers-color-scheme", css, name)
+            self.assertIn('"Instrument Sans"', css, name)
+            self.assertIn('"Commit Mono"', css, name)
 
-    def test_precision_tokens_and_type(self):
-        css = (self.out / "style.css").read_text()
-        theme = css_themes(css)[0]
-        for name, value in PRECISION_TOKENS.items():
-            self.assertEqual(theme.get(name, "").lower(), value, f"--{name}")
-        sans = re.search(r"--sans:\s*([^;]+);", css).group(1)
-        mono = re.search(r"--mono:\s*([^;]+);", css).group(1)
-        self.assertTrue(sans.startswith('"SF Pro Display", "Inter Display", "Inter"'), sans)
-        self.assertTrue(mono.startswith('"Berkeley Mono", "JetBrains Mono"'), mono)
-        h1 = re.search(r"(?m)^h1 \{([^}]*)\}", css).group(1)
-        self.assertIn("letter-spacing: -0.045em", h1)
-        self.assertRegex(css, r"h1, h2, h3 \{ font-weight: 600; \}")
+    def test_header_is_short_and_the_footer_has_every_page(self):
+        nav, foot = self.find("nav")[0], self.find("footer")[0]
+        top = [e.text().strip() for e in nav.children if not isinstance(e, str)]
+        self.assertEqual([t for t in top if not t.startswith("Product")], ["Benchmark", "Docs"])
+        links = {e.attrs["href"] for e in foot.iter() if e.tag == "a"}
+        for page in ("checks", "queue", "tools", "benchmark", "docs"):
+            self.assertIn(f"./{page}/", links)
+            self.assertIn(f"./{page}/", {e.attrs["href"] for e in nav.iter() if e.tag == "a"})
 
-    def test_precision_phosphor_logo_in_header_and_footer(self):
-        header = self.find("header")[0]
-        footer = self.find("footer")[0]
-        for root in (header, footer):
-            logos = [e for e in root.iter() if "ylogo" in e.attrs.get("class", "").split()]
-            self.assertEqual(len(logos), 1)
-            self.assertEqual(logos[0].text().strip(), "yonk")
+    def test_goose_mark_and_flock(self):
+        for tag in ("header", "footer"):
+            root = self.find(tag)[0]
+            self.assertIn("yonk", root.text())
+            self.assertIn("#mark", [e.attrs.get("href") for e in root.iter() if e.tag == "use"])
+        self.assertIn("mark", self.ids)
+        # The logo on the page, the favicon and the banner are the goose in art/mark.txt.
+        spec = importlib.util.spec_from_file_location("mark", SITE / "art" / "mark.py")
+        mark = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mark)
+        goose = re.findall(r' d="([^"]+)"', mark.paths((SITE / "art" / "mark.txt").read_text()))
+        for f in (SITE / "src/layout.html", SITE / "src/favicon.svg", SITE.parent / "docs/social/social-preview.svg"):
+            for d in goose:
+                self.assertIn(d, f.read_text(), f.name)
+        self.assertEqual([i.attrs["src"] for i in self.find("img")], ["./flock.svg"])
 
-    def test_precision_green_and_red_only_in_product_views(self):
-        css = (self.out / "style.css").read_text()
-        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-        for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
-            selectors = selectors.strip()
-            if selectors.startswith(":root") or selectors.startswith("@"):
-                continue
-            if not any(f"var({c}" in body for c in PRODUCT_COLOURS):
-                continue
-            for sel in selectors.split(","):
-                self.assertTrue(sel.strip().startswith(PRODUCT_SELECTORS),
-                                f"product colour outside the product views: {sel.strip()}")
+    def test_git_yonk_switch(self):
+        shown = [b.attrs["data-show"] for b in self.find("button") if "data-show" in b.attrs]
+        results = [f.attrs["data-result"] for f in self.find("figure") if "data-result" in f.attrs]
+        self.assertEqual(shown, results)
+        # Both results are in the page, unhidden, for readers without JavaScript.
+        for f in self.find("figure"):
+            self.assertNotIn("hidden", f.attrs)
+
+    def test_install_commands(self):
+        # `npx yonk-cli setup` registers a merge driver that is not on the PATH.
+        self.assertNotIn("npx yonk-cli setup", self.html)
+        self.assertIn("npm install -g yonk-cli", self.html)
 
     # No third parties ----------------------------------------------------
 
@@ -394,7 +415,7 @@ class SiteTest(unittest.TestCase):
             for attr in ("src", "srcset", "data", "poster"):
                 if attr in e.attrs:
                     self.assertNotRegex(e.attrs[attr], r"^(https?:)?//", e.attrs)
-            if e.tag == "link":
+            if e.tag == "link" and e.attrs.get("rel") != "canonical":
                 self.assertNotRegex(e.attrs.get("href", ""), r"^(https?:)?//", e.attrs)
                 self.assertTrue((self.out / e.attrs["href"]).is_file(), e.attrs)
             if e.tag in ("script", "img"):
@@ -402,11 +423,144 @@ class SiteTest(unittest.TestCase):
             self.assertNotEqual(e.tag, "iframe")
         self.assertFalse([s for s in self.find("script") if s.text().strip()], "no inline scripts")
         css = (self.out / "style.css").read_text()
-        self.assertNotIn("url(", css)
+        fonts = re.findall(r'url\("([^"]+)"\)', css)
+        self.assertEqual(len(fonts), css.count("url("))
+        for font in fonts:
+            self.assertTrue((self.out / font).is_file(), font)
+        self.assertNotIn("url(", (SITE / "playground/playground.css").read_text())
         self.assertNotIn("@import", css)
-        js = (self.out / "tabs.js").read_text()
+        js = (self.out / "site.js").read_text()
         for word in ("fetch", "XMLHttpRequest", "http", "sendBeacon", "WebSocket", "import("):
             self.assertNotIn(word, js)
+
+    # Every page ----------------------------------------------------------
+
+    def test_every_page_is_conforming_and_accessible(self):
+        for name in ("", "checks", "queue", "tools", "benchmark", "docs", "docs/cli", "docs/quickstart", "docs/cli/check"):
+            self.assertIn(name, self.pages)
+        titles, descriptions = [], []
+        for name, doc in self.pages.items():
+            with self.subTest(page=name or "home"):
+                els = list(doc.root.iter())
+                self.assertEqual(doc.errors, [])
+                ids = [e.attrs["id"] for e in els if "id" in e.attrs]
+                self.assertEqual(len(ids), len(set(ids)), "duplicate id")
+                heads = [int(e.tag[1]) for e in els if re.fullmatch(r"h[1-6]", e.tag)]
+                self.assertEqual(heads.count(1), 1)
+                self.assertEqual(sum(e.tag == "main" for e in els), 1)
+                for e in els:
+                    if e.tag in ("a", "button"):
+                        self.assertTrue(e.attrs.get("aria-label") or e.text().strip(), e.attrs)
+                    if e.attrs.get("role") == "region":
+                        self.assertEqual(e.attrs.get("tabindex"), "0")
+                        self.assertTrue(e.attrs.get("aria-labelledby") or e.attrs.get("aria-label"))
+                    if e.tag == "script":
+                        self.assertFalse(e.text().strip(), "no inline scripts")
+                    for attr in ("src", "srcset", "poster"):
+                        self.assertNotRegex(e.attrs.get(attr, ""), r"^(https?:)?//")
+                text = doc.root.text()
+                self.assertNotIn("npx yonk-cli setup", text)
+                self.assertIsNone(re.search(r"cargo install yonk(?! --version)", text))
+                self.assertIsNone(re.search(r"\byonk-[a-z0-9]*[0-9][a-z0-9]*\b(?<!yonk-1)", text), "an issue id")
+                titles.append(next(e for e in els if e.tag == "title").text())
+                descriptions.append(next(e.attrs["content"] for e in els if e.attrs.get("name") == "description"))
+        self.assertEqual(len(titles), len(set(titles)), "each page has its own title")
+        self.assertTrue(all(d.strip() for d in descriptions))
+
+    def test_links_between_pages_resolve(self):
+        ids = {name: {e.attrs["id"] for e in doc.root.iter() if "id" in e.attrs} for name, doc in self.pages.items()}
+        for name, doc in self.pages.items():
+            for e in doc.root.iter():
+                for attr in ("href", "src"):
+                    url = e.attrs.get(attr)
+                    if url is None or e.tag == "use" or re.match(r"[a-z]+:", url):
+                        continue
+                    path, _, anchor = url.partition("#")
+                    target = (self.out / name / path).resolve()
+                    where = f"{name or 'home'}: {url}"
+                    self.assertTrue(target.exists() and target.is_relative_to(self.out.resolve()), where)
+                    page = target.relative_to(self.out.resolve()).as_posix().removeprefix(".")
+                    if target.is_dir():
+                        self.assertIn(page, self.pages, where)
+                    if anchor and page in ids:
+                        self.assertIn(anchor, ids[page], where)
+
+    def test_links_to_the_repo_point_at_files_that_exist(self):
+        for name, doc in self.pages.items():
+            for e in doc.root.iter():
+                m = re.match(re.escape(build_site.REPO_URL) + r"/(?:blob|tree)/main/([^#]*)", e.attrs.get("href", ""))
+                if m:
+                    self.assertTrue((ROOT / m[1]).exists(), f"{name}: {e.attrs['href']}")
+
+    def test_every_command_has_a_page(self):
+        cli = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+        names = {n.split()[0] for n in re.findall(r"^## `yonk ([^`]+)`$", cli, re.M)}
+        self.assertEqual({p.removeprefix("docs/cli/") for p in self.pages if p.startswith("docs/cli/")}, names)
+        # Nothing of `--help` is lost on the way: every option is on the page.
+        for name in ("check", "claim", "queue", "verify"):
+            section = build_site.cli_commands()[name]
+            text = self.pages[f"docs/cli/{name}"].root.text()
+            for option in set(re.findall(r"^ +(?:-\w, )?(--[\w-]+)", section, re.M)):
+                if option not in ("--output-mode", "--budget", "--cursor", "--dry-run", "--help"):
+                    self.assertIn(option, text, name)
+        index = self.pages["docs/cli"].root.text()
+        for option in ("--output-mode", "--budget", "--cursor", "--dry-run"):
+            self.assertIn(option, index)
+
+    def test_sitemap_lists_every_page(self):
+        found = re.findall(r"<loc>([^<]+)</loc>", (self.out / "sitemap.xml").read_text())
+        self.assertEqual(sorted(found), sorted(build_site.SITE_URL + (f"{p}/" if p else "") for p in self.pages))
+
+    def test_terminal_output_is_what_yonk_prints(self):
+        binary = yonk_binary()
+        if binary is None:
+            self.skipTest("no yonk binary: run cargo build -p yonk or set YONK_BIN")
+        spec = importlib.util.spec_from_file_location("sessions", SITE / "data" / "sessions.py")
+        sessions = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sessions)
+        saved = build_site.sessions()
+        now = sessions.record(binary)
+
+        def timeless(value) -> str:
+            # A slow machine may print "1m ago" or "119m".
+            return re.sub(r"\d+m (ago|\))|in \d+m", "TIME", json.dumps(value, indent=1))
+
+        self.assertEqual(timeless(now), timeless(saved), "run python3 site/data/sessions.py")
+        # The Checks page says plain git merged each pair (sessions.py fails if
+        # it did not) and that yonk stops on all but the last.
+        self.assertEqual([saved["breaks"][k]["exit"] for k, *_ in build_site.BREAK_TEXT], [2, 2, 2, 2, 2, 0])
+
+    def test_queue_page_shows_a_break_that_tests_alone_miss(self):
+        # sessions.py fails if a pull request does not pass on its own.
+        q = build_site.sessions()["queue"]
+        run, report = q["run"][1]["out"], q["wait"][0]["out"]
+        for line in ("landed #11", "ejected #12", "landed #13"):
+            self.assertIn(line, run)
+        self.assertIn("expected 1200 cents, got 12.0 cents", report)
+        self.assertEqual(q["policy"][1]["exit"], 1)
+        text = self.pages["queue"].root.text()
+        self.assertIn("67002 billed minutes in 10 days", text)
+
+    def test_no_page_says_that_yonk_audit_records_merges(self):
+        # `yonk audit` reads a log that nothing writes to yet.
+        for name in ("", "checks", "queue", "tools", "benchmark"):
+            self.assertNotIn("audit", self.pages[name].root.text().lower(), name)
+
+    def test_checks_page_states_the_measured_catch_rate(self):
+        doc = (ROOT / "bench/main-breaks/fourth/README.md").read_text(encoding="utf-8")
+        text = re.sub(r"\s+", " ", self.pages["checks"].root.text())
+        self.assertIn("flags 3 of 13 real breaks, and wrongly fails 1 of 200 ordinary merges", re.sub(r"\s+", " ", doc))
+        self.assertIn("flagged 3 of 13 merges that broke main, and wrongly failed 1 of 200 ordinary ones", text)
+
+    def test_human_merge_data_matches_docs_benchmark(self):
+        d = json.loads((SITE / "data" / "human-merges.json").read_text())
+        doc = (ROOT / "docs" / "BENCHMARK.md").read_text().replace("**", "")
+        code = next(line for line in doc.splitlines() if line.startswith(f"| Code ({d['code_files']}) |"))
+        for t in d["tools"]:
+            share = f"{100 * t['removed'] / d['files']:.1f}%"
+            self.assertIn(f"| {t['name']} | {t['removed']} | {share} | {t['added']} |", doc)
+        self.assertEqual(code.split("|")[2:5], [f" {n} " for n in (40, 39, 70)])
+        self.assertEqual({t["name"].split()[0]: t["code"] for t in d["tools"]}, {"Yonk": 40, "weave": 39, "Mergiraf": 70})
 
     # Playground ----------------------------------------------------------
 
@@ -423,11 +577,12 @@ class SiteTest(unittest.TestCase):
         src = self.fake_playground("pg")
         out = build_site.build(self.tmp / "with-pg", playground=src, require_playground=True)
         html = (out / "index.html").read_text(encoding="utf-8")
-        self.assertIn('href="playground/"', html)
+        self.assertIn('href="./playground/"', html)
         for name in build_site.PLAYGROUND_FILES:
             self.assertEqual((out / "playground" / name).read_bytes(), (src / name).read_bytes(), name)
         # Everything the page and its modules load is in the published directory.
         page = (out / "playground/index.html").read_text(encoding="utf-8")
+        page = re.sub(r'<link rel="canonical"[^>]*>', "", page)
         refs = re.findall(r'(?:src|<link[^>]*href)="([^"]+)"', page)
         for js in ("playground.js", "examples.js", "share.js"):
             text = (out / "playground" / js).read_text(encoding="utf-8")
@@ -435,6 +590,15 @@ class SiteTest(unittest.TestCase):
         self.assertGreaterEqual(len(refs), 4, refs)
         for ref in refs:
             self.assertTrue((out / "playground" / ref).is_file(), ref)
+
+    def test_playground_has_the_site_header_and_footer(self):
+        def frame(name, tag):
+            page = (self.out / name / "index.html").read_text(encoding="utf-8")
+            part = page[page.index(f"<{tag}"):page.index(f"</{tag}>")]
+            return re.sub(r' aria-current="page"', "", part)
+
+        for tag in ("header", "footer"):
+            self.assertEqual(frame("playground", tag), frame("checks", tag))
 
     def test_no_playground_link_without_the_bundle(self):
         src = self.fake_playground("pg-unbuilt")
@@ -450,7 +614,8 @@ class SiteTest(unittest.TestCase):
     def test_benchmark_table_matches_the_data(self):
         path, data = build_site.load_bench()
         rows, totals = build_site.bench_rows(data)
-        body = self.html.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+        table = self.bench.split('id="bench-caption"', 1)[1]
+        body = table.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
         trs = re.findall(r"<tr>(.*?)</tr>", body)
         self.assertEqual(len(trs), len(rows))
         for tr, row in zip(trs, rows):
@@ -460,24 +625,53 @@ class SiteTest(unittest.TestCase):
                     row["conflicts_added"]]
             self.assertEqual(cells[:5], [f"{n:,}" for n in want])
             self.assertEqual(cells[5], f'{row["git_conflicted_merges"]:,} / {row["yonk_conflicted_merges"]:,}')
-        foot = self.html.split("<tfoot>", 1)[1]
+        foot = table.split("<tfoot>", 1)[1]
         self.assertIn(f'<td class="num">{totals["git_conflicts"]:,}</td>', foot)
-        self.assertIn(f"{totals['merges']:,} real merges", self.html)
+        self.assertIn(f"{totals['merges']:,} real merges", self.bench)
 
-    def test_checked_in_data_matches_docs_benchmark(self):
-        # site/data/benchmark.json is a transcription: every repo row must
-        # appear, with the same numbers, in docs/BENCHMARK.md.
-        data = json.loads((SITE / "data" / "benchmark.json").read_text())
+    def test_the_run_shown_is_the_docs_headline_run(self):
         doc = (ROOT / "docs" / "BENCHMARK.md").read_text()
-        for repo in data["repos"]:
-            s = repo["summary"]
-            row = (f"| {repo['name']} (`{repo['commit']}`) | {s['merges']} | {s['git_conflicts']} | "
-                   f"{s['conflicts_removed']} | {s['conflicts_added']} | "
-                   f"{s['git_conflicted_merges']} / {s['yonk_conflicted_merges']} | {repo['seconds']} s |")
+        self.assertIn(f"<!-- bench-table: {build_site.BENCH.relative_to(ROOT).as_posix()} -->", doc)
+        _, totals = build_site.bench_rows(build_site.load_bench()[1])
+        self.assertIn(f"<strong>{totals['conflicts_removed']}</strong> of {totals['git_conflicts']}", self.html)
+
+    def test_bars_match_the_data(self):
+        kinds, _, _ = build_site.by_kind_totals(build_site.load_bench()[1])
+        for kind in ("code", "config", "changelog"):
+            c = kinds[kind]
+            self.assertIn(f"<span>{c['removed']} of {c['git_conflicts']}</span>", self.html)
+        widths = [float(w) for w in re.findall(r"width:([\d.]+)%", self.html)]
+        self.assertTrue(widths and all(0 < w <= 100 for w in widths), widths)
+
+    def test_agent_pr_data_matches_docs_benchmark(self):
+        d = json.loads((SITE / "data" / "agent-prs.json").read_text())
+        doc = (ROOT / "docs" / "BENCHMARK.md").read_text()
+        for t in d["tools"]:
+            row = f"| {t['name']} | {t['removed']} | {t['share']} | {t['checked']} | {t['wrong']} | {t['unsure']} |"
             self.assertIn(row, doc)
+            self.assertIn(f"{t['removed']} merged, {t['wrong']} wrong", self.html)
+
+    def test_demo_board_is_what_yonk_demo_prints(self):
+        saved = (SITE / "data" / "demo.txt").read_text()
+        board = self.html.split('<table class="board">', 1)[1].split("</table>", 1)[0]
+        self.assertEqual(board.count('<th scope="row">'), 8)
+        self.assertEqual((board.count('class="badge bad"'), board.count('class="badge missed"'),
+                          board.count('class="badge ok"')), (3, 1, 1))
+        # The page quotes the finding word for word.
+        flag = next(line for line in saved.splitlines() if "yonk flags" in line)
+        finding = self.html.split('<div class="finding">', 1)[1].split("</div>", 1)[0]
+        words = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", finding)).strip()
+        self.assertEqual(flag.strip().replace("yonk flags ", "").replace("`", ""), words)
+        binary = yonk_binary()
+        if binary is None:
+            self.skipTest("no yonk binary: run cargo build -p yonk or set YONK_BIN")
+        r = subprocess.run([str(binary), "demo"], capture_output=True, text=True,
+                           env={**os.environ, "YONK_AGENT": "0"})
+        rows = [m.groups() for m in map(build_site.DEMO_ROW.match, r.stdout.splitlines()) if m]
+        self.assertEqual(rows, [m.groups() for m in map(build_site.DEMO_ROW.match, saved.splitlines()) if m])
 
     def test_bad_benchmark_totals_fail_the_build(self):
-        _, data = build_site.load_bench(SITE / "data" / "benchmark.json")
+        _, data = build_site.load_bench()
         data = json.loads(json.dumps(data))
         data["totals"]["git_conflicts"] += 1
         with self.assertRaises(build_site.BuildError):
@@ -504,7 +698,7 @@ class SiteTest(unittest.TestCase):
         path.write_text(json.dumps(results))
         out = build_site.build(self.tmp / "dist-results", path)
         page = (out / "index.html").read_text()
-        self.assertIn("Over 10 real merges in 1 open-source repository", page)
+        self.assertIn("We replayed 10 real merges from 1 open-source repository", page)
         self.assertNotIn("c/d", page)
         self.assertEqual(parse(page).errors, [])
 
@@ -520,7 +714,7 @@ class SiteTest(unittest.TestCase):
         rows, totals = build_site.bench_rows(data)
         self.assertEqual((rows[0]["conflicts_added"], totals["caught_breaks"]), (0, 2))
         page = self.build_page(data, "caught")
-        self.assertIn("left 0 files conflicted that Git had merged. It also flagged 2 files", page)
+        self.assertIn("left 0 files in conflict that Git had merged correctly. It also stopped 2 that", page)
         bad = json.loads(json.dumps(data))
         bad["repos"][0]["summary"]["caught_breaks"] = 1
         with self.assertRaises(build_site.BuildError):
@@ -558,7 +752,7 @@ class SiteTest(unittest.TestCase):
         page = (build_site.build(self.tmp / f"dist-{name}", path) / "index.html").read_text()
         self.assertEqual(parse(page).errors, [])
         self.assertNotIn("{{", page)
-        return page
+        return (self.tmp / f"dist-{name}" / "benchmark/index.html").read_text()
 
     def test_by_kind_section(self):
         page = self.build_page(self.by_kind_fixture(), "by-kind")
@@ -574,9 +768,7 @@ class SiteTest(unittest.TestCase):
         self.assertEqual(cells["docs"], ["1", "0", "0.0%", "0"])
         self.assertNotIn("other", cells)  # no conflicts of that kind at all
         self.assertEqual(cells["All kinds"], ["29", "12", "41.4%", "1"])
-        self.assertIn("17 of the 29 files Git left conflicted were not code.", page)
-        # Placed after the per-repo table, whose total it repeats.
-        self.assertLess(page.index('id="bench-caption"'), page.index('id="kind-caption"'))
+        self.assertIn("<span>3 of 12</span>", page)
         self.assertIn('<td class="num">29</td>', page.split("<tfoot>", 1)[1])
 
         # Sums are also computed straight from the data.
@@ -607,11 +799,7 @@ class SiteTest(unittest.TestCase):
         self.assertIsNone(build_site.by_kind_totals(data))
         page = self.build_page(data, "no-kinds")
         self.assertNotIn("kind-caption", page)
-        self.assertNotIn("By kind of file", page)
-        self.assertEqual(page.count("<table>"), 1)
-        # site/data/benchmark.json, the fallback data, has no by_kind either.
-        _, fallback = build_site.load_bench(SITE / "data" / "benchmark.json")
-        self.assertEqual(build_site.by_kind_fields(fallback), {"BENCH_BY_KIND": ""})
+        self.assertNotIn("<strong>Changelogs</strong>", page)
 
     # Hero ----------------------------------------------------------------
 
@@ -628,9 +816,7 @@ class SiteTest(unittest.TestCase):
         self.assertEqual(r.stdout, (SITE / "hero" / "git.ts").read_text())
 
     def test_hero_yonk_result_is_real(self):
-        candidates = [os.environ.get("YONK_BIN"), ROOT / "target" / "debug" / "yonk",
-                      ROOT / "target" / "release" / "yonk", shutil.which("yonk")]
-        binary = next((Path(c) for c in candidates if c and Path(c).is_file()), None)
+        binary = yonk_binary()
         if binary is None:
             self.skipTest("no yonk binary: run cargo build -p yonk or set YONK_BIN")
         d = Path(tempfile.mkdtemp(dir=self.tmp))

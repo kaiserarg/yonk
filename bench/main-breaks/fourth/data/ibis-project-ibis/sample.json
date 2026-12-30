@@ -1,0 +1,153 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "ibis-project/ibis",
+ "pool": 473,
+ "merges": [
+  {
+   "merge": "4164265eea9bd6c5008612b90f02f68f8b2d4cd0",
+   "pr": 11101,
+   "kind": "squash",
+   "base": "57d79b707fb7406cd5ba81441ef660233e4f145c",
+   "head": "0850d83320214c57a40c295a00c45c16b002741f",
+   "merge_base": "20bec137463d0dba71e741247624119b7a7b3452",
+   "title": "feat(api): expose DataType publicly at ibis.DataType (#11101)",
+   "same_tree": true
+  },
+  {
+   "merge": "1be350940f3417f85e21094e60b19bec1858c9ad",
+   "pr": 10662,
+   "kind": "squash",
+   "base": "3363771238e0a53ab67cece344ba8996fec4db4d",
+   "head": "58c7b6ac943be900bb8b6e73f418ca5fdb824909",
+   "merge_base": "482d04ab90570df5e4b798697b485a84834a4511",
+   "title": "fix(deps): update dependency sqlglot to >=23.4,<26.2 (#10662)",
+   "same_tree": true
+  },
+  {
+   "merge": "81819af0843a6388142dd1e5bd3d1d06f13e45c7",
+   "pr": 10869,
+   "kind": "squash",
+   "base": "269cdfebc42934d3fca138c4ce7515fa4a3c0e76",
+   "head": "e87a0a79457262982fbd4de8f0ced275f94fae04",
+   "merge_base": "869a5e5a6d82b01de298b9424577267f41ffce32",
+   "title": "chore(deps): update bitnami/minio docker tag to v2025.2.18 (#10869)",
+   "same_tree": true
+  },
+  {
+   "merge": "7192ded6d49694db51dc81307b937de2398900cf",
+   "pr": 11556,
+   "kind": "squash",
+   "base": "a6fe19dfdb053809c18a1b637ad8995cc5f882ec",
+   "head": "acec6ea4f31157133d7c4e2e4b9013993748134e",
+   "merge_base": "91839fc6958d5c46c1a910cb13a61c7e70301de0",
+   "title": "chore(deps): update mariadb docker tag to v12 (#11556)",
+   "same_tree": true
+  },
+  {
+   "merge": "70de1a19f274828c7d1f8746b559a276eeb174f5",
+   "pr": 11458,
+   "kind": "squash",
+   "base": "8803dc480cc143696bb46766b4e6b2bc8e2fb9bb",
+   "head": "cdd6471a738aeb400796d8591da69ef89bff5b8b",
+   "merge_base": "1cdfc8d2e7e50c1d5d726baba3f105fb31e2fe93",
+   "title": "perf(mutate): skip dereferencing cols preserved in .mutate (#11458)",
+   "same_tree": true
+  },
+  {
+   "merge": "6b9f80c78e70c9013633ef89e5073a2081c49990",
+   "pr": 11524,
+   "kind": "squash",
+   "base": "8998195e87b6e73f2dc06f57d1fb5fdf6f3c327f",
+   "head": "6a5be040296619a6d5d8b052e04406623d571f2b",
+   "merge_base": "39fb046c14f8a794f44b8786ace1fd4c8fb6c25b",
+   "title": "chore(deps): bump and relock (#11524)",
+   "same_tree": true
+  },
+  {
+   "merge": "a83cfef0f6b84f3dbb83ca55682100f32488d7c2",
+   "pr": 11595,
+   "kind": "squash",
+   "base": "21eb46e7501ce4de6f41e227056a408477e194dd",
+   "head": "f269e857f2fca5ec3b8ba63c6c530b02bea0f310",
+   "merge_base": "aa16d0885ff62ac92ec1027a245158896f74cc0d",
+   "title": "feat(singlestoredb): add SingleStoreDB backend (#11595)",
+   "same_tree": true
+  },
+  {
+   "merge": "2b2b51143a6a69baf947ec8661ff6c5360ed8edf",
+   "pr": 11496,
+   "kind": "squash",
+   "base": "1a5b1a2be984f95b93a688d1bf32b1deed89413f",
+   "head": "2ccda95e48914e5b5bc77d0655090c9583d5d90f",
+   "merge_base": "226877059b6e0d7f00ca2c38a4a19f9a9c8efab1",
+   "title": "chore(deps): bump and relock dependencies (#11496)",
+   "same_tree": true
+  },
+  {
+   "merge": "9eb90ace3969b026cae58ba8b974bb3814feb3ec",
+   "pr": 11463,
+   "kind": "squash",
+   "base": "8e227ace1cde8d7e2ecb7b7f64eba6f528fd7d6e",
+   "head": "8b7f762e9c0e71dee7587b12141a6f2b72954921",
+   "merge_base": "5df61317e9832cf9de6ec8cc7bb1557efe03d037",
+   "title": "chore(dev-deps): add `pystack` tool for debugging gc (#11463)",
+   "same_tree": true
+  },
+  {
+   "merge": "3908d358086eedc7dba2c30384b70e7752a52b98",
+   "pr": 11157,
+   "kind": "squash",
+   "base": "0931f8342755861b19608d59a2fecdf102fc6495",
+   "head": "26b914cc163851ce4efbc12970be8727a1726f2d",
+   "merge_base": "69e1e6f7e86114fa1cf48f4e4828a49fcbc12b50",
+   "title": "chore(deps): update astral-sh/setup-uv action to v6 (#11157)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "8b9b143d57d12bfb534e26e84c1a02d83829e174",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "35f2b9decb5cac0aa736276894a63f58db47495a",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2a9470459ec818b36f74d88d76fc68a82e944915",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "123786edba5d257ac0e465c45bd39d7474e4a853",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "20bec137463d0dba71e741247624119b7a7b3452",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "bb0f354405006ddb53054fec923e560d726cb58e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0263eca14831d252b61cb770f65b81c48a7dbc24",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9aac48233972913685d81697be69952e17fb7923",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d603320f574a68fe4dffb1a12d17d5aa72bbbd85",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "5757caa4a2cefd1b64aee9ea502bab615fb67eb9",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "e54b306e3f6faacd16d91851c0718b3079c82912",
+   "reason": "main had not moved"
+  }
+ ]
+}

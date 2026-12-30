@@ -1,0 +1,69 @@
+<!-- title: Checks: find the merge that only looks clean | Yonk -->
+<!-- description: yonk check reads a whole merge and names breaks that Git lets through: a call to a renamed function, a missing argument, a dependency that is gone. Runs in a Git hook and on pull requests. -->
+<section class="band intro" aria-labelledby="page-title">
+  <h1 id="page-title">Git said clean. The build says no.</h1>
+  <p>Two branches can each be right and still break when they meet. <code>yonk check</code> reads the merged result, compares it with what each side changed, and names the line that no longer holds.</p>
+  <div class="cta"><div class="cmd"><code>yonk check</code><button type="button" data-copy="yonk check" hidden>Copy</button></div></div>
+</section>
+
+<section class="band tight" aria-labelledby="breaks-title">
+  <div class="lead wide">
+    <h2 id="breaks-title">Every one of these merged without a conflict</h2>
+    <p>Each pair of changes was merged with plain Git, which reported nothing. The last line is what <code>yonk check</code> printed.</p>
+  </div>
+  {{BREAKS}}
+</section>
+
+<section class="grey" aria-labelledby="more-title"><div class="band">
+  <div class="lead wide">
+    <h2 id="more-title">It follows names past the code</h2>
+    <p>A merge breaks in config as easily as in code. The same check covers these too.</p>
+  </div>
+  <dl class="grid3">
+    <div><dt>TypeScript and JavaScript</dt><dd>A missing <code>await</code> on a function that became async, a <code>switch</code> that misses a new enum member, a required prop left out, a CSS module class that is gone.</dd></div>
+    <div><dt>Python</dt><dd>A missing <code>await</code>, an import of something that moved, one package pinned to two versions, two Django or Alembic migrations on the same parent.</dd></div>
+    <div><dt>Go</dt><dd>A type that no longer satisfies its interface, an import nothing uses after both sides removed a use, a function defined in two files of one package.</dd></div>
+    <div><dt>Rust</dt><dd>A <code>match</code> without the new variant, a struct literal without the new field, a Cargo feature that was renamed.</dd></div>
+    <div><dt>Java</dt><dd>An <code>@Override</code> of a method that is gone, a <code>switch</code> that misses a new constant, a write to a variable that became <code>final</code>.</dd></div>
+    <div><dt>Config and build files</dt><dd>npm scripts, <code>package-lock.json</code>, GitHub Actions jobs, Compose services, Dockerfile stages, Makefile targets, Terraform names, Protobuf field numbers, OpenAPI schemas, SQL migration numbers.</dd></div>
+  </dl>
+</div></section>
+
+<section class="band" aria-labelledby="where-title">
+  <div class="lead wide">
+    <h2 id="where-title">Run it where the merge happens</h2>
+  </div>
+  <div class="ways">
+    <div>
+      <h3>In your repo, before the commit</h3>
+      <p><code>yonk init</code> installs Git hooks. A merge, or a cherry-pick you finish by hand, that would break stops before it is committed. A rebase is checked when it ends, and reported.</p>
+      <div class="cmd"><code>yonk init --agent</code><button type="button" data-copy="yonk init --agent" hidden>Copy</button></div>
+    </div>
+    <div>
+      <h3>Between any two branches</h3>
+      <p>Merges them in memory and checks the result. Your worktree stays as it is.</p>
+      <div class="cmd"><code>yonk check --base main --head my-branch</code><button type="button" data-copy="yonk check --base main --head my-branch" hidden>Copy</button></div>
+    </div>
+    <div>
+      <h3>On merges you already made</h3>
+      <p>Replays the last merges on your branch and lists the ones that had a break.</p>
+      <div class="cmd"><code>yonk check --history 50</code><button type="button" data-copy="yonk check --history 50" hidden>Copy</button></div>
+    </div>
+    <div class="wide">
+      <h3>On every pull request</h3>
+      <p>The GitHub Action adds each finding as a warning on the line. It only fails the job if you set <code>strict: true</code>. When a pull request conflicts, it comments whether Yonk would merge it.</p>
+      <div class="panel"><pre tabindex="0" role="region" aria-label="GitHub Actions workflow"><code>{{ACTION_YAML}}</code></pre></div>
+    </div>
+  </div>
+</section>
+
+<section class="grey" aria-labelledby="limits-title"><div class="band split start">
+  <div class="lead"><h2 id="limits-title">What it misses</h2></div>
+  <div class="lead">
+    <p>It doesn&rsquo;t catch most breaks yet. In 20 public repositories it had never been tuned on, <code>yonk check</code> flagged 3 of 13 merges that broke main, and wrongly failed 1 of 200 ordinary ones. <a href="{{REPO}}/blob/main/bench/main-breaks/fourth/README.md">Every case is listed</a>.</p>
+    <p>The check reads syntax and compares names. It is not a type checker, so keep running your build and your tests.</p>
+    <p>It misses uses through strings, reflection or computed names, and anything in a file that does not parse. It can raise a false alarm when an unrelated thing has the same name.</p>
+    <p>When both sides edit one function, it asks for a review and lets the merge through. Add <code>--strict</code> to stop on those as well.</p>
+    <p><a class="more" href="{{ROOT}}docs/cli/check/">Every option of yonk check</a></p>
+  </div>
+</div></section>

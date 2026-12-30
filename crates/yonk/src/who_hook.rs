@@ -16,7 +16,7 @@
 //!
 //! "Other agents" means every agent id but this one, resolved as
 //! `yonk claim --auto` resolves it (`$YONK_AGENT_ID`, else `$YONK_AGENT`,
-//! else the worktree path), so the claims the auto-claim hook makes for this
+//! else the worktree path plus this clone's random id), so the claims the auto-claim hook makes for this
 //! agent never warn it about itself.
 
 use std::io::Read;
@@ -64,7 +64,7 @@ pub fn run(args: &WhoArgs) -> ExitCode {
 fn from_hook(input: &[u8], args: &WhoArgs) -> Result<Option<Value>> {
     let file = hook_file(input).context("no file in the hook payload")?;
     let (repo, rel) = locate(&file)?;
-    let me = agent_id(None, &repo.top);
+    let me = agent_id(None, &repo);
     let target = Target {
         path: rel.clone(),
         symbol: None,
@@ -370,7 +370,7 @@ mod props {
             assert!(git_dir.starts_with(root.canonicalize().unwrap()));
             std::fs::create_dir_all(dir).unwrap();
             Fixture {
-                me: agent_id(None, &repo.top),
+                me: agent_id(None, &repo),
                 outside: TempDir::new("who-hook-outside"),
                 board,
                 root,

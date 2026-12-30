@@ -131,6 +131,31 @@ git rebase --signoff origin/main   # adds it to the commits you already made
 The email must be the commit author's. The `DCO` check on the pull request
 names any commit that lacks it.
 
+### Generated command tables
+
+The command tables in `llms.txt`, `llms-full.txt` and the agent docs under
+`integrations/` are generated from the CLI. Git merges those files with
+`merge=union` (see `.gitattributes`), which can bring back a row that main
+changed or removed. After merging or rebasing onto main, run:
+
+```bash
+cargo test -p yonk --bin yonk agent_docs
+```
+
+- If it fails with "regenerated", it has rewritten the tables: check
+  `git diff`, commit the files and rerun. In CI it only reports the drift.
+- After changing a subcommand, regenerate everything yourself with
+  `UPDATE_AGENT_DOCS=1 cargo test -p yonk --bin yonk agent_docs`.
+- The two skill references, `integrations/claude-code/skills/yonk/reference.md`
+  and `integrations/claude-plugin/skills/yonk/reference.md`, are generated
+  whole. Edit their prose in `crates/yonk/assets/reference.md` (leave its
+  command table empty), then run the `UPDATE_AGENT_DOCS=1` command above.
+  If a merge leaves both versions of a sentence in a generated copy, the same
+  command rewrites it.
+- `llms.txt`, `llms-full.txt` and `integrations/grok-build/yonk.md` hold their
+  own prose, and only their tables are repaired. Read the diff of their prose
+  after a merge, because union can keep both versions of an edited line.
+
 ## Pull requests
 
 A focused pull request, or a bug report, is welcome. Open an issue first for

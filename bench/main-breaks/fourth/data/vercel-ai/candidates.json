@@ -1,0 +1,726 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "vercel/ai",
+ "head": "930d69bf34516356d00a940c6203a3f6b0a9f4b9",
+ "first_parent_commits": 7640,
+ "matched": {
+  "repair": 22,
+  "revert": 13
+ },
+ "dropped": {
+  "old_target": 1,
+  "nothing_in_window": 10
+ },
+ "repair": [
+  {
+   "sha": "f5b34bd5f4c3953261172ee32725debabcc1bf3b",
+   "group": "repair",
+   "pr": 11866,
+   "time": 1768818326,
+   "title": "fix: build (examples) (#11866)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7c98577879710165eea83c270c48bb46a5530054",
+     "pr": 10729,
+     "hours_before": 0.2,
+     "title": "fix(provider/groq): timestamp granularities groq (#10729)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "53295a32ac206051b29f755cb17c22d0d6452ae7",
+   "group": "repair",
+   "pr": 22086,
+   "time": 1791234306,
+   "title": "chore: fix ci error in workflows test (#22086)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d9e04cbbfc928a352c9ca14ca6834abcab4d8bef",
+     "pr": 22019,
+     "hours_before": 2.5,
+     "title": "fix: prevent duplicate execution-denied results when WorkflowAgent resumes tool approval (#22019)"
+    },
+    {
+     "sha": "6accb1c932fd24a4eecd4ba175691396587cc651",
+     "pr": 20817,
+     "hours_before": 16.4,
+     "title": "refactor(workflow): extract shared agent execution boundaries (#20817)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "981fb89a1a29630c9c36c30bf425dfe80285682d",
+   "group": "repair",
+   "pr": 5686,
+   "time": 1744379108,
+   "title": "fix(rsc): use composite build (#5686)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5dbd2b999688a03f255c54c808a8999b510473e7",
+     "pr": 5680,
+     "hours_before": 4.5,
+     "title": "fix(rsc): use project references (#5680)"
+    },
+    {
+     "sha": "783d3a0454f8f49711dc4aed1e98d2ceac531359",
+     "pr": 5636,
+     "hours_before": 28.5,
+     "title": "Version Packages (canary) (#5636)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "2995db9fcc211bbd1e5ecfea3d3c7e4f06581e70",
+   "group": "repair",
+   "pr": 11809,
+   "time": 1768475709,
+   "title": "fix(examples): move file to fix build breakage (#11809)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b5dab9b49be95b9633f96d46cc29f2d6117c596d",
+     "pr": 11766,
+     "hours_before": 0.2,
+     "title": "fix(ai): maintain OpenTelemetry context across async generator yields (#11766)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4c24f8bdcfcdda9abba421e7b0c3102fe6ee0f9a",
+   "group": "repair",
+   "pr": 14616,
+   "time": 1776460353,
+   "title": "chore: update snapshot to fix CI (#14616)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bfb756d839d435e3fd0afa22135c59d4587c79f2",
+     "pr": 13744,
+     "hours_before": 1.8,
+     "title": "fix(openai, openai-compatible): send null content for tool-only assistant messages (#13744)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "17bed392e3ffae0ab2966652a1b7e1942b790d3f",
+   "group": "repair",
+   "pr": 13630,
+   "time": 1773937657,
+   "title": "fix: narrow the lint-staged glob to handle only JS/TS files (#13630)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a3fe3003c454f85f85b47a8eb02261191c896b36",
+     "pr": 13565,
+     "hours_before": 15.8,
+     "title": "Replace ESLint + Prettier with oxlint + oxfmt via Ultracite (#13565)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "918ad9acd00774ec52c9ebd317187cced8bfeb47",
+   "group": "repair",
+   "pr": 19948,
+   "time": 1787945131,
+   "title": "fix(devtools): remove build deprecation warning (#19948)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "01743eb90968abd30fa444df1addc041a9673332",
+     "pr": 19947,
+     "hours_before": 0.0,
+     "title": "fix(ai): remove tsup build warning (#19947)"
+    },
+    {
+     "sha": "f7bd9789b06fe39551e6438557fed30bbedd6877",
+     "pr": 19925,
+     "hours_before": 2.9,
+     "title": "chore(harness): update underlying adapter SDKs to their latest versions (#19925)"
+    },
+    {
+     "sha": "39e8870d56a6db952ff5bfba0d490218e09f87bc",
+     "pr": 19867,
+     "hours_before": 22.2,
+     "title": "feat(harness-grok-build): update underlying SDK and add support for `reasoningEffort` control (#19867)"
+    },
+    {
+     "sha": "9a68261a26c07c09722b9670b008bec192dacbc0",
+     "pr": 18900,
+     "hours_before": 23.6,
+     "title": "feat(open-responses): support experimental extension codecs (#18900)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "01743eb90968abd30fa444df1addc041a9673332",
+   "group": "repair",
+   "pr": 19947,
+   "time": 1787945120,
+   "title": "fix(ai): remove tsup build warning (#19947)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0a0f271cff061e1ca953ed9d14ed7d525613a4a9",
+     "pr": 19857,
+     "hours_before": 2.1,
+     "title": "Version Packages (#19857)"
+    },
+    {
+     "sha": "f7bd9789b06fe39551e6438557fed30bbedd6877",
+     "pr": 19925,
+     "hours_before": 2.9,
+     "title": "chore(harness): update underlying adapter SDKs to their latest versions (#19925)"
+    },
+    {
+     "sha": "39e8870d56a6db952ff5bfba0d490218e09f87bc",
+     "pr": 19867,
+     "hours_before": 22.2,
+     "title": "feat(harness-grok-build): update underlying SDK and add support for `reasoningEffort` control (#19867)"
+    },
+    {
+     "sha": "9a68261a26c07c09722b9670b008bec192dacbc0",
+     "pr": 18900,
+     "hours_before": 23.6,
+     "title": "feat(open-responses): support experimental extension codecs (#18900)"
+    },
+    {
+     "sha": "0379422454b95d05206a7770118b36c188c74f8e",
+     "pr": 19778,
+     "hours_before": 44.7,
+     "title": "Version Packages (#19778)"
+    },
+    {
+     "sha": "c93fa8d49ad8d2c690918a6c540c2e13d63f21ee",
+     "pr": 19748,
+     "hours_before": 47.8,
+     "title": "Version Packages (#19748)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "1e36b26e5582e4c6f6c5e3ef3e77e76cfc323bb2",
+   "group": "repair",
+   "pr": 15619,
+   "time": 1779876296,
+   "title": "fix: fix streamText tests (#15619)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6cca1126a3019f66e2943e9feb8ae42d15c76acd",
+     "pr": 15310,
+     "hours_before": 1.7,
+     "title": "feat: add timeBetweenOutputTokensMs stats (#15310)"
+    },
+    {
+     "sha": "e67d80ed8f52648a83b33a48f244ed09c0484f1c",
+     "pr": 15245,
+     "hours_before": 2.1,
+     "title": "fix: rename onFinish to onEnd (#15245)"
+    },
+    {
+     "sha": "594029eacb5cfe0c527e65e35f2ec25a11c16c8f",
+     "pr": 15479,
+     "hours_before": 9.4,
+     "title": "feat(ai): wrap the model call in telemetry context (#15479)"
+    },
+    {
+     "sha": "6c93e3660fabb3d0e99cc329f3cc6f7a8c37dab4",
+     "pr": 15551,
+     "hours_before": 17.0,
+     "title": "feat(provider-utils): add `spawnCommand` method to `Experimental_Sandbox` to allow for detached command execution (#15551)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "4500b4a1b3b79b97494aa7111d0254937d4db666",
+   "group": "repair",
+   "pr": 19049,
+   "time": 1787158784,
+   "title": "fix(harness): repair Next e2e example build (#19049)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0c60a40c6ddbdf7b3a8744df6dc67c20256408a6",
+     "pr": 19029,
+     "hours_before": 19.5,
+     "title": "feat(mcp): add mcp 2026 streamable HTTP support (#19029)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9d69c52f2cd28ee3586d8e5c91f6949f69f4af60",
+   "group": "repair",
+   "pr": 7307,
+   "time": 1752583645,
+   "title": "fix (build): fix local build inconsistencies (#7307)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9ddad417eaa83c643185134f5175cc0025f6969d",
+     "pr": 7281,
+     "hours_before": 21.7,
+     "title": "Version Packages (beta) (#7281)"
+    },
+    {
+     "sha": "30c6c26c3d033a6978ee1295143871b4518f7fed",
+     "pr": 7271,
+     "hours_before": 27.2,
+     "title": "Version Packages (beta) (#7271)"
+    },
+    {
+     "sha": "654ff2bfe9a1b0d5a8836ef36cc5c6b7798f51cb",
+     "pr": 7211,
+     "hours_before": 27.8,
+     "title": "feat (angular): Add Angular support and example (#7211)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "ed18394a4ecfbcae8ff88fdef7f27d72ecd987f5",
+   "group": "repair",
+   "pr": 19937,
+   "time": 1787941252,
+   "title": "chore: fix failing CI tests (#19937)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "23eb659f2c48dfff40336ec6c88356e4f40a0995",
+     "pr": 17782,
+     "hours_before": 0.7,
+     "title": "fix: accept array-based chat content with thinking and text parts (#17782)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "0984f0b39fb504961c9fc90526814079cdde5a3f",
+   "group": "revert",
+   "pr": null,
+   "time": 1733406903,
+   "title": "Revert \"Version Packages (#3981)\"",
+   "files": 65,
+   "target": "4ae9b6726fc6512683c11b3e4eadbf3404714d51",
+   "same_files": [
+    {
+     "sha": "4ae9b6726fc6512683c11b3e4eadbf3404714d51",
+     "pr": 3981,
+     "hours_before": 0.1,
+     "title": "Version Packages (#3981)"
+    },
+    {
+     "sha": "029381b0bc5bfb62ef0739f4915993edd89a6d2e",
+     "pr": 3984,
+     "hours_before": 0.2,
+     "title": "feat (ai/core): add ToolExecutionError type (#3984)"
+    },
+    {
+     "sha": "d49db5a5bc3c2f61b7a758091ce3de7127362330",
+     "pr": 3982,
+     "hours_before": 4.6,
+     "title": "fix (release): correct current package versions (#3982)"
+    },
+    {
+     "sha": "51d7d428006643dc878d7afb24afe9a209d03955",
+     "pr": null,
+     "hours_before": 4.8,
+     "title": "Revert \"Version Packages (#3967)\""
+    },
+    {
+     "sha": "bf04f29316e1fec87e5a6ae083d38c7dfb36e966",
+     "pr": 3979,
+     "hours_before": 5.0,
+     "title": "chore (providers/google-vertex): Remove unref'd base default provider. (#3979)"
+    },
+    {
+     "sha": "1f364b9655377dfc0a65f2d61da0208d0c1f7043",
+     "pr": 3967,
+     "hours_before": 5.2,
+     "title": "Version Packages (#3967)"
+    },
+    {
+     "sha": "a4abea00aa2e37dcdfb71e507d3f73b0e5157897",
+     "pr": 3908,
+     "hours_before": 10.9,
+     "title": "feat (provider/google-vertex): Add support for edge runtime. (#3908)"
+    },
+    {
+     "sha": "a6749586fe9c1b8fc36f13147c6efd08022e991c",
+     "pr": 3958,
+     "hours_before": 42.0,
+     "title": "feat (provider-utils): Add resolvable type and utility routine. (#3958)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "b13b5faf667d12019681bb7e7520970b55f20b58",
+   "group": "revert",
+   "pr": 17277,
+   "time": 1784102093,
+   "title": "Revert \"fix: AI Gateway usage token counts are undefined in AI SDK results\" (#17277)",
+   "files": 3,
+   "target": "880622bcd165f6910cdd803305a4a076347f60e1",
+   "same_files": [
+    {
+     "sha": "880622bcd165f6910cdd803305a4a076347f60e1",
+     "pr": 17227,
+     "hours_before": 0.2,
+     "title": "fix: AI Gateway usage token counts are undefined in AI SDK results (#17227)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bdb3cad4b79198e63436f0a03dac9f7edcf79a6d",
+   "group": "revert",
+   "pr": 7793,
+   "time": 1754406694,
+   "title": "Revert \"feat(provider): add hugging face provider support\" (#7793)",
+   "files": 23,
+   "target": "f30012565bb82871554098960d10ba838b55645e",
+   "same_files": [
+    {
+     "sha": "f30012565bb82871554098960d10ba838b55645e",
+     "pr": 7771,
+     "hours_before": 5.0,
+     "title": "feat(provider): add hugging face provider support (#7771)"
+    },
+    {
+     "sha": "91885c6883b06f1b8f0d167b4a633e2d00450abb",
+     "pr": 7780,
+     "hours_before": 7.0,
+     "title": "chore(docs): remove chrome ai provider documentation (#7780)"
+    },
+    {
+     "sha": "2dc67535e2e511a81ae0e8ef3bdd43df00773bc8",
+     "pr": 7751,
+     "hours_before": 23.6,
+     "title": "docs: add a2a community provider (#7751)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "51d7d428006643dc878d7afb24afe9a209d03955",
+   "group": "revert",
+   "pr": null,
+   "time": 1733389646,
+   "title": "Revert \"Version Packages (#3967)\"",
+   "files": 63,
+   "target": "1f364b9655377dfc0a65f2d61da0208d0c1f7043",
+   "same_files": [
+    {
+     "sha": "1f364b9655377dfc0a65f2d61da0208d0c1f7043",
+     "pr": 3967,
+     "hours_before": 0.4,
+     "title": "Version Packages (#3967)"
+    },
+    {
+     "sha": "a4abea00aa2e37dcdfb71e507d3f73b0e5157897",
+     "pr": 3908,
+     "hours_before": 6.2,
+     "title": "feat (provider/google-vertex): Add support for edge runtime. (#3908)"
+    },
+    {
+     "sha": "a6749586fe9c1b8fc36f13147c6efd08022e991c",
+     "pr": 3958,
+     "hours_before": 37.2,
+     "title": "feat (provider-utils): Add resolvable type and utility routine. (#3958)"
+    },
+    {
+     "sha": "99d6d0d366cd856982c4494a9b838805828ed191",
+     "pr": 3966,
+     "hours_before": 43.8,
+     "title": "Version Packages (#3966)"
+    },
+    {
+     "sha": "953469c7da5a90937030ae4bf49f25fbf94b4b96",
+     "pr": 3965,
+     "hours_before": 44.1,
+     "title": "feat (ui/vue): add support for attachments in useChat (#3965)"
+    },
+    {
+     "sha": "6a324cfc5e543217fc7a50ad13dd03a0eb80559f",
+     "pr": 3963,
+     "hours_before": 47.0,
+     "title": "Version Packages (#3963)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "812fd6e1b83b3627ac8d7a8113addb36eb234a6b",
+   "group": "revert",
+   "pr": 22352,
+   "time": 1791505804,
+   "title": "Revert \"feat(heygen): add video generation provider\" (#22352)",
+   "files": 31,
+   "target": "1f1b512c1bfa2dbb5c55c65cc8b13edb0426cc10",
+   "same_files": [
+    {
+     "sha": "1f1b512c1bfa2dbb5c55c65cc8b13edb0426cc10",
+     "pr": 22342,
+     "hours_before": 1.5,
+     "title": "feat(heygen): add video generation provider (#22342)"
+    },
+    {
+     "sha": "c357e527403a894b3e9d0fe1d2e509d2c6f69dc4",
+     "pr": 22345,
+     "hours_before": 1.8,
+     "title": "chore(harness): update primary harness SDKs to their latest versions (#22345)"
+    },
+    {
+     "sha": "9be846c0af8276b360ac7e412d5197e647cd3150",
+     "pr": 21019,
+     "hours_before": 3.9,
+     "title": "feat: add a persistent WebSocket ChatTransport with correlated streaming, serialized backpressure, cancellation, validated protocol frames, explicit caller-owned lifecycle, and sequence-based resume support (#21019)"
+    },
+    {
+     "sha": "2fdbde7f4b3e817540bc7bdce33a9d5113ff9706",
+     "pr": 22310,
+     "hours_before": 8.1,
+     "title": "chore(workflow): upgrade Workflow SDK to 5.1.0 (#22310)"
+    },
+    {
+     "sha": "4bed111f7779e603a7964efd7c87894bb45be9f4",
+     "pr": 22309,
+     "hours_before": 8.6,
+     "title": "chore(deps): update dependency vercel/geistdocs to v2.9.1 (#22309)"
+    },
+    {
+     "sha": "e0fdae62c4ecb980c40e17d3fe87bacce7d14c1f",
+     "pr": 22275,
+     "hours_before": 10.1,
+     "title": "chore: update vulnerable dependencies to patched versions (#22275)"
+    },
+    {
+     "sha": "8dc39b0834776b8c93bc953d34f4e79f5665e788",
+     "pr": 20230,
+     "hours_before": 30.8,
+     "title": "chore(deps-dev): bump vite from 6.4.3 to 7.3.5 (#20230)"
+    },
+    {
+     "sha": "263bd612e915344223a40727fec7ff3aaa00ae84",
+     "pr": 22130,
+     "hours_before": 31.8,
+     "title": "chore(deps): align Angular example dependencies at 21.2.24 (#22130)"
+    },
+    {
+     "sha": "6ad3f30497b1ffbb5558b6a76cbf5cca08ac814c",
+     "pr": 22199,
+     "hours_before": 33.0,
+     "title": "chore(deps): bump modelcontextprotocol/sdk from 1.31.0 to 1.32.0 (#22199)"
+    },
+    {
+     "sha": "532b55a4f70a7484016d03f0f2388f6a21003953",
+     "pr": 22170,
+     "hours_before": 38.3,
+     "title": "chore(deps-dev): bump modelcontextprotocol/sdk from 1.31.0 to 1.32.0 in /packages/harness-acp (#22170)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "27dc59b804b04d626c85415e8a86ea8018b7ac80",
+   "group": "revert",
+   "pr": 7440,
+   "time": 1753109674,
+   "title": "Revert \"fix: Throw errors for error parts in `readUIMessageStream`\" (#7440)",
+   "files": 2,
+   "target": "3060a826dd54558d2404976fb58d9234a614ff49",
+   "same_files": [
+    {
+     "sha": "3060a826dd54558d2404976fb58d9234a614ff49",
+     "pr": 7421,
+     "hours_before": 0.5,
+     "title": "Throw errors for error parts in `readUIMessageStream` (#7421)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8c2006760f49d8de995d366ca8f26ef5dc9b8fcc",
+   "group": "revert",
+   "pr": 20055,
+   "time": 1788210483,
+   "title": "Revert \"chore: pnpm 12\" (#20055)",
+   "files": 6,
+   "target": "b9013691b0bbc4e4492af1f81d3a3fb02549cd7b",
+   "same_files": [
+    {
+     "sha": "b9013691b0bbc4e4492af1f81d3a3fb02549cd7b",
+     "pr": 20043,
+     "hours_before": 0.5,
+     "title": "chore: pnpm 12 (#20043)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f9f667cd665734c640d5214f19ed1f5b807dcd43",
+   "group": "revert",
+   "pr": 12108,
+   "time": 1769634811,
+   "title": "Revert \"fix(provider/anthropic): populate outputTokens.text field in usage\" (#12108)",
+   "files": 5,
+   "target": "2445da4020be6235d86c4b2d7af2360192ba5195",
+   "same_files": [
+    {
+     "sha": "2445da4020be6235d86c4b2d7af2360192ba5195",
+     "pr": 12073,
+     "hours_before": 26.6,
+     "title": "fix(provider/anthropic): populate outputTokens.text field in usage (#12073)"
+    },
+    {
+     "sha": "572ea127df31298935ad170659712be2cf4af338",
+     "pr": 11998,
+     "hours_before": 26.9,
+     "title": "fix(anthropic): allow custom/dynamic key for providerOptions (#11998)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "444581000202ddc4d60db6be9a6d0ff03ebab162",
+   "group": "revert",
+   "pr": 9535,
+   "time": 1760549827,
+   "title": "Revert \"build: github-scripts (#9516)\" (#9535)",
+   "files": 7,
+   "target": "c03dc5b79faa45f3feeaf44ada70ba7e636526e7",
+   "same_files": [
+    {
+     "sha": "c03dc5b79faa45f3feeaf44ada70ba7e636526e7",
+     "pr": 9516,
+     "hours_before": 1.1,
+     "title": "build: github-scripts (#9516)"
+    },
+    {
+     "sha": "71cac5f68a4da3fbd208c69da4213e32eaa9a48c",
+     "pr": 9523,
+     "hours_before": 4.6,
+     "title": "Version Packages (beta) (#9523)"
+    },
+    {
+     "sha": "a9f3c718c01b02226805f0cada8abead103c0fbb",
+     "pr": 9521,
+     "hours_before": 5.2,
+     "title": "Version Packages (beta) (#9521)"
+    },
+    {
+     "sha": "5176e398e7c0c4669a5b4cadafa77812c1323f87",
+     "pr": 9507,
+     "hours_before": 21.6,
+     "title": "docs: remove `\"vercel/ai-tsconfig\": \"workspace:*\"` from dev dependencies (#9507)"
+    },
+    {
+     "sha": "f6d0e17376e03323fad560428a53ec08ba4e0fc6",
+     "pr": 9505,
+     "hours_before": 22.5,
+     "title": "Version Packages (beta) (#9505)"
+    },
+    {
+     "sha": "bfad9ead3e50a17f02c974eb7a7953a96bd54773",
+     "pr": 9502,
+     "hours_before": 23.7,
+     "title": "fix(examples/express): specify versions to enable deployment (#9502)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "4f72ac36f24f0638186a6533a140af01e31478bd",
+   "group": "revert",
+   "pr": null,
+   "time": 1742995574,
+   "title": "Revert \"fix (provider/google-vertex): pass through auth options for vertex provider\"",
+   "files": 4,
+   "target": "e44989e4b284da66a086afe05e3eb3ae0ec3c221",
+   "same_files": [
+    {
+     "sha": "e44989e4b284da66a086afe05e3eb3ae0ec3c221",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix (provider/google-vertex): pass through auth options for vertex provider"
+    },
+    {
+     "sha": "559ac1a29627ffbb296cdabaa8b74357383f7b1e",
+     "pr": 5377,
+     "hours_before": 19.7,
+     "title": "Version Packages (#5377)"
+    },
+    {
+     "sha": "ff6cb89961ba557d9ecf7a1f0308e8c5994b297a",
+     "pr": 5354,
+     "hours_before": 44.5,
+     "title": "Version Packages (#5354)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "f7295cb224a226db30b53320dfce8ed04ada6108",
+   "group": "revert",
+   "pr": 13172,
+   "time": 1772815877,
+   "title": "Revert \"fix(security): prevent streaming tool calls from finalizing on parsable partial JSON\" (#13172)",
+   "files": 10,
+   "target": "45b3d76b13fbc07209ce42950517ff08fb82555a",
+   "same_files": [
+    {
+     "sha": "45b3d76b13fbc07209ce42950517ff08fb82555a",
+     "pr": 13137,
+     "hours_before": 18.1,
+     "title": "fix(security): prevent streaming tool calls from finalizing on parsable partial JSON (#13137)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "84b6e6d406978e386c5fb50e23dbb1ad762b28c0",
+   "group": "revert",
+   "pr": 11871,
+   "time": 1768830048,
+   "title": "Revert \"feat(ai): expose token usage in useChat onFinish callback (#11871)",
+   "files": 10,
+   "target": "ab57783e52aeeb2237f5b0facbcdfcdc6b101159",
+   "same_files": [
+    {
+     "sha": "ab57783e52aeeb2237f5b0facbcdfcdc6b101159",
+     "pr": 11804,
+     "hours_before": 3.7,
+     "title": "feat(ai): expose token usage in useChat onFinish callback (#11804)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

@@ -1,6 +1,6 @@
 # Architecture
 
-## Merge pipeline (`yonk merge --marker-size %L %O %A %B %P`)
+## Merge pipeline (`yonk merge --marker-size %L %O %A %B %P --theirs-label=%Y`)
 
 Git calls the driver with three temp files (base, ours, theirs) and the real
 path. The driver writes the result into "ours" and exits 0 when clean, non-zero
@@ -152,8 +152,8 @@ applies when all of these hold (`deleted_method_calls` in `merge_cmd.rs`):
   commit that a rebase or cherry-pick applies (bead yonk-3ud2r). That commit
   comes from git's label for the other side (`--theirs-label=%Y`, git 2.44 or
   newer) or, without a label, from the state git keeps during a rebase or a
-  cherry-pick of several commits. The default driver passes no label, so a
-  cherry-pick of a single commit is not covered there. A picked merge commit,
+  cherry-pick of several commits. The default driver passes the label, so a
+  cherry-pick of a single commit is covered from git 2.44. A picked merge commit,
   `am`, `revert` and `stash` never are.
 - The file is code Yonk parses, its entity merge is clean, and git's own line
   merge conflicts it. Where git merges clean too, `yonk merge` says nothing.

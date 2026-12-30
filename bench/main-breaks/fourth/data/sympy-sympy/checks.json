@@ -1,0 +1,88 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "sympy/sympy",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "253955e71906a3cbfce5fbd68b556f2281f7befd",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "82adf208cdd8905b07bed6c152460d6dcc3ac3e2",
+   "status": "ok",
+   "exit": 0,
+   "files": 8,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "daaf3571d42b67466fc74b687567432b48bad9f0",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "bc9a0f2e6e39b7b6ba32528417992cfdfc62e076",
+   "status": "ok",
+   "exit": 0,
+   "files": 78,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cca60aa383104536465f57dce37a2c6da370cf30",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "410277478e711376b2f25a9e161be9e1cecc6c4c",
+   "status": "ok",
+   "exit": 0,
+   "files": 15,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a7c459d910e8bc6de9eb2b6635ba70c123ce39ce",
+   "status": "ok",
+   "exit": 0,
+   "files": 27,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0fd7bd5ac57898606e3ae28ed5df8de57d78918e",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0249235a74bb20bcff3e7795c376331207acb120",
+   "status": "ok",
+   "exit": 0,
+   "files": 27,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8e9c3a13f277fbbb30d30dda29edcfabaf4aba38",
+   "status": "ok",
+   "exit": 0,
+   "files": 14,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

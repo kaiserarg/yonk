@@ -1,0 +1,88 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "makeplane/plane",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "77c4b9c77462d15d5a105a55ae1ad438bfb0e5c0",
+   "status": "ok",
+   "exit": 0,
+   "files": 403,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f08bc5e6030cee76c927f8a472d9c63a65743c1e",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0358e9b9654d67cfe575c842f74fd0c9ae6084d1",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "81fae36c2351e01e18d946b109fb30754e2c0df0",
+   "status": "ok",
+   "exit": 0,
+   "files": 9,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ba7303b7af951207db446a090af30da16d8213b5",
+   "status": "ok",
+   "exit": 0,
+   "files": 27,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4fc79a2d7e93e769f2e6251cb4e0436b8ae4d2e7",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6157900b2314583ebcd840b9fe79e0809bd3e159",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d521eab22f4f0d3c20fc8e933173067d8ba325db",
+   "status": "ok",
+   "exit": 0,
+   "files": 95,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "1fec307f91003df96351557af32ce87891a3678a",
+   "status": "ok",
+   "exit": 0,
+   "files": 98,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fd613dc7388e39b0991f6600b06be8b69cd211cf",
+   "status": "ok",
+   "exit": 0,
+   "files": 14,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

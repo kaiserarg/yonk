@@ -1,6 +1,9 @@
 //! `yonk radar`: run the built binary against a repo with several local
 //! worktrees and branches. Local git only, no network.
 
+#[path = "../src/test_support.rs"]
+mod test_support;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Instant;
@@ -394,4 +397,85 @@ fn ten_worktrees_answer_quickly() {
     // machines get headroom so the test is not flaky.
     eprintln!("radar over 10 worktrees: {elapsed:?}");
     assert!(elapsed.as_millis() < 2000, "radar took {elapsed:?}");
+}
+
+/// Runs the pre-edit hook script on `payload`, as a harness would.
+fn run_hook(f: &Fixture, payload: serde_json::Value) -> Output {
+    use std::io::Write;
+    let script = test_support::manifest_dir().join("assets/yonk-radar.py");
+    let mut child = Command::new("python3")
+        .arg(script)
+        .current_dir(f.dir("main"))
+        .env("YONK_BIN", env!("CARGO_BIN_EXE_yonk"))
+        .env_remove("YONK_RADAR_HOOK")
+        .env_remove("YONK_AGENT_ID")
+        .env_remove("YONK_AGENT")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("python3 is installed");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// A Gemini CLI `BeforeTool` payload for `tool` on `src/a.ts`.
+fn gemini_payload(f: &Fixture, tool: &str, input: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "session_id": tool,
+        "hook_event_name": "BeforeTool",
+        "tool_name": tool,
+        "tool_input": input,
+        "cwd": f.dir("main"),
+    })
+}
+
+fn assert_blocks(out: Output) {
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(code(&out), 2, "{err}");
+    assert!(err.contains("src/a.ts is changed elsewhere"), "{err}");
+    assert!(out.stdout.is_empty(), "Gemini CLI parses stdout as JSON");
+}
+
+#[test]
+fn hook_reads_gemini_write_file() {
+    let f = three_worktrees("gemini-write");
+    let input = serde_json::json!({"file_path": "src/a.ts", "content": "x"});
+    assert_blocks(run_hook(&f, gemini_payload(&f, "write_file", input)));
+}
+
+#[test]
+fn hook_reads_gemini_replace() {
+    let f = three_worktrees("gemini-replace");
+    let input = serde_json::json!({
+        "file_path": f.dir("main").join("src/a.ts"),
+        "old_string": "return 1",
+        "new_string": "return 3",
+    });
+    assert_blocks(run_hook(&f, gemini_payload(&f, "replace", input)));
+}
+
+#[test]
+fn hook_is_silent_on_unknown_gemini_payloads() {
+    let f = three_worktrees("gemini-unknown");
+    let path = serde_json::json!({"file_path": "src/a.ts"});
+    for payload in [
+        gemini_payload(&f, "read_file", path.clone()),
+        gemini_payload(&f, "run_shell_command", path),
+        gemini_payload(&f, "write_file", serde_json::json!({"content": "x"})),
+        gemini_payload(&f, "replace", serde_json::json!({"file_path": 3})),
+        gemini_payload(&f, "replace", serde_json::json!("src/a.ts")),
+        serde_json::json!({"hook_event_name": "BeforeTool", "tool_name": ["replace"]}),
+    ] {
+        let out = run_hook(&f, payload.clone());
+        assert_eq!(code(&out), 0, "{payload}");
+        assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{payload}");
+    }
 }

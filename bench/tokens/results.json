@@ -476,6 +476,7 @@
     113
    ]
   },
+  "median_sites": 4,
   "sites_total": 823,
   "sr_calls_total": 818,
   "renames_where_grep_finds_more": 49,

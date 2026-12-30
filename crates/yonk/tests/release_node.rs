@@ -193,7 +193,6 @@ fn node_npm_is_gated_and_least_privilege() {
     );
     assert!(!job.contains("contents: write"));
     for needle in [
-        "NPM_TOKEN: ${{ secrets.NPM_TOKEN }}",
         "pattern: node-addon-*",
         "node npm/scripts/stage-node.mjs --version \"$VERSION\"",
         "flags+=(--provenance)",
@@ -276,8 +275,7 @@ fn node_npm_publishes(tag: &str, addons: &[String]) -> Option<Result<Vec<String>
             .env("GITHUB_OUTPUT", &out_file)
             .env("RUNNER_TEMP", &t.0)
             .env("FAKE_LOG", &log)
-            .env("NPM_TOKEN", "fake")
-            .env("NODE_AUTH_TOKEN", "fake");
+            .env("GITHUB_REPOSITORY", "kaiserarg/yonk");
         for (k, v) in extra {
             c.env(k, v);
         }
@@ -384,7 +382,6 @@ fn releasing_doc_describes_the_node_jobs() {
         "`node-build`",
         "`node-npm`",
         "`yonk-node` last",
-        "`yonk-node`, and the `@yonk",
     ] {
         assert!(doc.contains(needle), "docs/RELEASING.md lacks `{needle}`");
     }

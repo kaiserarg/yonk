@@ -70,6 +70,7 @@ The cap on always-loaded text is 4000 bytes per harness, checked by `crates/yonk
 | cursor | 3923 | 981 | instructions `.cursor/rules/yonk.mdc` 978, MCP tools/list (12 tools) 2945 | 0 | 0 | yes |
 | opencode | 3805 | 952 | instructions `.opencode/yonk.md` 860, MCP tools/list (12 tools) 2945 | 0 | 0 | yes |
 | grok-build | 0 | 0 | nothing (hooks only) | 0 | 0 | yes |
+| gemini-cli | 3905 | 977 | instructions `GEMINI.md` 960, MCP tools/list (12 tools) 2945 | 0 | 0 | yes |
 
 ### Before and after the footprint cut
 
@@ -82,3 +83,4 @@ The Dec 14 estimates cover individual components. For Cursor and OpenCode we est
 | cursor | 2,600 instructions + 3,100 with MCP | 981 | 0 |
 | opencode | 2,600 instructions + 3,100 with MCP | 952 | 0 |
 | grok-build | 0 (hooks only) | 0 | 0 |
+| gemini-cli | none (harness added later) | 977 | 0 |

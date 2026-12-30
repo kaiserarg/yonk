@@ -1,0 +1,121 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "formbricks/formbricks",
+ "pool": 2943,
+ "merges": [
+  {
+   "merge": "5b9bf3ff43587f1ee69e25d0ae8a6f547bb7268a",
+   "pr": 5407,
+   "kind": "squash",
+   "base": "d2f7485098a4e44653ca4336a630627a4c3ab74a",
+   "head": "28198649da31a458be8b35e3e29af99b39e63d11",
+   "merge_base": "01e57003404f5d877589765deac0615d02d33995",
+   "title": "chore(infra): increase cloudwatch elb alarm limit to 10 (#5407)",
+   "same_tree": true
+  },
+  {
+   "merge": "eff1dc599d47909077129005cf00fbe117bda293",
+   "pr": 9739,
+   "kind": "squash",
+   "base": "5e1c2ec4d3e1b6d30394dee6a431cf60063f961b",
+   "head": "55ff04e040ecc20ae2b4e852421dc049791f8c8f",
+   "merge_base": "9ba06b5c7a0b447a195beb7247a1a6e42a91ff5e",
+   "title": "fix(surveys): stop a finished survey without an ending card leaving an empty dialog [ENG-4069] (#9739)",
+   "same_tree": true
+  },
+  {
+   "merge": "5bb2cd8422f316d818a4b17bc4a0eeb6e82f5486",
+   "pr": 9412,
+   "kind": "squash",
+   "base": "35bff0d77cb4fc8938c06a59e93a144be3e7cac4",
+   "head": "744fa38e9395999ec544e03b1585067285e718a3",
+   "merge_base": "f1fc4adbc38bf49615fc13db30698c056a381a60",
+   "title": "feat(authorization): survey visibility and its operational model [ENG-3282] (#9412)",
+   "same_tree": true
+  },
+  {
+   "merge": "ee7e205d0d7144ddba3eb7b4b251812add1ac0c5",
+   "pr": 9550,
+   "kind": "squash",
+   "base": "d4ed66beb46686495fd19dc0d2e873645de45308",
+   "head": "0a7bd6af8b4ca804e274555d19b3565e66790c17",
+   "merge_base": "485013d5aba37a0824aad14d481a6d59580f30cc",
+   "title": "fix(ai): stop logging prompts and model output when an AI call fails [ENG-3720] (#9550)",
+   "same_tree": true
+  },
+  {
+   "merge": "fa0546bda2f53c3e39440dd6cc240c191e1dda10",
+   "pr": 9569,
+   "kind": "squash",
+   "base": "7088212683cfdff7fcfaf4379ea9fa6e3344097d",
+   "head": "1a1b61a0163049de6696bb78e25c2c91e6218af4",
+   "merge_base": "3ac17b3590a3127417e2c44081d515cecf564ed6",
+   "title": "feat(web): ID-free app links for marketing (/billing, /settings, /contacts, …) (#9569)",
+   "same_tree": true
+  },
+  {
+   "merge": "ba2070b638fd261f598f677339a6602ce547f14b",
+   "pr": 6874,
+   "kind": "squash",
+   "base": "75cdb25d27269c16578e81063b7309ed7c50d50b",
+   "head": "fbe853e8f8f5953f247d220016606e36ef646a78",
+   "merge_base": "6bc7db852c7946f880c4244bf95d7d06942958d4",
+   "title": "feat: add vars & hidden fields + send to verified email to followups (#6874)",
+   "same_tree": true
+  },
+  {
+   "merge": "9b489b0682d85ee0e419c1842a6fc43431356fbb",
+   "pr": 6353,
+   "kind": "squash",
+   "base": "2ee0efa1c21d65cf295ff0c5413c557503f75691",
+   "head": "26b11ae5a37b32a837d80010aae9e232181f5e34",
+   "merge_base": "0cc2606ec631762c4497f1cab3d7f3ef79f938a8",
+   "title": "chore: Optimize styling for MultiLanguageCard (#6353)",
+   "same_tree": true
+  },
+  {
+   "merge": "3e6c0818da40f3921fdea2f6fd66c2cc83a3b967",
+   "pr": 10065,
+   "kind": "squash",
+   "base": "b52ebf833e92c1205d95492dc43567760ef56706",
+   "head": "f25cb7123c3bf0ec0b07aa2776b197de56186aba",
+   "merge_base": "1837bc37dfabf0ebec661e4052bf4e02607ac8a1",
+   "title": "fix(flow-editor): say an over-long pasted expression is too long [ENG-7028] (#10065)",
+   "same_tree": true
+  },
+  {
+   "merge": "5cae0febc96c88b913ee891551961934ebf62973",
+   "pr": 4819,
+   "kind": "squash",
+   "base": "0e898db710fd85f2578a5c90f1e0779d12d9617f",
+   "head": "6408cbd8d991529add633f67cde76310545d1faf",
+   "merge_base": "8245f2f6afe2dec09167f2bf613d257b2b9a0a94",
+   "title": "fix: variables initialization in logic editor preview (#4819)",
+   "same_tree": true
+  },
+  {
+   "merge": "ac46850a248eb44ddfcab0a40ba6642f353f2eab",
+   "pr": 6102,
+   "kind": "squash",
+   "base": "6328be220a0c420aeed962ca4ea38d3571cdc4b8",
+   "head": "22ce9c426e78be64d21a2c91f21936a7345cd061",
+   "merge_base": "ce8f9de8ecf0c666d307da82f52bd16739ee716c",
+   "title": "fix: unformatted db errors in contact attribute keys management v1 API (#6102)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "764b8ec2603e33f72d643daac936bbee95272f37",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f4f2836bdb06d6e48b5d9c661b6cd65b790fcc0f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0b9a8843647f2393aa1f5dff427c8fbc90045691",
+   "reason": "main had not moved"
+  }
+ ]
+}

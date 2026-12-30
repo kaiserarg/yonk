@@ -21,13 +21,30 @@ function setState(s) {
   for (const f of fields) if (typeof s[f] === "string") $(f).value = s[f];
 }
 
-function renderMerged(text) {
-  const pre = $("merged");
+/** Git's own line merge of the same input: the engine merges a file of no known
+    kind the way `git merge` does. */
+function gitMerge(input) {
+  return merge({ ...input, path: "file.unknown" });
+}
+
+/** The lines of `text` that `side` added to base, for colouring the results. */
+function added(base, side) {
+  const old = new Set(base.split("\n"));
+  return new Set(side.split("\n").filter((l) => l.trim() && !old.has(l)));
+}
+
+function renderMerged(id, text, input) {
+  const pre = $(id);
   pre.textContent = "";
+  const a = added(input.base, input.ours);
+  const b = added(input.base, input.theirs);
   for (const line of text.split(/(?<=\n)/)) {
-    if (/^(<{7}|={7}|>{7}|\|{7})/.test(line)) {
+    const bare = line.replace(/\n$/, "");
+    const cls = /^(<{7}|={7}|>{7}|\|{7})/.test(bare) ? "marker"
+      : a.has(bare) === b.has(bare) ? "" : a.has(bare) ? "add-ours" : "add-theirs";
+    if (cls) {
       const span = document.createElement("span");
-      span.className = "marker";
+      span.className = cls;
       span.textContent = line;
       pre.append(span);
     } else {
@@ -40,22 +57,36 @@ function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-function render(r) {
-  renderMerged(r.merged);
-  const status = $("status");
-  status.className = "badge " + (r.conflicts ? "conflict" : "clean");
-  status.textContent = r.conflicts ? plural(r.conflicts, "conflict") : "clean merge";
-  status.dataset.conflicts = String(r.conflicts);
-  const lang = r.language ? r.language : "no entity parser";
-  const git = r.git_conflicts ? `git's line merge: ${plural(r.git_conflicts, "conflict")}` : "git's line merge: clean";
-  $("compare").textContent = `${lang} · ${r.strategy} · ${git}`;
+function badge(id, conflicts) {
+  const el = $(id);
+  el.className = "badge " + (conflicts ? "conflict" : "clean");
+  el.textContent = conflicts ? plural(conflicts, "conflict") : "Merged";
+  el.dataset.conflicts = String(conflicts);
+}
+
+const HOW = {
+  entity: "merged by function",
+  entry: "merged entry by entry",
+  trivial: "taken as it is, only one side changed",
+  "git-identical": "the same result as Git",
+};
+
+function render(r, git, input) {
+  renderMerged("merged", r.merged, input);
+  renderMerged("git-merged", git.merged, input);
+  badge("status", r.conflicts);
+  badge("git-status", git.conflicts);
+  const how = HOW[r.strategy === "entity" && !r.language ? "entry" : r.strategy] || (r.language || !r.conflicts ? r.strategy : "merged by line, like Git");
+  $("compare").textContent = `${r.language ? `Read as ${r.language}: ` : ""}${how}.`;
   const list = $("findings");
   list.textContent = "";
   const gitBreaks = r.git_breaks || [];
   if (!r.findings.length && !gitBreaks.length) {
     const li = document.createElement("li");
     li.className = "none";
-    li.textContent = "No semantic findings.";
+    li.textContent = r.conflicts
+      ? "The checks run once the conflict is solved."
+      : "Nothing broken found in the merged result.";
     list.append(li);
   }
   const item = (f, prefix) => {
@@ -68,7 +99,7 @@ function render(r) {
   };
   for (const f of r.findings) item(f, "");
   // Why Yonk kept a conflict where git merges cleanly: git's result breaks.
-  for (const f of gitBreaks) item(f, "in git's clean merge (so Yonk kept a conflict): ");
+  for (const f of gitBreaks) item(f, "in Git's clean result, so Yonk kept a conflict: ");
 }
 
 let pending = 0;
@@ -80,10 +111,11 @@ function scheduleMerge() {
 function run() {
   clearTimeout(pending);
   try {
-    render(merge(state()));
+    const input = state();
+    render(merge(input), gitMerge(input), input);
   } catch (e) {
     $("status").className = "badge conflict";
-    $("status").textContent = "error";
+    $("status").textContent = "Error";
     $("merged").textContent = String(e);
   }
 }
@@ -118,6 +150,12 @@ async function main() {
   });
   $("style").addEventListener("change", run);
   $("share").addEventListener("click", share);
+  $("clear").addEventListener("click", () => {
+    select.value = "";
+    setState({ base: "", ours: "", theirs: "" });
+    run();
+    $("ours").focus();
+  });
   window.addEventListener("hashchange", async () => {
     const s = await decodeState(location.hash);
     if (s) { select.value = ""; setState(s); run(); }
@@ -134,4 +172,4 @@ async function main() {
 }
 
 // For the headless-browser test (test/compare.mjs) and the curious.
-window.yonkPlayground = { merge, encodeState, decodeState, ready: main() };
+window.yonkPlayground = { merge, gitMerge, encodeState, decodeState, ready: main() };

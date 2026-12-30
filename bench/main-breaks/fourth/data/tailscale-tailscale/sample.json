@@ -1,0 +1,129 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "tailscale/tailscale",
+ "pool": 1362,
+ "merges": [
+  {
+   "merge": "da90e3d8f25d7ef53758688a04a354c9d38d9edc",
+   "pr": 17700,
+   "kind": "squash",
+   "base": "06b092388e4efb2226a264a03df14b778505278c",
+   "head": "edcebcd505e4d93475fff1ff9bcb83f2523553df",
+   "merge_base": "3c19addc21c55c83ea1f4180789784c91f2bf348",
+   "title": "cmd/k8s-operator: rename 'l' variables (#17700)",
+   "same_tree": true
+  },
+  {
+   "merge": "214b70cc1aeeee7205a22a25cce261de40e2c0d9",
+   "pr": 18355,
+   "kind": "squash",
+   "base": "db96e52d6f82e594f93eb44431a1b7fc732299be",
+   "head": "3a957745b5253d5cdb3ae7bd6a64b7e79e1385b2",
+   "merge_base": "bcceef36825278a7406dd38d2832f20540d698a0",
+   "title": "net/dns: skip DNS base config when using userspace networking (#18355)",
+   "same_tree": true
+  },
+  {
+   "merge": "d2af6a4d39adbca71792cf0f89119e513e111e1c",
+   "pr": 20463,
+   "kind": "squash",
+   "base": "689c6c2e6d24763829f9d991a9037b92d8ee9ef4",
+   "head": "acdd07176ea8ec4fdc36e712807fdc858b154429",
+   "merge_base": "f0ce89b71526c73803c61adcc14243b40c17ff50",
+   "title": "net/dns/publicdns: don't upgrade Control D port-53-only addresses to DoH (#20463)",
+   "same_tree": true
+  },
+  {
+   "merge": "641a90ea33b07e4550eb244ad02f6d1b4b30baeb",
+   "pr": 16909,
+   "kind": "squash",
+   "base": "b48d2de6ab7ad2588395e896649f4bf6bea73fcf",
+   "head": "b0e8dcde3872a34a5744a5921d907042ee5e839b",
+   "merge_base": "d4b720012987f67a3b3a636a33f89c446590c467",
+   "title": "net/sockopts,wgengine/magicsock: export socket buffer sizing logic (#16909)",
+   "same_tree": true
+  },
+  {
+   "merge": "ac74d28190e73af85fe181b81173ef686331f51c",
+   "pr": 17950,
+   "kind": "squash",
+   "base": "42a52620168f9171c378b06eecb3c8d262f85e2e",
+   "head": "057483380e6f4cc541ec47031803ca69955d6bd9",
+   "merge_base": "f1cddc6ecf4624b7608b1aeb06bd108c24687fef",
+   "title": "ipn/ipnlocal: add validations when setting serve config (#17950)",
+   "same_tree": true
+  },
+  {
+   "merge": "99aaa6e92cda572896503538e1716851358e42d6",
+   "pr": 16096,
+   "kind": "squash",
+   "base": "47dff33eac2441003a1d8ca4e98d56660f8119d4",
+   "head": "1e935edba734f67e0b8ff222de9cf26b5017367c",
+   "merge_base": "cd49faa123131414cf990e4ad6ff7e2157f2e82a",
+   "title": "ipn/ipnlocal: update PeerByID to return SelfNode and rename it to NodeByID (#16096)",
+   "same_tree": true
+  },
+  {
+   "merge": "44ec71cf94cc52e7850421d3eecee0d8a291b128",
+   "pr": 18048,
+   "kind": "squash",
+   "base": "0b4c0f208049358391b66756e4decb4b0f72177f",
+   "head": "07c7475b8e7b420f8865b72474cd5651fcc735a7",
+   "merge_base": "9c3a2aa79789542262ebae3c3d224da16dc61dbb",
+   "title": "tsnet: print state change in auth loop more responsively (#18048)",
+   "same_tree": true
+  },
+  {
+   "merge": "5d1bf805970649b1182d975737438ef301109c22",
+   "pr": 19638,
+   "kind": "squash",
+   "base": "894ff5d8eee95da2587d5623d0384a17d7efe81d",
+   "head": "7f846edf51ffccc7d7b89b29899cf9a91e68adac",
+   "merge_base": "6b729795c30f3f408b3caa983713eec1136d74ff",
+   "title": "feature/routecheck: add ts_omit_routecheck feature flag (#19638)",
+   "same_tree": true
+  },
+  {
+   "merge": "6006bc92b5d1fd6a71f776826fc8e200ebc9b755",
+   "pr": 16873,
+   "kind": "squash",
+   "base": "9c39296ab51c0088f4cf285456dbf5dd04f43f90",
+   "head": "d04f1d9fbc1b8e31200d6545dd9a75661f90b964",
+   "merge_base": "5b6c64b1873a6cb824f120343bf268d4cc6ddbf5",
+   "title": "net/{netns, netmon}: use LastKnownDefaultInterface if set and check for utun (#16873)",
+   "same_tree": true
+  },
+  {
+   "merge": "118206ab7909f0d716b9e2067ffbd987872f979f",
+   "pr": 15993,
+   "kind": "squash",
+   "base": "c4fb380f3c5f672ed11753c4771365ac3d43b14d",
+   "head": "56a7e1e46c4521b560e27e59b368c52c7460c139",
+   "merge_base": "9c52856af62074e51f125a90b4153fab61a13b00",
+   "title": "prober: update header check test (#15993)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "d334d9ba07fa8ae8abb5d39fa5a3e7a277f2dc32",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "e17abbf461c0c014da0b38ec4bf44b00f2bc7ee4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d5316a4fbb4a1105ce2ba6f92d9688452b7747cd",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3c6d17e6f114a2dc166e62b84789154b176e07c6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1ec1a60c107b919a8561a10464a635901ba51d41",
+   "reason": "main had not moved"
+  }
+ ]
+}

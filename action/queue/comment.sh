@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The queue's comment on a pull request: one per PR, updated in place.
+# The queue's comment on a pull request: one per PR, updated in place. It also
+# closes a pull request that landed as a squash commit.
 #
 # Everything comes in through the environment or a file, never an argument:
 #
@@ -7,6 +8,9 @@
 #   STATE               `queued`, `landed` or `sent back`; the last one also
 #                       for a PR that was taken out of the queue or refused
 #   BODY_FILE           Markdown file with the comment's text
+#   LANDED_HEAD         with `landed`, the head that is on main as a squash
+#                       commit: the pull request is closed if it is still its
+#                       head, and the comment says so if it is not
 #   LABEL               the queue label (default `queue`); `sent back` removes
 #                       it, so adding it again queues the PR again
 #   GH_TOKEN            token with `pull-requests: write` (or GITHUB_TOKEN)
@@ -14,7 +18,7 @@
 #   GITHUB_GRAPHQL_URL  the GraphQL API   (set by GitHub Actions)
 #
 # Needs bash and `gh`, nothing else. It always exits 0: a problem is a warning
-# on stderr, because a failed comment must not stop the queue.
+# on stderr, because a failed comment or close must not stop the queue.
 #
 # GraphQL rather than REST: `viewerDidAuthor` finds our own comment whatever
 # the token is (Actions, app or person), one request also reads the labels, and
@@ -81,7 +85,7 @@ graphql() {
 token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 url="${GITHUB_GRAPHQL_URL:-https://api.github.com/graphql}"
 pr="${PR:-}" state="${STATE:-}" label="${LABEL:-queue}" file="${BODY_FILE:-}"
-repo="${GITHUB_REPOSITORY:-}"
+repo="${GITHUB_REPOSITORY:-}" landed_head="${LANDED_HEAD:-}"
 
 if ! [[ "$pr" =~ ^[1-9][0-9]{0,8}$ ]]; then
   warn "PR is not a pull request number: '$pr'"
@@ -158,6 +162,9 @@ while :; do
   json cursor "$next"
 done
 
+# Set once the pull request has our comment, with the text of this run.
+said=''
+
 # Only with the whole list read: a comment we failed to see would be doubled.
 if [ -n "$listed" ] && [ -n "$text" ]; then
   body="$MARKER"$'\n'"$text"
@@ -165,12 +172,47 @@ if [ -n "$listed" ] && [ -n "$text" ]; then
   json body_json "$body"
   if [ -z "$comment_id" ]; then
     json id_json "$pr_id"
-    graphql "comment on #$pr" \
+    comment_id="$(graphql "comment on #$pr" \
       'mutation($id: ID!, $body: String!) {
-        addComment(input: {subjectId: $id, body: $body}) { clientMutationId }
-      }' "{\"id\":$id_json,\"body\":$body_json}" empty
+        addComment(input: {subjectId: $id, body: $body}) { commentEdge { node { id } } }
+      }' "{\"id\":$id_json,\"body\":$body_json}" '.data.addComment.commentEdge.node.id')" &&
+      said=1
   elif [ "$old" != "$body" ]; then
     json id_json "$comment_id"
+    graphql "update the comment on #$pr" \
+      'mutation($id: ID!, $body: String!) {
+        updateIssueComment(input: {id: $id, body: $body}) { clientMutationId }
+      }' "{\"id\":$id_json,\"body\":$body_json}" empty && said=1
+  else
+    said=1
+  fi
+fi
+
+# GitHub doesn't see a squash commit as a merge, so close the pull request. Only
+# after the comment says where it landed, and only if its head, read now, is the
+# one that landed: commits pushed since are not on main.
+if [ "$state" = landed ] && [ -n "$landed_head" ] && [ -n "$said" ] &&
+  now="$(graphql "read the head of #$pr, so it stays open" \
+    'query($owner: String!, $name: String!, $pr: Int!) {
+      repository(owner: $owner, name: $name) { pullRequest(number: $pr) { id state headRefOid } }
+    }' "{\"owner\":$owner_json,\"name\":$name_json,\"pr\":$pr}" \
+    '.data.repository.pullRequest | .id, .state, .headRefOid')"; then
+  {
+    IFS= read -r pr_id
+    IFS= read -r pr_state
+    IFS= read -r head
+  } <<<"$now"
+  if [ "$pr_state" != OPEN ]; then
+    : # closed already
+  elif [ "$head" = "$landed_head" ]; then
+    json id_json "$pr_id"
+    graphql "close #$pr" \
+      'mutation($id: ID!) {
+        closePullRequest(input: {pullRequestId: $id}) { clientMutationId }
+      }' "{\"id\":$id_json}" empty
+  elif [ -n "$comment_id" ]; then
+    json id_json "$comment_id"
+    json body_json "$body"$'\n\n''This pull request stays open: its head is not the commit that landed, so it may have changes that are not on the main branch.'
     graphql "update the comment on #$pr" \
       'mutation($id: ID!, $body: String!) {
         updateIssueComment(input: {id: $id, body: $body}) { clientMutationId }

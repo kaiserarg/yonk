@@ -25,7 +25,10 @@
 //! changed since `HEAD`, untracked ones included) and errors are reported.
 //!
 //! The owner is `--agent`, else `$YONK_AGENT_ID`, else `$YONK_AGENT`, else
-//! the worktree path.
+//! the worktree path plus this clone's random id
+//! ([`claim_board::default_agent_id`]). Older versions claimed under the bare
+//! path: such claims count as another agent's until they expire (their
+//! `--ttl`, 2h by default) or are released with `--agent <path>`.
 
 use std::collections::BTreeSet;
 use std::io::Read;
@@ -196,7 +199,7 @@ fn hook_file(input: &[u8]) -> Option<PathBuf> {
 /// Claim the changed entities of `files` (absolute paths inside `repo`).
 fn claim_files(repo: &Repo, files: &[PathBuf], args: &ClaimArgs) -> Result<Outcome> {
     let ttl = claims::parse_duration(&args.ttl)?;
-    let agent = agent_id(args.agent.clone(), &repo.top);
+    let agent = agent_id(args.agent.clone(), repo);
     let mut targets = BTreeSet::new();
     for file in files {
         let rel = repo.relative(file)?;
@@ -288,15 +291,15 @@ fn targets_for(rel: &str, changes: &[EntityChange]) -> Vec<Ordered> {
     out
 }
 
-/// `flag`, else `$YONK_AGENT_ID`, else `$YONK_AGENT`, else the worktree path
-/// (empty values count as unset).
-pub(crate) fn agent_id(flag: Option<String>, top: &Path) -> String {
+/// `flag`, else `$YONK_AGENT_ID`, else `$YONK_AGENT` (empty values count as
+/// unset), else [`claim_board::default_agent_id`].
+pub(crate) fn agent_id(flag: Option<String>, repo: &Repo) -> String {
     pick_agent([
         flag,
         std::env::var("YONK_AGENT_ID").ok(),
         std::env::var("YONK_AGENT").ok(),
     ])
-    .unwrap_or_else(|| top.to_string_lossy().into_owned())
+    .unwrap_or_else(|| claim_board::default_agent_id(&repo.top.to_string_lossy(), &repo.common_dir))
 }
 
 fn pick_agent(candidates: [Option<String>; 3]) -> Option<String> {

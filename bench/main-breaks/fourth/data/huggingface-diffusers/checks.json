@@ -1,0 +1,105 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "huggingface/diffusers",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "940833174b27eb8db65790ab68d50bf05b930a39",
+   "status": "ok",
+   "exit": 0,
+   "files": 18,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6549b04ec6e20b2a4afd92872a1a06a1fa2893d4",
+   "status": "ok",
+   "exit": 0,
+   "files": 662,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a6d9f6a1a9a9ede2c64972d83ccee192b801c4a0",
+   "status": "ok",
+   "exit": 0,
+   "files": 12,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4b27c4a494bb07849f8a9a509b2d268bf314f7a7",
+   "status": "ok",
+   "exit": 0,
+   "files": 9,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d36564f06ae46f5e7b32c242e7e0d24f712de67f",
+   "status": "ok",
+   "exit": 0,
+   "files": 35,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "04f215933ec6610ebc7989f7285eaec06b669fa0",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5efb81fa711863fdece9136ad10788440e658b40",
+   "status": "ok",
+   "exit": 0,
+   "files": 47,
+   "findings": [
+    {
+     "path": "src/diffusers/__init__.py",
+     "kind": "both-edited",
+     "symbol": "if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT",
+     "side": null,
+     "message": "both sides edited `if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT`; the combined change was never seen by either side, review it",
+     "line": 854
+    },
+    {
+     "path": "src/diffusers/pipelines/__init__.py",
+     "kind": "both-edited",
+     "symbol": "if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT",
+     "side": null,
+     "message": "both sides edited `if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT`; the combined change was never seen by either side, review it",
+     "line": 540
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "aad69ac2f323734a083d66fa89197bf7d88e5a57",
+   "status": "ok",
+   "exit": 0,
+   "files": 2,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3b80bcf4ada82ecfaea6400019afdf90688a4647",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0ba1f76d4dde6d25b33dbdca73b6aa21bb682c56",
+   "status": "ok",
+   "exit": 0,
+   "files": 12,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

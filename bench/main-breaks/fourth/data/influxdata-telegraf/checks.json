@@ -1,0 +1,97 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "influxdata/telegraf",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "193b9391fd7a49e185ff026b2031c17bd3066c34",
+   "status": "ok",
+   "exit": 0,
+   "files": 2,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "40e9afe57d46350ea20daefc0b369b8d56af86e5",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b7c0e7591e3a3033938d83aa89e17f1591406fff",
+   "status": "ok",
+   "exit": 2,
+   "files": 173,
+   "findings": [
+    {
+     "path": "migrations/inputs_gnmi/migration.go",
+     "kind": "broken-reference",
+     "symbol": "New",
+     "side": "ours",
+     "message": "`New` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 47
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "1242012fc6fe6bf4115c6d95d8dc56190408bdbd",
+   "status": "ok",
+   "exit": 0,
+   "files": 132,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b685a9fd0a8652d28c721b163608db1a96760609",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e113d884ecb53da71bf436f86e67414a2d4e5629",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cad989f1bfeb930b7432001ea84fbc7c2b1c2ab8",
+   "status": "ok",
+   "exit": 0,
+   "files": 26,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5c287af9add567cf4bb70677cf0888c780cecba2",
+   "status": "ok",
+   "exit": 0,
+   "files": 2,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d72e579c7c0df6130c7a0fef98d38b0a6adc64e4",
+   "status": "ok",
+   "exit": 0,
+   "files": 33,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "370f0502e86a88f8cb458d80f778699c845118e1",
+   "status": "ok",
+   "exit": 0,
+   "files": 89,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

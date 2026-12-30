@@ -1,0 +1,125 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "rancher/rancher",
+ "pool": 2182,
+ "merges": [
+  {
+   "merge": "f6deb018afae44f4528fde095bbac0bb475414c7",
+   "pr": 52216,
+   "kind": "squash",
+   "base": "e8d646855facd408e16c95cc455233541a1eedde",
+   "head": "eeb24b58f98246bb0642f73d7e0f30392ba23edb",
+   "merge_base": "0ee2a3cd4e877fbaf208f5f50f25e8a9f5de7584",
+   "title": "Remove caValidatorDedicatedCache from UserOnlyContext (#52216)",
+   "same_tree": true
+  },
+  {
+   "merge": "759050a0cab0dd8e0b79de4bf926a123045c1759",
+   "pr": 58540,
+   "kind": "squash",
+   "base": "d4e0960ba3ea792ea18e844103f42e34b74d65f3",
+   "head": "0f952aa8ba32c0102ca3fb28c5c8ecd5e9e59638",
+   "merge_base": "aa049bded514a5038fe8f9eda62a43452c94b250",
+   "title": "Update GitHub Actions actions/upload-artifact (#58540)",
+   "same_tree": true
+  },
+  {
+   "merge": "d61783103edb76cd4e446e6537d79be06114cfe6",
+   "pr": 57735,
+   "kind": "squash",
+   "base": "0a542d1ca0c237c09af91eaa54b1e014268c529c",
+   "head": "ff38ed7a4659a0d2b06b296f41af0ffb377e0d3a",
+   "merge_base": "a4779453b5afa4f5162b89e61491f174be2571c9",
+   "title": "Update module github.com/aws/aws-sdk-go-v2/service/eks to v1.102.0 (#57735)",
+   "same_tree": true
+  },
+  {
+   "merge": "3f2d8751a0227ca0b5c9e7e00c94813fd54a7fec",
+   "pr": 48677,
+   "kind": "merge",
+   "base": "add62247d89cb691957e11dd6df39a763b757632",
+   "head": "e4eb6dda24acfebeca193493ec7b30946b31f403",
+   "merge_base": "8e77d710113b100f3d4c67d3be5e52c9efe074ec",
+   "title": "[main] Update recurring runs branches and versions",
+   "same_tree": true
+  },
+  {
+   "merge": "feb4e163516dcf344415e742d275f4b39ff4a062",
+   "pr": 53154,
+   "kind": "squash",
+   "base": "831e2c2c2c07f50cb571c4625583751c4ea9cd19",
+   "head": "28010dcfa2c21a3f1dd7a8e8d562a16fa9d80a80",
+   "merge_base": "4adcdb7e739230ca2c1c854740947bf61aca18e1",
+   "title": "Fix logging (#53154)",
+   "same_tree": true
+  },
+  {
+   "merge": "d513177e119ce076bb5dbeb77088debd3897f90d",
+   "pr": 58064,
+   "kind": "squash",
+   "base": "aa3fd3c867397858d3fe93a03a1e6b75f1a24468",
+   "head": "d452717d2ee19dae877d6e984cf04bb666eec666",
+   "merge_base": "0f68322946a6b4847345dcd4fd3880d161eb7965",
+   "title": "Fix autoscaler token principals required by authentication (#58064)",
+   "same_tree": true
+  },
+  {
+   "merge": "11f4b2550ab3317ddc7d18bad23db673a3a5bb14",
+   "pr": 55087,
+   "kind": "squash",
+   "base": "e844547cdf7b2fc7686f0f2e91244729ca69b514",
+   "head": "4de9b1681660ed59f5edc4537afa96f8b365081e",
+   "merge_base": "e69897f9b6b5c5ea986667a19971c38104191908",
+   "title": "Add spec.IncludeDefaultEntry field to ext.Kubeconfig (#55087)",
+   "same_tree": true
+  },
+  {
+   "merge": "a540000ff8add9e6cd3042755ba60dca127f54f6",
+   "pr": 58841,
+   "kind": "squash",
+   "base": "a51a1417af335072a7066e1c2cf2b46e83efc454",
+   "head": "d56842ab8004317fdc44cc31bd18286d85a92163",
+   "merge_base": "b1199143522ac5828c88f0fc505ff30d1c6f9d7d",
+   "title": "Update module github.com/microsoftgraph/msgraph-sdk-go to v1.106.0 (#58841)",
+   "same_tree": true
+  },
+  {
+   "merge": "b31c7b8a7b63aa9eabc42483999fddec59c2cafe",
+   "pr": 51905,
+   "kind": "squash",
+   "base": "384bcc94545ba7e56d72dbcc966c827b8edd66dc",
+   "head": "e003943334632870001930d65567610313d06a99",
+   "merge_base": "40ba1b33d1712210e45829f2a5ed470936bfb75a",
+   "title": "Fix global role handlers (#51905)",
+   "same_tree": true
+  },
+  {
+   "merge": "8d87d3b8d0913c8918a903de75a46a95454e3a2a",
+   "pr": 57909,
+   "kind": "squash",
+   "base": "614a6e6c18f4d10b6bc127c1d3b7cc74037a9333",
+   "head": "598bc468680440f12b394df9b1b4485760aee4c6",
+   "merge_base": "2db45b81900a8b8b12bc480a26f87d317b3470da",
+   "title": "Bump turtles to 111.0.0+up0.28.0-rc.1 (no chart version bump) (#57909)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "467d99294df30906489bfcdfa347d13da493a1c9",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "099f26173fa3761951a0c0ae668ad2850bde0c1e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "6bdd288e605fd70852e07953afadc5e5eff1dae3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b4da0df611cf7ef666d27942f89eaa6d17f6eeac",
+   "reason": "main had not moved"
+  }
+ ]
+}

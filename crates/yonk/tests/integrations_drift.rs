@@ -626,11 +626,7 @@ fn help_parser_table() {
 
 #[test]
 fn regenerate_command_is_the_one_documented() {
-    for rel in ["crates/yonk/src/init.rs", "CLAUDE.md"] {
-        // CLAUDE.md stays out of the public export (swarm/export/exclude.txt).
-        if !repo_root().join(rel).exists() && rel == "CLAUDE.md" {
-            continue;
-        }
+    for rel in ["crates/yonk/src/init.rs", "CONTRIBUTING.md"] {
         assert!(
             read(rel).contains(REGENERATE),
             "{rel} does not give the regenerate command `{REGENERATE}`"

@@ -1,0 +1,108 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "makeplane/plane",
+ "pool": 1295,
+ "merges": [
+  {
+   "merge": "77c4b9c77462d15d5a105a55ae1ad438bfb0e5c0",
+   "pr": 8744,
+   "kind": "squash",
+   "base": "8a2579ce9ba5675873d9aa10e84a7d02a53e6150",
+   "head": "79b7306c6464155f975d5b0e1c228354c475fbbe",
+   "merge_base": "6627282bc5854dddb006ff0fe8c8c83264a0f067",
+   "title": "fix: strip whitespace and handle null values in instance configuration (#8744)",
+   "same_tree": true
+  },
+  {
+   "merge": "f08bc5e6030cee76c927f8a472d9c63a65743c1e",
+   "pr": 10214,
+   "kind": "squash",
+   "base": "3c5e52fd96ac9bf88a3a7a45b07d66e47f9aa6c9",
+   "head": "d96a8cc082d3646d1c11ef1e255b9d71b68f3328",
+   "merge_base": "618d0eb74658329a6f6e92434ac54231422c5b96",
+   "title": "[WEB-10025] fix: require active workspace members as project lead/assignee (#10214)",
+   "same_tree": true
+  },
+  {
+   "merge": "0358e9b9654d67cfe575c842f74fd0c9ae6084d1",
+   "pr": 7685,
+   "kind": "squash",
+   "base": "ee471c772abd871c84835f6c4209e31fc95142fd",
+   "head": "fa61f5826341108d950a429ef405b2c1b59904ed",
+   "merge_base": "3ecebc02ae856cd6ea04bde385b1df53ab18fe55",
+   "title": "[WIKI-589] fix: update project page creation flow (#7685)",
+   "same_tree": true
+  },
+  {
+   "merge": "81fae36c2351e01e18d946b109fb30754e2c0df0",
+   "pr": 6862,
+   "kind": "squash",
+   "base": "3f652ba44ec4921166750df74f415d1917766e32",
+   "head": "03834d445cc066723097b770a4e6029abe865e42",
+   "merge_base": "a57c37c26ccb6a22b9886bd52b4872534b1f8f48",
+   "title": "[WEB-3744] Append the deleted_at timestamp to workspcace slug when it's soft deleted (#6862)",
+   "same_tree": true
+  },
+  {
+   "merge": "ba7303b7af951207db446a090af30da16d8213b5",
+   "pr": 7666,
+   "kind": "squash",
+   "base": "e0912ccefcf241a45c64385fd61464dcd8c78461",
+   "head": "50d21058f2310fa4658f30afb8d4e9d7e0671790",
+   "merge_base": "ddeabeeeb17519318642425d55d774a1d8c07149",
+   "title": "[WEB-4559] fix: workspace menu item active state (#7666)",
+   "same_tree": true
+  },
+  {
+   "merge": "4fc79a2d7e93e769f2e6251cb4e0436b8ae4d2e7",
+   "pr": 9368,
+   "kind": "squash",
+   "base": "d5dda5d41cd1d7425e8bea1a372d0f520bbafaf2",
+   "head": "7dbe2216c0a6b65529acd64edc4280082e10d369",
+   "merge_base": "7fbf14a6cb494bbf5866e2b293b28a6d8a7e52c3",
+   "title": "fix(security): block bot user logins (#9368)",
+   "same_tree": true
+  },
+  {
+   "merge": "6157900b2314583ebcd840b9fe79e0809bd3e159",
+   "pr": 6729,
+   "kind": "squash",
+   "base": "a9045adf17149b27b5147f81802f30986817a033",
+   "head": "f9dddce60bf6a772fe70b7f4df4669d2f8a0021b",
+   "merge_base": "d1e462bb37c06d7f229f212c5252e47f2d9484f3",
+   "title": "[PE-294] fix : route back on page delete (#6729)",
+   "same_tree": true
+  },
+  {
+   "merge": "d521eab22f4f0d3c20fc8e933173067d8ba325db",
+   "pr": 7802,
+   "kind": "squash",
+   "base": "00e070b5094e279692516f1aca7caf0e93440fa6",
+   "head": "3ce6789c83b93b3c6751f2914aa4475415ad1471",
+   "merge_base": "1f7eef5f81a7ff60d9d6fe4841a67b2f3449c5a2",
+   "title": "[WEB-4885] feat: new filters architecture and UI components (#7802)",
+   "same_tree": true
+  },
+  {
+   "merge": "1fec307f91003df96351557af32ce87891a3678a",
+   "pr": 9763,
+   "kind": "squash",
+   "base": "439fa3daeaa543e0a0d8da16cd785a98c112e17f",
+   "head": "787488cc7a6379d08b1455abc2f905187a63092d",
+   "merge_base": "da1a7ab85012d16836459a10dd92ec55eb739c69",
+   "title": "fix(api): avoid re-crawling issue link on update when url is unchanged (#9763)",
+   "same_tree": true
+  },
+  {
+   "merge": "fd613dc7388e39b0991f6600b06be8b69cd211cf",
+   "pr": 9094,
+   "kind": "squash",
+   "base": "039d582fbb904ef0d1d3d6b6e1c9fef9696beb13",
+   "head": "eb0edcdbaefcb64542135d1dd4b086316783f6c7",
+   "merge_base": "50a7b47b31d46b8525a680bc778b420802c14bce",
+   "title": "fix(web): add requestIdleCallback fallback for Safari/iOS (#9094)",
+   "same_tree": true
+  }
+ ],
+ "skipped": []
+}

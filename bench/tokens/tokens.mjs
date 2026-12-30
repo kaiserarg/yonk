@@ -768,6 +768,8 @@ for (const repo of args.repos) {
   const s = summarize(r, ["find_uses", "sr_edits", "read_touched_files", "sr_total", "sr_total_with_reads", "replace_all_total", "yonk_refactor"]);
   result.refactor = {
     ...s,
+    // Edits a rename takes: the "4 edits" of the README's rename row.
+    median_sites: median(r.map((x) => x.sites)),
     sites_total: r.reduce((n, x) => n + x.sites, 0),
     sr_calls_total: r.reduce((n, x) => n + x.sr_calls, 0),
     renames_where_grep_finds_more: r.filter((x) => x.grep_word_matches > x.sites).length,

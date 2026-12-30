@@ -290,3 +290,43 @@ fn bench_check_reads_unchanged_go_mod_from_the_repository() {
         }
     }
 }
+
+#[test]
+fn bench_check_knows_an_emptied_embedded_file_is_still_there() {
+    // Ours empties or deletes `a/page.txt`, theirs embeds it, and both add a
+    // function to the Go file (a false conflict Yonk removes). Go embeds an
+    // empty file, so only the deletion is a break.
+    for delete in [false, true] {
+        let mut sb = Sandbox::new(&format!("embed-{delete}"));
+        enospc::io_ok(
+            std::fs::create_dir_all(sb.repo().join("a")),
+            "creating the test sandbox",
+        );
+        let go = "package a\n\nimport _ \"embed\"\n\nfunc A() int {\n\treturn 0\n}\n";
+        sb.apply(
+            &[
+                ("go.mod", Some(b"module example.com/m\n\ngo 1.22\n")),
+                ("a/page.txt", Some(b"page\n")),
+                ("a/embed.go", Some(go.as_bytes())),
+            ],
+            "base",
+        );
+        let ours = format!("{go}\nfunc B() int {{\n\treturn 2\n}}\n");
+        let theirs = format!("{go}\n//go:embed page.txt\nvar Page string\n");
+        sb.conflict(
+            "embed",
+            &[
+                ("a/page.txt", (!delete).then_some(&b""[..])),
+                ("a/embed.go", Some(ours.as_bytes())),
+            ],
+            &[("a/embed.go", Some(theirs.as_bytes()))],
+        );
+        let v = sb.bench_json();
+        let m = &v["merges"][0];
+        assert_eq!(m["conflicts_removed"], 1, "delete {delete}: {m:#}");
+        let suspects = v["false_clean_suspects"].as_array().unwrap();
+        let symbols: Vec<&str> = suspects.iter().filter_map(|s| s["symbol"].as_str()).collect();
+        let want: &[&str] = if delete { &["a/page.txt"] } else { &[] };
+        assert_eq!(symbols, want, "delete {delete}: {suspects:#?}");
+    }
+}

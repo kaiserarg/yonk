@@ -1,6 +1,6 @@
-//! A Python named tuple that one side gives another field, while the other
+//! A Python named tuple that one side gives other fields, while the other
 //! side adds code that only works with the old fields. The edits don't touch,
-//! so the merge is clean and the program raises. Two kinds of code are
+//! so the merge is clean and the program raises. Three kinds of code are
 //! reported, each once per file:
 //!
 //! - **A call.** `P(1, 2)`, by position or by keyword, after the other side
@@ -13,13 +13,18 @@
 //!   `P` is a named tuple of either form. It raises a `ValueError` and is a
 //!   [`FindingKind::ArityMismatch`]. A field with a default counts too, and
 //!   then `load` itself may be unchanged.
+//! - **A `_replace`.** `P(1, 2)._replace(x=3)`, or `p._replace(x=3)` on a
+//!   local of a function that is assigned once, by `p = P(..)`, after the other
+//!   side removed or renamed the field `x`. It raises and is a
+//!   [`FindingKind::MissingField`], unless the keyword is reported already as a
+//!   broken reference in that file.
 //!
 //! # What counts
 //!
-//! The fields are known in all four versions, one side added at least one and
-//! removed none, the other side left them alone, and the merge has them as the
-//! first side wrote them. The other side added the call or unpacking, counted
-//! by its text, in the file that defines the name or in one with a top-level
+//! The fields are known in all four versions, the other side left them alone,
+//! and the merge has them as the first side wrote them. For a call or unpacking
+//! that side added at least one field and removed none; for a `_replace` it
+//! removed at least one. The other side added the use, counted by its text, in the file that defines the name or in one with a top-level
 //! `from M import P` (or `load`), or `import M` for a call `M.P(..)`. Every
 //! call and unpacking in base, ours and theirs must fit the fields of its own
 //! version, or the code was already broken before the merge.
@@ -50,6 +55,8 @@
 //!   may be meant ([`Merge::reaches`]).
 //! - **Replacing.** No file that mentions the name, even an unreadable one, has
 //!   a word that may change it at run time ([`REPLACES`]).
+//! - **A `_replace`** has only keywords, and no file that mentions `P` assigns
+//!   an attribute `_replace` or has a `def _replace`.
 //! - **The use** has no `*args`, `**kwargs`, generator argument or starred
 //!   target, and is not there to fail ([`may_fail`]): in a `try`, a lambda, a
 //!   `with` that expects an exception, or a test marked as failing.
@@ -61,14 +68,16 @@
 //! Aliases, imports inside a function or an `if`, `r = load()` that is unpacked
 //! later, methods, `async` functions, functions with several or nested
 //! `return`s or that a side added, `typing.NamedTuple("P", [..])`, subclasses of
-//! `namedtuple(..)`, fields that were removed or renamed, and files that the
+//! `namedtuple(..)`, calls and unpackings broken by fields that were removed or
+//! renamed, `_replace` on a module-level name, a parameter, a result of another
+//! `_replace` or a local that is used in an unusual way, and files that the
 //! merge did not change.
 //!
 //! # Cost
 //!
 //! No tree is read unless the entities show that one side changed the
-//! arguments of a `namedtuple(..)` or added an annotated member to a class in
-//! a file that mentions `NamedTuple` ([`candidates`]), and the other side
+//! arguments of a `namedtuple(..)`, or added or removed an annotated member of
+//! a class in a file that mentions `NamedTuple` ([`candidates`]), and the other side
 //! changed a file that mentions the tuple, or a function that names it. A file
 //! with calls `x.P(..)` is walked once more for each such `x`.
 
@@ -157,8 +166,8 @@ fn readable(f: &FileAnalysis) -> bool {
     f.lang == Language::Python && (0..4).all(|v| f.tree_ok(v))
 }
 
-/// The names in `home` that may be a named tuple to which version `x` added a
-/// field. Reads only the text and entities.
+/// The names in `home` that may be a named tuple whose fields version `x`
+/// changed. Reads only the text and entities.
 fn candidates<'f>(home: &'f FileAnalysis, x: usize) -> BTreeSet<&'f str> {
     let mut found = BTreeSet::new();
     if !readable(home) || home.src[x] == home.src[BASE] {
@@ -191,6 +200,12 @@ fn candidates<'f>(home: &'f FileAnalysis, x: usize) -> BTreeSet<&'f str> {
             .filter(|new| !old.contains(new) && home.defs[BASE].contains_key(new.0))
             .map(|(class, _)| class);
         found.extend(changed);
+        let new: BTreeSet<_> = fields(x).collect();
+        let lost = old
+            .iter()
+            .filter(|old| !new.contains(*old) && home.defs[x].contains_key(old.0))
+            .map(|&(class, _)| class);
+        found.extend(lost);
     }
     found
 }
@@ -212,8 +227,8 @@ struct Merge<'f, 'a> {
 }
 
 impl<'f, 'a> Merge<'f, 'a> {
-    /// Report the calls of the tuple `name` of `home`, and the unpackings of
-    /// functions that return it, that broke because `side` added a field.
+    /// Report the uses of the tuple `name` of `home`, and the unpackings of
+    /// functions that return it, that broke because `side` changed its fields.
     fn check(&self, home: &FileAnalysis<'a>, side: MergeSide, name: &str, out: &mut Vec<Finding>) {
         let (x, y) = (side.version(), side.other().version());
         let called = self.is_used(name, y);
@@ -236,11 +251,22 @@ impl<'f, 'a> Merge<'f, 'a> {
             .map(|f| f.0)
             .filter(|field| !has(&old, field))
             .collect();
-        if added.is_empty()
-            || !old.fields.iter().all(|f| has(&new, f.0))
-            || read(y).as_ref() != Some(&old)
-            || read(MERGED).as_ref() != Some(&new)
-        {
+        let removed: Vec<&str> = old
+            .fields
+            .iter()
+            .map(|f| f.0)
+            .filter(|field| !has(&new, field))
+            .collect();
+        if read(y).as_ref() != Some(&old) || read(MERGED).as_ref() != Some(&new) {
+            return;
+        }
+        if !removed.is_empty() {
+            if called {
+                self.check_replace(home, side, name, (&old, &new), &removed, out);
+            }
+            return;
+        }
+        if added.is_empty() {
             return;
         }
         let change = format!("{} added the {}", side.name(), list(&added));
@@ -304,6 +330,81 @@ impl<'f, 'a> Merge<'f, 'a> {
         }
     }
 
+    /// Report the `_replace` calls on the tuple `name` of `home` that name a
+    /// field which `side` removed.
+    fn check_replace(
+        &self,
+        home: &FileAnalysis<'a>,
+        side: MergeSide,
+        name: &str,
+        (old, new): (&Tuple, &Tuple),
+        removed: &[&str],
+        out: &mut Vec<Finding>,
+    ) {
+        let (x, y) = (side.version(), side.other().version());
+        let added = self.files.iter().any(|f| {
+            f.src[y] != f.src[BASE]
+                && mentions(f.src[MERGED], name)
+                && mentions(f.src[MERGED], "_replace")
+        });
+        if !added || self.redefines_replace(name) {
+            return;
+        }
+        let fits = |tuple_is_new: bool, (call, keywords): &(Arguments, Vec<&str>)| {
+            let tuple = if tuple_is_new { new } else { old };
+            let has = |k: &&str| tuple.fields.iter().any(|f| f.0 == *k);
+            let named = keywords.iter().all(has);
+            match (tuple_is_new, fit(tuple, call)) {
+                (_, Fit::Fits) if named => Fit::Fits,
+                // The merge may break the constructor too.
+                (true, _) if !named => Fit::Short,
+                _ => Fit::Wrong,
+            }
+        };
+        let stale = self.stale(home, name, (x, y), true, read_replaces, fits);
+        for (path, texts) in stale.unwrap_or_default() {
+            // The keyword may be reported already, as it is for a class member.
+            let reported = out.iter().any(|f| {
+                f.kind == FindingKind::BrokenReference
+                    && f.path == path
+                    && removed.contains(&f.symbol.as_str())
+            });
+            if reported {
+                continue;
+            }
+            let shown = shown(&texts, &format!("`{name}(..)._replace(..)`"), "call");
+            out.push(Finding {
+                path,
+                kind: FindingKind::MissingField,
+                symbol: name.to_string(),
+                side: Some(side),
+                message: format!(
+                    "{} removed the {} from the namedtuple `{name}`, but {} added {shown}",
+                    side.name(),
+                    list(removed),
+                    side.other().name()
+                ),
+            });
+        }
+    }
+
+    /// Whether a merged text that mentions `name` may give it another
+    /// `_replace`.
+    fn redefines_replace(&self, name: &str) -> bool {
+        let read = self.files.iter().map(|f| f.src[MERGED]);
+        read.chain(self.opaque.iter().copied()).any(|text| {
+            mentions(text, name)
+                && text.match_indices("_replace").any(|(at, word)| {
+                    let before = text[..at].trim_end();
+                    let after = text[at + word.len()..].trim_start();
+                    before.ends_with("def")
+                        || before.ends_with('.')
+                            && after.starts_with('=')
+                            && !after.starts_with("==")
+                })
+        })
+    }
+
     /// Whether version `y` changed a file that mentions `name` in the merge.
     fn is_used(&self, name: &str, y: usize) -> bool {
         self.files.iter().any(|f| {
@@ -342,13 +443,13 @@ impl<'f, 'a> Merge<'f, 'a> {
     /// some. `by_module` is as in [`Merge::uses`]. `read` reads a use from a
     /// call of `name`, and `fit` tells how it goes with the new (`true`) or old
     /// fields. `None` when a use is unsure or was broken before the merge.
-    fn stale<T>(
+    fn stale<T, R: IntoIterator<Item = (&'a str, T)>>(
         &self,
         home: &FileAnalysis<'a>,
         name: &str,
         (x, y): (usize, usize),
         by_module: bool,
-        read: impl Fn(Node, &'a str) -> Option<(&'a str, T)>,
+        read: impl Fn(Node, &'a str) -> R,
         fit: impl Fn(bool, &T) -> Fit,
     ) -> Option<Vec<(Option<String>, Vec<&'a str>)>> {
         let mut found = Vec::new();
@@ -383,15 +484,15 @@ impl<'f, 'a> Merge<'f, 'a> {
     /// `home` defines, in the order of the source and without those that may be
     /// there to fail. `None` when the name may mean something else there. Calls
     /// `x.name(..)` count only if `by_module`, and are a doubt otherwise.
-    fn uses<T>(
+    fn uses<R: IntoIterator>(
         &self,
         f: &FileAnalysis<'a>,
         v: usize,
         home: &FileAnalysis<'a>,
         name: &str,
         by_module: bool,
-        read: impl Fn(Node, &'a str) -> Option<T>,
-    ) -> Option<Vec<T>> {
+        read: impl Fn(Node, &'a str) -> R,
+    ) -> Option<Vec<R::Item>> {
         let src = f.src[v];
         if !mentions(src, name) {
             return Some(Vec::new());
@@ -415,7 +516,7 @@ impl<'f, 'a> Merge<'f, 'a> {
             calls.sort_by_key(|call| call.start_byte());
         }
         let calls = calls.into_iter().filter(|&call| !may_fail(call, src));
-        Some(calls.filter_map(|call| read(call, src)).collect())
+        Some(calls.flat_map(|call| read(call, src)).collect())
     }
 
     /// `Some` if the `x` of every call `x.name(..)` in `members`, from the
@@ -623,6 +724,91 @@ fn read_call<'a>(call: Node, src: &'a str) -> Option<(&'a str, Arguments<'a>)> {
         }
     }
     Some((text(call, src)?, out))
+}
+
+/// The `_replace` calls on what `call` returns, each with its text, the
+/// arguments of `call` and the fields it names. None for a use that is unsure or
+/// may be there to fail.
+fn read_replaces<'a>(call: Node, src: &'a str) -> Vec<(&'a str, (Arguments<'a>, Vec<&'a str>))> {
+    let mut value = call;
+    while let Some(parent) = value
+        .parent()
+        .filter(|p| p.kind() == "parenthesized_expression")
+    {
+        value = parent;
+    }
+    let receivers = match value.parent() {
+        Some(p) if p.kind() == "attribute" => vec![value],
+        Some(p) if p.kind() == "assignment" => local_reads(p, value, src),
+        _ => Vec::new(),
+    };
+    receivers
+        .into_iter()
+        .filter_map(|receiver| {
+            let attribute = receiver.parent().filter(|p| {
+                p.kind() == "attribute"
+                    && p.child_by_field_name("object") == Some(receiver)
+                    && node_field(*p, "attribute", src) == Some("_replace")
+            })?;
+            let replace = attribute.parent().filter(|p| {
+                p.kind() == "call" && p.child_by_field_name("function") == Some(attribute)
+            })?;
+            let (written, replaced) = read_call(replace, src)?;
+            if replaced.positional > 0 || may_fail(replace, src) {
+                return None;
+            }
+            let (_, arguments) = read_call(call, src)?;
+            Some((written, (arguments, replaced.keywords)))
+        })
+        .collect()
+}
+
+/// The places that read the name which `assignment` gives `value`, if that is
+/// a local of a function which nothing else there may bind. Empty otherwise.
+fn local_reads<'t>(assignment: Node<'t>, value: Node<'t>, src: &str) -> Vec<Node<'t>> {
+    let plain = assignment.child_by_field_name("right") == Some(value)
+        && assignment
+            .parent()
+            .is_some_and(|p| p.kind() == "expression_statement");
+    let left = assignment
+        .child_by_field_name("left")
+        .filter(|l| plain && l.kind() == "identifier");
+    let function = std::iter::successors(assignment.parent(), |n| n.parent())
+        .find(|n| matches!(n.kind(), "function_definition" | "class_definition"));
+    let (Some(left), Some(function)) = (left, function) else {
+        return Vec::new();
+    };
+    if function.kind() != "function_definition" {
+        return Vec::new();
+    }
+    let name = text(left, src);
+    let mut reads = Vec::new();
+    let mut nodes = vec![function];
+    while let Some(node) = nodes.pop() {
+        nodes.extend(children(node));
+        if node.kind() != "identifier" || node == left || text(node, src) != name {
+            continue;
+        }
+        let Some(parent) = node.parent() else {
+            return Vec::new();
+        };
+        let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+        // `o.p` is not the local.
+        if parent.kind() == "attribute" && is("attribute") {
+            continue;
+        }
+        let read = match parent.kind() {
+            "assignment" => is("right"),
+            "assert_statement" | "expression_statement" => true,
+            "if_statement" | "while_statement" => is("condition"),
+            _ => matches!(role(node), Role::Read | Role::Call(_)),
+        };
+        if !read {
+            return Vec::new();
+        }
+        reads.push(node);
+    }
+    reads
 }
 
 /// The assignment that unpacks the result of `call`, and into how many

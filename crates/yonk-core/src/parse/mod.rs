@@ -74,6 +74,7 @@ pub(crate) mod conformance;
 mod tests;
 
 use crate::{Entity, EntityKind, Language};
+pub(crate) use ecma::{dotted_must_stay_whole, DottedWhole};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

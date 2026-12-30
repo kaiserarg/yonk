@@ -1,0 +1,11 @@
+{
+  "source": "docs/BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn",
+  "note": "Transcribed from the tool table of that section; test_site.py checks every row against it.",
+  "files": 493,
+  "repos": 19,
+  "tools": [
+    {"name": "Mergiraf 0.20.0", "removed": 178, "share": "36.1%", "checked": 155, "wrong": 20, "unsure": 5},
+    {"name": "Yonk", "removed": 166, "share": "33.6%", "checked": 166, "wrong": 2, "unsure": 2},
+    {"name": "weave 0.7.1", "removed": 131, "share": "26.5%", "checked": 122, "wrong": 4, "unsure": 0}
+  ]
+}

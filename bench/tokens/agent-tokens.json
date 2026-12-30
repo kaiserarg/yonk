@@ -471,6 +471,30 @@
           "tokens": 0,
           "parts": []
         }
+      },
+      {
+        "harness": "gemini-cli",
+        "always": {
+          "bytes": 3905,
+          "tokens": 977,
+          "parts": [
+            {
+              "what": "instructions",
+              "source": "GEMINI.md",
+              "bytes": 960
+            },
+            {
+              "what": "MCP tools/list (12 tools)",
+              "source": "tools/list",
+              "bytes": 2945
+            }
+          ]
+        },
+        "on_trigger": {
+          "bytes": 0,
+          "tokens": 0,
+          "parts": []
+        }
       }
     ]
   }

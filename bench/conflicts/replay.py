@@ -68,6 +68,14 @@ SAME_CODE, OLD_SAME_CODE = "same_code_sha256", "tokens"
 # The reason of a false clean file that Yonk did not leave in conflict.
 MERGED = "merged"
 MERGE_KEYS = ("repo", "url", "merge", "parents", "base", "pr", "prs")
+# The extensions whose files can call each other's methods (`family` in
+# crates/yonk-core/src/checks/crossfile_conflicts.rs).
+FAMILIES = ((".ts", ".mts", ".cts", ".tsx", ".js", ".mjs", ".cjs", ".jsx"), (".py", ".pyi"), (".go",),
+            (".rs",), (".java",))
+# A method call, as `added_calls` there reads one, and a name that may be
+# defined where it stands: no `.` before it, and what a definition has after it.
+CALL = re.compile(r"\.([\w$]+)(?=\(|\?\.\(|<|::<)")
+DEFINED = re.compile(r"(?<![\w$.])([\w$]+)(?=\s*[(<=:?!{])")
 
 
 def _load(name, *path):
@@ -243,7 +251,7 @@ def cache_dir(path):
 
 
 def entry_dir(cache, merge, paths):
-    key = json.dumps(["1", {k: merge.get(k) for k in MERGE_KEYS}, sorted(paths)])
+    key = json.dumps(["2", {k: merge.get(k) for k in MERGE_KEYS}, sorted(paths)])
     digest = hashlib.sha256(key.encode()).hexdigest()[:12]
     return os.path.join(cache, "merges", slug(merge["repo"]), f"{merge['merge'][:12]}-{digest}")
 
@@ -269,6 +277,67 @@ def tree(clone, rev):
     return got
 
 
+def blobs_text(clone, specs):
+    """{spec: text} of the `rev:path` specs the clone has."""
+    data = git(clone, "cat-file", "--batch", data="".join(s + "\n" for s in specs).encode("utf-8", "surrogateescape")).stdout
+    got, i = {}, 0
+    for spec in specs:
+        end = data.index(b"\n", i)
+        head, i = data[i:end].split(b" "), end + 1
+        if head[-1] != b"missing":
+            size = int(head[-1])
+            got[spec] = data[i:i + size].decode("utf-8", "replace")
+            i += size + 1
+    return got
+
+
+def crossfile_files(clone, revs, paths, changes):
+    """The other files the merge driver's cross-file rule reads for `paths`
+    (`find_deleted_call` in crates/yonk/src/merge_cmd.rs): every file of their
+    language that a side changed, and each unchanged one that may still define
+    a method one side calls and the other may have deleted. A file too many is
+    harmless: yonk decides."""
+    keep = set()
+    for family in FAMILIES:
+        mine = [p for p in paths if p.endswith(family)]
+        if not mine:
+            continue
+        changed_too = {p for names in changes for p in names if p.endswith(family)}
+        keep |= changed_too
+        text = blobs_text(clone, [f"{rev}:{p}" for rev in revs.values() for p in sorted(changed_too | set(mine))])
+
+        def read(side, path):
+            return text.get(f"{revs[side]}:{path}", "")
+
+        calls = {"ours": set(), "theirs": set()}
+        for path in mine:
+            old = {line.strip() for line in read("base", path).split("\n")}
+            for side, names in calls.items():
+                for line in read(side, path).split("\n"):
+                    if line.strip() not in old:
+                        names.update(CALL.findall(line.strip()))
+        # Called by one side and defined less often by the other: may be deleted.
+        lost = set()
+        for path in changed_too:
+            before = collections.Counter(DEFINED.findall(read("base", path)))
+            for side, other in (("ours", "theirs"), ("theirs", "ours")):
+                if calls[other]:
+                    after = collections.Counter(DEFINED.findall(read(side, path)))
+                    lost |= {n for n in calls[other] if after[n] < before[n]}
+        if not lost:
+            continue
+        args = ["grep", "--no-color", "--no-recurse-submodules", "-l", "-z", "-I", "-w", "-F"]
+        args += [x for name in sorted(lost) for x in ("-e", name)]
+        args += [revs["base"], "--", *("*" + ext for ext in family)]
+        hits = git(clone, *args, check=False)
+        if hits.returncode > 1:
+            raise Failed("git grep: " + hits.stderr.decode(errors="replace").strip())
+        hits = [h for h in hits.stdout.decode("utf-8", "surrogateescape").split("\0") if h]
+        found = blobs_text(clone, [h for h in hits if h.partition(":")[2] not in changed_too])
+        keep |= {spec.partition(":")[2] for spec, body in found.items() if not lost.isdisjoint(DEFINED.findall(body))}
+    return keep
+
+
 def init(repo):
     git(repo, "init", "--quiet")
     for k, v in (("merge.conflictStyle", "merge"), ("rerere.enabled", "false"),
@@ -278,7 +347,8 @@ def init(repo):
 
 def build(clone, merge, paths, dest):
     """Copy what the drivers read of one merge into a tiny repo: the files both
-    sides changed, every .gitattributes and every package.json."""
+    sides changed, every .gitattributes and every package.json, and the files
+    the cross-file rule reads (crossfile_files())."""
     ours, theirs = merge["parents"]
     here = bench.present(clone, merge["parents"])
     gone = [p for p in merge["parents"] if p not in here]
@@ -291,6 +361,7 @@ def build(clone, merge, paths, dest):
     a, b = changed(clone, bases[0], ours), changed(clone, bases[0], theirs)
     both = set().union(*a) & set().union(*b)
     keep = set(paths).union(*(names for names in a + b if names & both))
+    keep |= crossfile_files(clone, revs, paths, a + b)
     trees = {side: tree(clone, rev) for side, rev in revs.items()}
     keep |= {p for t in trees.values() for p in t
              if os.path.basename(p) in (".gitattributes", "package.json") and "node_modules" not in p.split("/")}

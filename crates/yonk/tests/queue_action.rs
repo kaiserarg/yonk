@@ -78,7 +78,7 @@ fn step_env(step: &str, inputs: &[(&str, &str)], before: &str) -> Vec<(String, S
             return v.to_string();
         }
         // By default from the event, and there is none here.
-        if ["base", "event"].contains(&name) {
+        if ["base", "event", "title"].contains(&name) {
             return String::new();
         }
         let input = block(&declared, &format!("{name}:"));
@@ -703,6 +703,13 @@ const TOKEN: &str = "ghs_secretToken123";
 struct Pr {
     labels: Vec<String>,
     comments: Vec<String>,
+    /// The head on GitHub.
+    head: String,
+    closed: bool,
+    /// GitHub refuses to close it.
+    locked: bool,
+    /// How often closing it was asked for.
+    closes: u32,
 }
 
 type Prs = Arc<Mutex<BTreeMap<u64, Pr>>>;
@@ -717,7 +724,25 @@ fn answer(prs: &mut BTreeMap<u64, Pr>, request: &Value) -> Value {
     };
     let body = || vars["body"].as_str().expect("a body").to_string();
     if query.contains("addComment") {
-        prs.get_mut(&number()).unwrap().comments.push(body());
+        let n = number();
+        let comments = &mut prs.get_mut(&n).unwrap().comments;
+        comments.push(body());
+        let id = format!("IC_{n}_{}", comments.len() - 1);
+        return json!({"data": {"addComment": {"commentEdge": {"node": {"id": id}}}}});
+    } else if query.contains("closePullRequest") {
+        let pr = prs.get_mut(&number()).unwrap();
+        pr.closes += 1;
+        if pr.locked {
+            return json!({"errors": [{"message": "Resource not accessible by integration"}]});
+        }
+        pr.closed = true;
+    } else if query.contains("headRefOid") {
+        let n = vars["pr"].as_u64().expect("a number");
+        let pr = &prs[&n];
+        let state = if pr.closed { "CLOSED" } else { "OPEN" };
+        return json!({"data": {"repository": {"pullRequest": {
+            "id": format!("PR_{n}"), "state": state, "headRefOid": pr.head,
+        }}}});
     } else if query.contains("updateIssueComment") {
         let at: usize = vars["id"].as_str().unwrap().split('_').nth(2).unwrap().parse().unwrap();
         prs.get_mut(&number()).unwrap().comments[at] = body();
@@ -868,7 +893,9 @@ impl GitHub {
     /// Somebody adds the `queue` label to pull request `n` at `head`.
     fn label(&self, n: u64, head: &str) {
         let mut prs = self.prs.lock().unwrap();
-        prs.entry(n).or_default().labels = vec!["bug".into(), "queue".into()];
+        let pr = prs.entry(n).or_default();
+        pr.labels = vec!["bug".into(), "queue".into()];
+        pr.head = head.to_string();
         drop(prs);
         let pr = n.to_string();
         let (out, log) = self.run(&[("command", "enqueue"), ("pr", &pr), ("head", head)]);
@@ -934,6 +961,7 @@ fn label_land_comment() {
     let landed = format!("Landed on `main` by the merge queue as {commit}.");
     assert!(g.only_comment(1).ends_with(&landed), "{:?}", g.pr(1).comments);
     assert_eq!(g.pr(1).labels, ["bug", "queue"], "only a PR sent back is unlabeled");
+    assert_eq!(g.pr(1).closes, 0, "GitHub sees a merge commit itself");
 
     // A later run says nothing about it again.
     g.prs.lock().unwrap().get_mut(&1).unwrap().comments.clear();
@@ -1022,7 +1050,7 @@ fn taken_out_or_refused_says_why_and_removes_the_label() {
         3,
         Pr {
             labels: vec!["bug".into(), "queue".into()],
-            comments: vec![],
+            ..Pr::default()
         },
     );
     let (out, log) = g.run(&[
@@ -1058,7 +1086,7 @@ fn events_on_a_pull_request_that_is_not_queued_say_nothing() {
     g.label(1, &g.f.head);
     ok(&g.drain("true"));
     let labels = vec!["queue".to_string()];
-    g.prs.lock().unwrap().insert(2, Pr { labels, comments: vec![] });
+    g.prs.lock().unwrap().insert(2, Pr { labels, ..Pr::default() });
     let before = [g.pr(1), g.pr(2)];
     for n in [1, 2] {
         g.event(n, "synchronize", "main");
@@ -1398,4 +1426,109 @@ fn test_command_and_quick_command_run_without_the_token() {
         assert!(!env.contains(TOKEN) && !env.contains("GH_TOKEN="), "{env}");
     }
     assert!(f.dispatched().is_empty());
+}
+
+#[test]
+fn a_squash_run_lands_one_commit_per_pr_and_comments_on_each() {
+    let Some(g) = GitHub::new() else { return };
+    let two = g.head("two.txt");
+    for (n, head, title) in [
+        ("1", &g.f.head, "Add one; $(touch ran)"),
+        ("2", &two, "-two"),
+    ] {
+        g.prs.lock().unwrap().entry(n.parse().unwrap()).or_default().head = head.to_string();
+        let inputs = [
+            ("command", "enqueue"),
+            ("pr", n),
+            ("head", head.as_str()),
+            ("title", title),
+        ];
+        ok(&g.run(&inputs).0);
+    }
+    let (out, log) = g.run(&[
+        ("command", "run"),
+        ("pr", ""),
+        ("head", ""),
+        ("test-command", "true"),
+        ("method", "squash"),
+    ]);
+    ok(&out);
+    assert!(!log.contains("::warning"), "{log}");
+    g.f.git(&["fetch", "-q", "origin", "main"]);
+    let commits = g.f.git(&[
+        "log",
+        "--reverse",
+        "--format=%s|%p",
+        "-n",
+        "2",
+        "origin/main",
+    ]);
+    let commits: Vec<(&str, usize)> = commits
+        .lines()
+        .filter_map(|l| l.split_once('|'))
+        .map(|(subject, parents)| (subject, parents.split_whitespace().count()))
+        .collect();
+    assert_eq!(
+        commits,
+        [("Add one; $(touch ran) (#1)", 1), ("-two (#2)", 1)]
+    );
+    assert!(!g.f.clone_dir().join("ran").exists());
+    // Each is closed by its own head, though they landed in one batch.
+    for n in [1, 2] {
+        let comment = g.only_comment(n);
+        assert!(comment.contains("Landed on `main`"), "{n}");
+        assert!(!comment.contains("stays open"), "{comment}");
+        assert!(g.pr(n).closed, "{n}");
+        assert_eq!(g.pr(n).closes, 1, "{n}");
+    }
+}
+
+/// Queue #1 and run the queue with `squash`, after `change` on GitHub.
+fn squash_land(g: &GitHub, change: impl FnOnce(&mut Pr)) -> String {
+    g.label(1, &g.f.head);
+    change(g.prs.lock().unwrap().get_mut(&1).unwrap());
+    let (out, log) = g.run(&[
+        ("command", "run"),
+        ("pr", ""),
+        ("head", ""),
+        ("test-command", "true"),
+        ("method", "squash"),
+    ]);
+    ok(&out);
+    assert!(g.only_comment(1).contains("Landed on `main`"));
+    log
+}
+
+#[test]
+fn a_squashed_pull_request_with_new_commits_stays_open() {
+    let Some(g) = GitHub::new() else { return };
+    let newer = g.head("newer.txt");
+    let log = squash_land(&g, |pr| pr.head = newer.clone());
+    assert!(!log.contains("::warning"), "{log}");
+    assert_eq!(g.pr(1).closes, 0);
+    let comment = g.only_comment(1);
+    assert!(comment.contains("This pull request stays open"), "{comment}");
+
+    // Told again, as after a late event: still one comment, and still open.
+    g.comment(&[("command", "dequeue"), ("pr", "1"), ("base", "main")], "", "commits");
+    assert_eq!(g.only_comment(1), comment);
+    assert_eq!(g.pr(1).closes, 0);
+}
+
+#[test]
+fn a_close_that_fails_is_a_warning() {
+    let Some(g) = GitHub::new() else { return };
+    let log = squash_land(&g, |pr| pr.locked = true);
+    assert!(log.contains("::warning") && log.contains("could not close #1"), "{log}");
+    assert_eq!(g.pr(1).closes, 1);
+    assert!(!g.pr(1).closed);
+}
+
+#[test]
+fn a_pull_request_that_is_closed_already_is_left_alone() {
+    let Some(g) = GitHub::new() else { return };
+    let log = squash_land(&g, |pr| pr.closed = true);
+    assert!(!log.contains("::warning"), "{log}");
+    assert_eq!(g.pr(1).closes, 0);
+    assert!(!g.only_comment(1).contains("stays open"));
 }

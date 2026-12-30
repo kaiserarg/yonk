@@ -202,14 +202,16 @@ fn move_versus_delete_conflicts_where_git_is_clean() {
 }
 
 #[test]
-fn swap_versus_delete_is_git_merge() {
-    // Swapping two units moves either one: git's line merge decides.
+fn swap_versus_delete_conflicts_where_git_keeps_the_deleted_one() {
+    // Swapping two units moves either one, so git's clean text can keep the
+    // one the other side deleted (bead yonk-fae20).
     let base = "def f0():\n    return 0\n\n\ndef f1():\n    return 1\n";
     let deleted = "def f1():\n    return 1\n";
     let swapped = "def f1():\n    return 1\n\n\ndef f0():\n    return 0\n";
     for (o, t) in [(deleted, swapped), (swapped, deleted)] {
-        let git = line::merge_lines(base, o, t, &Labels::default());
-        assert_eq!(merge("m.py", base, o, t).text(), git.text);
+        assert!(line::merge_lines(base, o, t, &Labels::default()).is_clean());
+        let r = merge("m.py", base, o, t);
+        assert!(r.conflicts() >= 1, "{}", r.text());
     }
 }
 

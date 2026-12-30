@@ -1,0 +1,2807 @@
+# One entry per candidate read, in reading order; judged by hand from the commits.
+# Written and committed before any `yonk check` run. two_changes = true marks the
+# candidates where two changes clashed only with a lint rule, a dependency list or a
+# generated file: they keep that cause and count only in the wider number.
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "fcea43b77c40ebac876ff9d9729b16a7936a8403"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a package release broke the build, so it was pinned"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "009cf747e4a18e6043a727e17fb7cf66e189f9c8"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a new test file did not pass the linter"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "8d37811b79e10aa1901666afe104e3858a242301"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a workflow step is told to go on when the build fails"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "73bf2cc07b15c6d868a2b69b2b32111edc1275ef"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the Docker build's package manager versions changed"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "602e10facada2b56dbf6875cf70dca44696ad087"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a release of tsx broke the build, so it was pinned"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "8b9fced11123c6c68d9e85b090388a23cbe42d04"
+group = "repair"
+round = 1
+cause = "config"
+reason = "repairs of the Docker image build files"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "a33c75b22a570c07090594a154d95bf90f094e3f"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the deploy settings of the build"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "e702064e396dd70a2eabd6b123cf6a89910a44c9"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a package script used by the Docker build"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "7050c8149766f2c81171f8dc2a2c6d0d3c09f6bc"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a model list update that also fixes parameters"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "67a81141df1688daaf302a113438d588e8d7768d"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the desktop build fails on a macOS native module that was added earlier"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "48ee38cf9b817c1bd4ca7e5cc644d10de5482280"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a rendering refactor left the build failing"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "ddf929a9aa2a49ede1cd4aee3762c093800cccf7"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a new version of a type package broke the build"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "3f42ee3dfef7458d9e2376c36611c1b8bd0c6fa4"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the Electron prebuild ran the linter"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "02566b1a951454ccb930c0beb05dd32fd426fe92"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a release of the AWS SDK broke the build"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "a44224132a86f803bb93346809d28d82bba66de2"
+group = "repair"
+round = 1
+cause = "config"
+reason = "CI failed on a new provider: translations and model data were not updated with it"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "876a1d40ef9563951251c942f68aa36b8a7be324"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "tests reverted without a reason"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "34f061b51a554a6ea054a0fd40a7733eadb1e1b1"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a CI addition reverted without a reason"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "a7fac87b02f5f57bc0c6bc4f75fda88f14116f81"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a database change reverted without a reason"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "9c28a885615d6e71e22a246c475d902db5f4fc6c"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "c2cc5a978afb37ae5a9843cda6136fd5590b0281"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of which address sign-in links point to"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "89d085a4965a3190903d411b6538e8a500cad5b9"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a change of the SDK's payload left a reference project that CI does not type-check behind"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "20a0ac5055dabf27eb81d046fa09eebf9b200671"
+group = "repair"
+round = 1
+cause = "config"
+reason = "stricter lint settings and the warnings they raise"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "4dc956470de0904b8297cc3a40d9eaf9eea5c26b"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "fixes of a new deployment feature"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "14689f312a964ebbca077bb16495c7977a9e3bfb"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of two ignored settings"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "ed9934764280e3736dec507e9fba39a76b0442f1"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of a retry"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "cff45664fca16d446e50dab179f1d09456003290"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of a queue bug"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "ed37e19c9f70495ba2a067245f8a4a83aaace2c3"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of a bug with slashes in task ids"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "2ba77d89ddb5657718a5c848db23e1cee7ec6ff4"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a new internal package had no build step, so the image failed to run"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "b7ef51d763ee9422eb17810601236dddcfff79e9"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a new build step did not work in the pruned Docker image"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "4fdf23b38b6fd0aafda45da7db0860e36011717a"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a better failure message for deploys in CI"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "d2ee232fae8180520034acc1604e53132efedd19"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "triggerdotdev/trigger.dev"
+sha = "9934627c0bb4470f3bef5c55a9eb36bc966d03c3"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a default put back without a reason"
+
+[[candidate]]
+repo = "hoppscotch/hoppscotch"
+sha = "eecaa745af697fbb1238e12199fd4080bde5e51a"
+group = "repair"
+round = 1
+cause = "config"
+reason = "lint errors and a clean-up"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "2578c5311bdf988dcaebe3bcd10f505888e1d75d"
+group = "repair"
+round = 1
+cause = "config"
+reason = "settings of two CI bots"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "ac835bf287a18e76a80fbf86270e5760445c0e80"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the calendar move to a new component left type errors"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "45ba8cbc832595f0bf4727ccc79ae495e96cbc0b"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a refactor renamed a component's export and left its old import"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "54e4a0f6dd2b1bf31b236e70a215f8c4a3cebb9b"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a change of the build tool of a package broke its exports"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "9237f568dd1345b14ad052050d47b2f9c0f9cdd6"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a sweep of lint and format errors"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "961cdf6c8faab890339909b955275ea89b255e16"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "an icon change made components import their own package, which breaks the storybook build"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "4f68aaafa6bdb089f857c0509e842fed1f575ec0"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a new page read a setting that its type did not declare"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "807148671f8e23efd5013929947e254064a9c964"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a fix moved a variable inside a block while it is used outside it"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "57479f45544d654370e7b8b1ecc25587942de583"
+group = "repair"
+round = 1
+cause = "config"
+reason = "lint set up and its errors fixed"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "75f89c4c12f3e96ff3e66fda920cfda49cda9d8a"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a move of web helpers into a package left type errors in the Docker build"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "322af8c436047cbba784e1fedb97c652e1b252f0"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the build of a package failed and was taken out"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "8b0a797906f3a373770b51f3fcccf92d2228e431"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the branch removed an import that the file still uses"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "270f282c3c44f932e042416e5875e4237b0c74cc"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the change removed a helper that files of its own branch still import"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "d8f58d28edac25a076cfac53652673de91926a90"
+group = "repair"
+round = 1
+cause = "config"
+reason = "CI made to run lint and format, and the errors fixed"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "c04ae51d20a44c4aa100e762775d12c63a99e984"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "makeplane/plane"
+sha = "6129e8e53bf1a77ced35c02cd5afa0508976871a"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a refactor reverted without a reason"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "45f08855338855b82004c9eff70461a3f09fc1d3"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a CI step for bundle sizes"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "9b7ccf8cb553fb0e04994c4b608f1f97ffc98567"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a lint rule made an error and its findings fixed"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "d85ead5a461e66e124d2419284d59a267c6e57a6"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "94f302f712480827b86b9081c277d9479824c8d6"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a translation update reverted without a reason"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "417216cb16f94f0cfb22b639762f262abaf9fa06"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a patch reverted without a reason"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "2116041cd5776c8d3b884fdf1e22d9297c09a304"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "7fddd99c28b3cb042c12d57b10838c79d1ac9e04"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "7b280637a20421d86014af0cb234dace6390e068"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "earlier changes left snapshots and test mocks behind"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "cebc50aa5d8f1c973a6ce69e18605bde2881d164"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of how the CLI reads a settings file with comments"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "44962d9dac8f36dd6da49bf790cf8d601fa24052"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "an earlier change left the local build failing on types"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "244ae5212a8f2b7e853d3a11a4adb38614eda32a"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "tests left behind by a fix of the run abort route, which its own branch did not update, and two tests that depend on the clock"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "bae402990f743ee22dba5e4e4d346303de45b0a2"
+group = "repair"
+round = 1
+cause = "config"
+reason = "repairs of the build of example and integration packages"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "aa4a5aedb80d8d6837bab8cbb2e301215d1ba3e9"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the change before added a field that its declared return type does not have"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "30a4c295ca5a3075c32d88f294dcfc087018bc58"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of how the bundler removes types"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "2dac591f8e6559de04e1f653af702ea57d169a3a"
+group = "repair"
+round = 1
+cause = "config"
+reason = "repairs of one package's build settings"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "3278e857ba50b6f29c53bf80069d15b2d3accd60"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of how indexes are built at start"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "cc4b83ba3387bf991de93e44c1b2dfeea42afe83"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of a bundling bug for users"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "5297264f69ca9b7e9dc25e93f1b6f57a16368dd4"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a move of the client SDK into the repo left the build failing"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "d9799808f9b060f40c5971301cdbe5f7453d0d66"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "hardening of a build step for users"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "bec3384ba93aae80ff4f1b0d775941a3332e2eee"
+group = "repair"
+round = 1
+cause = "flaky_test"
+reason = "two tests that fail now and then"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "0d2c9d38875517c5cfc3acc770ee2f6652e50810"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a lint error in a document"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "273face97c595d6c4a4c4e1ba730495fe53df8c9"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "better error output of the build command"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "855d243bb56219b9a68df0a46759a38d1c018ebb"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a workflow change reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "db6e2ab0921708f9925fc497dec3119d51adde4e"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "a change of the bundling broke source maps and was reverted"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "a7fd83943fcc0db0f4e9341bacf6ba82fd78baec"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "a docs page put back as planned"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "703a44390c587d9c0b8ae94ec4edd8afb2a74044"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "a change broke a behaviour and was rolled back"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "50d22756c5346d213923920538edffe39490e5cd"
+group = "revert"
+round = 1
+cause = "single_bad_change"
+reason = "a fix that made the problem worse was reverted"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "f5b34bd5f4c3953261172ee32725debabcc1bf3b"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a file was added under a directory renamed earlier, on a branch that already had the rename"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "53295a32ac206051b29f755cb17c22d0d6452ae7"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change renamed a module and its function; the second added a test that mocks the old name"
+first = "6accb1c932fd24a4eecd4ba175691396587cc651"
+second = "d9e04cbbfc928a352c9ca14ca6834abcab4d8bef"
+repair = "53295a32ac206051b29f755cb17c22d0d6452ae7"
+file = "packages/workflow/src/workflow-agent.test.ts"
+symbol = "streamTextIterator"
+evidence_first = "replaces the module stream-text-iterator with model-call-iterator and renames the function"
+evidence_second = "adds a test that imports and mocks streamTextIterator; its branch still has it"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "981fb89a1a29630c9c36c30bf425dfe80285682d"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the change before broke the build of one package"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "2995db9fcc211bbd1e5ecfea3d3c7e4f06581e70"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a file was added under a directory renamed earlier, on a branch that already had the rename"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "4c24f8bdcfcdda9abba421e7b0c3102fe6ee0f9a"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a test that expects empty content; the second made the content null and updated the tests it had"
+first = "747698b2b9eb7d01183678b2fad7b24684a23d11"
+second = "bfb756d839d435e3fd0afa22135c59d4587c79f2"
+repair = "4c24f8bdcfcdda9abba421e7b0c3102fe6ee0f9a"
+file = "packages/openai/src/chat/convert-to-openai-chat-messages.test.ts"
+symbol = "content"
+evidence_first = "adds a test that expects an empty string as the content of a message with only tool calls"
+evidence_second = "makes that content null and updates the tests its branch has"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "17bed392e3ffae0ab2966652a1b7e1942b790d3f"
+group = "repair"
+round = 1
+cause = "config"
+reason = "which files a commit hook lints"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "918ad9acd00774ec52c9ebd317187cced8bfeb47"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "removal of a build warning"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "01743eb90968abd30fa444df1addc041a9673332"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "removal of a build warning"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "1e36b26e5582e4c6f6c5e3ef3e77e76cfc323bb2"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added tests with full snapshots of the result; the second added a field to the result and updated the tests it had"
+first = "e67d80ed8f52648a83b33a48f244ed09c0484f1c"
+second = "6cca1126a3019f66e2943e9feb8ae42d15c76acd"
+repair = "1e36b26e5582e4c6f6c5e3ef3e77e76cfc323bb2"
+file = "packages/ai/src/generate-text/stream-text.test.ts"
+symbol = "timeBetweenOutputTokensMs"
+evidence_first = "adds tests that compare the whole result of a step"
+evidence_second = "adds timeBetweenOutputTokensMs to the result and updates the snapshots its branch has"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "4500b4a1b3b79b97494aa7111d0254937d4db666"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "an example app did not build and CI had not built it"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "9d69c52f2cd28ee3586d8e5c91f6949f69f4af60"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "local build output made stable"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "ed18394a4ecfbcae8ff88fdef7f27d72ecd987f5"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change made a stream without a finish reason an error; the second added tests whose streams have none"
+first = "d68139c3bb6e6382e4190460bd7086408af6c85c"
+second = "23eb659f2c48dfff40336ec6c88356e4f40a0995"
+repair = "ed18394a4ecfbcae8ff88fdef7f27d72ecd987f5"
+file = "packages/openai-compatible/src/chat/openai-compatible-chat-content-array.test.ts"
+symbol = "finish_reason"
+evidence_first = "makes a stream that ends without a finish reason give an error"
+evidence_second = "adds tests whose streams have no finish reason; on its branch that is allowed"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "0984f0b39fb504961c9fc90526814079cdde5a3f"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a release reverted without a reason"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "b13b5faf667d12019681bb7e7520970b55f20b58"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "a fix that turned out not to be needed"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "bdb3cad4b79198e63436f0a03dac9f7edcf79a6d"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a provider reverted without a reason"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "51d7d428006643dc878d7afb24afe9a209d03955"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a release reverted without a reason"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "812fd6e1b83b3627ac8d7a8113addb36eb234a6b"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a provider reverted without a reason"
+
+[[candidate]]
+repo = "formbricks/formbricks"
+sha = "3ee8485ef0b8957d1984229355a3116959d43d3b"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "fixes of the Android build and of an app bug"
+
+[[candidate]]
+repo = "formbricks/formbricks"
+sha = "731e1b3eefc5ae4e25dc7c9a78d352d4005ec58c"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a note in the coding standards"
+
+[[candidate]]
+repo = "formbricks/formbricks"
+sha = "a9983e1fe0b945516df3d5b078cb18daf90d7e9b"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "removal of build warnings"
+
+[[candidate]]
+repo = "formbricks/formbricks"
+sha = "ebc8f0c9177d80be7c5631c42e975c64f72d786e"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the Docker build test"
+
+[[candidate]]
+repo = "formbricks/formbricks"
+sha = "07dba906798f0d5d79da553e0484544e693aa4dc"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the change before left the Android build failing"
+
+[[candidate]]
+repo = "formbricks/formbricks"
+sha = "cd65850308ecefa00dc43e3d77a54b2484a4d326"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "earlier changes left a marker for an error that no longer exists"
+
+[[candidate]]
+repo = "formbricks/formbricks"
+sha = "44c430e4302974110cb4df4eaf5592ab13b4d448"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of translated names"
+
+[[candidate]]
+repo = "formbricks/formbricks"
+sha = "fa7d33351f7bcaa30d64d4df51a2c6f67429f0d5"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the local Docker image build"
+
+[[candidate]]
+repo = "formbricks/formbricks"
+sha = "d5fdacadd7cf9472121ac1d7e32a4011c40aedc4"
+group = "repair"
+round = 1
+cause = "config"
+reason = "dependency updates and what they broke"
+
+[[candidate]]
+repo = "formbricks/formbricks"
+sha = "b5eaa4c7fd59740c8f50426e12d472e64457f9f5"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a merge of a long branch into main"
+
+[[candidate]]
+repo = "formbricks/formbricks"
+sha = "2186a1c60df04f9af1adb5fef354ae0800028942"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "undoing merges made by mistake"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "73faca368c0da77645ea58836aa8780d2d8c5353"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "older versions of torch cannot compile a new line"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "7ab2011759787f6ba585a4ad96eeada9375bd15d"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a change used a type hint that fails at import"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "393aefcdc7c7e786d7b2adf95750cf72fbfbed89"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the revert before had left the pipeline failing with a new library version"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "4df9d4921862e8cb12fa87a43af9967077e39566"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "installing the tokenizers library from its main branch failed"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "119c339551f68ea523b9f204120b929e56342421"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a removal of tests left a CI command pointing at them"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "53748217e692792cd1f96c25777e02628b557061"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a security fix of a workflow"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "b8905b9b0f01d2df8738ae967d5c02c502f0d3e5"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "75edff93a064b3a2572d3f1b5d3c964db61c986e"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a style run reverted without a reason"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "c5c34a4591ea9a235a582b2dfb7aab9019427ded"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "4d85a3ae7fcb26158a3d88c356198dd8f8d4d910"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "a commit pushed by mistake and undone"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "4c963d9b81eca698382c881e3930a62d4fbefb1a"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a test change reverted without a reason"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "fc9d7a0b93a86960b7b363d0b0231f396f07adcc"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the change before wrote an invalid workflow file"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "59029914993d352b6472fbc0afaa12b2130dce87"
+group = "repair"
+round = 1
+cause = "config"
+reason = "the docs build in CI"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "2c21f429733531010570cf3f3b678922f0402879"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a release script"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "7da40126f178a29d6211f8cfe29421585cff59fc"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a linter upgrade and its findings"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "305526a8d6df097765b2affce60b1731f2608a1b"
+group = "repair"
+round = 1
+cause = "generated_file"
+reason = "a citation file written by the release was wrong"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "806a019b4ff83dadbd220c810778921700523050"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a fix left snapshots of its own commits behind"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "470e6fd9688fe753011e8cf76dd37777c7f41de8"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a test change reverted without a reason"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "a1bae7838a9b678643d5625eb6aabe1a06e69f4d"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a fix reverted while finding another way"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "19c1f3f55826ab3795b5921437ad458ef382f823"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a fix reverted while finding another way"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "5a7e48666bf7bcebfbc478695b5886b001a4f15a"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a fix reverted while finding another way"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "8167de3de0c2283f271ae7b8dffaf7b45f9efa5a"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a feature reverted without a reason"
+
+[[candidate]]
+repo = "celery/celery"
+sha = "dada975e04c99266809fe304555d1ec0d111601d"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "an upgrade reverted without a reason"
+
+[[candidate]]
+repo = "celery/celery"
+sha = "11eb4d36accc674fed3c87975ba63543abf9d89e"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "an update of hooks reverted without a reason"
+
+[[candidate]]
+repo = "celery/celery"
+sha = "7bfa8d0c32e0af83b955a5f170c2051c3f1ec788"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "celery/celery"
+sha = "4f1595434b7e705e8b9de668dff40b8456621979"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "crewAIInc/crewAI"
+sha = "b2969e9441e79b6603302af4cb040e2330b88b50"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a test file did not pass the linter"
+
+[[candidate]]
+repo = "crewAIInc/crewAI"
+sha = "cb7cd12d4eef8e41e236cd56c3332e9015c87434"
+group = "repair"
+round = 1
+cause = "config"
+reason = "CI made to type-check more packages, and the errors fixed"
+
+[[candidate]]
+repo = "crewAIInc/crewAI"
+sha = "ec8d444cfc542db26208f09112341e8736fecff7"
+group = "repair"
+round = 1
+cause = "config"
+reason = "type errors across a package, found when CI checked all of it"
+
+[[candidate]]
+repo = "crewAIInc/crewAI"
+sha = "d0959573dcfac3e1b418255b6f4dc52e137efd3e"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the change defined one property twice, which the type checker refuses"
+
+[[candidate]]
+repo = "crewAIInc/crewAI"
+sha = "26953c88c22d27d128584568d109ef0b43fb1adf"
+group = "repair"
+round = 1
+cause = "config"
+reason = "strict type checking of a package"
+
+[[candidate]]
+repo = "crewAIInc/crewAI"
+sha = "98668c6f175e0640da699432f04e21a103f31f42"
+group = "repair"
+round = 1
+cause = "config"
+reason = "which changes start CI"
+
+[[candidate]]
+repo = "crewAIInc/crewAI"
+sha = "864f0a8a918c672611b4c94435a0a7d5e184b307"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a feature reverted without a reason"
+
+[[candidate]]
+repo = "sympy/sympy"
+sha = "a30c57912288c1026cd1bc15d9a9001014cde2a4"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the Docker docs build missed a file"
+
+[[candidate]]
+repo = "sympy/sympy"
+sha = "631c7cce3a93dbd245ab76e8ac5888d8da8dc3d5"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a CI job removed"
+
+[[candidate]]
+repo = "sympy/sympy"
+sha = "fa36c8f3b149e093d45cf27ef212c178a429956f"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a release version reverted without a reason"
+
+[[candidate]]
+repo = "sympy/sympy"
+sha = "ede4cebebf4a3a762a6791dc268901d7a4a617d0"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "spyder-ide/spyder"
+sha = "d6fbf35385a32fb9455b5d263142a50a6f5d35b6"
+group = "repair"
+round = 1
+cause = "config"
+reason = "test scripts in CI"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "e7f0bd65125caeba26ecfce743152567894435cd"
+group = "repair"
+round = 1
+cause = "flaky_test"
+reason = "two tests that fail now and then"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "5becb3e69e5bae13996d4c43f61ec44e7f69d986"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change split the Go client and moved its types; the second added a test that uses the old ones"
+first = "ee2f634bcc3cfa73b3ac64ee7ff49a682cae3699"
+second = "df8053379c6720e1d0af202bfc1bf7eef0785723"
+repair = "5becb3e69e5bae13996d4c43f61ec44e7f69d986"
+file = "core/integration/workspace_doctor_test.go"
+symbol = "dagger.Container"
+evidence_first = "moves the query types of the Go SDK to a package of their own"
+evidence_second = "adds a test that uses the old types; its branch still has them"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "1cb8ef016cd4fb8e95accfc32e9a40c3aedf0d10"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "CI failed where there is no git checkout"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "d241a917ea3862494958d21ef1d4a68041f16ab3"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a docs change did not pass the linter"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "a6123c353b292d00e7c295eef056a91fd568615e"
+group = "repair"
+round = 1
+cause = "config"
+reason = "CI wiring and generation settings"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "4adae4936a4432f01f50b633a31f2c42d284bbee"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a use of a method; the second replaced that method with another"
+first = "baffaefbc570b873ba74a6196cdf445b3194bb4a"
+second = "3f0299a03ab4a881bdaeb0b886b3c53327da4900"
+repair = "4adae4936a4432f01f50b633a31f2c42d284bbee"
+file = "core/object_reload.go"
+symbol = "userMod.ResultCallModule"
+evidence_first = "adds stateRebindField, which calls ResultCallModule"
+evidence_second = "replaces ResultCallModule with FieldModule; its branch does not have the new caller"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "0db779ceb137350aa553cb111ffa09127bfee554"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a docs change did not pass the linter"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "63498dd9004bbeaf92239db7616adbc7fec4d153"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a scan found a security problem in a library"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "4c47db5e9f7fb1d3cf2c82afe8b2bbfab06e0048"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a change of CI tooling left a build script behind"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "86e613725a07223a2e20213eb5fd98fc1fd68664"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a change of CI jobs left a call that the lint step refuses"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "6a2c1b9bf9aa4ba124d5f7fdb3517e1683c26259"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a reverted feature applied again with a fix"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "ae5fc75f5e7ecf23c99d0fec3aa9b8c7d62d4bdb"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a race in a tool the build uses"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "9f59bedb377b35332825ca6184c3546463b58814"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change removed the use and import of a package; the second added a test that still calls it"
+first = "aa7a513e8aa49f4e7938b7a61baa47667abde931"
+second = "33310e94a845c17b9763949c611b9a2056a4d21e"
+repair = "9f59bedb377b35332825ca6184c3546463b58814"
+file = "core/integration/container_dagger_cli_test.go"
+symbol = "identity.NewID"
+evidence_first = "replaces identity.NewID with rand.Text and removes the import"
+evidence_second = "adds a test that calls identity.NewID; on its branch the file still imports it"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "9c30b614eaf2ac9b541281b2d03db92b093e4eda"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "2f792da097d2ff797ec23d1242b2fefe0884ed4f"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "3e6f3215788362eb45f4fd7540103007cbf52e27"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "a step skipped for a moment put back"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "f70c04afc27a1b09d238aa676793a9c7999cc063"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "b30af043d829afa91dc83ced67b60fd5ae96ccaa"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "57688a2055dec50001583ab57428a55794d46683"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added uses of a constant; the second renamed the constant and every use it knew"
+first = "7420782f575719a51cde63d3ac937686165fb8cf"
+second = "c9add06ea5e1dd46d2b82f5f9efc16b6d89436c3"
+repair = "57688a2055dec50001583ab57428a55794d46683"
+file = "pkg/ext/stores/tokens/tokens.go"
+symbol = "IsLogin"
+evidence_first = "adds a check and test cases that use the constant IsLogin"
+evidence_second = "renames IsLogin to KindSession in the uses its branch has"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "c4811cb9f2aff20b614fdfd089e23292d994cb72"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a sweep of linter findings"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "e69897f9b6b5c5ea986667a19971c38104191908"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a test function; the second added another of the same name to the same file"
+first = "0bcd99f64355d382149a5b88754c3f1a2f96080d"
+second = "812c73d0f9c7feaf85ab6beac23e03288a7e746c"
+repair = "e69897f9b6b5c5ea986667a19971c38104191908"
+file = "pkg/cluster/private_registry_test.go"
+symbol = "TestGetPrivateRegistry"
+evidence_first = "adds the test function TestGetPrivateRegistry"
+evidence_second = "adds another test function of the same name to the same file; its branch does not have the first"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "9cbfa78409875b45dad7d0ea0a3b94bdf1b45e64"
+group = "repair"
+round = 1
+cause = "config"
+reason = "linter findings in Docker files"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "42175b9031298671b633df75251ebe409a18a583"
+group = "repair"
+round = 1
+cause = "config"
+reason = "a linter upgrade and its findings"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "879010cba6f9e77fe4fe7a250071d9895b1df156"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "48951407e43fb41ecd08842694246ee8f553afdc"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "an update reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "556713dce4adf8dc2657e409595d2814722d6c30"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a removal reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "360019af088bcc280f7da834af1a3655f03ad044"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "eb8797469fb5dc6cc58410c0bc179830fc5955ec"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a removal reverted without a reason"
+
+[[candidate]]
+repo = "thanos-io/thanos"
+sha = "26f6e643655f98b5aa617d9f439df43d00decc29"
+group = "revert"
+round = 1
+cause = "external_dependency"
+reason = "a newer version of a library caused a regression"
+
+[[candidate]]
+repo = "open-policy-agent/opa"
+sha = "fa9bb233f8f541fd8f95e713e9e80fb2ca814cc6"
+group = "repair"
+round = 1
+cause = "config"
+reason = "linter findings"
+
+[[candidate]]
+repo = "open-policy-agent/opa"
+sha = "b4d15e0c251b40490d042bc2086b54490ad9f73f"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of a compiler bug"
+
+[[candidate]]
+repo = "open-policy-agent/opa"
+sha = "4aa4554f8e469aa57f794ede063e07d525310d3d"
+group = "repair"
+round = 1
+cause = "external_dependency"
+reason = "a new image of the hosting service broke the website build"
+
+[[candidate]]
+repo = "open-policy-agent/opa"
+sha = "09397a342157fe9bc836ca0a6274675f9838a411"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a fix of a type checker bug"
+
+[[candidate]]
+repo = "open-policy-agent/opa"
+sha = "532cf8c880dcda38206e9399ecb262663d32cf43"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change made a page sort its entries by a date field; the second added an entry without it"
+first = "c3a407c5d20852b2878b7cb8d1edd5c8f1c0e1bd"
+second = "e161170dd970c583c09f01225255273e807a1c88"
+repair = "532cf8c880dcda38206e9399ecb262663d32cf43"
+file = "docs/src/pages/support/index.jsx"
+symbol = "dateAdded"
+evidence_first = "makes the support page sort its entries by dateAdded and gives every entry one"
+evidence_second = "adds an entry without dateAdded; its branch does not have the sorting"
+
+[[candidate]]
+repo = "open-policy-agent/opa"
+sha = "93321b220efd4b5a54079d57ccb4d2af1d4bbfec"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "a commit pushed by mistake and undone"
+
+[[candidate]]
+repo = "open-policy-agent/opa"
+sha = "deee848e521b81cfa7c125792e98e962f5025b59"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "open-policy-agent/opa"
+sha = "1a09699402656429c27d24dc2420447df8fc84b0"
+group = "revert"
+round = 1
+cause = "unclear"
+reason = "a workflow change reverted without a reason"
+
+[[candidate]]
+repo = "tailscale/tailscale"
+sha = "9aa16bf97b977e10b83900473bfd2dd8c3f043e8"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "the change before broke how build tags are handled"
+
+[[candidate]]
+repo = "tailscale/tailscale"
+sha = "db07a342044973fad31ca13d6c6f5482988d1cc0"
+group = "repair"
+round = 1
+cause = "two_changes"
+reason = "the first change added a function that uses a package; the second removed the package's import along with the uses it knew"
+first = "ca79c1e09b4ba34a0b8f071835e1383ba397bdf0"
+second = "0e93fdea5a876ea57e2dc4ecf53445e58762d08e"
+repair = "db07a342044973fad31ca13d6c6f5482988d1cc0"
+file = "k8s-operator/reconciler/peerrelay/authkey.go"
+symbol = "tsclient"
+evidence_first = "adds getAuthKey, which takes a tsclient.Client"
+evidence_second = "removes the import of tsclient with the uses it knew"
+
+[[candidate]]
+repo = "tailscale/tailscale"
+sha = "c083a9b05330372aa0435f4c89fb1784c826f9bb"
+group = "repair"
+round = 1
+cause = "not_a_break"
+reason = "a clean-up of a compile-time check"
+
+[[candidate]]
+repo = "tailscale/tailscale"
+sha = "d566ac8ac902d65a50cf64c41b6cf0f970573b4d"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a build with one feature left out failed, which nothing had built"
+
+[[candidate]]
+repo = "tailscale/tailscale"
+sha = "e649227ef2f81163a16c93ff0b42fc175e00ea43"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a change did not pass the linter"
+
+[[candidate]]
+repo = "tailscale/tailscale"
+sha = "44ec3a1b89874f8e7ecd649b17a197f5638c7e53"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "a change merged by mistake and taken out"
+
+[[candidate]]
+repo = "tailscale/tailscale"
+sha = "b60f6b849af1fae1cf343be98f7fb1714c9ea165"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "taken out of a release on purpose"
+
+[[candidate]]
+repo = "tailscale/tailscale"
+sha = "6c914409cd0300e04506d6f825f7e53e7ff7f3a2"
+group = "revert"
+round = 1
+cause = "not_a_break"
+reason = "a redundant field removed"
+
+[[candidate]]
+repo = "influxdata/telegraf"
+sha = "36b6ad4d5bf3f408f42990a68d87cf550167a270"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "an upgrade changed results enough to fail a test"
+
+[[candidate]]
+repo = "influxdata/telegraf"
+sha = "8974563967bc7db8c10ac99422d972590b5462e6"
+group = "repair"
+round = 1
+cause = "config"
+reason = "clean-up of linter findings"
+
+[[candidate]]
+repo = "influxdata/telegraf"
+sha = "c286b4cc0fb63229c6b2139c7060802a32103cb6"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a new plugin did not pass the linter"
+
+[[candidate]]
+repo = "influxdata/telegraf"
+sha = "732d4665ebb0d29ad4f5004e010f3bef9e1abcbb"
+group = "repair"
+round = 1
+cause = "single_bad_change"
+reason = "a change did not pass the linter"
+
+[[candidate]]
+repo = "influxdata/telegraf"
+sha = "cc843502fdb38dda50255a804a7b401c27722b92"
+group = "repair"
+round = 1
+cause = "config"
+reason = "linter findings"
+
+[[candidate]]
+repo = "influxdata/telegraf"
+sha = "d829a5b29cbb06f53c7aa92d11d803a237d87c16"
+group = "repair"
+round = 1
+cause = "config"
+reason = "linter findings"
+
+[[candidate]]
+repo = "influxdata/telegraf"
+sha = "ec0197f7d844ca23a87a8d183a0a8bc218e03049"
+group = "repair"
+round = 1
+cause = "config"
+reason = "linter findings"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "479556b39ab7a7ace70c96e9f174e9fed3160742"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the build ran out of memory on the deploy service"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "d878f83ebaadf82beb1ae29c5663e5c3dd755462"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a fix of a link in the app"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "755e878a441cab01365a322193b49ed957b4b3e3"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the lint script"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "c599fcc3aa9576698b26677fe4378a90adc317ed"
+group = "repair"
+round = 2
+cause = "config"
+reason = "repairs of the Docker image build"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "a43415bd605dee02b06cc575c0f7847d91cb37a6"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "removing a login library left the Docker build failing"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "b90436421b4469fe8bdf5bcc6a6fa93280c21c54"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "a release of posthog broke the build"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "7f00b530fa50df2afc45e72914b2e759f56c0152"
+group = "repair"
+round = 2
+cause = "external_dependency"
+reason = "a release of swr broke the build"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "637460bdf06f957ddcc49250ba84525dd39cb570"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a fix of how builds of one workflow cancel each other"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "dd022d54d89f71831a152e8caf3bfc1694336b0f"
+group = "repair"
+round = 2
+cause = "config"
+reason = "the version of bun in CI"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "0410a4a148e916ac426a5f9a6f9d3e9a474f54b3"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a fix of which chat a click opens"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "641420bcba03aa8a2bf7da4b2a84832598c9a9f0"
+group = "repair"
+round = 2
+cause = "config"
+reason = "translations and the Docker build"
+
+[[candidate]]
+repo = "lobehub/lobe-chat"
+sha = "66118cc9cf35f9a518133bc9e838c1b260d33a5f"
+group = "repair"
+round = 2
+cause = "config"
+reason = "lint settings and one file that did not pass them"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "9313fd22dad63ae8bcd1b1bc2f9c3d499779e67b"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "3449c7b8ea25c27b5c9b5aa4ac05bd862086d07d"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "7e05fc101727a1d314b8ea11710b3aa7ab269739"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a feature reverted without a reason"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "2c7ec179fa32c36d5f3814dda382c5264b55635a"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "an upgrade reverted without a reason"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "d3fd0fc537e8125d45c5c6c9993f7d2b1b0f8b8a"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "811b9134c89c3e34bd5a96d425144dc3e53b60f7"
+group = "repair"
+round = 2
+cause = "config"
+reason = "repairs of a release workflow"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "94fd1f0a5fb4a8b052cd845dcfbe3adbe74e7f31"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a follow-up that widens a check"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "9dface2dbcd5cdf6f7fc298e6c79636bc9fcb3b7"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "new examples broke the docs build"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "14e016760af5de847a16cfda30eb8411d09c61b2"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a fix of telemetry and one type error in the changed file"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "85824d1d8eb6e85f16316d80edb452287093387f"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "deriving event types from the source made two flags optional and left one reader behind"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "fa9692afe2277b5e8cc11e52ee98375834bbc6fc"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "the change before read package.json at run time, which the bundle does not have"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "d060e09cb1f457f4528dab752d6725adcf1a2c9a"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a new type check of a function"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "def702ef5ce59f2714423180e386ff2743960f75"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "earlier changes to the server commands left the CLI build failing"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "c2f0f3c2b390577d16b76d306c7e1d6bdd73b563"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a fix of the mode after a goal is done"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "71c38bf905905148ecd0e75c07c1f9825d299b76"
+group = "repair"
+round = 2
+cause = "not_a_break"
+reason = "a fix of the Cloudflare build for users"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "e20bc33c0a8153e1bc1c523bf2fd766c6c07e5ff"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a change of model names left a type error"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "ab90b7ffe34ba15bd594b075eafcfa1a3061017b"
+group = "repair"
+round = 2
+cause = "single_bad_change"
+reason = "a change did not pass the linter"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "d95f0cde813061595e5418f0ea9ff277269ff336"
+group = "repair"
+round = 2
+cause = "config"
+reason = "native build approvals and a docs sidebar entry"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "6aa61684613e33ce25bc5fec27f92a4f948d6057"
+group = "repair"
+round = 2
+cause = "flaky_test"
+reason = "tests that fail now and then, one of them also behind a changed constructor"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "040c7499f6bb145c5283980b5afbc194ceb78a39"
+group = "repair"
+round = 2
+cause = "flaky_test"
+reason = "tests picked random ports and collided"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "b30fd95abd9ccb1808d48901bf62b6b94f53abd6"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "an upgrade reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "6aaf5970d5ba7f10902c666a25045ce3c5debd56"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "5bae1de8868e124dccf4d4d52064c60adafac8e6"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a docs change reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "cdad45c856d6c0f4903b61e1311e9b817ef1eaeb"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a workflow change reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "cf2cd73b853425b28dd9e35731c3b27ac9502fcf"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "27dc59b804b04d626c85415e8a86ea8018b7ac80"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "8c2006760f49d8de995d366ca8f26ef5dc9b8fcc"
+group = "revert"
+round = 2
+cause = "external_dependency"
+reason = "the deploy service does not support the new package manager"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "f9f667cd665734c640d5214f19ed1f5b807dcd43"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "444581000202ddc4d60db6be9a6d0ff03ebab162"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "reverted with only a link to a failed run"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "4f72ac36f24f0638186a6533a140af01e31478bd"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "b3ec48148cb298412e2c9d12839860e58e26a3ce"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a test fix reverted without a reason"
+
+[[candidate]]
+repo = "huggingface/diffusers"
+sha = "da857bebb604676938e141b48e8791bbc38df209"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "63276c8f0ddc2f44ba1035a9b3f2b6f5729a5c65"
+group = "revert"
+round = 2
+cause = "not_a_break"
+reason = "undoing changes that slipped into a commit"
+
+[[candidate]]
+repo = "ibis-project/ibis"
+sha = "e1739fe60d3451d89f9032a119ce960f6eee924f"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "914ac800da704df8855dc36e0e7111a94f7c33ec"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "887d9b91e72c68d5b8893b9388a2f1976379c780"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "be827f99577b1aa97b6df467108a6936be2e31f3"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a new default reverted without a reason"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "e73eb490c63a442cef06d18afeae69dc0782688e"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "191842e513bdbdce017684ce4a7c876fd1fbb989"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "76fb14457e2ae9176ac5d5f3ae2990497e057859"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a bump reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "839cb0ff3ceb4b34372019098e2a1be76248acf3"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a merge reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "8b550e0770d6e402c0c02634eeec6a6d8dccd58c"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a bump reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "247e314c336e79868a3f8a913d80751b221b279e"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "70fc7d2355e78d5571830c4018820b1b085b003c"
+group = "revert"
+round = 2
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "outline/outline"
+sha = "72bff1ec8a538066466eeae2134df1b02f9f082b"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "a settings change reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "d3e683438f16ea88629b1deebbfe8aed6dc361fa"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "a change did not pass the linter"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "709aa2c7771e23308340bc66a7ceaac7f31d7d59"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a fix of a bundling bug that a user reported"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "699c7d40ab295e4d0c35193eed8c78010f0dbfc1"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "removal of warnings of the docs build"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "f2ab786c6743ff6df452e43000a56cfbfccf47c6"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "a type reorganisation left two imports of one module, which the linter refuses"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "f041a95ae6e36336a1e88028ea002436fe14406b"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "the build repair before left a type error"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "b833a8a042943ce6a3610e12c8896ae87eec296c"
+group = "repair"
+round = 3
+cause = "config"
+reason = "CI did not build a package that tests need, and other test settings"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "fab9b825414f4c66960ea45ff6ab68fce3463157"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a build made to fail when credentials are missing"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "d0b9c6e399deece2393e92d37abc95cf061a340f"
+group = "repair"
+round = 3
+cause = "external_dependency"
+reason = "the storybook build fails on missing peer packages after a lock file update"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "4809a81ba55bbf2cff994277bd9b98c74a7ccdcb"
+group = "repair"
+round = 3
+cause = "flaky_test"
+reason = "a test that fails on main and tests that fail now and then"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "bd1fca831d15654d3802f7d957533234e125ca9a"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a feature fix of the Cloudflare deployer"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "255fc565b1374d8cb4b771899b4ec3a6cf769e18"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a fix of the project generator"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "df54c91d0de9fe3d4ca43fff52ab65731d3f2e3e"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "a new feature left a type error"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "46ce164dde075f6c53b7fb96133a7ec71cc57188"
+group = "repair"
+round = 3
+cause = "not_a_break"
+reason = "a fix of stuck environment builds"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "51c677ec1600cebf3e1afcd91e73251bf0955ae5"
+group = "repair"
+round = 3
+cause = "config"
+reason = "test settings ran every test as a type check"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "32d15ec5f34616d4bd4988b68dda50bd3f7eb41e"
+group = "repair"
+round = 3
+cause = "single_bad_change"
+reason = "earlier changes to the bundler left one deployer's build failing"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "583894007dcfed89c8a17757e1f8b5eb0c0b5a99"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "an update broke the lock file and was reverted"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "e82b36d90ed431301571ada0f6f05f395866efae"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "a workflow change reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "6e28fcb82933f7cd96dc60ac6b428dc122080f95"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "ed8fd75cbff03bb5e19971ddb30ab7040fc60447"
+group = "revert"
+round = 3
+cause = "not_a_break"
+reason = "a revert of a revert, after the error could not be repeated"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "552de06e0fa7c0408bc0e3b07026b06c9b652db5"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "f7295cb224a226db30b53320dfce8ed04ada6108"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "vercel/ai"
+sha = "84b6e6d406978e386c5fb50e23dbb1ad762b28c0"
+group = "revert"
+round = 3
+cause = "single_bad_change"
+reason = "a feature was a breaking change and was reverted"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "cb6b2fc6b63f8c7a7e5a37766a17d4dcd952a5a4"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "2b40fc844248f06ab760bdae4429519721869acd"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "a removal of handling, reverted without a reason"
+
+[[candidate]]
+repo = "dagger/dagger"
+sha = "5c42ad38f6a8e0b14d67a0638213e5e353e86579"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "b54aa4a638263f06552206f0c7c77898116f14af"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "392b25534125eb65a6ceaff42ab66ffdae74f957"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "rancher/rancher"
+sha = "10b24f3b6c4a7c80bd2930ae14b18ad7a65d1c3e"
+group = "revert"
+round = 3
+cause = "unclear"
+reason = "a settings fix reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "13ff77ec11a694930056ef6a85f0ab4c096ca8a7"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "a new example app did not build"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "5e02ab789c6e5f231ac50457b41b10292293cd54"
+group = "repair"
+round = 4
+cause = "flaky_test"
+reason = "a test that could not stop its server, which blocked CI"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "f5af51c52d5bffac6717643e7367ce99a9fe967d"
+group = "repair"
+round = 4
+cause = "external_dependency"
+reason = "a new release of a prompt library changed its types"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "fe75a23f72d71e1ae4c9c8c093b719aa60f5e58b"
+group = "repair"
+round = 4
+cause = "config"
+reason = "import-style lint errors and two type errors on main; no two merged changes could be shown"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "f1bbc941934a4806f5512b3fb1507c77420336b1"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "fixes of memory leaks brought over from another branch"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "7c4dd6ac4d6276673ccb1dc0f130cbbd1a8e997b"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "docs used a component that is not there"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "cbb7c05d43718a57a48e600542efdb9db809d458"
+group = "repair"
+round = 4
+cause = "not_a_break"
+reason = "a fix of the build for users' workspaces"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "461ee61237cd83e89e120fc5ee7e98eb30e1587a"
+group = "repair"
+round = 4
+cause = "config"
+reason = "dependency updates and test settings, found by the run of the release pull request"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "e07afdc8434173dd67cb85b1dcbd139fb0a3e626"
+group = "repair"
+round = 4
+cause = "config"
+reason = "a preview build ran out of memory"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "3cc22f82023b786a503cfed60c0db6941f6515e0"
+group = "repair"
+round = 4
+cause = "config"
+reason = "repairs of a release workflow"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "84345549e61dff1dc4263a1d411eaf7c9d7dda62"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "type errors that earlier changes had left in three packages"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "eed49970137ca0e7611c6cf2616670c9c2224221"
+group = "repair"
+round = 4
+cause = "flaky_test"
+reason = "tests that fail in CI only"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "471ed07dab2485b2a01062df3d0c5e031f671a2b"
+group = "repair"
+round = 4
+cause = "config"
+reason = "a root script"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "9701b2ae0554792786a5ba57b7f037cdccc69510"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "changes merged within hours left a type error; no two of them could be shown to clash"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "fc5bb8c79bd954ecca1b2032759ac8b07c4d763c"
+group = "repair"
+round = 4
+cause = "single_bad_change"
+reason = "a new test file did not pass the formatter"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "d8a699e213ed58d13b335d07e6c4e30cf5618adf"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "a docs change reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "4dda2593b6343f9258671de5fb237aeba3ef6bb7"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "a feature reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "c1205b357f4dc241c3503c3932a6d7851ea933b0"
+group = "revert"
+round = 4
+cause = "not_a_break"
+reason = "a design choice put back"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "5c3677864a309b7c915b4af6afafa45541f1ba27"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "f980363cd9f1bf29a04e10492611e10d4699bec2"
+group = "revert"
+round = 4
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "3bde04830fcf8456d9468a1a16b1b3198abc26ee"
+group = "repair"
+round = 5
+cause = "config"
+reason = "the build settings of the docs step"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "69f61015c19a5b982756789125b8b2c8f0354178"
+group = "repair"
+round = 5
+cause = "not_a_break"
+reason = "a fix that shows an import error"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "3ada2dadb4a777f909720aee599a422218995267"
+group = "repair"
+round = 5
+cause = "flaky_test"
+reason = "memory tests with a race and outdated models"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "81d13836fe81c5f02a86e6f40416005898a405ba"
+group = "repair"
+round = 5
+cause = "not_a_break"
+reason = "changes to the build output of two packages"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "ad1a04ff193ce66ca91f5d60ea4c54db398f4bbd"
+group = "repair"
+round = 5
+cause = "two_changes"
+reason = "the first change made setting up a chat read the logger; the second added tests with a fake object that has no logger"
+first = "bb0fcd6211a416cece10c20e11f6f3cb70b4c93b"
+second = "d2ac0b705c184143ae9af79ffad282fbdd90fc6f"
+repair = "ad1a04ff193ce66ca91f5d60ea4c54db398f4bbd"
+file = "packages/core/src/channels/__tests__/agent-channels.test.ts"
+symbol = "mastra.getLogger"
+evidence_first = "makes the setup of the chat library read a logger from Mastra"
+evidence_second = "adds subscribeThread tests with a fake Mastra object without getLogger; its branch does not have the logger change"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "0e7d7f47c930e5442a54d0723d3ad350ebfb9f98"
+group = "repair"
+round = 5
+cause = "single_bad_change"
+reason = "files of earlier changes did not pass the formatter"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "78eb3af19f19b9b52481b160958828a39910b899"
+group = "repair"
+round = 5
+cause = "config"
+reason = "a release workflow"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "49b76bfacb80522c5360e257b77dc45f84a44067"
+group = "repair"
+round = 5
+cause = "config"
+reason = "repairs of release settings"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "bc1684a07cde01914eba557a32648518f80df73c"
+group = "repair"
+round = 5
+cause = "single_bad_change"
+reason = "a change did not pass the linter"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "09eb0124650bd5bca00b7d25b3a2c6db4fe61d72"
+group = "repair"
+round = 5
+cause = "two_changes"
+reason = "the first change renamed a constant and moved it; the second added a component that imports it from the old place"
+first = "ed0c3e62e54aec49c9d5e8606964062971243e70"
+second = "99e0cea5c80f9419f3bcb612bb2b2e6c4af5dcb8"
+repair = "09eb0124650bd5bca00b7d25b3a2c6db4fe61d72"
+file = "mastracode/factory-ui/src/ui/domains/settings/components/ConnectToolsSection.tsx"
+symbol = "MASTRA_PROJECTS_URL"
+evidence_first = "renames the constant to MASTRA_PLATFORM_URL and moves it to another file"
+evidence_second = "adds a component that imports MASTRA_PROJECTS_URL from the old file; on its branch it is there"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "7f72ef5854811e63869e35f3863be37c1ef3a64b"
+group = "repair"
+round = 5
+cause = "single_bad_change"
+reason = "tests had fallen behind several earlier changes"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "fd4a1d7fa49be5e2633e95caa5442599bbbe446f"
+group = "repair"
+round = 5
+cause = "config"
+reason = "the settings of the CommonJS build"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "a4c848530728078fc21423ec1caea5a0ff79c191"
+group = "repair"
+round = 5
+cause = "config"
+reason = "the lock file of a new package did not fit the settings of main"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "3491741e83faf50edf370ff1469b66572d90e24c"
+group = "repair"
+round = 5
+cause = "single_bad_change"
+reason = "earlier changes to the bundler left the CLI build failing"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "3d5f54227090739c8244625cedaea61aabc21c28"
+group = "repair"
+round = 5
+cause = "single_bad_change"
+reason = "a script had a syntax error"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "41968de013c35a232e25d8cf3480f4c39c06b4df"
+group = "revert"
+round = 5
+cause = "single_bad_change"
+reason = "a publishing change failed and was reverted"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "66f8bfbc4b00e108d101209be9f1999add997364"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "a docs move reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "a6e5ff8c113201ea16b23074c7d4252cc692660c"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "generated data reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "d588a342cc18c9e03f3587fcf4bd0bc239c1a86b"
+group = "revert"
+round = 5
+cause = "unclear"
+reason = "a feature reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "83cd5a302b1f595187c545f822115c7b363cc08c"
+group = "revert"
+round = 5
+cause = "not_a_break"
+reason = "a revert of a revert, put back after a release"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "84a593e9b768cacb772c5dc2e3ab4a0d2bf8b4d5"
+group = "repair"
+round = 6
+cause = "not_a_break"
+reason = "a fix of a filter in the app"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "1bc5b9533e500263fcb101f193c508f25c671633"
+group = "repair"
+round = 6
+cause = "single_bad_change"
+reason = "a redesign of the docs left a build error"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "932048746bb85d36f202192da350957cc064466e"
+group = "repair"
+round = 6
+cause = "config"
+reason = "a release workflow"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "44e35e47491ad5fd9f771526d5d8c312644000ec"
+group = "repair"
+round = 6
+cause = "single_bad_change"
+reason = "earlier changes made a size guard and tests fail, each on its own"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "4eb3d49e430b173bcba5f280c5237e62af3f2360"
+group = "repair"
+round = 6
+cause = "single_bad_change"
+reason = "a rename left lint errors"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "6d845e9d306321f101a1167573e3008193be98cb"
+group = "repair"
+round = 6
+cause = "config"
+reason = "a new package's TypeScript settings did not build on main"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "0811cda8d22476cf1393b429a63aaefa5292048c"
+group = "repair"
+round = 6
+cause = "single_bad_change"
+reason = "three test and guard failures, each from one change"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "f8da21633e7eb0e31c9ce0fc30567870d19416d3"
+group = "repair"
+round = 6
+cause = "not_a_break"
+reason = "hardening of a build step for users"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "bd6ebc7e78bbb5040c8566b9b3f20c295f57ea65"
+group = "repair"
+round = 6
+cause = "single_bad_change"
+reason = "files of earlier changes did not pass the formatter"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "023455e2d45ba13aef1880364985c949308ae015"
+group = "repair"
+round = 6
+cause = "not_a_break"
+reason = "a change of a default model"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "4750dc1f02df21bdeeb98731abe2ef0779a8b13b"
+group = "repair"
+round = 6
+cause = "single_bad_change"
+reason = "a move of packages left a script pointing at the old place"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "548c7ce16e3095e49379af58f07e8bbefa71ffa4"
+group = "repair"
+round = 6
+cause = "not_a_break"
+reason = "a build made to fail on imports it cannot resolve"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "82d9f647fbe4f0177320e7c05073fce88599aa95"
+group = "repair"
+round = 6
+cause = "config"
+reason = "lint set up for a package and its errors fixed"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "8ee246917cc68a1176b8eb21e1e155debc6d6ec2"
+group = "repair"
+round = 6
+cause = "config"
+reason = "clean-up and lint errors"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "f7944fe4fde17242a5eecb019da7b31d83b7b156"
+group = "repair"
+round = 6
+cause = "single_bad_change"
+reason = "the change that added icons to menus left a type error"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "c22572b8e20cb1e08d7c915aaf48903004643689"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "a change reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "83b6cfafa81e667ef5fe83dbadb8f5dfdb75a634"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "a fix reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "92c016dd882484fc8a3bdf93fcd6771ca81d98ed"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "a new style reverted without a reason"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "fa5b483c8c5aebac0da0ca37a2ba688b8e917bd7"
+group = "revert"
+round = 6
+cause = "not_a_break"
+reason = "reverted to be sent again after the release"
+
+[[candidate]]
+repo = "mastra-ai/mastra"
+sha = "3beb137060a880e03646416827144f552cfd0c2e"
+group = "revert"
+round = 6
+cause = "unclear"
+reason = "a test of a workflow reverted without a reason"

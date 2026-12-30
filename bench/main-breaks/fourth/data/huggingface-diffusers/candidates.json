@@ -1,0 +1,276 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "huggingface/diffusers",
+ "head": "c15a6b0ebf732d8e2aa43784943769f1b8b14670",
+ "first_parent_commits": 2352,
+ "matched": {
+  "repair": 13,
+  "revert": 12
+ },
+ "dropped": {
+  "old_target": 0,
+  "nothing_in_window": 12
+ },
+ "repair": [
+  {
+   "sha": "73faca368c0da77645ea58836aa8780d2d8c5353",
+   "group": "repair",
+   "pr": 15092,
+   "time": 1792664648,
+   "title": "[ci] fix compilation CI. (#15092)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1ddaf8f4e7c33afaa7c6c2c3be9e56f2c2a634c8",
+     "pr": 14977,
+     "hours_before": 29.6,
+     "title": "[tests] xfail some kandinsky6 tests (#14977)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7ab2011759787f6ba585a4ad96eeada9375bd15d",
+   "group": "repair",
+   "pr": 13178,
+   "time": 1771900123,
+   "title": "Fix AutoModel `typing` Import Error (#13178)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4890e9bf7081bf661ed8e17321778178ea12f8a1",
+     "pr": 13123,
+     "hours_before": 10.0,
+     "title": "Allow Automodel to use  `from_config` with custom code. (#13123)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "393aefcdc7c7e786d7b2adf95750cf72fbfbed89",
+   "group": "repair",
+   "pr": 11522,
+   "time": 1746719022,
+   "title": "[tests] fix audioldm2 for transformers main. (#11522)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c5c34a4591ea9a235a582b2dfb7aab9019427ded",
+     "pr": null,
+     "hours_before": 9.7,
+     "title": "Revert \"fix audioldm\""
+    },
+    {
+     "sha": "87e508f11f2c909f932663b4754d0a85f29e0f5b",
+     "pr": null,
+     "hours_before": 9.7,
+     "title": "fix audioldm"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "4df9d4921862e8cb12fa87a43af9967077e39566",
+   "group": "repair",
+   "pr": 10494,
+   "time": 1736352865,
+   "title": "Fix tokenizers install from main in LoRA tests (#10494)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1288c8560afcabc67e456214f5ac524a840d7bec",
+     "pr": 10132,
+     "hours_before": 6.1,
+     "title": "Update tokenizers in `pr_test_peft_backend` (#10132)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "119c339551f68ea523b9f204120b929e56342421",
+   "group": "repair",
+   "pr": 14552,
+   "time": 1787832294,
+   "title": "ci: fix invocation for compile tests. (#14552)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "daad99a04afc085b9604c4acd7dd4c8830773682",
+     "pr": 14254,
+     "hours_before": 3.6,
+     "title": "[tests] remove quanto tests. (#14254)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "53748217e692792cd1f96c25777e02628b557061",
+   "group": "repair",
+   "pr": 11614,
+   "time": 1748279581,
+   "title": "fix security issue in build docker ci (#11614)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4af76d0d7d88e54d35aaea6b4e69f59835b1f547",
+     "pr": 11508,
+     "hours_before": 1.7,
+     "title": "[tests] Changes to the `torch.compile()` CI and tests (#11508)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "b8905b9b0f01d2df8738ae967d5c02c502f0d3e5",
+   "group": "revert",
+   "pr": null,
+   "time": 1783495301,
+   "title": "Revert \"deprecate dduf.\"",
+   "files": 3,
+   "target": "b3545f9c57969b60a998e077b6f85735cdcb1a6d",
+   "same_files": [
+    {
+     "sha": "b3545f9c57969b60a998e077b6f85735cdcb1a6d",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "deprecate dduf."
+    },
+    {
+     "sha": "c56add8081be60b7e8794e011f1790d0e37aeced",
+     "pr": 14116,
+     "hours_before": 2.0,
+     "title": "post release v0.39.0 (#14116)"
+    },
+    {
+     "sha": "5f334281947803dea809f34e5423cee10ff08eac",
+     "pr": 14128,
+     "hours_before": 5.2,
+     "title": "update licensing for others to 2026. (#14128)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "75edff93a064b3a2572d3f1b5d3c964db61c986e",
+   "group": "revert",
+   "pr": null,
+   "time": 1768817120,
+   "title": "Revert \"make style && make quality\"",
+   "files": 4,
+   "target": "76f51a5e927b369b5f708583e8f18b49c350f52a",
+   "same_files": [
+    {
+     "sha": "76f51a5e927b369b5f708583e8f18b49c350f52a",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "make style && make quality"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c5c34a4591ea9a235a582b2dfb7aab9019427ded",
+   "group": "revert",
+   "pr": null,
+   "time": 1746684029,
+   "title": "Revert \"fix audioldm\"",
+   "files": 1,
+   "target": "87e508f11f2c909f932663b4754d0a85f29e0f5b",
+   "same_files": [
+    {
+     "sha": "87e508f11f2c909f932663b4754d0a85f29e0f5b",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix audioldm"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4d85a3ae7fcb26158a3d88c356198dd8f8d4d910",
+   "group": "revert",
+   "pr": null,
+   "time": 1781615411,
+   "title": "Revert \"start\"",
+   "files": 12,
+   "target": "26ae69b11caa4066717fd4472ff7715668b6924e",
+   "same_files": [
+    {
+     "sha": "26ae69b11caa4066717fd4472ff7715668b6924e",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "start"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4c963d9b81eca698382c881e3930a62d4fbefb1a",
+   "group": "revert",
+   "pr": null,
+   "time": 1786702497,
+   "title": "Revert \"svd failures.\"",
+   "files": 1,
+   "target": "875cccb3f5b03910962e10a629a705606c8d0f60",
+   "same_files": [
+    {
+     "sha": "875cccb3f5b03910962e10a629a705606c8d0f60",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "svd failures."
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b3ec48148cb298412e2c9d12839860e58e26a3ce",
+   "group": "revert",
+   "pr": null,
+   "time": 1780562612,
+   "title": "Revert \"fix kvae gradient checkpointing tests\"",
+   "files": 1,
+   "target": "52ecdb07eb11ad19bdaeb47f28ee3f5d01492969",
+   "same_files": [
+    {
+     "sha": "52ecdb07eb11ad19bdaeb47f28ee3f5d01492969",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix kvae gradient checkpointing tests"
+    },
+    {
+     "sha": "4c77dcdbac6c75c8a1fdfaa1657c70f8930c8f3e",
+     "pr": 13849,
+     "hours_before": 24.7,
+     "title": "refactor autoencoder tests (vq, kvae_video, oobleck, consistency_decoder, tiny, vidtok) (#13849)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "da857bebb604676938e141b48e8791bbc38df209",
+   "group": "revert",
+   "pr": 11196,
+   "time": 1743594336,
+   "title": "Revert `save_model` in ModelMixin save_pretrained and use safe_serialization=False in test (#11196)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d8c617ccb08a7d0d4127c0628b29de404133eda7",
+     "pr": 10301,
+     "hours_before": 3.7,
+     "title": "allow models to run with a user-provided dtype map instead of a single dtype (#10301)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

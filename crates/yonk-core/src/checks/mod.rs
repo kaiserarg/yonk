@@ -126,6 +126,7 @@ use std::fmt;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use tree_sitter::{Node, Tree};
 
 mod action_inputs;
@@ -1129,6 +1130,8 @@ struct FileAnalysis<'a> {
     /// on first use by [`refs`](Self::refs), [`imported`](Self::imported) and
     /// [`members`](Self::members) (`None` inside: no tree to scan).
     refs: [OnceCell<Option<Scan<'a>>>; 4],
+    /// Each version's words, for [`mentions`](Self::mentions).
+    words: [OnceCell<Arc<HashSet<&'a str>>>; 4],
     /// Syntax trees the entities were parsed from, kept for the scans. The
     /// checks read them through [`tree`](Self::tree), as they may be dropped
     /// (see `reparse`).
@@ -1271,6 +1274,26 @@ impl<'a> FileAnalysis<'a> {
         (self.trees[v].is_some() || self.reparse) && !self.errors[v]
     }
 
+    /// [`mentions`] of version `v`'s text, for a check that asks about many
+    /// names: the text is split into words once, not searched for each name
+    /// (bead yonk-cv3kd). Versions with the same text share the words.
+    fn mentions(&self, v: usize, name: &str) -> bool {
+        if name.is_empty() || !name.chars().all(is_word) {
+            return mentions(self.src[v], name);
+        }
+        self.words[v]
+            .get_or_init(|| {
+                (0..4)
+                    .filter(|&u| u != v && self.src[u] == self.src[v])
+                    .find_map(|u| self.words[u].get().cloned())
+                    .unwrap_or_else(|| {
+                        let words = self.src[v].split(|c| !is_word(c));
+                        Arc::new(words.filter(|w| !w.is_empty()).collect())
+                    })
+            })
+            .contains(name)
+    }
+
     /// How often version `v` uses the identifier `name`, scanning its syntax
     /// tree on first call. `None` if the scan failed; the entity parse of the
     /// same text already succeeded, so that should not happen, but callers
@@ -1402,6 +1425,7 @@ fn analyze_parsed<'a>(
         defs,
         simple,
         refs: Default::default(),
+        words: Default::default(),
         trees,
         reparse: false,
         errors,
@@ -3679,10 +3703,14 @@ fn added_bare(f: &FileAnalysis, v: usize, name: &str) -> bool {
         || more(f.package_refs(BASE, name), f.package_refs(v, name))
 }
 
+/// Whether `c` is a character of an identifier: letter, digit, `_` or `$`.
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
 /// Whether `text` contains `name` as a whole word (not inside a longer
-/// identifier).
+/// identifier): no [word](is_word) character beside it.
 fn mentions(text: &str, name: &str) -> bool {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     text.match_indices(name).any(|(i, _)| {
         let before = text[..i].chars().next_back();
         let after = text[i + name.len()..].chars().next();
@@ -4155,6 +4183,42 @@ mod parallel_tests {
             .iter()
             .map(|s| s.len())
             .sum()
+    }
+
+    #[test]
+    fn a_versions_words_answer_like_searching_its_text() {
+        let base = "import a.b\nrun = 1  # sys.modules run_all $run r\u{e9}run\n";
+        let ours = "def rerun():\n    a.run(run, x2)\n";
+        let src = [base, ours, base, ours];
+        let analysis = analyze(Language::Python, Some("m.py"), src).unwrap();
+        let names = [
+            "",
+            "a",
+            "b",
+            "run",
+            "rerun",
+            "run_all",
+            "$run",
+            "x",
+            "x2",
+            "sys",
+            "sys.modules",
+            "a.run",
+            "r\u{e9}run",
+            "absent",
+        ];
+        for v in [2, 0, 3, 1] {
+            for name in names {
+                // The empty name is in no check; it only takes the fallback.
+                let want = mentions(src[v], name);
+                assert_eq!(analysis.mentions(v, name), want, "{v}: {name:?}");
+            }
+        }
+        let shared = |a: usize, b: usize| {
+            let words = |v: usize| analysis.words[v].get().unwrap();
+            Arc::ptr_eq(words(a), words(b))
+        };
+        assert!(shared(0, 2) && shared(1, 3) && !shared(0, 1));
     }
 
     #[test]

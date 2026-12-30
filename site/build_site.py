@@ -4,13 +4,17 @@
 Offline and dependency-free: Python 3 standard library only. Run it through
 site/build.sh. Inputs, all checked in:
 
-- site/src/          page template, CSS, JS and favicon
+- site/src/          layout.html (every page's frame), pages/, CSS, JS, favicon
 - site/hero/         the three-way merge shown in the hero (base, ours, theirs,
                      and the real git and yonk results; test_site.py re-runs both)
-- bench/results.json the `yonk bench` results, when the repo has them;
-                     otherwise site/data/benchmark.json (same schema,
-                     transcribed from docs/BENCHMARK.md)
-- docs/assets/demo.gif, llms.txt, llms-full.txt
+- site/data/         what `yonk demo` prints (demo.txt; test_site.py re-runs it)
+                     and the agent-PR comparison (agent-prs.json, transcribed
+                     from docs/BENCHMARK.md), and the terminal output of
+                     the Checks and Tools pages (sessions.json, recorded by
+                     sessions.py)
+- docs/*.md, integrations/README.md  the pages under docs/ (see DOCS below)
+- bench/latest.json  the benchmark run docs/BENCHMARK.md's headline table shows
+- docs/social/social-preview.png, llms.txt, llms-full.txt
 - site/playground/   the browser playground, copied to playground/ and linked
                      from the page once site/playground/build.sh has written
                      its WebAssembly bundle (pkg/). Without the bundle the page
@@ -23,21 +27,30 @@ import argparse
 import difflib
 import html
 import json
+import re
 import shutil
-import struct
 import sys
 from pathlib import Path
 
 SITE = Path(__file__).resolve().parent
+sys.path.insert(0, str(SITE))
+
+import mdlite  # noqa: E402
+
 ROOT = SITE.parent
 REPO_URL = "https://github.com/kaiserarg/yonk"
+SITE_URL = "https://kaiserarg.github.io/yonk/"
 
-BENCH_CANDIDATES = (ROOT / "bench" / "results.json", SITE / "data" / "benchmark.json")
+BENCH = ROOT / "bench" / "latest.json"
 COPIED = (
     (SITE / "src" / "style.css", "style.css"),
-    (SITE / "src" / "tabs.js", "tabs.js"),
+    (SITE / "src" / "site.js", "site.js"),
+    (SITE / "src" / "theme.js", "theme.js"),
+    *((SITE / "src" / "fonts" / f, f"fonts/{f}")
+      for f in ("instrument-sans.woff2", "commit-mono-400.woff2", "commit-mono-700.woff2", "LICENSE.txt")),
     (SITE / "src" / "favicon.svg", "favicon.svg"),
-    (ROOT / "docs" / "assets" / "demo.gif", "demo.gif"),
+    (SITE / "src" / "flock.svg", "flock.svg"),
+    (ROOT / "docs" / "social" / "social-preview.png", "social-preview.png"),
     (ROOT / "llms.txt", "llms.txt"),
     (ROOT / "llms-full.txt", "llms-full.txt"),
 )
@@ -134,7 +147,6 @@ def hero() -> dict[str, str]:
     ours_b, theirs_b = _added_blocks(base, ours), _added_blocks(base, theirs)
     git, yonk = read("git.ts"), read("yonk.ts")
     return {
-        "HERO_BASE": render_code(base, [""] * len(base)),
         "HERO_OURS": render_code(ours, classify_result(ours, ours_b, [])),
         "HERO_THEIRS": render_code(theirs, classify_result(theirs, [], theirs_b)),
         "HERO_GIT": render_code(git, classify_result(git, ours_b, theirs_b)),
@@ -142,18 +154,47 @@ def hero() -> dict[str, str]:
     }
 
 
+# ---------------------------------------------------------------- demo
+
+DEMO_ROW = re.compile(r"  (agent-\d+)\s+(\S+)\s+(.+?)\s{2,}(ok clean|x \d+ conflicts?)\s{2,}"
+                      r"(ok clean|x \d+ conflicts?|! clean, \d+ warnings?)\s{2,}\d+ / \d+$")
+
+
+def demo_rows(text: str) -> str:
+    """The table `yonk demo` prints, as HTML rows. The one merge Yonk warns
+    about is the one Git merged silently."""
+    out = []
+    for line in text.splitlines():
+        m = DEMO_ROW.match(line)
+        if not m:
+            continue
+        agent, file, change, git, yonk = m.groups()
+        warned = yonk.startswith("!")
+        git_cell = ('<td><span class="badge bad">Conflict</span></td>' if git.startswith("x")
+                    else '<td><span class="badge missed">Broken, silent</span></td>' if warned else "<td>Clean</td>")
+        yonk_cell = ('<td><span class="badge bad">Conflict</span></td>' if yonk.startswith("x")
+                     else '<td><span class="badge ok">Flagged</span></td>' if warned else "<td>Clean</td>")
+        what = re.sub(r"[\w$]+\(\)|(?<=rename )\w+|(?<=-> )\w+|(?<=calls )\w+",
+                      lambda w: f"<code>{w.group()}</code>", change.lstrip("+~ "))
+        what = what.replace("->", "to").replace("rename ", "renames ", 1)
+        if change.startswith("+"):
+            what = "adds " + what
+        out.append(f'<tr><th scope="row">{esc(agent.replace("agent-", "Agent "))}</th>'
+                   f"<td>{what}</td>{git_cell}{yonk_cell}</tr>")
+    if not out:
+        raise BuildError("site/data/demo.txt has no table rows")
+    return "\n      ".join(out)
+
+
 # ----------------------------------------------------------- benchmark
 
 
 def load_bench(path: Path | None = None) -> tuple[Path, dict]:
-    candidates = (path,) if path else BENCH_CANDIDATES
-    for cand in candidates:
-        if cand and cand.is_file():
-            try:
-                return cand, json.loads(cand.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as e:
-                raise BuildError(f"cannot read benchmark data {cand}: {e}") from e
-    raise BuildError("no benchmark data: expected bench/results.json or site/data/benchmark.json")
+    path = path or BENCH
+    try:
+        return path, json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise BuildError(f"cannot read benchmark data {path}: {e}") from e
 
 
 def bench_rows(data: dict) -> tuple[list[dict], dict]:
@@ -342,62 +383,416 @@ def by_kind_table(kinds: dict[str, dict[str, int]], with_kinds: int, ran: int) -
     return "".join(out)
 
 
-def by_kind_fields(data: dict) -> dict[str, str]:
-    """BENCH_BY_KIND: the per-kind section, or "" when the data has no by_kind."""
+def bar(parts: list[tuple[str, int]], whole: int) -> str:
+    """One bar: (class, count) segments as shares of `whole`."""
+    cells = "".join(f'<i class="{cls}" style="width:{100 * n / whole:.2f}%"></i>' if cls
+                    else f'<i style="width:{100 * n / whole:.2f}%"></i>' for cls, n in parts if n)
+    return cells
+
+
+def kind_bars(data: dict) -> str:
+    """Conflicts removed by kind of file, most conflicts first; "" without by_kind."""
     found = by_kind_totals(data)
-    table = by_kind_table(*found) if found else ""
-    if not table:
-        return {"BENCH_BY_KIND": ""}
-    kinds = found[0]
-    total = sum(c["git_conflicts"] for c in kinds.values())
-    not_code = total - kinds.get("code", {}).get("git_conflicts", 0)
-    lead = (f"{fmt(not_code)} of the {fmt(total)} files Git left conflicted were not code. "
-            if total else "")
-    return {"BENCH_BY_KIND": (
-        '<div class="full">'
-        f"<p>{esc(lead)}By kind of file, the conflicts Git left and the ones Yonk removed and added:</p>"
-        f"{table}</div>"
-    )}
+    if not found:
+        return ""
+    names = {"code": "Source code", "lockfile": "Lockfiles", "changelog": "Changelogs",
+             "config": "Config files", "docs": "Docs"}
+    kinds = sorted(((k, c) for k, c in found[0].items() if k in names and c["git_conflicts"]),
+                   key=lambda kc: -kc[1]["git_conflicts"])
+    if not kinds:
+        return ""
+    most = kinds[0][1]["git_conflicts"]
+    rows = []
+    for kind, c in kinds:
+        g, r = c["git_conflicts"], c["removed"]
+        rows.append(f'<li><div class="label"><strong>{names[kind]}</strong><span>{fmt(r)} of {fmt(g)}</span></div>'
+                    f'<div class="bar" style="width:{max(100 * g / most, 2):.2f}%">{bar([("", r)], g)}</div></li>')
+    return f'<ul class="bars">{"".join(rows)}</ul>'
+
+
+def agent_bars() -> str:
+    """Yonk, weave and Mergiraf on the same agent pull requests, with the
+    merges found wrong by hand as the orange part of each bar."""
+    d = json.loads((SITE / "data" / "agent-prs.json").read_text(encoding="utf-8"))
+    most = max(t["removed"] for t in d["tools"])
+    rows = []
+    for t in d["tools"]:
+        cls = "bar" if t["name"] == "Yonk" else "bar other"
+        parts = [("", t["removed"] - t["wrong"]), ("wrong", t["wrong"])]
+        rows.append(f'<li><div class="label"><strong>{esc(t["name"])}</strong>'
+                    f'<span>{t["removed"]} merged, {t["wrong"]} wrong</span></div>'
+                    f'<div class="{cls}">{bar(parts, most)}</div></li>')
+    yonk = next(t for t in d["tools"] if t["name"] == "Yonk")
+    others = " and ".join(f'{t["checked"]} of {t["removed"]} for {esc(t["name"].split()[0])}'
+                          for t in d["tools"] if t is not yonk)
+    return (f'<p class="figure"><strong>{yonk["wrong"]}</strong> wrong merges found in {yonk["removed"]}, '
+            "on agents\u2019 own pull requests</p>"
+            f'<ul class="bars">{"".join(rows)}</ul>'
+            f'<p class="small">{d["files"]} files that Git left in conflict, from pull requests in {d["repos"]} '
+            f"repositories. Claude, working for Yonk, read all {yonk['checked']} of Yonk\u2019s results, "
+            f"{others}. {yonk['unsure']} more of Yonk\u2019s are unclear. "
+            f'<a href="{REPO_URL}/blob/main/{esc(d["source"])}">Method and verdicts</a></p>')
+
+
+def human_bars() -> str:
+    """The same tools on merges people made, from docs/BENCHMARK.md."""
+    d = json.loads((SITE / "data" / "human-merges.json").read_text(encoding="utf-8"))
+    most = max(t["removed"] for t in d["tools"])
+    rows = "".join(
+        f'<li><div class="label"><strong>{esc(t["name"])}</strong><span>{t["removed"]} merged, {t["added"]} added</span></div>'
+        f'<div class="{"bar" if t["name"] == "Yonk" else "bar other"}">{bar([("", t["removed"])], most)}</div></li>'
+        for t in d["tools"])
+    yonk = next(t for t in d["tools"] if t["name"] == "Yonk")
+    return (f'<p class="figure"><strong>{yonk["removed"]}</strong> of {d["files"]} conflicted files merged, '
+            "on merges people made</p>"
+            f'<ul class="bars">{rows}</ul>'
+            f'<p class="small">{fmt(d["merges"])} merges from {d["repos"]} repositories, run on {d["date"]}. '
+            "\u201cAdded\u201d counts files that Git merged and the tool left in conflict. "
+            f'<a href="{REPO_URL}/blob/main/{esc(d["source"])}">Method and results</a></p>')
+
+
+def code_loss() -> str:
+    d = json.loads((SITE / "data" / "human-merges.json").read_text(encoding="utf-8"))
+    code = {t["name"].split()[0]: t["code"] for t in d["tools"]}
+    return (f"On source code alone, Mergiraf merged {code['Mergiraf']} of {d['code_files']} conflicted files "
+            f"and Yonk {code['Yonk']}.")
 
 
 def bench_fields(path: Path, data: dict) -> dict[str, str]:
     rows, t = bench_rows(data)
-    pct = 100.0 * t["conflicts_removed"] / t["git_conflicts"] if t["git_conflicts"] else 0.0
     repos = f"{len(rows)} open-source repositor{'y' if len(rows) == 1 else 'ies'}"
-    headline = (
-        f"Over {fmt(t['merges'])} real merges in {repos}, Yonk merged "
-        f"{fmt(t['conflicts_removed'])} of the {fmt(t['git_conflicts'])} files Git left conflicted "
-        f"({pct:.1f}%), and left {fmt(t['conflicts_added'])} files conflicted that Git had merged."
-    )
+    headline = (f"We replayed {fmt(t['merges'])} real merges from {repos}, once with Git and once with Yonk. "
+                f"Yonk left {fmt(t['conflicts_added'])} files in conflict that Git had merged correctly.")
     if t["caught_breaks"]:
-        headline += (
-            f" It also flagged {fmt(t['caught_breaks'])} files Git merged cleanly into broken code."
-        )
-    if t["conflicts_added"] == 0 and t["conflicts_removed"] > 0:
-        headline += " Never worse than Git, and a small win."
-    source = data.get("source")
-    if not source:
-        resolved = path.resolve()
-        source = resolved.relative_to(ROOT).as_posix() if resolved.is_relative_to(ROOT) else "bench/results.json"
-    when = data.get("run") or data.get("generated_at") or ""
-    version = data.get("yonk_version")
-    run = "Run: " + esc(", ".join(x for x in (when, version) if x)) + ". " if when or version else ""
-    run += f'Data: <a href="{REPO_URL}/blob/main/{esc(source)}">{esc(source.split("#")[0])}</a>.'
-    return {"BENCH_HEADLINE": esc(headline), "BENCH_TABLE": bench_table(rows, t), "BENCH_RUN": run,
-            **by_kind_fields(data)}
+        headline += f" It also stopped {fmt(t['caught_breaks'])} that Git had merged into broken code."
+    resolved = path.resolve()
+    source = resolved.relative_to(ROOT).as_posix() if resolved.is_relative_to(ROOT) else "bench/latest.json"
+    when = str(data.get("generated_at") or "")[:10]
+    version = str(data.get("yonk_main") or data.get("yonk_version") or "")
+    run = " ".join(x for x in (when, f"on Yonk {version}" if version else "") if x)
+    found = by_kind_totals(data)
+    return {"BENCH_HEADLINE": esc(headline), "BENCH_REMOVED": fmt(t["conflicts_removed"]),
+            "BENCH_GIT": fmt(t["git_conflicts"]), "BENCH_BARS": kind_bars(data),
+            "BENCH_TABLE": bench_table(rows, t), "BENCH_KIND_TABLE": by_kind_table(*found) if found else "",
+            "BENCH_RUN": (f"Run {esc(run)}. " if run else "")
+            + f'Data: <a href="{REPO_URL}/blob/main/{esc(source)}">{esc(source)}</a>.'}
+
+
+# ----------------------------------------------- checks and tools pages
+
+
+def sessions() -> dict:
+    return json.loads((SITE / "data" / "sessions.json").read_text(encoding="utf-8"))
+
+
+# id in data/sessions.json, heading, what happened
+BREAK_TEXT = (
+    ("rename", "A renamed function, a new caller",
+     "Agent A renames a function. Agent B, in another file, starts calling the old name."),
+    ("arity", "A new argument, an old call",
+     "Agent A adds a parameter and fixes every call it can see. Agent B adds one more, written the old way."),
+    ("field", "A new required field, an old object",
+     "Agent A makes a field required. Agent B builds an object without it."),
+    ("dependency", "A removed package, a new import",
+     "Agent A drops a dependency nobody uses any more. Agent B has just started to use it."),
+    ("duplicate", "One helper, defined twice",
+     "Both agents need the same helper and put it in different files of one Go package."),
+    ("both", "Two edits to one function",
+     "Each agent changed another part of the same function. The result may well be right, but no one has read it, so Yonk asks for a review."),
+)
+
+
+def diff_code(lines: list[str]) -> str:
+    cls = {"+": " plus", "-": " minus"}
+    return "".join(f'<span class="line{cls.get(line[:1], "")}">{esc(line) or " "}</span>' for line in lines)
+
+
+def breaks_html() -> str:
+    data = sessions()["breaks"]
+    out = []
+    for key, title, text in BREAK_TEXT:
+        b = data[key]
+        sides = "".join(
+            f'<figure class="{k}"><figcaption><strong>Agent {k.upper()}</strong> <code>{esc(b[k]["path"])}</code></figcaption>'
+            f'<pre tabindex="0" role="region" aria-label="Agent {k.upper()}\u2019s change to {esc(b[k]["path"])}">'
+            f'<code>{diff_code(b[k]["diff"])}</code></pre></figure>' for k in ("a", "b"))
+        # The first line is the finding: `file: kind: message`.
+        file, kind, message = b["out"].splitlines()[0].split(": ", 2)
+        out.append(
+            f'<article class="break" id="{key}"><div class="lead"><h3>{esc(title)}</h3><p>{esc(text)}</p></div>'
+            f'<div class="panel"><div class="sides">{sides}</div><div class="finding{" review" if not b["exit"] else ""}">'
+            f"<p><strong>{esc(file)}: {esc(kind)}:</strong> {ticks(message)}</p></div></div></article>")
+    return "\n".join(out)
+
+
+def ticks(text: str) -> str:
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", esc(text))
+
+
+def terminal(steps: list[dict]) -> str:
+    """Commands and what they printed, each tagged with the agent that ran it."""
+    out = []
+    for s in steps:
+        # Work trees are called agent-a and agent-b; other repos have no agent.
+        side = s["at"][-1] if s["at"].startswith("agent-") else ""
+        who = f"Agent {side.upper()} runs" if side else "Terminal:"
+        tag = f'<span class="who {side}">Agent {side.upper()}</span>' if side else ""
+        body = f'<span class="line cmdline">$ {esc(s["cmd"])}</span>' + "".join(
+            f'<span class="line">{esc(line) or " "}</span>' for line in s["out"].splitlines())
+        out.append(f'<div class="step">{tag}'
+                   f'<pre tabindex="0" role="region" aria-label="{who} {esc(s["cmd"].split(" src/")[0])}">'
+                   f"<code>{body}</code></pre></div>")
+    return f'<div class="panel term">{"".join(out)}</div>'
+
+
+def ci_savings() -> str:
+    """The example output in docs/guides/ci-savings.md, which is a real run."""
+    text = (ROOT / "docs" / "guides" / "ci-savings.md").read_text(encoding="utf-8")
+    out = re.search(r"```text\n(.+?)\n```", text, re.S)
+    if not out:
+        raise BuildError("docs/guides/ci-savings.md has no example output")
+    return terminal([{"at": "", "cmd": "yonk ci savings", "out": out[1]}])
+
+
+ACTION_YAML = """\
+# .github/workflows/yonk.yml
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write   # for the comment on a conflict
+jobs:
+  yonk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the check needs the merge base
+      - uses: kaiserarg/yonk/action@main
+        with:
+          version: 0.0.1-beta.1"""
+
+
+# ---------------------------------------------------------------- docs
+
+# (group, [(path under docs/, source file, name in the menu)])
+DOCS = (
+    ("Start", (("quickstart", "docs/QUICKSTART.md", "Quickstart"),
+               ("agents", "integrations/README.md", "Connect your agents"),
+               ("workflows", "docs/WORKFLOWS.md", "Rebase, cherry-pick, stash"),
+               ("jj", "docs/jj.md", "Jujutsu"))),
+    ("Guides", (("parallel-agents", "docs/guides/parallel-agents.md", "Many agents, one repo"),
+                ("merge-queue", "docs/guides/merge-queue.md", "Merge queue"),
+                ("affected-tests", "docs/guides/affected-tests.md", "Only the affected tests"),
+                ("verify-any-ci", "docs/guides/verify-any-ci.md", "Affected tests in any CI"),
+                ("ci-savings", "docs/guides/ci-savings.md", "Cheaper CI"),
+                ("dependency-bots", "docs/guides/dependency-bots.md", "Dependency bots"))),
+    ("Understand", (("how-it-works", "docs/HOW_IT_WORKS.md", "How it works"),
+                    ("comparison", "docs/COMPARISON.md", "How Yonk compares"))),
+    ("Reference", (("cli", "docs/CLI.md", "Commands"),
+                   ("mcp", "docs/mcp.md", "MCP server"),
+                   ("embedding", "docs/EMBEDDING.md", "Embed in a harness"),
+                   ("language-packs", "docs/LANGUAGE_PACKS.md", "Add a language"))),
+)
+DOC_TEXT = {
+    "quickstart": "Install Yonk and merge two agents\u2019 work on one file, in about a minute.",
+    "agents": "Claude Code, Codex, Cursor, OpenCode, Gemini CLI and Grok Build.",
+    "workflows": "Yonk runs wherever Git merges, not only in git merge.",
+    "jj": "Use Yonk as the merge tool of a jj repository.",
+    "parallel-agents": "Four agents, four worktrees, one file. Run it yourself in about five minutes.",
+    "merge-queue": "Land pull requests together, tested as they will be on main, with a GitHub label.",
+    "affected-tests": "Run the tests a change can reach, and check first what skipping the rest would miss.",
+    "verify-any-ci": "The same in GitLab CI, Buildkite or a script on your own machine.",
+    "ci-savings": "See which workflows cost a lot and find almost nothing.",
+    "dependency-bots": "Stop Renovate and Dependabot pull requests from conflicting with each other.",
+    "how-it-works": "What happens inside one merge, and when Yonk steps back and lets Git do it.",
+    "comparison": "Yonk next to Git, rerere, weave, Mergiraf, Gitslice and Aura.",
+    "cli": "Every command and every option.",
+    "mcp": "Claims, outlines, edits and conflicts as tools for any MCP client.",
+    "embedding": "Call Yonk from your own agent harness, with JSON output.",
+    "language-packs": "Teach Yonk to merge another language by function.",
+}
+# The commands by what you want to do. test_site.py checks that none is missing.
+COMMANDS = (
+    ("Set up", ("init", "setup", "doctor", "demo", "undo", "completions", "capabilities")),
+    ("Before an edit", ("orient", "plan", "claim", "who", "radar", "headsup", "dupes")),
+    ("Read code by function", ("outline", "show", "context", "find", "blame", "log", "diff", "status")),
+    ("Change code by function", ("edit", "refactor", "save")),
+    ("Merge", ("merge", "preview", "check", "explain", "sync", "restack", "stats", "bench", "report")),
+    ("Solve a conflict", ("conflicts", "resolve", "why", "lock")),
+    ("Test", ("verify", "tests-for", "daemon", "run")),
+    ("Land", ("land", "queue", "ci", "sync-pr", "policy", "audit")),
+    ("Serve", ("mcp", "env")),
+)
+SECTION = re.compile(r"^## `yonk ([\w -]+)`\n", re.M)
+
+
+def cli_commands() -> dict[str, str]:
+    """docs/CLI.md cut by top-level command; a subcommand goes with its parent."""
+    parts = SECTION.split((ROOT / "docs" / "CLI.md").read_text(encoding="utf-8"))
+    out: dict[str, str] = {}
+    for name, body in zip(parts[1::2], parts[2::2]):
+        top, _, sub = name.partition(" ")
+        out[top] = out.get(top, "") + (f"## `yonk {name}`\n" if sub else f"# `yonk {name}`\n") + body
+    listed = [c for _, names in COMMANDS for c in names]
+    if sorted(listed) != sorted(out):
+        raise BuildError(f"COMMANDS and docs/CLI.md differ: {sorted(set(listed) ^ set(out))}")
+    return out
+
+
+def doc_linker(source: str, root: str):
+    """Turns a link in `source` (a path in the repo) into one for the site: to
+    the page made from that file if there is one, else to the file on GitHub."""
+    pages = {src: path for _, items in DOCS for path, src, _ in items}
+
+    def link(url: str) -> str:
+        if re.match(r"[a-z]+:", url):
+            return url
+        path, _, anchor = url.partition("#")
+        if not path:
+            return url
+        target = (ROOT / source).parent.joinpath(path).resolve()
+        rel = target.relative_to(ROOT).as_posix() if target.is_relative_to(ROOT) else ""
+        if rel == "docs/CLI.md" and anchor.startswith("yonk-"):
+            top = max((c for c in cli_commands() if anchor[5:] == c or anchor[5:].startswith(c + "-")), key=len, default="")
+            if top:
+                return f"{root}docs/cli/{top}/#{anchor}"
+        if rel in pages:
+            return f"{root}docs/{pages[rel]}/" + (f"#{anchor}" if anchor else "")
+        kind = "tree" if target.is_dir() else "blob"
+        return f"{REPO_URL}/{kind}/main/{rel}" + (f"#{anchor}" if anchor else "")
+
+    return link
+
+
+def docs_menu(current: str, root: str) -> str:
+    def item(path: str, name: str) -> str:
+        here = ' aria-current="page"' if path == current else ""
+        return f'<li><a href="{root}docs/{path}/"{here}>{name}</a></li>'
+
+    groups = [f'<h2>{group}</h2><ul>{"".join(item(path, esc(name)) for path, _, name in items)}</ul>'
+              for group, items in DOCS]
+    if current == "cli" or current.startswith("cli/"):
+        groups += [f'<h2>{group}</h2><ul class="mono">{"".join(item(f"cli/{c}", c) for c in names)}</ul>'
+                   for group, names in COMMANDS]
+    return f'<nav class="docs-menu" id="docs-menu" aria-label="Docs">{"".join(groups)}</nav>'
+
+
+def docs_page(body: str, current: str, root: str, toc: str = "", source: str = "") -> str:
+    edit = (f'<p class="small source"><a href="{REPO_URL}/blob/main/{source}">This page on GitHub</a></p>' if source else "")
+    return (f'<div class="band docs"><p class="menu-link"><a href="#docs-menu">All docs</a></p>'
+            f'<article class="md">{body}{edit}</article>{toc}{docs_menu(current, root)}</div>')
+
+
+def toc_html(page: mdlite.Page) -> str:
+    items = [(i, t) for level, i, t in page.toc if level == 2]
+    if len(items) < 3:
+        return ""
+    rows = "".join(f'<li><a href="#{i}">{re.sub(r"</?a[^>]*>", "", t)}</a></li>' for i, t in items)
+    return f'<nav class="toc" aria-label="On this page"><h2>On this page</h2><ul>{rows}</ul></nav>'
+
+
+def first_sentence(page_html: str) -> str:
+    m = re.search(r"<p>(.*?)</p>", page_html, re.S)
+    text = html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", m[1]))) if m else ""
+    return text if len(text) < 200 else text[:197].rsplit(" ", 1)[0] + "..."
+
+
+def common_options() -> str:
+    """The options of `yonk` itself, which every command takes too."""
+    text = SECTION.split((ROOT / "docs" / "CLI.md").read_text(encoding="utf-8"))[0]
+    page = mdlite.Page("", lambda url: url)
+    page.COMMON = ()
+    block = text.split("```text\n", 1)[1].split("```", 1)[0].splitlines()
+    usage = page.usage(["Usage: yonk", *block[block.index("Options:"):]])
+    return "<section><h2>Options for every command</h2>" + usage[usage.index("<dl"):] + "</section>"
+
+
+def docs_pages() -> dict[str, tuple[str, str, str]]:
+    """{site path: (title, description, main)} for everything under docs/."""
+    out = {}
+    root = "../"
+    cards = "".join(
+        f'<section><h2>{group}</h2><ul class="cards">'
+        + "".join(f'<li><a href="{root}docs/{path}/">{esc(name)}</a><span>{esc(DOC_TEXT[path])}</span></li>' for path, _, name in items)
+        + "</ul></section>" for group, items in DOCS)
+    out["docs/"] = ("Yonk docs", "Install Yonk, connect your agents, and look up every command.",
+                    docs_page(f"<h1>Docs</h1><p>New here? Start with the <a href=\"{root}docs/quickstart/\">quickstart</a>. "
+                              f"To see it work first, run <code>npx yonk-cli demo</code>.</p>{cards}", "", root))
+    for _, items in DOCS:
+        for path, source, name in items:
+            if path == "cli":
+                continue
+            page = mdlite.Page((ROOT / source).read_text(encoding="utf-8"), doc_linker(source, "../../"),
+                               f"{REPO_URL}/blob/main/{source}")
+            out[f"docs/{path}/"] = (f"{page.title} | Yonk docs" if "Yonk" not in page.title else page.title,
+                                    DOC_TEXT[path], docs_page(page.html, path, "../../", toc_html(page), source))
+    commands = cli_commands()
+    about = {}
+    for name, text in commands.items():
+        page = mdlite.Page(text, doc_linker("docs/CLI.md", "../../../"))
+        about[name] = re.search(r"<p>(.*?)</p>", page.html, re.S)[1]
+        out[f"docs/cli/{name}/"] = (f"yonk {name} | Yonk docs", first_sentence(page.html),
+                                    docs_page(page.html, f"cli/{name}", "../../../", toc_html(page), "docs/CLI.md"))
+    groups = "".join(
+        f'<section data-group><h2>{group}</h2><ul class="commands">'
+        + "".join(f'<li><a href="{c}/"><code>yonk {c}</code></a><span>{about[c]}</span></li>' for c in names)
+        + "</ul></section>" for group, names in COMMANDS)
+    out["docs/cli/"] = ("Commands | Yonk docs", DOC_TEXT["cli"], docs_page(
+        f'<h1>Commands</h1><p>All {len(commands)} commands, by what you want to do. Many print JSON with '
+        "<code>--json</code>, and <code>--dry-run</code> shows what a command would change.</p>"
+        '<p class="filter" hidden><label for="filter">Filter</label> <input id="filter" type="search" autocomplete="off" spellcheck="false"></p>'
+        f'<p id="no-match" role="status"></p>{groups}{common_options()}', "cli", "../../", "", "docs/CLI.md"))
+    return out
 
 
 # ---------------------------------------------------------------- page
 
+# The pages in the header's Product menu, each with a line on what it is.
+PRODUCT = (("checks/", "Checks", "Breaks that Git merges without a word"),
+           ("queue/", "Merge queue", "Pull requests tested together, then landed"),
+           ("tools/", "Agent tools", "Claims, edits and tests by function"),
+           ("playground/", "Playground", "Try a merge in the browser"))
+NAV = (("benchmark/", "Benchmark"), ("docs/", "Docs"))
+FOOT = (("Product", (("checks/", "Checks"), ("queue/", "Merge queue"), ("tools/", "Agent tools"),
+                     ("playground/", "Playground"))),
+        ("Learn", (("docs/", "Docs"), ("docs/cli/", "Commands"), ("benchmark/", "Benchmark"),
+                   ("docs/comparison/", "Comparison"))),
+        ("Project", ((REPO_URL, "GitHub"), (REPO_URL + "/blob/main/CHANGELOG.md", "Changelog"),
+                     (REPO_URL + "/blob/main/SECURITY.md", "Security"), ("llms.txt", "llms.txt"))))
+# Our own pages: the address, and the file in src/pages/.
+PAGES = (("", "home.html"), ("checks/", "checks.html"), ("queue/", "queue.html"),
+         ("tools/", "tools.html"), ("benchmark/", "benchmark.html"))
+PLAYGROUND_CTA = '<a class="button ghost" href="{{ROOT}}playground/">Try it in the browser</a>'
 
-def gif_size(path: Path) -> tuple[int, int]:
-    head = path.read_bytes()[:10]
-    if head[:6] not in (b"GIF87a", b"GIF89a"):
-        raise BuildError(f"{path} is not a GIF")
-    return struct.unpack("<HH", head[6:10])
+
+def nav(path: str, root: str, with_playground: bool) -> str:
+    def current(target: str) -> str:
+        return ' aria-current="page"' if path == target else ' aria-current="true"' if path.startswith(target) else ""
+
+    items = [i for i in PRODUCT if with_playground or i[0] != "playground/"]
+    here = ' aria-current="true"' if any(path.startswith(t) for t, _, _ in items) else ""
+    menu = "".join(f'<a href="{root}{t}"{current(t)}><strong>{name}</strong> <span>{text}</span></a>'
+                   for t, name, text in items)
+    return (f'<details class="menu"><summary{here}>Product</summary><div class="drop">{menu}</div></details> '
+            + " ".join(f'<a href="{root}{t}"{current(t)}>{name}</a>' for t, name in NAV))
 
 
-PLAYGROUND_BUTTON = '<a class="button ghost" href="playground/">Try it in your browser</a>'
+def foot(root: str, with_playground: bool) -> str:
+    out = []
+    for title, items in FOOT:
+        links = "".join(f'<li><a href="{t if t.startswith("http") else root + t}">{name}</a></li>'
+                        for t, name in items if with_playground or t != "playground/")
+        out.append(f"<div><h3>{title}</h3><ul>{links}</ul></div>")
+    return "".join(out)
+
+
+def page_source(name: str) -> tuple[str, str, str]:
+    """A file of src/pages/: its title, description and content."""
+    text = (SITE / "src" / "pages" / name).read_text(encoding="utf-8")
+    m = re.match(r"<!-- title: (.+) -->\n<!-- description: (.+) -->\n", text)
+    if not m:
+        raise BuildError(f"src/pages/{name} must begin with its title and description")
+    return esc(m[1]), esc(m[2]), text[m.end():].strip("\n")
 
 
 def render(template: str, fields: dict[str, str]) -> str:
@@ -422,12 +817,31 @@ def build(out: Path, bench: Path | None = None, playground: Path = PLAYGROUND,
             if not (playground / name).is_file():
                 raise BuildError(f"missing input {playground / name}")
     path, data = load_bench(bench)
-    width, height = gif_size(ROOT / "docs" / "assets" / "demo.gif")
-    fields = {"REPO": REPO_URL, "DEMO_WIDTH": str(width), "DEMO_HEIGHT": str(height),
-              "PLAYGROUND_BUTTON": PLAYGROUND_BUTTON if with_playground else ""}
+    fields = {"REPO": REPO_URL, "SITE": SITE_URL,
+              "BREAKS": breaks_html(), "ACTION_YAML": esc(ACTION_YAML), "COMMAND_COUNT": str(len(cli_commands())),
+              "HUMAN_BARS": human_bars(), "CODE_LOSS": code_loss(),
+              **{f"TOOL_{k.upper()}": terminal(v) for k, v in sessions()["tools"].items()},
+              **{f"QUEUE_{k.upper()}": terminal(v) for k, v in sessions()["queue"].items()},
+              "CI_SAVINGS": ci_savings(),
+              "DEMO_ROWS": demo_rows((SITE / "data" / "demo.txt").read_text(encoding="utf-8")),
+              "AGENT_BARS": agent_bars(),
+              "PLAYGROUND_CTA": PLAYGROUND_CTA if with_playground else ""}
     fields.update(hero())
     fields.update(bench_fields(path, data))
-    page = render((SITE / "src" / "index.html").read_text(encoding="utf-8"), fields)
+    pages = {path: page_source(name) for path, name in PAGES}
+    pages.update({path: (esc(t), esc(d), main) for path, (t, d, main) in docs_pages().items()})
+    layout = (SITE / "src" / "layout.html").read_text(encoding="utf-8")
+    rendered = {}
+    for path, (title, description, main) in pages.items():
+        root = "../" * path.count("/") or "./"
+        # The docs are finished HTML (and may show braces); only our own pages have placeholders.
+        if not path.startswith("docs/"):
+            main = render(main, {**fields, "ROOT": root})
+        frame = render(layout.replace("{{MAIN}}", "\0"),
+                       {"TITLE": title, "DESCRIPTION": description, "PATH": path, "ROOT": root, "SITE": SITE_URL,
+                        "REPO": REPO_URL, "NAV": nav(path, root, with_playground),
+                        "FOOT": foot(root, with_playground)})
+        rendered[path] = frame.replace("\0", main)
 
     if out.exists():
         # Only ever replace a previous build, never an unrelated directory.
@@ -435,8 +849,15 @@ def build(out: Path, bench: Path | None = None, playground: Path = PLAYGROUND,
             raise BuildError(f"{out} is not empty and holds no previous build; refusing to replace it")
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    (out / "index.html").write_text(page, encoding="utf-8")
+    for path_, page in rendered.items():
+        (out / path_).mkdir(parents=True, exist_ok=True)
+        (out / path_ / "index.html").write_text(page, encoding="utf-8")
+    urls = [*rendered, *(["playground/"] if with_playground else [])]
+    (out / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        + "".join(f"  <url><loc>{SITE_URL}{u}</loc></url>\n" for u in urls) + "</urlset>\n", encoding="utf-8")
     for src, name in COPIED:
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, out / name)
     if with_playground:
         for name in PLAYGROUND_FILES:

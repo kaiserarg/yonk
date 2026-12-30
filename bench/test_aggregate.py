@@ -173,6 +173,52 @@ class PerToolAggregation(unittest.TestCase):
         self.assertIn("Versions: yonk 0.1.0, mergiraf 0.20.0.", md)
         self.assertLess(md.index("Yonk would have removed"), md.index("Per tool"))
 
+    def test_every_tool_records_removals_per_kind(self):
+        def doc(code, config, tool=None):
+            d = bench_doc(10, 6, code + config, 0, 0, 0, tool=tool)
+            d["summary"]["by_kind"] = {
+                "code": {"git_conflicts": 4, "removed": code, "added": 1},
+                "config": {"git_conflicts": 2, "removed": config, "added": 0},
+            }
+            return d
+
+        self.w.run("acme-one", "yonk", doc(3, 2))
+        self.w.run("acme-two", "yonk", doc(1, 1))
+        self.w.run("acme-one", "mergiraf", doc(2, 0, "mergiraf"))
+        self.w.run("acme-two", "mergiraf", doc(4, 1, "mergiraf"))
+        out, _ = quiet(lambda: self.w.combine("--tools", "yonk,mergiraf"))
+        t = out["tools"]
+        self.assertEqual(
+            t["repos"][0]["runs"]["mergiraf"]["counts"]["by_kind"]["code"],
+            {"git_conflicts": 4, "removed": 2, "added": 1},
+        )
+        for tool, code, config in (("yonk", 4, 3), ("mergiraf", 6, 1)):
+            by_kind = t["totals"][tool]["by_kind"]
+            self.assertEqual(by_kind["code"], {"git_conflicts": 8, "removed": code, "added": 2})
+            self.assertEqual(by_kind["config"], {"git_conflicts": 4, "removed": config, "added": 0})
+
+    def test_a_tool_with_a_run_without_by_kind_has_no_partial_sum(self):
+        d = bench_doc(10, 6, 2, 0, 0, 0, tool="mergiraf")
+        d["summary"]["by_kind"] = {"code": {"git_conflicts": 6, "removed": 2, "added": 0}}
+        self.w.run("acme-one", "mergiraf", d)
+        out, _ = quiet(lambda: self.w.combine("--tools", "yonk,mergiraf"))
+        t = out["tools"]
+        self.assertIn("by_kind", t["repos"][0]["runs"]["mergiraf"]["counts"])
+        self.assertNotIn("by_kind", t["repos"][1]["runs"]["mergiraf"]["counts"])
+        self.assertNotIn("by_kind", t["totals"]["mergiraf"])
+        self.assertNotIn("by_kind", t["totals"]["yonk"])
+
+    def test_a_malformed_by_kind_is_an_error_row(self):
+        for i, bad in enumerate(([1], {"code": 3}, {"code": {"removed": "x"}})):
+            with self.subTest(i=i):
+                d = bench_doc(10, 6, 2, 0, 0, 0, tool="mergiraf")
+                d["summary"]["by_kind"] = bad
+                self.w.run("acme-one", "mergiraf", d)
+                out, _ = quiet(lambda: self.w.combine("--tools", "yonk,mergiraf"))
+                run = out["tools"]["repos"][0]["runs"]["mergiraf"]
+                self.assertEqual(run["status"], "error")
+                self.assertIn("invalid yonk bench JSON", run["error"])
+
     def test_single_tool_output_is_unchanged(self):
         before, md_before = quiet(lambda: self.w.combine())
         after, md_after = quiet(lambda: self.w.combine("--tools", "yonk"))
@@ -577,6 +623,11 @@ class RunSh(unittest.TestCase):
         self.assertEqual(y["conflicts_removed"], y["git_conflicts"])
         self.assertEqual(m["conflicts_removed"], 0)
         self.assertEqual(m["driver_errors"], 0)
+        # Both tools split their removals by file kind.
+        for name, counts in (("yonk", y), ("mergiraf", m)):
+            for split in (counts["by_kind"], doc["tools"]["totals"][name]["by_kind"]):
+                self.assertEqual(sum(k["removed"] for k in split.values()), counts["conflicts_removed"])
+                self.assertEqual(sum(k["git_conflicts"] for k in split.values()), counts["git_conflicts"])
         bench = json.loads((self.work / "local-one@mergiraf.bench.json").read_text())
         self.assertEqual(bench.get("tool"), "mergiraf")
         self.assertIn("mergiraf 0.0-test", md.read_text())

@@ -335,12 +335,23 @@ fn a_commit_that_cannot_be_replayed_is_listed_and_left_out() {
     assert!(!marker.exists(), "a hook ran");
 }
 
-/// Ctrl-C part way: a `git` first on PATH sends it at the first checkout.
+/// What Ctrl-C, CI or `timeout`, and a closed terminal send.
+#[cfg(unix)]
+const SIGNALS: [&str; 3] = ["INT", "TERM", "HUP"];
+
+/// A signal part way: a `git` first on PATH sends it at the first checkout.
 #[cfg(unix)]
 #[test]
 fn an_interrupted_run_cleans_up() {
+    for signal in SIGNALS {
+        interrupt_at_checkout(signal);
+    }
+}
+
+#[cfg(unix)]
+fn interrupt_at_checkout(signal: &str) {
     use std::os::unix::fs::PermissionsExt;
-    let (repo, _) = Repo::with_history("interrupt");
+    let (repo, _) = Repo::with_history(&format!("interrupt-{signal}"));
     make_dirty(&repo);
     let before = repo.state();
     let path = std::env::var("PATH").unwrap();
@@ -348,7 +359,7 @@ fn an_interrupted_run_cleans_up() {
     std::fs::create_dir(&bin).unwrap();
     let shim = bin.join("git");
     let script = format!(
-        "#!/bin/sh\ncase \" $* \" in *' checkout '*) kill -INT $PPID ;; esac\n\
+        "#!/bin/sh\ncase \" $* \" in *' checkout '*) kill -{signal} $PPID ;; esac\n\
          PATH='{path}'\nexec git \"$@\"\n"
     );
     std::fs::write(&shim, script).unwrap();
@@ -358,11 +369,11 @@ fn an_interrupted_run_cleans_up() {
         .env("PATH", format!("{}:{path}", bin.display()))
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert_eq!(out.status.code(), Some(2), "{signal}: {}", stderr(&out));
     assert!(stderr(&out).contains("interrupted"), "{}", stderr(&out));
     assert!(out.stdout.is_empty());
     repo.assert_no_worktree();
-    assert!(before == repo.state(), "the run changed the repo");
+    assert!(before == repo.state(), "{signal}: the run changed the repo");
 }
 
 #[test]
@@ -837,14 +848,19 @@ exit $code
 
     #[test]
     fn an_interrupt_while_tests_run_cleans_up() {
-        let (repo, _) = python("interrupt-tests", "kill -INT $PPID\nexec sleep 60");
-        let started = std::time::Instant::now();
-        let out = run(&repo, &["--history", "1", "--run-skipped"]);
-        assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
-        assert!(stderr(&out).contains("interrupted"), "{}", stderr(&out));
-        assert!(out.stdout.is_empty());
-        assert!(started.elapsed().as_secs() < 50, "waited for the runner");
-        assert_eq!(log(&repo).len(), 1);
+        for signal in SIGNALS {
+            let name = format!("interrupt-tests-{signal}");
+            let body = format!("kill -{signal} $PPID\nexec sleep 60");
+            let (repo, _) = python(&name, &body);
+            let started = std::time::Instant::now();
+            let out = run(&repo, &["--history", "1", "--run-skipped"]);
+            assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+            assert!(stderr(&out).contains("interrupted"), "{}", stderr(&out));
+            assert!(out.stdout.is_empty());
+            assert!(started.elapsed().as_secs() < 50, "waited for the runner");
+            assert_eq!(log(&repo).len(), 1);
+            repo.assert_no_worktree();
+        }
     }
 
     #[test]

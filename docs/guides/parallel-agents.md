@@ -8,7 +8,7 @@ This takes about five minutes.
 You need `git` and Yonk:
 
 ```bash
-npm i -g yonk-cli      # or: cargo install yonk
+npm i -g yonk-cli      # or: cargo install yonk --version 0.0.1-beta.1
 yonk --version
 ```
 

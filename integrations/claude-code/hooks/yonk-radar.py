@@ -14,6 +14,10 @@ Payloads (`PreToolUse`), with `cwd`; paths may be absolute or relative to `cwd`:
   and `*** Move to:` lines. Hook format: https://developers.openai.com/codex/hooks
   (exit 2 with the reason on stderr blocks the call); patch grammar:
   https://github.com/openai/codex/blob/main/codex-rs/apply-patch/src/parser.rs
+- Gemini CLI (`hook_event_name` `BeforeTool`): `tool_name` `write_file` or
+  `replace` plus `tool_input.file_path`; any other tool falls through. Hook
+  format: https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md
+  (exit 2 blocks the call and hands stderr to the agent).
 - Cursor (`preToolUse`, PROVISIONAL): see `CURSOR_EDIT_FIELDS` below. A Cursor
   payload whose tool or fields are not in that table falls through (exit 0).
 - Grok Build (see the GROK_* table below): camelCase `toolName` and
@@ -52,6 +56,11 @@ PATH_KEYS = ("file_path", "notebook_path")
 # Codex's edit tool: its input is a patch naming the files it changes.
 PATCH_TOOL = "apply_patch"
 PATCH_FILE_MARKERS = ("*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: ")
+# Gemini CLI `BeforeTool` hooks: its two file-writing tools, which both name the
+# file in `tool_input.file_path`. Keep in step with the matcher in
+# integrations/gemini-cli/hooks/settings.json.
+GEMINI_EVENT = "BeforeTool"
+GEMINI_EDIT_TOOLS = {"write_file", "replace"}
 # Cursor `preToolUse` hooks (https://cursor.com/docs/agent/hooks): the event
 # name is camelCase `preToolUse` and every payload carries `cursor_version`;
 # matcher tool names include `Write` and `Delete`; `cwd` and `workspace_roots`
@@ -123,6 +132,8 @@ def edited_paths(payload):
         return cursor_paths(payload)
     if is_grok(payload):
         return grok_paths(payload)
+    if payload.get("hook_event_name") == GEMINI_EVENT:
+        return gemini_paths(payload)
     tool = payload.get("tool_name")
     if tool == PATCH_TOOL:
         return patch_paths(payload.get("tool_input"))
@@ -137,6 +148,16 @@ def edited_paths(payload):
         if isinstance(value, str) and value:
             out.append(value)
     return out
+
+
+def gemini_paths(payload):
+    """The file a Gemini CLI tool call changes; [] for anything else."""
+    tool = payload.get("tool_name")
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool, str) or tool not in GEMINI_EDIT_TOOLS or not isinstance(tool_input, dict):
+        return []
+    value = tool_input.get("file_path")
+    return [value] if isinstance(value, str) and value else []
 
 
 def is_cursor(payload):

@@ -902,8 +902,13 @@ impl Ctx<'_> {
     }
 }
 
-/// Auto-claims can spell the same worktree path through a symlink.
+/// Auto-claims can spell the same worktree path through a symlink. An unnamed
+/// agent's claim has its clone's random id after the path (`<path>#<12 hex>`).
 fn is_path_id(agent: &str, wt: &Path) -> bool {
+    let agent = match agent.rsplit_once('#') {
+        Some((path, id)) if id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()) => path,
+        _ => agent,
+    };
     if agent.is_empty() {
         return false;
     }
@@ -2175,6 +2180,9 @@ mod tests {
             #[cfg(unix)]
             (tmp.join("alias").display().to_string(), true),
             ("agent-a".into(), false),
+            (format!("{}#0123456789ab", wt.display()), true),
+            (format!("{}#notanid", wt.display()), false),
+            ("agent-a#0123456789ab".into(), false),
             (String::new(), false),
             (other.display().to_string(), false),
         ] {

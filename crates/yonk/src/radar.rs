@@ -26,7 +26,8 @@ pub struct RadarArgs {
     #[arg(long)]
     pub json: bool,
     /// Agent id whose own claims are ignored (default: $YONK_AGENT_ID, else
-    /// $YONK_AGENT, else the worktree path).
+    /// $YONK_AGENT, else the worktree path and this
+    /// clone's id).
     #[arg(long)]
     pub agent: Option<String>,
 }
@@ -58,7 +59,7 @@ fn scan(args: &RadarArgs) -> Result<Report> {
         .clone()
         .filter(|a| !a.is_empty())
         .or_else(crate::claim_board::env_agent)
-        .unwrap_or_else(|| top.clone());
+        .unwrap_or_else(|| crate::claim_board::cwd_default_agent_id(&top));
     let opts = RadarOptions {
         repo: PathBuf::from(&top),
         agent,

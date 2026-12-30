@@ -23,6 +23,7 @@
 //! results; tokens are `ceil(bytes / 4)`, the bench's method. CI keeps every
 //! harness's always-loaded bytes under [`CAP_BYTES`] (`tests/footprint.rs`).
 
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -38,7 +39,14 @@ use super::tokens::Interrupted;
 pub const CAP_BYTES: usize = 4000;
 
 /// The harnesses `yonk init --agent` knows, in its order.
-pub const HARNESSES: [&str; 5] = ["claude-code", "codex", "cursor", "opencode", "grok-build"];
+pub const HARNESSES: [&str; 6] = [
+    "claude-code",
+    "codex",
+    "cursor",
+    "opencode",
+    "grok-build",
+    "gemini-cli",
+];
 
 /// One piece of loaded text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,10 +108,15 @@ fn exec(
     program: &Path,
     args: &[&str],
     stdin: &str,
+    path: Option<&OsStr>,
     cancel: &AtomicBool,
 ) -> Result<(i32, String, String)> {
     check_cancel(cancel)?;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let mut child = command
         .current_dir(dir)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -127,6 +140,21 @@ fn exec(
     ))
 }
 
+/// `PATH` with a `yonk` in `dir` first. `yonk init` refuses to run without one
+/// on `PATH`, and what it writes into a scratch repo never has to merge there.
+fn path_with_yonk(yonk: &Path, dir: &Path) -> Result<OsString> {
+    std::fs::create_dir_all(dir)?;
+    let link = dir.join(format!("yonk{}", std::env::consts::EXE_SUFFIX));
+    let yonk = std::path::absolute(yonk)?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&yonk, &link)?;
+    #[cfg(not(unix))]
+    std::fs::copy(&yonk, &link).map(drop)?;
+    let system = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&system));
+    Ok(std::env::join_paths(dirs)?)
+}
+
 /// Every harness, each set up alone in its own scratch repo.
 pub fn measure(yonk: &Path, cancel: &AtomicBool) -> Result<Vec<Footprint>> {
     let base = Scratch(scratch_dir("init"));
@@ -134,19 +162,20 @@ pub fn measure(yonk: &Path, cancel: &AtomicBool) -> Result<Vec<Footprint>> {
     std::fs::create_dir_all(&mcp_dir)?;
     git_init(&mcp_dir, cancel)?;
     let mcp = mcp_parts(yonk, &mcp_dir, cancel).context("measuring `yonk mcp`")?;
+    let path = path_with_yonk(yonk, &base.0.join("bin"))?;
     HARNESSES
         .iter()
         .map(|h| {
             let dir = base.0.join(h);
             std::fs::create_dir_all(&dir)?;
-            measure_harness(yonk, &dir, h, &mcp, cancel)
+            measure_harness(yonk, &dir, h, &mcp, &path, cancel)
                 .with_context(|| format!("measuring the per-session cost of {h}"))
         })
         .collect()
 }
 
 fn git_init(dir: &Path, cancel: &AtomicBool) -> Result<()> {
-    let (code, out, err) = exec(dir, Path::new("git"), &["init", "-q"], "", cancel)?;
+    let (code, out, err) = exec(dir, Path::new("git"), &["init", "-q"], "", None, cancel)?;
     if code != 0 {
         bail!("git init exited {code}: {}{}", out.trim(), err.trim());
     }
@@ -158,6 +187,7 @@ fn measure_harness(
     dir: &Path,
     harness: &str,
     mcp: &[Part],
+    path: &OsStr,
     cancel: &AtomicBool,
 ) -> Result<Footprint> {
     git_init(dir, cancel)?;
@@ -166,6 +196,7 @@ fn measure_harness(
         yonk,
         &["init", "--agent", "--harness", harness],
         "",
+        Some(path),
         cancel,
     )?;
     if code != 0 {
@@ -290,7 +321,7 @@ fn mcp_parts(yonk: &Path, dir: &Path, cancel: &AtomicBool) -> Result<Vec<Part>> 
     .iter()
     .map(|m| format!("{m}\n"))
     .collect::<String>();
-    let (code, out, err) = exec(dir, yonk, &["mcp"], &input, cancel)?;
+    let (code, out, err) = exec(dir, yonk, &["mcp"], &input, None, cancel)?;
     if code != 0 {
         bail!("yonk mcp exited {code}: {}", err.trim());
     }
@@ -496,6 +527,7 @@ pub fn render_markdown(per_session: &Value) -> Result<String> {
             "claude-code" => "3,100 MCP + 2,900 on trigger",
             "codex" | "cursor" | "opencode" => "2,600 instructions + 3,100 with MCP",
             "grok-build" => "0 (hooks only)",
+            "gemini-cli" => "none (harness added later)",
             _ => "unknown",
         };
         writeln!(

@@ -368,3 +368,122 @@ fn overloads_and_accessors_in_two_spellings_merge_clean() {
         assert_clean(shell, &texts, &shell.fill(first, last));
     }
 }
+
+/// An interface under `head` to which ours adds `ours` and theirs `theirs`,
+/// merged both ways round: whether each result conflicts.
+fn keyed(head: &str, ours: &str, theirs: &str) -> [bool; 2] {
+    let file = |added: &str| {
+        format!(
+            "{head}export interface T {{\n  k1: string;\n  k2: string;\n  k3: string;\n  \
+             k4: string;\n{added}}}\n"
+        )
+    };
+    let [base, ours, theirs] = ["", ours, theirs].map(|m| {
+        if m.is_empty() {
+            file("")
+        } else {
+            file(&format!("  {m}\n"))
+        }
+    });
+    [[&ours, &theirs], [&theirs, &ours]].map(|[o, t]| {
+        let merged = merge("a.ts", [&base, o, t], DiffAlgorithm::Histogram);
+        matches!(merged, MergeOutcome::Conflict { .. })
+    })
+}
+
+#[test]
+fn a_constant_key_is_the_name_it_holds() {
+    for (head, other) in [
+        ("const KEY = 'ab';\n", "ab: number;"),
+        ("export const KEY = 'ab' as const;\n", "ab: number;"),
+        ("const KEY = 1;\n", "1: number;"),
+        ("const KEY = 0x1;\n", "'1': number;"),
+        (
+            "const KEY = 'ab';\ntype KEY = typeof KEY;\nf(KEY, o[KEY]);\n",
+            "'ab': number;",
+        ),
+    ] {
+        assert_eq!(keyed(head, "[KEY]: string;", other), [true; 2], "{head}");
+    }
+}
+
+#[test]
+fn a_key_of_unknown_value_is_compared_as_written() {
+    for head in [
+        "import { KEY } from './k';\n",
+        "let KEY = 'ab';\n",
+        "var KEY = 'ab';\n",
+        "const KEY = 'ab';\nconst KEY = 'cd';\n",
+        "const KEY = 'ab';\nfunction f(KEY: string) {}\n",
+        "const KEY = 'ab';\nfunction f() {\n  const { KEY } = o;\n}\n",
+        "const KEY = 'ab';\nconst g = KEY => 1;\n",
+        "const KEY = 'ab';\nclass KEY {}\n",
+        "const KEY = name();\n",
+        "const KEY = `ab`;\n",
+        "const KEY: string = 'ab';\n",
+    ] {
+        assert_eq!(
+            keyed(head, "[KEY]: string;", "ab: number;"),
+            [false; 2],
+            "{head}"
+        );
+    }
+}
+
+#[test]
+fn a_constant_key_and_another_name_merge() {
+    let head = "const KEY = 'ab';\n";
+    assert_eq!(keyed(head, "[KEY]: string;", "cd: number;"), [false; 2]);
+}
+
+#[test]
+fn a_constant_key_that_is_also_read_is_the_name_it_holds() {
+    for used in [
+        "export function g(a = KEY) { return a; }",
+        "export function g(a?: string, b: string = KEY) { return b; }",
+        "export const g = (a: string = KEY) => a;",
+        "export function g({ a = KEY }: { a?: string }) { return a; }",
+        "export function g([a = KEY]: string[]) { return a; }",
+        "export function g({ a: b = KEY }: { a?: string }) { return b; }",
+        "for (const c of KEY) { void c; }",
+        "for (const c in KEY) { void c; }",
+        "export function g(): never { throw KEY; }",
+        "export function* g() { yield KEY; }",
+        "export async function g() { await KEY; }",
+        "export enum E { A = KEY }",
+        "export class C { a = KEY; }",
+        "let s = ''; s += KEY;",
+        "for (let i = 0; i < 1; KEY) { i++; }",
+        "export const g = () => (0, KEY);",
+        "export const a = <string>KEY;",
+    ] {
+        let head = format!("const KEY = 'ab';\n{used}\n");
+        assert_eq!(
+            keyed(&head, "[KEY]: string;", "ab: number;"),
+            [true; 2],
+            "{used}"
+        );
+    }
+}
+
+#[test]
+fn a_constant_key_that_is_also_bound_is_compared_as_written() {
+    for bound in [
+        "export function g(KEY = 1) { return KEY; }",
+        "export function g(KEY?: number) { return KEY; }",
+        "export function g({ a: KEY = 1 }: { a?: number }) { return KEY; }",
+        "export function g({ KEY = 1 }: { KEY?: number }) { return KEY; }",
+        "export function g([KEY = 1]: number[]) { return KEY; }",
+        "for (const KEY of a) { void KEY; }",
+        "for (const KEY in a) { void KEY; }",
+        "for (KEY of a) {}",
+        "for (KEY in a) {}",
+    ] {
+        let head = format!("const KEY = 'ab';\n{bound}\n");
+        assert_eq!(
+            keyed(&head, "[KEY]: string;", "ab: number;"),
+            [false; 2],
+            "{bound}"
+        );
+    }
+}

@@ -104,6 +104,14 @@ inputs:
     description: The pull request event (dequeue). After `synchronize` or `edited`, a PR that was taken out gets a comment and loses the label.
     required: false
     default: ${{ github.event.action }}
+  title:
+    description: The PR's title, for its commit with `method` `squash` (enqueue).
+    required: false
+    default: ${{ github.event.pull_request.title }}
+  method:
+    description: How PRs land (`run`). `merge` makes one merge commit per PR. `squash` makes one commit per PR, so main stays linear; GitHub doesn't see that as a merge, so the Action comments where it landed and closes the PR, unless its head is no longer the commit that landed.
+    required: false
+    default: merge
   main:
     description: The branch PRs land on.
     required: false
@@ -193,6 +201,8 @@ runs:
         COMMAND: ${{ inputs.command }}
         PR: ${{ inputs.pr }}
         HEAD: ${{ inputs.head }}
+        TITLE: ${{ inputs.title }}
+        METHOD: ${{ inputs.method }}
         BASE: ${{ inputs.base }}
         EVENT: ${{ inputs.event }}
         MAIN: ${{ inputs.main }}
@@ -228,7 +238,12 @@ runs:
             if ! git rev-parse --verify --quiet "$HEAD^{commit}" >/dev/null; then
               git fetch --quiet --no-tags "$REMOTE" "refs/pull/$PR/head"
             fi
-            "$YONK" "${common[@]}" enqueue --pr "$PR" --head "$HEAD" ;;
+            args=(enqueue --pr "$PR" --head "$HEAD")
+            # Releases from before `--title` still enqueue.
+            if [ -n "$TITLE" ] && [[ "$("$YONK" queue enqueue --help)" == *--title* ]]; then
+              args+=("--title=$TITLE")
+            fi
+            "$YONK" "${common[@]}" "${args[@]}" ;;
           dequeue)
             take_out
             # For the comment: why it was taken out, if nobody asked for that.
@@ -269,6 +284,7 @@ runs:
             if [ -n "$TEST_TIMEOUT" ]; then args+=(--test-timeout "$TEST_TIMEOUT"); fi
             if [ -n "$RETRIES" ]; then args+=(--retries "$RETRIES"); fi
             if [ "$STRICT" = true ]; then args+=(--strict-check); fi
+            if [ -n "$METHOD" ] && [ "$METHOD" != merge ]; then args+=("--method=$METHOD"); fi
             "$YONK" "${common[@]}" "${args[@]}" ;;
           *)
             echo "::error title=yonk::unknown command '$COMMAND' (enqueue, dequeue, run, status)"
@@ -323,21 +339,38 @@ runs:
           return 0
         }
 
-        # Comment on PR $1, now in state $2, with the text $3.
+        # The head of PR $1 that main holds as a squash commit, landed with
+        # commit $2: nothing if it landed any other way.
+        squashed_head() {
+          local line="^Yonk-Queue: #$1 [0-9a-f]{40,64}\$"
+          if ! git fetch --quiet --no-tags "$REMOTE" "refs/heads/$MAIN" ||
+            ! git merge-base --is-ancestor "$2" FETCH_HEAD; then
+            warn "can't see $2 on $MAIN, so PR $1 stays open" >&2
+            return
+          fi
+          # A merge commit keeps the PR's commits: GitHub closes it itself.
+          git rev-parse --quiet --verify "$2^2" >/dev/null && return
+          git log --first-parent -n 1 -E --grep="$line" --format=%B "$2" |
+            grep -E "$line" | tail -n 1 | sed 's/.* //'
+        }
+
+        # Comment on PR $1, now in state $2, with the text $3. $4 is the head
+        # that landed as a squash commit, to close the PR.
         say() {
           # Nothing in here may mention anybody: a zero-width space after each @.
           printf '%s\n' "${3//@/@$'\xe2\x80\x8b'}" > "$body"
-          PR=$1 STATE=$2 BODY_FILE=$body bash "$COMMENT_SH"
+          PR=$1 STATE=$2 BODY_FILE=$body LANDED_HEAD=${4-} bash "$COMMENT_SH"
         }
 
         # Say on PR $1 what the queue says about it now.
         tell() {
-          local pr=$1 text code report state
+          local pr=$1 text code report state head=''
           text=$(queue wait --pr "$pr" --timeout 1 2>/dev/null)
           code=$?
           case "$code:$text" in
             0:*)
               state=landed
+              head=$(squashed_head "$pr" "${text##* }")
               text="Landed on \`$MAIN\` by the merge queue as ${text##* }." ;;
             1:'## '*)
               state='sent back'
@@ -361,7 +394,7 @@ runs:
               warn "could not read what happened to PR $pr"
               return ;;
           esac
-          say "$pr" "$state" "$text"
+          say "$pr" "$state" "$text" "$head"
         }
 
         # Say on PR $PR that it was refused or taken out ($OUT), and why.

@@ -12,7 +12,7 @@
     "version": { "const": 1, "description": "Deprecated: the same as `schema_version`, kept for consumers of the pre-envelope document." },
     "entries": {
       "type": "array",
-      "description": "Queued PRs, in arrival order.",
+      "description": "Queued PRs, in queue order: urgent ones first, each group in arrival order.",
       "items": {
         "type": "object",
         "required": ["pr", "head", "touches"],
@@ -44,6 +44,11 @@
       "type": "array",
       "description": "Recent events.",
       "items": { "oneOf": [{ "$ref": "#/$defs/landed" }, { "$ref": "#/$defs/ejected" }] }
+    },
+    "urgent": {
+      "type": "array",
+      "description": "The queued PRs that were put at the front. Absent if there are none.",
+      "items": { "type": "integer", "minimum": 0 }
     },
     "next_batch": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
     "main_broken": {

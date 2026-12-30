@@ -1,0 +1,285 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "celery/celery",
+ "pool": 777,
+ "merges": [
+  {
+   "merge": "49f8f712f2e395ab32244b231d319e2484efea7e",
+   "pr": 9459,
+   "kind": "squash",
+   "base": "d9e4c8c6c7d236b2ed2ca8a121c283325eb9cfaa",
+   "head": "c738dc5ef2b91876be57c5ac28046b1b5bc875b1",
+   "merge_base": "f0ff79cff6a8794174a6e2e189ed1431257b6406",
+   "title": "Bump pytest-subtests from 0.13.1 to 0.14.1 (#9459)",
+   "same_tree": true
+  },
+  {
+   "merge": "67b328abd7d1cbafe7393081609552aab3948204",
+   "pr": 10123,
+   "kind": "squash",
+   "base": "26dab80cb26ca05f47ff96463394fca27f1e61ed",
+   "head": "67f01e90e02a118019f1e17b58c740e64cfec37a",
+   "merge_base": "8ca3eae232d3d1e7c16d3f6276fe19410dfd1267",
+   "title": "Fix warm shutdown RuntimeError with eventlet>=0.37.0 (#10083) (#10123)",
+   "same_tree": true
+  },
+  {
+   "merge": "e8d85279b035c6f658adf673585ab69bec3c7b4d",
+   "pr": 10050,
+   "kind": "squash",
+   "base": "905971623687191a130d9d1a162e0795b59c6ac5",
+   "head": "4c38ce561eaa0bdd03fdeacfdbac137179e5fadf",
+   "merge_base": "e28c952927bdf371822d03a1ae53e0dbf078b331",
+   "title": "Bump sphinx-click from 6.0.0 to 6.1.0 (#10050)",
+   "same_tree": true
+  },
+  {
+   "merge": "7315c436c194ed23f7620448f902924733b5fcef",
+   "pr": 9392,
+   "kind": "squash",
+   "base": "3ae15c1dfc80c102aed05ad9c1d38470218b2fc8",
+   "head": "5ab931ea5aced74f87aa0295d999bbf151cdba76",
+   "merge_base": "49f8f712f2e395ab32244b231d319e2484efea7e",
+   "title": "fix(django): catch the right error when trying to close db connection (#9392)",
+   "same_tree": true
+  },
+  {
+   "merge": "c0b177edeb328cd9cd3ad5048a05e1edbaee8516",
+   "pr": 11156,
+   "kind": "squash",
+   "base": "98ddb116529534b4e95c889e39c86d505a8b2d18",
+   "head": "e1ed175b3e1e13a9a4cbd09a4c81a459a38d2ac1",
+   "merge_base": "fddb3f83ac2c78bd6fa8ea085f00db3dee0ffd8c",
+   "title": "Barely wait when draining the event dispatcher connection in synloop (#11156)",
+   "same_tree": true
+  },
+  {
+   "merge": "9ccc9be07dd4da6b95be9f405785badf2a681cbc",
+   "pr": 10521,
+   "kind": "squash",
+   "base": "d0c9d1dbda44183188228d3236c6eebfc70c625d",
+   "head": "ed12040916fd265b87d0f0527f17924fd0056034",
+   "merge_base": "02b27da725c046776e666f4c850067b9deeeeb8e",
+   "title": "Update README.rst (#10521)",
+   "same_tree": true
+  },
+  {
+   "merge": "d5ebfc9d5a2d856413df1e7d14739ec58fae4dd3",
+   "pr": 9502,
+   "kind": "squash",
+   "base": "dc6726eaaedf756a8441bb0257c437db3f461918",
+   "head": "58be1738772c616b74326a23f9350c1ecd0cab0b",
+   "merge_base": "fe761416f4d9269b780a13cc1131e2a16945937f",
+   "title": "Update canvas.rst to fix output result from chain object (#9502)",
+   "same_tree": true
+  },
+  {
+   "merge": "11d5d873f5859b28dedb6beda6b11fbd1aaa2de6",
+   "pr": 11116,
+   "kind": "squash",
+   "base": "86b02e603fc432ac05d81f59f957195104f854dd",
+   "head": "a30d20cd068a74056ae62f84349617dc144b1f46",
+   "merge_base": "971b0ef4b08267ab79cb480552f41932fcea56c6",
+   "title": "Keep group options when a group becomes a chord header (#11116)",
+   "same_tree": true
+  },
+  {
+   "merge": "0436c551b8bdfb83551de03136171e8f67cab04a",
+   "pr": 9633,
+   "kind": "squash",
+   "base": "843b6f2c1c139bbef2348ea17241436281e07b84",
+   "head": "d4860097b5ecc440400675701c7f24ed4fde5daa",
+   "merge_base": "53dc515c77efd1fb19aad599b05ad96d886e5327",
+   "title": "Lock pytest-celery to v1.2.x (using urllib3 instead of pycurl) (#9633)",
+   "same_tree": true
+  },
+  {
+   "merge": "1dec7cdec770cf8110d68daae95c0561de3e8159",
+   "pr": 11124,
+   "kind": "squash",
+   "base": "a2d470f198444db889608537a5792216b447429e",
+   "head": "9ec6460653760e4b58953ed8f852c675e98a2d39",
+   "merge_base": "86b02e603fc432ac05d81f59f957195104f854dd",
+   "title": "Compare filesystem results' mtime with Unix time in cleanup() (#11124)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "77529b9c4a2a02f3188df134f8249fc7985942b6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "21d35f72640dd126733bb0e78b397408bf5dd221",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "df57d9ab919945fee49403c640f5a8c0a7c69cb3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a651e086b7db3b196ef592e1f7dbb5418ec910b3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "90e2a13cbe2d3a40b93fe31ec9f09b64b33e0f64",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7adc9e6afc132c5ced1678fb7b8ed09a8a68f07a",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "ef14de924b26222f4ed47604f69378ce8f25ec52",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7f9a6e5d02f3501dd1137e7024148330c6dce804",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "835d5bce8373956b43ded7d43aad1d0975cc4996",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "5c67264064e141411af2ed10ae7aa63d967a8d05",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "bc584a2a565c519331bd97ab7839c543ed1de1da",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b171416e02e721ed83c8a6701fe81422f814f0fb",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3b5abc9cd89367d083d140df7dd9ca7134fcf24e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "943dfb869bd23195f169a7e71b6d320bfdbe66c9",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "821e6557ae18a5ec163f7e4da5a1b50f3e047937",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "86ee09300eab122a74aa180bc525a4239d3e0308",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "22f7d1f86fcfeb6e5b9301f2ee7d3e6ba1f9f03f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d96df921e2e7bf4f520295e344b094952fe1a870",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "fe94573271579924db06e891c51f2fe7544b9be3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "debd39c54a572d92fdf6500c83364361242b2b82",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "5fd0b3e004ecae004848e0cbe236344e2b2892cc",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "00008088bfaac1000a885ca7ef2fca2c185b5383",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0932d2c06e001903b90638f7c40a14f5407c9801",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "380b4a930224c9ac8248094d3a2e27524caa97f8",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "756e79f13508280cb796088a2f97faefabc2a87c",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "eb5a700696ebdd366584c21fb1feedf503483089",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f7cbeadd4ae286ad9ef063334ccbae6667b10652",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "12e764c937ffe00dda71e5dce8bb741b5c36c6ef",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "333a82f746734151c5cbe848916085455b0a3748",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "6b34cf2e8cf6c2aa4305a866991a066ab1e0ae0f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "89ce90041834e0624aed7623f098dc59ef91c7a5",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2a97bf9180c0f73639f78e9673ff484d9ebaf06b",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "e93267a3fe9a6d56c9f326f64c68eaec67ef6d6f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0c1c52b7c361b65c286b30b13973df741799f4ea",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8b89d7fd56f3cf6191a29c011692d2c706ec64ea",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7605dc184e423e720df96e4be32bc8d93a3fec06",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "46ccf460a9a21c9488d849ce1a2715038ad1130e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9c8cc433906fa4e02d87d69765b1516426fb6835",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "66d9602690081801e086541705d1ec4e1eb86ef6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3bb3224f039722c23df174c6d08b7aab57aeee50",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "bf1cf69e24e3ede7d7053c17d47e381be959880e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9c8145fc0d97b7304786c77cf16852abc8876d30",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "e17cedd11e15da29a728e0cc66a5bb610cff05c5",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "898796784c34a9e28f67bbf815ba297a3304976f",
+   "reason": "main had not moved"
+  }
+ ]
+}

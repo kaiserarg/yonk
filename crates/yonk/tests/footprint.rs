@@ -17,7 +17,14 @@ use test_support::TempDir;
 /// cannot raise its own allowance.
 const BASELINE_BYTES: u64 = 3_963;
 const CAP_BYTES: u64 = 4_000;
-const HARNESSES: [&str; 5] = ["claude-code", "codex", "cursor", "opencode", "grok-build"];
+const HARNESSES: [&str; 6] = [
+    "claude-code",
+    "codex",
+    "cursor",
+    "opencode",
+    "grok-build",
+    "gemini-cli",
+];
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")

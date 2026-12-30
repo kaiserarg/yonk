@@ -1,8 +1,8 @@
 # Project site
 
-The static home page for Yonk. No framework, no third-party requests: the
-page loads only its own HTML, CSS, a small tabs script, a favicon and the demo
-GIF.
+The static site for Yonk: home, Checks, Queue, Tools, Benchmark, Docs and the
+playground. No framework, no third-party requests: a page loads only its own
+HTML, CSS, fonts, two small scripts and a favicon.
 
 ```bash
 sh site/build.sh                # writes site/dist/ (offline, python3 stdlib only)
@@ -12,25 +12,44 @@ python3 site/test_site.py       # build, HTML validity, accessibility, data chec
 
 | Path | What it is |
 |---|---|
-| `src/` | Page template (`index.html`, `{{PLACEHOLDERS}}`), `style.css`, `tabs.js`, `favicon.svg` |
-| `hero/` | The three-way merge in the hero: `base.ts`, `ours.ts`, `theirs.ts`, and the real `git merge-file` (`git.ts`) and `yonk merge` (`yonk.ts`) results. `test_site.py` re-runs both. |
-| `data/benchmark.json` | Benchmark rows, transcribed from the yonk-9h9 table in `docs/BENCHMARK.md` (a test checks they match). The build uses `bench/results.json` instead when the repo has one (same schema as `yonk bench` results). |
+| `src/` | `layout.html` (every page's header and footer), `pages/` (the content of home, Checks, Queue, Tools and Benchmark, with `{{PLACEHOLDERS}}`), `style.css`, `site.js` (copy buttons, the Git / Yonk switch, the command filter), `theme.js` (dark or light, and closing the header's menu), `flock.svg` (the geese), `favicon.svg` (the logo mark), and `fonts/` with their licenses |
+| `hero/` | The three-way merge on the page: `base.ts`, `ours.ts`, `theirs.ts`, and the real `git merge-file` (`git.ts`) and `yonk merge` (`yonk.ts`) results. `test_site.py` re-runs both. |
+| `data/demo.txt` | What `yonk demo` prints; the eight-branch board is built from it. `test_site.py` re-runs it. |
+| `data/agent-prs.json` | The Yonk, weave and Mergiraf comparison on agent pull requests, transcribed from `docs/BENCHMARK.md` (a test checks they match) |
+| `data/human-merges.json` | The same comparison on merges people made, also from `docs/BENCHMARK.md` |
+| `data/sessions.json` | The terminal output on the Checks, Queue and Tools pages, recorded by `python3 site/data/sessions.py`. `test_site.py` records it again and compares. |
+| `../docs/*.md`, `../docs/guides/*.md`, `../integrations/README.md` | The docs pages. `DOCS` in `build_site.py` says which files are pages; `docs/CLI.md` becomes one page per command, grouped by `COMMANDS`. A new command fails the build until it has a group. |
+| `mdlite.py` | Turns that Markdown into HTML |
+| `../bench/latest.json` | The 20-repo benchmark run, the same one `docs/BENCHMARK.md`'s headline table shows |
+| `art/` | How `flock.svg` was drawn: `goose.py` draws the birds feather by feather, `halftone.py` turns a PNG of them into dots (needs Pillow). `mark.txt` is the logo as text and `mark.py` turns it into SVG |
 | `build_site.py` | The generator `build.sh` runs |
 
-The look is the "Precision" design:
-dark only, near-black with hairline grids, SF Pro Display / Inter Display at
-weight 600 and Berkeley Mono / JetBrains Mono for code (used only if
-installed: no web fonts), the green phosphor CRT logo in the header and
-footer, and green and red only inside the product views. The colour tokens
-are the design's, and `test_site.py` checks them, WCAG AA contrast, and that
-the product colours stay in the product views. The page
-only describes what has shipped.
+## The brand
 
-The build also copies `docs/assets/demo.gif`, `llms.txt` and `llms-full.txt`
-into `dist/`. To change a benchmark number, change its source first
-(`docs/BENCHMARK.md` or `bench/results.json`), then the data file.
+- **The goose.** Snow geese flying in formation, drawn as a dot screen, white on
+  near-black with an orange bill. Use it large and once a page, never as a
+  character. The logo mark is a 16 by 16 pixel goose, typed
+  out in `art/mark.txt`; `art/mark.py` prints its SVG. Size it in multiples of 16.
+- **Colour.** Near-black `#0f1112`, white, grey `#f4f5f5`, and one accent, the
+  bill's orange `#ff7a3d`, kept for the main action, conflicts and breaks.
+  Agent A is always blue, agent B always violet.
+- **Theme.** Dark for everyone, whatever their system says. The button in the
+  header switches to light and the browser remembers it.
+- **Type.** Instrument Sans at medium weight, Commit Mono for code. Both are
+  served from `src/fonts/` (SIL Open Font License).
+- **Voice.** Plain and short. Say what Git does, then what Yonk does. Publish
+  the misses with the wins, and describe only what has shipped.
 
-The playground (`playground/`) is copied to `/playground/` and linked from the
+`test_site.py` checks the palette, WCAG AA contrast and the fonts. The README
+banner and link preview, `docs/social/social-preview.svg`, uses the same brand.
+
+The build also copies `docs/social/social-preview.png`, `llms.txt` and
+`llms-full.txt` into `dist/`. To change a benchmark number, change its source
+first, then the data file.
+
+The header's menu and the footer's links are `PRODUCT`, `NAV` and `FOOT` in
+`build_site.py`. The playground's header and footer are a copy of the ones in `src/layout.html`
+(a test compares them). The playground (`playground/`) is copied to `/playground/` and linked from the
 page once `bash site/playground/build.sh` has built its WebAssembly bundle.
 Without the bundle the site builds with no playground link;
 `--require-playground`, which the Pages workflow passes, fails instead.
@@ -38,7 +57,8 @@ Without the bundle the site builds with no playground link;
 ## Deployment
 
 `.github/workflows/pages.yml` deploys the site to GitHub Pages on every push
-to `main` that changes `site/**` or `bench/results.json`, and on demand
+to `main` that changes `site/**` or the merge engine, and on demand (run it by
+hand after a new `bench/latest.json`)
 (Actions > Pages > Run workflow). Its `build` job builds `yonk`, runs
 `site/test_site.py`, builds the site with `site/build.sh`, checks the built
 site with vnu (the Nu Html Checker, HTML and CSS, warnings as errors) and

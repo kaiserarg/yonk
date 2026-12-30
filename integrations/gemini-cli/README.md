@@ -4,7 +4,7 @@ In a repository, with Yonk installed (`npm i -g yonk-cli`,
 `cargo install yonk`, or the install script):
 
 ```bash
-yonk init --harness gemini-cli                 # GEMINI.md and the MCP server
+yonk init --harness gemini-cli                 # GEMINI.md, MCP server, radar hook
 yonk init --harness gemini-cli --orient-hook   # also the session-start hook
 ```
 
@@ -15,6 +15,7 @@ sets up the merge driver and the git hooks that check merges, and:
   in every session;
 - adds the Yonk MCP server (`yonk mcp`) to `mcpServers` in
   `.gemini/settings.json`, so the agent can call `claim` and `who` as tools;
+- installs the [pre-edit radar hook](#pre-edit-hook);
 - with `--orient-hook`, adds the session-start hook below to the same file.
 
 Only Yonk's entries are added, and a second run changes nothing. A settings
@@ -79,20 +80,23 @@ opt-in because it adds context to every session. It adds this to
    replace that block.
 3. Optional: add the `yonk` entry of `settings.json` to `mcpServers` in the
    project's `.gemini/settings.json`, and the hook above to its `hooks`.
+4. For the pre-edit hook, copy `integrations/claude-code/hooks/yonk-radar.py`
+   to `.gemini/hooks/yonk-radar.py` and merge `hooks/settings.json` into the
+   same `hooks`.
 
-## Pre-edit hook (prepared, not active yet)
+## Pre-edit hook
 
-`yonk init` does not install a pre-edit hook for Gemini CLI and says so in its
-receipt. The radar script (`yonk-radar.py`) does not recognise Gemini CLI's
-file-editing tools, `write_file` and `replace`, so it would let every call
-through. Until it does, the snippet tells the agent to run
-`yonk radar <path>::<name>` itself before editing, and `yonk claim` and
-`yonk who` work as in any other harness.
+`yonk init` copies the radar script to `.gemini/hooks/yonk-radar.py` (from
+`integrations/claude-code/hooks/yonk-radar.py`) and adds the `BeforeTool` hook
+of `hooks/settings.json` to `.gemini/settings.json`, next to your own hooks.
+Before a `write_file` or `replace`, the script runs `yonk radar` on the file
+and, when another worktree, branch or claim already changed it, blocks the call
+once and tells the agent what changed. Other payloads pass silently, and it
+needs `python3` on `PATH`. To say what you are working on before you edit, use
+`yonk claim`; `yonk who` lists the claims.
 
-`hooks/settings.json` holds the config for later: a `BeforeTool` hook that runs
-`.gemini/hooks/yonk-radar.py`, a copy of
-`integrations/claude-code/hooks/yonk-radar.py`. The matcher is a regular
-expression on the tool name. The payload carries `tool_name`, `tool_input` and
-`cwd`, `$GEMINI_PROJECT_DIR` is the project root, the `timeout` is in
-milliseconds, and exit code 2 blocks the call and hands stderr to the agent.
-Installing it now is harmless but does nothing.
+The matcher is a regular expression on the tool name. The payload carries
+`tool_name`, `tool_input` and `cwd`, `$GEMINI_PROJECT_DIR` is the project root,
+the `timeout` is in milliseconds, and exit code 2 blocks the call and hands
+stderr to the agent. The drift radar and heads-up hooks do not read Gemini
+CLI's edit tools yet, and the receipt says so.

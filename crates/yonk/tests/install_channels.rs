@@ -245,8 +245,10 @@ fn readme_install_table_lists_every_channel() {
     // `\|` is a literal pipe inside a Markdown table cell.
     let table = table.join("\n").replace("\\|", "|");
     for cmd in [
+        "npm install -g yonk-cli",
         "npx yonk-cli",
-        "curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh | sh",
+        "curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh | ",
+        "cargo install yonk",
         "cargo binstall yonk",
         "irm https://raw.githubusercontent.com/kaiserarg/yonk/main/install.ps1 | iex",
     ] {

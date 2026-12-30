@@ -419,6 +419,7 @@ fn merge_findings(view: &MergeView<'_>, merged: Merged<'_>) -> Result<Vec<Findin
     let tree = ViewTree {
         view,
         rev: p1,
+        merged,
         left_out: &left_out,
         submodules: &submodules,
         skip: &|p| paths.contains_key(p) || conflicted.contains(p),
@@ -445,6 +446,8 @@ fn left_out<'a>(
 struct ViewTree<'a> {
     view: &'a MergeView<'a>,
     rev: &'a str,
+    /// Where the merge's result is, which `rev`'s tree is not.
+    merged: Merged<'a>,
     skip: &'a dyn Fn(&str) -> bool,
     /// See [`left_out`].
     left_out: &'a [&'a str],
@@ -485,6 +488,25 @@ impl RepoFiles for ViewTree<'_> {
         self.list(dir, true)
     }
 
+    /// From the merge's index: the one saved for [`Merged::Index`], as a
+    /// later merge replaced it in the worktree.
+    fn in_merged_tree(&self, paths: &[String]) -> Option<Vec<String>> {
+        if paths.iter().any(|p| is_unmerged(p, self.view.conflicted)) {
+            return None;
+        }
+        match self.merged {
+            Merged::Index(entries) => files_among(paths, entries.iter().map(index_entry)),
+            Merged::Worktree => {
+                let args = ["ls-files", "--stage", "-z"];
+                let out = self.view.git_stdout(&args, "listing merged files").ok()?;
+                files_among(
+                    paths,
+                    parse_stage(&String::from_utf8(out).ok()?)?.into_iter(),
+                )
+            }
+        }
+    }
+
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
         let specs = tree_specs(self.rev, paths, self.skip);
         let ids: Vec<&str> = specs.iter().flatten().map(String::as_str).collect();
@@ -496,6 +518,63 @@ impl RepoFiles for ViewTree<'_> {
             .map(|s| s.as_deref().and_then(|s| blobs.remove(s).flatten()))
             .collect()
     }
+}
+
+/// Whether the merge left `path` without a result: it is one of the
+/// `conflicted`, or a file/directory conflict moved it to `path~side`.
+fn is_unmerged(path: &str, conflicted: &[String]) -> bool {
+    conflicted.iter().any(|c| {
+        c.strip_prefix(path)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('~'))
+    })
+}
+
+/// An entry of [`Merged::Index`] as [`files_among`] reads it: (path, mode).
+fn index_entry<'a>((path, entry): (&'a String, &'a String)) -> (&'a str, &'a str) {
+    let mode = entry.split(' ').next().unwrap_or(entry);
+    (path, mode)
+}
+
+/// The (path, mode) of the stage-0 entries of `git ls-files --stage -z`;
+/// `None` if one can't be read.
+fn parse_stage(out: &str) -> Option<Vec<(&str, &str)>> {
+    let mut entries = Vec::new();
+    for entry in out.split_terminator('\0') {
+        // "<mode> <oid> <stage>\t<path>"
+        let (meta, path) = entry.split_once('\t')?;
+        let mut meta = meta.split(' ');
+        let (mode, stage) = (meta.next()?, meta.nth(1)?);
+        if stage == "0" {
+            entries.push((path, mode));
+        }
+    }
+    Some(entries)
+}
+
+/// Those of `paths` that are files among `entries`, the (path, mode) of
+/// everything in a merge's result, for [`RepoFiles::in_merged_tree`]. `None`
+/// if that is unknown: a path is a submodule or lies in one, or holds U+FFFD,
+/// which is how a name that is not UTF-8 is spelled.
+pub fn files_among<'a>(
+    paths: &[String],
+    entries: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<Vec<String>> {
+    if paths
+        .iter()
+        .any(|p| p.contains(char::REPLACEMENT_CHARACTER))
+    {
+        return None;
+    }
+    let mut files = BTreeSet::new();
+    for (path, mode) in entries {
+        if mode != "160000" {
+            files.insert(path);
+        } else if paths.iter().any(|p| submodule_hides(path, p, false)) {
+            return None;
+        }
+    }
+    let kept = paths.iter().filter(|p| files.contains(p.as_str()));
+    Some(kept.cloned().collect())
 }
 
 /// [`files_in`], or [`files_under`] with `deep`; `None` too if one of
@@ -781,6 +860,33 @@ mod tests {
                 Some("abc:app/deco.py".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn the_merged_files_are_exact_or_unknown() {
+        let stage = "100644 1 0\ta/empty\x00100755 2 0\ta b\x00120000 3 0\tlink\x00\
+                     100644 4 1\tc\x00100644 5 3\tc\x00160000 6 0\tsub\x00";
+        let entries = parse_stage(stage).unwrap();
+        let kept = |paths: &[&str]| {
+            let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+            files_among(&paths, entries.iter().copied())
+        };
+        let have = ["a/empty", "a b", "link"].map(String::from).to_vec();
+        let asked = ["a/empty", "a b", "link", "c", "a", "gone", "subway"];
+        assert_eq!(kept(&asked), Some(have));
+        for path in ["sub", "sub/x/y", "a/\u{fffd}"] {
+            assert_eq!(kept(&["a/empty", path]), None, "{path}");
+        }
+        for bad in ["100644 1 0\0", "100644\ta\0"] {
+            assert_eq!(parse_stage(bad), None, "{bad:?}");
+        }
+        let index = BTreeMap::from([("s".to_owned(), "160000 1".to_owned())]);
+        let asked = ["s/x".to_owned()];
+        assert_eq!(files_among(&asked, index.iter().map(index_entry)), None);
+        let conflicted = ["a/b".to_owned(), "d~HEAD".to_owned()];
+        for (path, open) in [("a/b", true), ("d", true), ("a", false), ("a/bc", false)] {
+            assert_eq!(is_unmerged(path, &conflicted), open, "{path}");
+        }
     }
 
     #[test]

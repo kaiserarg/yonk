@@ -271,7 +271,11 @@ fn lines_the_later_side_deleted_on_purpose_stay_deleted() {
     let early = "export default {\n  poweredBy: false,\n  experimental: {\n    router: true,\n    trace: true,\n  },\n};\n";
     let late = "export default {\n  poweredBy: true,\n};\n";
     let r = Repo::new("deleted", &[("README.md", "# app\n")]);
-    let held = stacked(&r, &[("site.config.ts", early)], &[("site.config.ts", late)]);
+    let held = stacked(
+        &r,
+        &[("site.config.ts", early)],
+        &[("site.config.ts", late)],
+    );
     for (ours, theirs, kept) in ORDERS {
         r.merge(ours, theirs);
         r.keeps("site.config.ts", kept, &held, "new-file", late);
@@ -334,14 +338,20 @@ fn a_version_file_that_matches_by_chance_stays() {
     r.branch("early");
     r.commit(&[
         ("version.properties", "version=1.0.1\n"),
-        ("changelog.md", "# Log\n\n- 1.0.1: retry reads\n- 1.0.0: start\n"),
+        (
+            "changelog.md",
+            "# Log\n\n- 1.0.1: retry reads\n- 1.0.0: start\n",
+        ),
         ("build.gradle", "cdk = '1.0.1'\nretries = 3\n"),
     ]);
     r.branch("late");
     r.commit(&[("version.properties", "version=1.0.1\n")]);
     r.commit(&[
         ("version.properties", "version=1.0.2\n"),
-        ("changelog.md", "# Log\n\n- 1.0.2: faster parse\n- 1.0.0: start\n"),
+        (
+            "changelog.md",
+            "# Log\n\n- 1.0.2: faster parse\n- 1.0.0: start\n",
+        ),
         ("build.gradle", "cdk = '1.0.2'\nthreads = 8\n"),
     ]);
     stays_both_ways(&r, "version.properties", "can be chance");
@@ -351,10 +361,7 @@ fn a_version_file_that_matches_by_chance_stays() {
 fn metadata(name: &str, tag: [&str; 3], extra: &str, docs: &str) {
     let meta = |t: &str| format!("data:\n  dockerImageTag: {t}\n{extra}  name: {name}\n");
     let page = |row: &str| format!("# {name}\n\n| Version | Change |\n|---|---|\n{row}");
-    let r = Repo::new(
-        name,
-        &[("metadata.yaml", &meta(tag[0])), (docs, &page(""))],
-    );
+    let r = Repo::new(name, &[("metadata.yaml", &meta(tag[0])), (docs, &page(""))]);
     r.git(&["tag", "base"]);
     r.branch("early");
     r.commit(&[
@@ -372,12 +379,22 @@ fn metadata(name: &str, tag: [&str; 3], extra: &str, docs: &str) {
 
 #[test]
 fn an_ads_connectors_metadata_stays() {
-    metadata("ads", ["7.3.1", "7.3.2", "7.3.3"], "  releaseStage: ga\n", "docs/ads.md");
+    metadata(
+        "ads",
+        ["7.3.1", "7.3.2", "7.3.3"],
+        "  releaseStage: ga\n",
+        "docs/ads.md",
+    );
 }
 
 #[test]
 fn a_hiring_connectors_metadata_stays() {
-    metadata("hiring", ["0.3.9", "0.3.10", "0.4.0"], "", "docs/hiring.txt");
+    metadata(
+        "hiring",
+        ["0.3.9", "0.3.10", "0.4.0"],
+        "",
+        "docs/hiring.txt",
+    );
 }
 
 /// sentry's service map: only the test file matches; one source file is
@@ -466,7 +483,10 @@ fn a_side_that_went_back_to_the_version_stays() {
 /// first must not make the rest look like a full match.
 #[test]
 fn a_hand_resolved_file_still_counts() {
-    let r = Repo::new("byhand", &[("a.txt", "0\n"), ("b.txt", "0\n"), ("odd.txt", "0\n")]);
+    let r = Repo::new(
+        "byhand",
+        &[("a.txt", "0\n"), ("b.txt", "0\n"), ("odd.txt", "0\n")],
+    );
     r.git(&["tag", "base"]);
     let both = [("a.txt", "1\n"), ("b.txt", "1\n")];
     r.branch("early");
@@ -491,7 +511,11 @@ fn a_hand_resolved_file_still_counts() {
 fn a_file_only_git_leaves_in_conflict_still_counts() {
     let r = Repo::new(
         "gitonly",
-        &[("a.txt", "0\n"), ("b.txt", "0\n"), ("odd.py", "import os\n")],
+        &[
+            ("a.txt", "0\n"),
+            ("b.txt", "0\n"),
+            ("odd.py", "import os\n"),
+        ],
     );
     r.git(&["tag", "base"]);
     let both = [("a.txt", "1\n"), ("b.txt", "1\n")];
@@ -597,7 +621,10 @@ fn a_version_only_a_merged_in_branch_held_stays() {
 fn a_cherry_pick_and_a_squash_stay() {
     let r = Repo::new("pick", &[("README.md", "# x\n")]);
     stacked(&r, &[("geo.py", AREA)], &[("geo.py", AREA2)]);
-    for how in [&["cherry-pick", "early"][..], &["merge", "--squash", "early"]] {
+    for how in [
+        &["cherry-pick", "early"][..],
+        &["merge", "--squash", "early"],
+    ] {
         r.git(&["checkout", "-q", "late"]);
         let out = r.cmd("git").args(how).output().unwrap();
         assert!(!out.status.success(), "{}", show(&out));
@@ -760,4 +787,364 @@ fn a_locked_index_is_an_error() {
     std::fs::remove_file(lock).unwrap();
     assert!(!out.status.success(), "{}", show(&out));
     assert!(!r.git(&["ls-files", "-u"]).is_empty(), "still unmerged");
+}
+
+// ---------------------------------------------------------------------------
+// One conflict at a time: the files differ elsewhere too.
+
+/// A page that imports its parts and renders them. `import` and `element` are
+/// what the branches add; `footer` is work outside them.
+fn page(import: &str, element: &str, footer: &str) -> String {
+    format!(
+        "import {{ Table }} from './Table';\n{import}import {{ Panel }} from './Panel';\n\n\
+         export function Orders({{ rows }}: Props) {{\n  return (\n    <Panel>\n{element}      \
+         <Table rows={{rows}} />\n    </Panel>\n  );\n}}\n\n\
+         export function title() {{\n  return 'Orders';\n}}\n\n\
+         export function footer() {{\n  return {footer};\n}}\n"
+    )
+}
+
+const IMPORT: &str = "import { ShipmentSummaryBanner } from './ShipmentBanners';\n";
+const IMPORT2: &str = "import { ShipmentSummaryBanner } from './shipments/ShipmentBanners';\n";
+const ELEMENT: &str = "      <ShipmentSummaryBanner\n        shipments={rows}\n        \
+                       currency={currency}\n      />\n";
+const ELEMENT2: &str = "      <ShipmentSummaryBanner\n        shipments={rows}\n        \
+                        filterShipments={filterShipments}\n        currency={currency}\n      />\n";
+
+/// `early` adds the import and the element and works on the footer; `late`
+/// holds `first` in its own commit, then `then`. Returns that commit.
+fn partly(r: &Repo, first: &str, then: &str) -> String {
+    r.git(&["tag", "-f", "base"]);
+    r.branch("early");
+    r.commit(&[("page.tsx", &page(IMPORT, ELEMENT, "'all'"))]);
+    r.commit(&[("page.tsx", &page(IMPORT, ELEMENT, "'paid orders only'"))]);
+    r.branch("late");
+    let held = r.commit(&[("page.tsx", first)]);
+    r.commit(&[("page.tsx", then)]);
+    held
+}
+
+fn page_repo(name: &str) -> Repo {
+    Repo::new(name, &[("page.tsx", &page("", "", "''"))])
+}
+
+#[test]
+fn conflicts_the_later_side_once_held_are_taken_from_it() {
+    let r = page_repo("blocks");
+    let held = partly(
+        &r,
+        &page(IMPORT, ELEMENT, "''"),
+        &page(IMPORT2, ELEMENT2, "''"),
+    );
+    // The later side's conflicts, and the other side's footer.
+    let want = page(IMPORT2, ELEMENT2, "'paid orders only'");
+    for (ours, theirs, kept) in ORDERS {
+        r.merge(ours, theirs);
+        assert_eq!(r.read("page.tsx").matches("<<<<<<<").count(), 2);
+        let before = r.state();
+        let out = r.yonk(&["--dry-run", "resolve", "page.tsx"]);
+        assert!(out.status.success(), "{}", show(&out));
+        assert!(before == r.state(), "a dry run wrote something");
+        r.keeps("page.tsx", kept, &held, "conflicts", &want);
+        r.abort();
+    }
+}
+
+#[test]
+fn conflicts_of_which_only_some_were_held_stay() {
+    let r = page_repo("some");
+    partly(&r, &page(IMPORT, "", "''"), &page(IMPORT2, ELEMENT2, "''"));
+    stays_both_ways(&r, "page.tsx", "every conflict");
+}
+
+#[test]
+fn conflicts_held_only_in_different_commits_stay() {
+    let r = page_repo("apart");
+    r.git(&["tag", "base"]);
+    r.branch("early");
+    r.commit(&[("page.tsx", &page(IMPORT, ELEMENT, "'paid orders only'"))]);
+    r.branch("late");
+    r.commit(&[("page.tsx", &page(IMPORT, "", "''"))]);
+    r.commit(&[("page.tsx", &page("", ELEMENT, "''"))]);
+    r.commit(&[("page.tsx", &page(IMPORT2, ELEMENT2, "''"))]);
+    stays_both_ways(&r, "page.tsx", "every conflict");
+}
+
+/// The same short line can be written by both branches on their own.
+#[test]
+fn conflicts_of_only_common_lines_stay() {
+    let r = page_repo("common");
+    let (old, new) = ("      <hr />\n", "      <br />\n");
+    r.git(&["tag", "base"]);
+    r.branch("early");
+    r.commit(&[("page.tsx", &page("", old, "'paid orders only'"))]);
+    r.branch("late");
+    r.commit(&[("page.tsx", &page("", old, "''"))]);
+    r.commit(&[("page.tsx", &page("", new, "''"))]);
+    stays_both_ways(&r, "page.tsx", "common lines");
+}
+
+#[test]
+fn conflicts_each_side_once_held_of_the_other_stay() {
+    let r = page_repo("twoways");
+    r.git(&["tag", "base"]);
+    r.branch("early");
+    r.commit(&[("page.tsx", &page(IMPORT2, ELEMENT2, "'a'"))]);
+    r.commit(&[("page.tsx", &page(IMPORT, ELEMENT, "'paid orders only'"))]);
+    r.branch("late");
+    r.commit(&[("page.tsx", &page(IMPORT, ELEMENT, "''"))]);
+    r.commit(&[("page.tsx", &page(IMPORT2, ELEMENT2, "''"))]);
+    stays_both_ways(&r, "page.tsx", "neither is later");
+}
+
+/// `early` had the later side's extra lines and took them out again, though
+/// never its whole conflicts.
+#[test]
+fn a_line_the_other_side_removed_stays_a_conflict() {
+    let r = page_repo("removed");
+    let had = "      <ShipmentSummaryBanner\n        filterShipments={filterShipments}\n      />\n";
+    r.git(&["tag", "base"]);
+    r.branch("early");
+    r.commit(&[("page.tsx", &page("", had, "'a'"))]);
+    r.commit(&[("page.tsx", &page(IMPORT, ELEMENT, "'paid orders only'"))]);
+    r.branch("late");
+    r.commit(&[("page.tsx", &page(IMPORT, ELEMENT, "''"))]);
+    r.commit(&[("page.tsx", &page(IMPORT2, ELEMENT2, "''"))]);
+    stays_both_ways(&r, "page.tsx", "and removed it");
+}
+
+#[test]
+fn conflicts_in_a_file_somebody_worked_on_stay() {
+    let r = page_repo("worked");
+    partly(
+        &r,
+        &page(IMPORT, ELEMENT, "''"),
+        &page(IMPORT2, ELEMENT2, "''"),
+    );
+    r.merge("late", "early");
+    let edited = r.read("page.tsx").replace("'Orders'", "'All orders'");
+    r.write("page.tsx", &edited);
+    r.stays("page.tsx", "edited since the merge");
+}
+
+/// The driver sees three files and no history, so it never takes a side; a
+/// file whose result nothing can check stays a conflict too.
+#[test]
+fn conflicts_of_a_file_without_a_language_stay() {
+    let r = Repo::new("notes", &[("notes.txt", "a\nz\nend\n")]);
+    let (old, new) = (
+        "a\nthe shipment summary banner\nthe shipment currency\nz\nend\n",
+        "a\nthe shipment summary banner, filtered\nz\nend\n",
+    );
+    r.git(&["tag", "base"]);
+    r.branch("early");
+    r.commit(&[("notes.txt", old)]);
+    r.commit(&[("notes.txt", &old.replace("end", "the end"))]);
+    r.branch("late");
+    r.commit(&[("notes.txt", old)]);
+    r.commit(&[("notes.txt", new)]);
+    stays_both_ways(&r, "notes.txt", "language can't be checked");
+}
+
+// ---------------------------------------------------------------------------
+// A new file in conflict as proof for a whole file of the base.
+
+const PROVIDER: &str = "export const restrictedShipmentApis = [addedLink, openModal];\n";
+const PROVIDER2: &str =
+    "export const restrictedShipmentApis = [addedLink, openModal, openComposer];\n";
+
+const APIS: &str = "export const addedLinkApi = makeAddedLink();\nexport const openModalApi = \
+                    makeOpenModal();\nexport const openSidebarApi = makeSidebar();\n";
+const APIS2: &str = "export const addedLinkApi = makeAddedLink();\nexport const openModalApi = \
+                     makeOpenModal();\nexport const openSidebarApi = makeSidebar();\nexport \
+                     const openComposerApi = makeComposer();\n";
+
+/// `list.ts` is in the base and matches; `picker.ts` is edited on both sides;
+/// `apis.ts` is new on both.
+fn proven(name: &str, apis: [&str; 2]) -> (Repo, String) {
+    let r = Repo::new(
+        name,
+        &[
+            ("list.ts", "export const apis = [];\n"),
+            ("picker.ts", "export const picker = 'none';\n"),
+        ],
+    );
+    r.git(&["tag", "base"]);
+    r.branch("early");
+    r.commit(&[
+        ("list.ts", PROVIDER),
+        ("apis.ts", apis[0]),
+        ("picker.ts", "export const picker = 'early';\n"),
+    ]);
+    r.branch("late");
+    let held = r.commit(&[("list.ts", PROVIDER), ("apis.ts", apis[0])]);
+    r.commit(&[
+        ("list.ts", PROVIDER2),
+        ("apis.ts", apis[1]),
+        ("picker.ts", "export const picker = 'late';\n"),
+    ]);
+    (r, held)
+}
+
+#[test]
+fn a_new_file_that_matches_at_the_same_commit_is_proof() {
+    let (r, held) = proven("proof", [APIS, APIS2]);
+    let new = "new-file-same-commit";
+    for (ours, theirs, kept) in ORDERS {
+        r.merge(ours, theirs);
+        r.keeps("list.ts", kept, &held, new, PROVIDER2);
+        r.abort();
+    }
+    stays_both_ways(&r, "picker.ts", "neither side's own commits");
+}
+
+#[test]
+fn a_new_file_of_a_few_short_lines_is_no_proof() {
+    let (r, _) = proven("short", ["export const v = 1;\n", "export const v = 2;\n"]);
+    stays_both_ways(&r, "list.ts", "does not match the same way");
+}
+
+#[test]
+fn a_new_file_that_matches_at_another_commit_is_no_proof() {
+    let (r, _) = proven("elsewhere", [APIS, APIS2]);
+    // `late` reaches `early`'s `apis.ts` only after it has left its `list.ts`.
+    r.branch("late");
+    r.commit(&[("list.ts", PROVIDER)]);
+    r.commit(&[("list.ts", PROVIDER2)]);
+    r.commit(&[
+        ("apis.ts", APIS),
+        ("picker.ts", "export const picker = 'late';\n"),
+    ]);
+    r.commit(&[("apis.ts", APIS2)]);
+    stays_both_ways(&r, "list.ts", "does not match the same way");
+}
+
+#[test]
+fn a_file_that_matches_the_other_way_beats_a_new_file() {
+    let (r, _) = proven("opposed", [APIS, APIS2]);
+    r.branch("early");
+    r.commit(&[
+        ("list.ts", PROVIDER),
+        ("apis.ts", APIS),
+        ("picker.ts", "export const picker = 'late';\n"),
+    ]);
+    r.commit(&[("picker.ts", "export const picker = 'early';\n")]);
+    stays_both_ways(&r, "list.ts", "does not match the same way");
+}
+
+/// Another file that matches both ways speaks against a new file's proof.
+#[test]
+fn a_file_that_matches_both_ways_beats_a_new_file() {
+    let (r, _) = proven("bothways", [APIS, APIS2]);
+    r.branch("early");
+    r.commit(&[
+        ("list.ts", PROVIDER),
+        ("apis.ts", APIS),
+        ("picker.ts", "export const picker = 'late';\n"),
+    ]);
+    r.commit(&[("picker.ts", "export const picker = 'early';\n")]);
+    r.branch("late");
+    r.commit(&[
+        ("list.ts", PROVIDER),
+        ("apis.ts", APIS),
+        ("picker.ts", "export const picker = 'early';\n"),
+    ]);
+    r.commit(&[
+        ("list.ts", PROVIDER2),
+        ("apis.ts", APIS2),
+        ("picker.ts", "export const picker = 'late';\n"),
+    ]);
+    stays_both_ways(&r, "list.ts", "matches both ways");
+}
+
+/// The lines around a common line are the later side's own: the other side
+/// never had them, so they are no proof of what the later side took.
+#[test]
+fn conflicts_told_apart_only_by_the_later_sides_lines_stay() {
+    let r = page_repo("ownlines");
+    let mine = |middle: &str| {
+        format!(
+            "      <LateShipmentNotice />\n      <LateShipmentNotice compact />\n{middle}      \
+             <LateShipmentFooter />\n      <LateShipmentFooter compact />\n"
+        )
+    };
+    r.git(&["tag", "base"]);
+    r.branch("early");
+    r.commit(&[(
+        "page.tsx",
+        &page("", "      <hr />\n", "'paid orders only'"),
+    )]);
+    r.branch("late");
+    r.commit(&[("page.tsx", &page("", &mine("      <hr />\n"), "''"))]);
+    r.commit(&[("page.tsx", &page("", &mine("      <br />\n"), "''"))]);
+    stays_both_ways(&r, "page.tsx", "nor do its conflicts alone");
+}
+
+/// `page` with a second component that holds `element` as `page` does.
+fn with_copy(page: &str, element: &str) -> String {
+    let copy = format!(
+        "export function Archive({{ rows }}: Props) {{\n  return (\n    <Panel>\n{element}      \
+         <Table rows={{rows}} />\n    </Panel>\n  );\n}}\n\nexport function footer()"
+    );
+    page.replace("export function footer()", &copy)
+}
+
+/// The later side's own file still has the other side's text, at another
+/// place (moved or copied code): nothing shows that it changed it.
+#[test]
+fn a_conflict_the_later_side_still_has_elsewhere_stays() {
+    let r = page_repo("copied");
+    partly(
+        &r,
+        &page(IMPORT, ELEMENT, "''"),
+        &with_copy(&page(IMPORT, ELEMENT2, "''"), ELEMENT),
+    );
+    stays_both_ways(&r, "page.tsx", "still has");
+}
+
+/// One of the two conflicts is enough.
+#[test]
+fn one_of_the_conflicts_still_elsewhere_in_the_later_side_stays() {
+    let r = page_repo("copiedone");
+    partly(
+        &r,
+        &page(IMPORT, ELEMENT, "''"),
+        &with_copy(&page(IMPORT2, ELEMENT2, "''"), ELEMENT),
+    );
+    stays_both_ways(&r, "page.tsx", "still has");
+}
+
+/// The later side removed a line of the conflict; the other side took that
+/// too and then put the line back on purpose.
+#[test]
+fn a_line_the_other_side_put_back_stays_a_conflict() {
+    let r = page_repo("restored");
+    let less = ELEMENT.replace("        currency={currency}\n", "");
+    let edited = ELEMENT2.replace("        currency={currency}\n", "");
+    r.git(&["tag", "base"]);
+    r.branch("early");
+    for (element, footer) in [(ELEMENT, "'all'"), (&less, "'all'"), (ELEMENT, "'paid'")] {
+        r.commit(&[("page.tsx", &page(IMPORT, element, footer))]);
+    }
+    r.branch("late");
+    for element in [ELEMENT, &less, &edited] {
+        r.commit(&[("page.tsx", &page(IMPORT, element, "''"))]);
+    }
+    stays_both_ways(&r, "page.tsx", "came back");
+}
+
+/// The other side deleted the whole file and then restored it.
+#[test]
+fn a_file_the_other_side_deleted_and_restored_stays_a_conflict() {
+    let r = page_repo("revived");
+    r.git(&["tag", "base"]);
+    r.branch("early");
+    r.commit(&[("page.tsx", &page(IMPORT, ELEMENT, "'all'"))]);
+    r.git(&["rm", "-q", "page.tsx"]);
+    r.commit(&[]);
+    r.commit(&[("page.tsx", &page(IMPORT, ELEMENT, "'paid'"))]);
+    r.branch("late");
+    r.commit(&[("page.tsx", &page(IMPORT, ELEMENT, "''"))]);
+    r.commit(&[("page.tsx", &page(IMPORT, ELEMENT2, "''"))]);
+    stays_both_ways(&r, "page.tsx", "came back");
 }

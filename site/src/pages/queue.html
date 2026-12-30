@@ -1,0 +1,75 @@
+<!-- title: Merge queue: test pull requests together before they land | Yonk -->
+<!-- description: yonk queue merges waiting pull requests, tests that exact merge and moves main only if it passes. No server: a Git ref and a GitHub Actions workflow. With cheaper CI and rules for agents. -->
+<section class="band intro" aria-labelledby="page-title">
+  <h1 id="page-title">Every pull request passed. Main still broke.</h1>
+  <p>Agents open pull requests faster than anyone can test them against each other. <code>yonk queue</code> merges the waiting ones, runs your tests on that exact merge, and moves main only if they pass.</p>
+  <div class="cta"><div class="cmd"><code>yonk queue init</code><button type="button" data-copy="yonk queue init" hidden>Copy</button></div></div>
+</section>
+
+<div class="band tight runs">
+  <section class="split start" aria-labelledby="together">
+    <div class="lead"><h2 id="together">Tested together, then landed</h2><p>All three of these passed their own tests. #11 makes a total return dollars. #12 prints that total as cents. Git sees no conflict.</p><p>The queue tests all three at once. When that fails, it splits the batch until it knows which one to send back. The other two land.</p><p><a class="more" href="{{ROOT}}docs/cli/queue/">yonk queue</a></p></div>
+    {{QUEUE_RUN}}
+  </section>
+  <section class="split start" aria-labelledby="reason">
+    <div class="lead"><h2 id="reason">The agent gets the reason</h2><p>The one that comes back says what failed and on which commits. An agent can wait with <code>yonk queue wait</code>, read this, fix it and queue again without a person.</p><p>On GitHub the same text is a comment on the pull request.</p></div>
+    {{QUEUE_WAIT}}
+  </section>
+</div>
+
+<section class="grey" aria-labelledby="fair-title"><div class="band">
+  <div class="lead wide">
+    <h2 id="fair-title">It blames the right one</h2>
+    <p>A queue is only useful if being sent back means something.</p>
+  </div>
+  <dl class="grid3">
+    <div><dt>One batch</dt><dd>Pull requests that change different functions are merged and tested together, up to eight at a time.</dd></div>
+    <div><dt>Flaky tests</dt><dd>A pull request that fails alone is tested once more. If it passes, it lands and the queue notes the flaky test.</dd></div>
+    <div><dt>Broken main</dt><dd>If main itself fails, nobody is sent back. The others keep their place until main is repaired.</dd></div>
+    <div><dt>Cheap checks first</dt><dd>A quick command, such as a type check, runs before the full tests. A pull request that fails it costs no full run.</dd></div>
+    <div><dt>Checks between branches</dt><dd>With <code>strict-check</code>, <a href="{{ROOT}}checks/">yonk check</a> also keeps out a call to a function that main has renamed.</dd></div>
+    <div><dt>New commits</dt><dd>The label counts only for the commits it was put on. A push takes the pull request out of the queue.</dd></div>
+  </dl>
+</div></section>
+
+<section class="band" aria-labelledby="setup-title">
+  <div class="lead wide">
+    <h2 id="setup-title">No server to run</h2>
+    <p>The queue is a Git ref in your repository, and a GitHub Actions workflow works through it.</p>
+  </div>
+  <div class="ways">
+    <div>
+      <h3>Add the workflow</h3>
+      <p>Yonk writes it for your repository, with the install steps and test command it finds.</p>
+      <div class="cmd"><code>yonk queue init</code><button type="button" data-copy="yonk queue init" hidden>Copy</button></div>
+    </div>
+    <div>
+      <h3>Label a pull request</h3>
+      <p>Add the label <code>queue</code>. It lands, or comes back with the reason. Pull requests from forks are refused, because the job can write to your repository.</p>
+      <p><a class="more" href="{{ROOT}}docs/merge-queue/">Set up the merge queue</a></p>
+    </div>
+  </div>
+</section>
+
+<div class="band tight runs">
+  <section class="split start stack" aria-labelledby="cost">
+    <div class="lead"><h2 id="cost">Stop paying for runs that find nothing</h2><p>More pull requests mean more CI. <code>yonk ci savings</code> reads your GitHub Actions history and shows which workflows cost a lot and almost never fail alone. It changes nothing.</p><p>This is Yonk&rsquo;s own repository, shortened.</p><p><a class="more" href="{{ROOT}}docs/ci-savings/">Cheaper CI</a></p></div>
+    <div class="table">{{CI_SAVINGS}}</div>
+  </section>
+  <section class="split start" aria-labelledby="rules">
+    <div class="lead"><h2 id="rules">Rules for what an agent may land</h2><p>Name the paths or functions an agent can&rsquo;t change, or that need a review. Yonk reads the rules from the branch the work lands on, so a branch can&rsquo;t loosen its own.</p><p>Run it as a check in your CI, or as a step of <code>yonk ci run</code>. The queue does not read these rules by itself.</p><p><a class="more" href="{{ROOT}}docs/cli/policy/">yonk policy</a></p></div>
+    {{QUEUE_POLICY}}
+  </section>
+</div>
+
+<section class="grey" aria-labelledby="ci-title"><div class="band">
+  <div class="lead wide">
+    <h2 id="ci-title">Put it in the CI you have</h2>
+    <p>Yonk works on top of your runners. It doesn&rsquo;t replace them.</p>
+  </div>
+  <dl class="grid3">
+    <div><dt><a href="{{ROOT}}docs/cli/ci/">yonk ci run</a></dt><dd>One pipeline for a change: claims, services, semantic check, affected tests, rules and your own commands.</dd></div>
+    <div><dt><a href="{{ROOT}}docs/cli/verify/">yonk verify</a></dt><dd>Runs only the tests a change can reach. Start with <code>--learn</code>, which still runs them all and reports what skipping would have missed.</dd></div>
+    <div><dt><a href="{{ROOT}}docs/cli/sync-pr/">yonk sync-pr</a></dt><dd>Merges main into a pull request&rsquo;s branch and checks it. It pushes only a clean merge, and never by force.</dd></div>
+  </dl>
+</div></section>

@@ -21,7 +21,7 @@ yonk setup && git add .gitattributes && git commit -m "chore: merge with Yonk"
 `yonk setup` registers the merge driver in `.git/config` and routes
 `package.json`, `requirements*.txt`, `.pre-commit-config.yaml` (and the
 lockfiles, `go.mod`, code files and changelogs) to it in `.gitattributes`.
-Install Yonk first with `npm i -g yonk-cli` or `cargo install yonk`.
+Install Yonk first with `npm i -g yonk-cli` or `cargo install yonk --version 0.0.1-beta.1`.
 
 The driver runs wherever git merges or rebases: on your machine, in a merge
 queue job, or in a CI job that rebases bot branches. GitHub's own merge

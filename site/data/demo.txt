@@ -1,0 +1,18 @@
+yonk demo: 8 agents edit the same 3 files in parallel, one branch each.
+Every branch is merged into main twice: with plain git, and with Yonk
+as the merge driver. Real merges (git version 2.43.0), in a throwaway repo.
+
+  agent    file        change                                git           yonk                conflicts git/yonk
+  agent-1  cart.ts     + applyCoupon()                       ok clean      ok clean            0 / 0
+  agent-2  cart.ts     + removeItem()                        x 1 conflict  ok clean            1 / 0
+  agent-3  format.ts   + formatPercent()                     ok clean      ok clean            1 / 0
+  agent-4  format.ts   + formatDate()                        x 1 conflict  ok clean            2 / 0
+  agent-5  users.py    + deactivate_user()                   ok clean      ok clean            2 / 0
+  agent-6  users.py    + rename_user()                       x 1 conflict  ok clean            3 / 0
+  agent-7  format.ts   ~ rename formatPrice -> formatMoney   ok clean      ok clean            3 / 0
+  agent-8  receipt.ts  + receiptLine() (calls formatPrice)   ok clean      ! clean, 1 warning  3 / 0
+           yonk flags src/receipt.ts: broken-reference: `formatPrice` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept
+
+Result
+  git:  3 conflicts (3 of 8 merges stopped), 1 semantic break merged silently
+  yonk: 0 conflicts (0 of 8 merges stopped), 1 semantic break flagged

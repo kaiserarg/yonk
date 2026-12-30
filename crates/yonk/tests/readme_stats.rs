@@ -5,8 +5,12 @@
 //! The README also says twice how many false clean merges are open, and which.
 //! Both places must agree with `docs/BENCHMARK.md` (bead yonk-ufj38).
 
+#[path = "support/open_merges.rs"]
+mod open_merges;
 #[path = "../src/test_support.rs"]
 mod test_support;
+
+use open_merges::{bold_lead, open_in_benchmark, stated_open, BENCHMARK};
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -20,6 +24,9 @@ fn repo_file(path: &str) -> String {
 fn readme() -> String {
     repo_file("README.md")
 }
+
+const README_LIST: &str = "README.md, \"known false clean merges are open\" bullet";
+const README_FAQ: &str = "README.md, \"Does it get anything wrong?\" answer";
 
 /// The README section about stats, up to the next heading.
 fn stats_section(readme: &str) -> &str {
@@ -120,118 +127,18 @@ fn blocks(text: &str) -> Vec<String> {
     out
 }
 
-/// The merge ids in `text`: 12 hex digits in backticks. Yonk builds are cited
-/// with 8 or 40, so they don't count.
-fn merge_ids(text: &str) -> BTreeSet<String> {
-    text.split('`')
-        .skip(1)
-        .step_by(2)
-        .filter(|s| s.len() == 12 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .map(str::to_string)
-        .collect()
-}
-
-/// The number that `text` starts with, as a word or in digits.
-fn leading_count(text: &str) -> Option<usize> {
-    const WORDS: [&str; 11] = [
-        "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-    ];
-    let word = text.split_whitespace().next()?.to_lowercase();
-    match word.as_str() {
-        "none" | "zero" => Some(0),
-        w => w
-            .parse()
-            .ok()
-            .or_else(|| WORDS.iter().position(|x| *x == w)),
-    }
-}
-
-/// The bold text that `block` starts with, after any list marker.
-fn bold_lead(block: &str) -> Option<&str> {
-    let rest = block.strip_prefix("- ").unwrap_or(block);
-    Some(rest.strip_prefix("**")?.split_once("**")?.0)
-}
-
-const README_LIST: &str = "README.md, \"known false clean merges are open\" bullet";
-const README_FAQ: &str = "README.md, \"Does it get anything wrong?\" answer";
-const BENCHMARK: &str = "docs/BENCHMARK.md";
-
-/// The ids named by a statement of how many merges are open. Reports a
-/// statement that is missing, or whose count is not the number of its ids.
-fn stated_open(
-    place: &str,
-    statement: Option<(&str, &str)>,
-    problems: &mut Vec<String>,
-) -> BTreeSet<String> {
-    let Some((count, body)) = statement else {
-        problems.push(format!("{place}: not found; was it reworded?"));
-        return BTreeSet::new();
-    };
-    let ids = merge_ids(body);
-    match leading_count(count) {
-        None => problems.push(format!("{place}: no count at the start of \"{count}\"")),
-        Some(n) if n != ids.len() => problems.push(format!(
-            "{place}: says {n} open but names {} ({ids:?})",
-            ids.len()
-        )),
-        Some(_) => {}
-    }
-    ids
-}
-
-/// The false clean merges of Yonk that `docs/BENCHMARK.md` leaves open. Its
-/// sections run from newest to oldest and are never rewritten, so:
-/// - the newest "**False clean merges: N open.**" bullet lists those of the
-///   human merges;
-/// - each "| Yonk | false clean |" table row adds one from the agent PRs;
-/// - a newer block that starts with bold text saying a "false clean merge" is
-///   "closed" closes the ids it names;
-/// - a heading with "no open false clean merge" closes everything below it.
-fn open_in_benchmark(benchmark: &str, problems: &mut Vec<String>) -> BTreeSet<String> {
-    let mut open = BTreeSet::new();
-    let mut closed = BTreeSet::new();
-    let mut listed = false;
-    for block in blocks(benchmark) {
-        if block.starts_with('#') && block.contains("no open false clean merge") {
-            return open;
-        }
-        let lead = bold_lead(&block).unwrap_or_default();
-        let mut found = BTreeSet::new();
-        if let Some(count) = lead.strip_prefix("False clean merges: ") {
-            if !listed {
-                listed = true;
-                found = stated_open(BENCHMARK, Some((count, &block)), problems);
-            }
-        } else if lead.contains("false clean merge") && lead.contains("closed") {
-            closed.extend(merge_ids(&block));
-        } else if block.starts_with("| Yonk | false clean |") {
-            found = merge_ids(&block);
-            if found.is_empty() {
-                problems.push(format!("{BENCHMARK}: no merge id in the row \"{block}\""));
-            }
-        }
-        open.extend(found.difference(&closed).cloned());
-    }
-    if !listed {
-        problems.push(format!(
-            "{BENCHMARK}: no \"**False clean merges: N open.**\" bullet found; was it reworded?"
-        ));
-    }
-    open
-}
-
 /// Every way the two README statements and `docs/BENCHMARK.md` disagree about
 /// the open false clean merges.
 fn open_false_clean_problems(readme: &str, benchmark: &str) -> Vec<String> {
     let mut problems = Vec::new();
-    let blocks = blocks(readme);
-    let list = blocks.iter().find_map(|b| {
+    let readme_blocks = blocks(readme);
+    let list = readme_blocks.iter().find_map(|b| {
         let lead = bold_lead(b)?;
         (lead.contains("known false clean merge") && lead.contains("open"))
             .then_some((lead, b.as_str()))
     });
     // The answer holds the count and the ids in brackets: "(two are open: ...)".
-    let faq = blocks
+    let faq = readme_blocks
         .iter()
         .find(|b| bold_lead(b) == Some("Does it get anything wrong?"))
         .and_then(|b| {
@@ -244,9 +151,13 @@ fn open_false_clean_problems(readme: &str, benchmark: &str) -> Vec<String> {
         .map(|s| (s, s));
     let list = stated_open(README_LIST, list, &mut problems);
     let faq = stated_open(README_FAQ, faq, &mut problems);
-    let bench = open_in_benchmark(benchmark, &mut problems);
+    let bench = open_in_benchmark(blocks(benchmark), &mut problems);
 
-    let places = [(README_LIST, &list), (README_FAQ, &faq), (BENCHMARK, &bench)];
+    let places = [
+        (README_LIST, &list),
+        (README_FAQ, &faq),
+        (BENCHMARK, &bench),
+    ];
     let all: BTreeSet<&String> = places.iter().flat_map(|(_, ids)| *ids).collect();
     for id in all {
         let (has, lacks): (Vec<_>, Vec<_>) = places.iter().partition(|(_, ids)| ids.contains(id));
@@ -305,7 +216,10 @@ const SAMPLE_BENCHMARK: &str = "\
 #[test]
 fn matching_open_false_clean_merges_pass() {
     let one_open = SAMPLE_README
-        .replace("Two known false clean merges are", "One known false clean merge is")
+        .replace(
+            "Two known false clean merges are",
+            "One known false clean merge is",
+        )
         .replace("On agent PRs, vscode `bbbbbbbbbbb2`", "It")
         .replace("two are\nopen", "1 is\nopen")
         .replace(" and vscode `bbbbbbbbbbb2`", "");
@@ -383,7 +297,10 @@ fn differing_open_false_clean_merges_are_reported() {
         ),
         (
             "reworded list",
-            ("Two known false clean merges are open", "Some merges are wrong"),
+            (
+                "Two known false clean merges are open",
+                "Some merges are wrong",
+            ),
             SAME,
             &[README_LIST, "not found"],
         ),

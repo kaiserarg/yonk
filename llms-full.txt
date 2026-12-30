@@ -30,8 +30,8 @@ It is not useful for a single agent working alone on one branch, except for `yon
 ## Install
 
 ```bash
-cargo install yonk          # from crates.io
-npm install -g yonk-cli     # or from npm (prebuilt binaries); npx yonk-cli setup also works
+npm install -g yonk-cli     # prebuilt binaries
+cargo install yonk --version 0.0.1-beta.1   # or from crates.io (cargo skips betas unless named)
 ```
 
 Then, inside the repository:

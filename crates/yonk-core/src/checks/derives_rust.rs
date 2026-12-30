@@ -36,6 +36,13 @@
 //!   as `HashSet<P>` or `&mut HashSet<P>`; and `s.insert(P(..))` or
 //!   `s.insert(P { .. })` on a `let s = HashSet::new()` or `with_capacity(..)`.
 //!   The `HashSet` is that of `std`, by its full path or imported by name;
+//! - `let q = p;` (bead yonk-1lp83.415), when `Copy` was lost, and a read of
+//!   `p` in a later statement of the same block: a field or method of it, `&p`,
+//!   an operand, an argument, what a `let` or `return` takes, or the block's
+//!   last expression;
+//! - `m.get(..)`, `m.insert(..)` and `m.contains_key(..)`, which need `Hash`,
+//!   on a parameter or a local `m` written as `HashMap<P, V>`, or a reference
+//!   to one (a `&mut` for `insert`). The `HashMap` is that of `std`, as above;
 //! - `#[derive(..)]` of the same trait on a new struct with a field of type
 //!   `P`.
 //!
@@ -75,9 +82,12 @@
 //!   expression, a `return p` and a `let q = p` are not seen to be;
 //! - `{:?}`, `==`, a second use by value, `sort` and `insert` below an attribute
 //!   (`#[cfg]`) in the function;
-//! - `sort` and `insert`, when a trait in the merge has a method of that name, or
-//!   may get one from a macro: it can be called instead;
-//! - `Vec` and `HashSet` in a file that may bind the name to another type: it
+//! - `sort`, `insert`, `get` and `contains_key`, when a trait in the merge has a
+//!   method of that name, or may get one from a macro: it can be called instead;
+//! - `let q = p;` when `p` is bound or assigned anywhere else in the function
+//!   (also after the move, which makes a read fine), or when `q` is `_`, `ref q`
+//!   or may be a constant;
+//! - `Vec`, `HashMap` and `HashSet` in a file that may bind the name to another type: it
 //!   defines or imports one from outside `std`, has an `as` in the `use` that
 //!   names it, or a `use x::*` from outside `std`;
 //! - `insert`, when the merge has a function or constant named `P`, which `P(1)`
@@ -100,13 +110,16 @@
 //! Rc<Self>`. Of `{:?}`, `==` and a second use by value: a value whose type is
 //! inferred, a field, `self`, and any longer expression (`*p == *q`). Of
 //! `{:?}`: `assert_eq!`, `dbg!`, `panic!("{:?}", p)` and the macros of other
-//! crates (`log`). Of `Copy`: a move that is no argument of a call, one in a
-//! loop, one followed by a borrow, and one inside an operator, a literal or a
-//! `&`. Of `Ord` and `Hash`: `sort_unstable`, `binary_search`, `BTreeSet`, the
-//! keys of a map, a lost `Eq`, a `v` or `s` that is a field, elements that are
+//! crates (`log`). Of `Copy`: a move that is no argument of a call and no
+//! `let q = p;`, one in a loop, a call's argument followed by a borrow, one
+//! inside an operator, a literal or a `&`, and after `let q = p;` a read in a
+//! macro or a `match`, or one with a `return` or `panic!` on the way. Of `Ord`
+//! and `Hash`: `sort_unstable`, `binary_search`, `BTreeSet`, `BTreeMap`, the
+//! other methods of a map, a map with a hasher or whose type is not written
+//! (`HashMap::new()`), a lost `Eq`, a `v` or `s` that is a field, elements that are
 //! inferred (`vec![P(1)]`, `s.insert(p)` into a set without a written type),
 //! wrapped (`Vec<&P>`) or an enum's variant (`P::A`), `HashSet::<P>::new()`,
-//! `HashSet` through a `*` or as `collections::HashSet`, and a `v` or `s` that is
+//! `HashMap` or `HashSet` through a `*` or as `collections::HashSet`, and a `v` or `s` that is
 //! also the function's last expression or in a `for x in v`.
 //!
 //! A `sort` or `insert` of a trait from outside the merge can't be seen either,
@@ -196,6 +209,9 @@ const FUNCTIONS: [(&str, &str); 2] = [("default", DEFAULT), ("clone", CLONE)];
 /// The methods of a collection that need a trait of its elements. Not in
 /// [`FUNCTIONS`]: another method of that name says nothing about a derive.
 const METHODS: [(&str, &str); 2] = [("sort", ORD), ("insert", HASH)];
+/// The methods of a `HashMap` that need `Hash` of its keys, and how many
+/// arguments each takes.
+const MAP_METHODS: [(&str, usize); 3] = [("get", 1), ("insert", 2), ("contains_key", 1)];
 /// Macros of the standard library that can't implement a trait. Any other
 /// macro may, even when it is called in a function.
 const VALUE_MACROS: [&str; 21] = [
@@ -677,8 +693,10 @@ fn block(
     dropped: &mut Items,
 ) -> Option<BTreeSet<&'static str>> {
     let mut hidden = BTreeSet::new();
-    let wanted: Vec<&'static str> = METHODS
+    let of_map = MAP_METHODS.map(|(method, _)| (method, HASH));
+    let wanted: BTreeSet<&'static str> = METHODS
         .into_iter()
+        .chain(of_map)
         .filter(|(_, t)| dropped.values().any(|d| has(d, t)))
         .map(|(method, _)| method)
         .collect();
@@ -1180,6 +1198,7 @@ impl<'a> Merge<'_, '_, 'a> {
         let mut names = Names::new(Target::Enum);
         let mut nodes = Vec::new();
         let mut arguments = Vec::new();
+        let mut lets = Vec::new();
         let tree = f.trees[v].get()?;
         walk(&tree, |node| {
             if elements_lost {
@@ -1193,6 +1212,7 @@ impl<'a> Merge<'_, '_, 'a> {
                 "macro_invocation" if debug_lost => nodes.push(node),
                 "binary_expression" if eq_lost => nodes.push(node),
                 "arguments" if copy_lost => arguments.push(node),
+                "let_declaration" if copy_lost => lets.push(node),
                 // Any call may be of that function.
                 "never_type" => copy_lost = false,
                 // It may bring in another `println!`.
@@ -1234,6 +1254,12 @@ impl<'a> Merge<'_, '_, 'a> {
                     add(p, COPY, what);
                 }
             }
+            for p in moved_then_read(&lets, src, true, resolve) {
+                if !generic(p) {
+                    let what = format!("a read of a value of type `{p}` after `let` moved it");
+                    add(p, COPY, what);
+                }
+            }
         }
         for node in nodes {
             match node.kind() {
@@ -1251,6 +1277,15 @@ impl<'a> Merge<'_, '_, 'a> {
                     }
                     if !elements_lost {
                         continue;
+                    }
+                    let keyed = keyed(node, src, Some(&std_names), resolve);
+                    if let Some((p, method)) = keyed.filter(|(p, _)| !generic(p)) {
+                        if !self.hidden.contains(method) {
+                            let what = format!(
+                                "a call of `{method}` on a `HashMap` with keys of type `{p}`"
+                            );
+                            add(p, HASH, what);
+                        }
                     }
                     let found = collected(node, src, Some(&std_names), resolve);
                     let Some((p, method, t)) = found.filter(|(p, ..)| !generic(p)) else {
@@ -1346,8 +1381,10 @@ impl<'a> Merge<'_, '_, 'a> {
                 Some(*p)
             };
             let mut arguments = Vec::new();
+            let mut lets = Vec::new();
             let tree = f.trees[v].get()?;
             walk(&tree, |node| match node.kind() {
+                "let_declaration" if copy_lost => lets.push(node),
                 "macro_invocation" if debug_lost => {
                     let found = debugged(node, src, false, named);
                     out.extend(found.into_iter().map(|p| (p, DEBUG)));
@@ -1368,6 +1405,8 @@ impl<'a> Merge<'_, '_, 'a> {
                     if elements_lost {
                         let found = collected(node, src, None, named);
                         out.extend(found.map(|(p, _, t)| (p, t)));
+                        let found = keyed(node, src, None, named);
+                        out.extend(found.map(|(p, _)| (p, HASH)));
                     }
                 }
                 "struct_expression" => {
@@ -1402,6 +1441,8 @@ impl<'a> Merge<'_, '_, 'a> {
                 _ => {}
             });
             let found = moved_twice(&arguments, src, false, named);
+            out.extend(found.into_iter().map(|p| (p, COPY)));
+            let found = moved_then_read(&lets, src, false, named);
             out.extend(found.into_iter().map(|p| (p, COPY)));
         }
         Some(out)
@@ -1467,7 +1508,7 @@ fn clone_call<'t, 'a>(
     let (func, ty) = clone_receiver(call, src)?;
     let result = clone_result(call, func)?;
     let p = resolve(ty)?;
-    (resolve(result)? == p && !rebound(func.child_by_field_name("body")?, receiver, None, src))
+    (resolve(result)? == p && !rebound(func.child_by_field_name("body")?, receiver, &[], src))
         .then_some(p)
 }
 
@@ -1617,13 +1658,13 @@ fn is_returned(node: Node) -> bool {
 }
 
 /// Whether something in `body` may bind `name` again: it is anywhere but where
-/// only a value can be. `known` is a pattern that does not count.
-fn rebound(body: Node, name: &str, known: Option<Node>, src: &str) -> bool {
+/// only a value can be. `known` are identifiers that do not count.
+fn rebound(body: Node, name: &str, known: &[Node], src: &str) -> bool {
     let mut todo = vec![body];
     while let Some(n) = todo.pop() {
         let named = || text(n, src).is_some_and(|t| t.strip_prefix("r#").unwrap_or(t) == name);
         match n.kind() {
-            "identifier" if known == Some(n) => {}
+            "identifier" if known.contains(&n) => {}
             "identifier" if named() && !is_value(n, src) => return true,
             "shorthand_field_identifier" if named() => return true,
             _ => todo.extend(children(n)),
@@ -1689,10 +1730,22 @@ fn binding<'t>(
 /// Whether `name` is surely what the parameter or `let` `one` binds, everywhere
 /// in `func`.
 fn stays(func: Node, one: Node, name: &str, src: &str) -> bool {
+    stays_but(func, one, name, src, Vec::new())
+}
+
+/// [`stays`], where `values` are identifiers already known to be expressions.
+fn stays_but<'t>(
+    func: Node<'t>,
+    one: Node<'t>,
+    name: &str,
+    src: &str,
+    mut values: Vec<Node<'t>>,
+) -> bool {
+    values.extend(one.child_by_field_name("pattern"));
     !attributed(one, src)
         && func
             .child_by_field_name("body")
-            .is_some_and(|body| !rebound(body, name, one.child_by_field_name("pattern"), src))
+            .is_some_and(|body| !rebound(body, name, &values, src))
 }
 
 /// The type `P` written for the variable `name` where `at` uses it, and whether
@@ -1713,14 +1766,17 @@ fn bound<'t, 'a>(
     (!sure || stays(func, one, name, src)).then_some((p, by_ref))
 }
 
-/// What the names `Vec` and `HashSet` mean in a file.
+/// What the names `Vec`, `HashSet` and `HashMap` mean in a file.
 #[derive(Default)]
 struct StdNames {
     /// They may be another type than that of the standard library.
     vec_hidden: bool,
     set_hidden: bool,
+    map_hidden: bool,
     /// A `use` brings in the `HashSet` of the standard library.
     set_imported: bool,
+    /// The same of `HashMap`.
+    map_imported: bool,
 }
 
 impl StdNames {
@@ -1730,10 +1786,12 @@ impl StdNames {
                 let path = field_text(node, "argument", src).unwrap_or_default();
                 let glob = foreign_glob(node, src);
                 let of_std = has_std_macros(path) && !mentions(path, "as");
-                let [vec, set] = ["Vec", "HashSet"].map(|n| mentions(path, n));
+                let [vec, set, map] = ["Vec", "HashSet", "HashMap"].map(|n| mentions(path, n));
                 self.vec_hidden |= glob || (vec && !of_std);
                 self.set_hidden |= glob || (set && !of_std);
                 self.set_imported |= set && of_std;
+                self.map_hidden |= glob || (map && !of_std);
+                self.map_imported |= map && of_std;
             }
             "struct_item"
             | "enum_item"
@@ -1747,6 +1805,7 @@ impl StdNames {
                     let own = name(node, field, src);
                     self.vec_hidden |= own == Some("Vec");
                     self.set_hidden |= own == Some("HashSet");
+                    self.map_hidden |= own == Some("HashMap");
                 }
             }
             _ => {}
@@ -1766,6 +1825,60 @@ impl StdNames {
             _ => false,
         }
     }
+
+    fn is_map(&self, path: &str) -> bool {
+        match segments(path.trim_start_matches("::"))[..] {
+            ["HashMap"] => self.map_imported && !self.map_hidden,
+            ["std", "collections", "HashMap"] | ["std", "collections", "hash_map", "HashMap"] => {
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// For `m.get(..)`, `m.insert(..)` or `m.contains_key(..)` on a `HashMap<P, V>`:
+/// `P` and the method. Without the file's `std` names, any `HashMap` will do,
+/// and see [`bound`] for what else is unsure then.
+fn keyed<'t, 'a>(
+    call: Node<'t>,
+    src: &str,
+    std: Option<&StdNames>,
+    resolve: impl Fn(Node<'t>) -> Option<&'a str>,
+) -> Option<(&'a str, &'static str)> {
+    let function = call
+        .child_by_field_name("function")
+        .filter(|f| f.kind() == "field_expression")?;
+    let called = name(function, "field", src)?;
+    let (method, takes) = MAP_METHODS.into_iter().find(|(m, _)| *m == called)?;
+    function
+        .child_by_field_name("value")
+        .filter(|v| v.kind() == "identifier")?;
+    let mut arguments = children(call.child_by_field_name("arguments")?);
+    arguments.retain(Node::is_named);
+    if arguments.len() != takes {
+        return None;
+    }
+    let variable = name(function, "value", src)?;
+    let typed = |c: Node| c.child_by_field_name("type").is_some();
+    let (func, one) = binding(call, variable, src, std.is_some(), typed)?;
+    let mut ty = one.child_by_field_name("type")?;
+    if method == "insert" {
+        ty = mutable(ty)?;
+    } else if ty.kind() == "reference_type" {
+        ty = ty.child_by_field_name("type")?;
+    }
+    let is_map = |path: &str| std.map_or(last(path) == "HashMap", |s| s.is_map(path));
+    if ty.kind() != "generic_type" || !is_map(field_text(ty, "type", src)?) {
+        return None;
+    }
+    let mut types = children(ty.child_by_field_name("type_arguments")?);
+    types.retain(Node::is_named);
+    let [key, _] = types[..] else {
+        return None;
+    };
+    let p = resolve(key).filter(|_| is_path(key))?;
+    (std.is_none() || stays(func, one, variable, src)).then_some((p, method))
 }
 
 /// For `v.sort()` on elements of type `P`, or `s.insert(..)` of one into a
@@ -2077,6 +2190,130 @@ fn moved_twice<'t, 'a>(
         }
     }
     out
+}
+
+/// The type `P` of each variable that a `let q = p;` moves, and a later
+/// statement of the same block reads, so that the read needs `Copy`.
+fn moved_then_read<'t, 'a>(
+    lets: &[Node<'t>],
+    src: &str,
+    sure: bool,
+    resolve: impl Fn(Node<'t>) -> Option<&'a str>,
+) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for &statement in lets {
+        let Some(value) = moved_by(statement, src) else {
+            continue;
+        };
+        let block = statement.parent().filter(|b| b.kind() == "block");
+        let (Some(block), Some(name)) = (block, text(value, src).map(plain)) else {
+            continue;
+        };
+        if sure && attributed(statement, src) {
+            continue;
+        }
+        let first = Move {
+            value,
+            statement,
+            block: block.id(),
+        };
+        let later = std::iter::successors(statement.next_sibling(), Node::next_sibling);
+        let mut reads = Vec::new();
+        for statement in later {
+            let mut todo = vec![statement];
+            while let Some(n) = todo.pop() {
+                if n.kind() == "identifier"
+                    && text(n, src).map(plain) == Some(name)
+                    && is_read(n, src)
+                {
+                    reads.push(Move {
+                        value: n,
+                        statement,
+                        block: first.block,
+                    });
+                }
+                todo.extend(children(n));
+            }
+        }
+        let found = reads.iter().find_map(|read| {
+            if sure && !first.reaches(read, src) {
+                return None;
+            }
+            let (p, by_ref) = bound(read.value, name, src, false, &resolve)?;
+            if by_ref {
+                return None;
+            }
+            if sure {
+                let typed = |c: Node| c.child_by_field_name("type").is_some();
+                let (func, one) = binding(read.value, name, src, true, typed)?;
+                // Else the move is of another `p`.
+                (one.start_byte() < first.statement.start_byte()).then_some(())?;
+                let mut values: Vec<Node> = reads.iter().map(|r| r.value).collect();
+                values.push(value);
+                stays_but(func, one, name, src, values).then_some(())?;
+            }
+            Some(p)
+        });
+        out.extend(found);
+    }
+    out
+}
+
+/// The `p` in a `let q = p;` that binds `q` by value.
+fn moved_by<'t>(statement: Node<'t>, src: &str) -> Option<Node<'t>> {
+    let value = statement
+        .child_by_field_name("value")
+        .filter(|v| v.kind() == "identifier")?;
+    binds_by_value(statement, src).then_some(value)
+}
+
+/// Whether the pattern of a `let` is a name that takes its value: not `_` or
+/// `ref q`, which move nothing, nor what may be a constant.
+fn binds_by_value(statement: Node, src: &str) -> bool {
+    let name = statement
+        .child_by_field_name("pattern")
+        .filter(|p| p.kind() == "identifier")
+        .and_then(|p| text(p, src));
+    let by_ref = children(statement)
+        .iter()
+        .any(|n| text(*n, src) == Some("ref"));
+    !by_ref && name.is_some_and(|n| n.starts_with(|c: char| c.is_lowercase() || c == '_'))
+}
+
+/// Whether an identifier surely reads its variable: it, or a field of it, is
+/// where its value is used.
+fn is_read(identifier: Node, src: &str) -> bool {
+    let mut place = identifier;
+    let parent = loop {
+        let Some(parent) = place.parent() else {
+            return false;
+        };
+        let deref = parent.kind() == "unary_expression"
+            && text(parent, src).is_some_and(|t| t.starts_with('*'));
+        if parent.kind() != "field_expression" && !deref {
+            break parent;
+        }
+        place = parent;
+    };
+    let is = |field| parent.child_by_field_name(field) == Some(place);
+    match parent.kind() {
+        "arguments"
+        | "reference_expression"
+        | "unary_expression"
+        | "binary_expression"
+        | "type_cast_expression"
+        | "return_expression" => true,
+        "call_expression" => is("function"),
+        "field_initializer" => is("value"),
+        // Not `p.0 = 1`, which writes, nor `_ = p.0`, which reads nothing.
+        "assignment_expression" => is("right") && field_text(parent, "left", src) != Some("_"),
+        "compound_assignment_expr" => is("right"),
+        // Nor `let _ = p.0`.
+        "let_declaration" => is("value") && binds_by_value(parent, src),
+        // The last expression of a block.
+        "block" => children(parent).into_iter().rfind(Node::is_named) == Some(place),
+        _ => false,
+    }
 }
 
 /// A variable taken by value, whenever its block runs up to there.

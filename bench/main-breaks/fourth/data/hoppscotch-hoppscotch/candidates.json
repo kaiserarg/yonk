@@ -1,0 +1,35 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "hoppscotch/hoppscotch",
+ "head": "f690151d3f262c97305f87ddf141c6c39699b21e",
+ "first_parent_commits": 625,
+ "matched": {
+  "repair": 2,
+  "revert": 0
+ },
+ "dropped": {
+  "old_target": 0,
+  "nothing_in_window": 1
+ },
+ "repair": [
+  {
+   "sha": "eecaa745af697fbb1238e12199fd4080bde5e51a",
+   "group": "repair",
+   "pr": 5237,
+   "time": 1752218763,
+   "title": "chore(common): fixes lint errors and clean up code (#5237)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0b605fe9cbe98b8937c6a6f539b7e8c681d2cbd3",
+     "pr": 5225,
+     "hours_before": 20.7,
+     "title": "feat(common): retry import openapi from url with proxy interceptor on network error (#5225)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": []
+}

@@ -5,8 +5,8 @@ engine: it merges code function by function, so parallel AI coding agents stop
 hitting false merge conflicts.
 
 ```bash
-npx yonk-cli setup      # one-off
 npm i -g yonk-cli       # then run `yonk`
+npx yonk-cli demo       # or try it without installing
 ```
 
 Prebuilt binaries: Linux (x64, arm64), macOS (x64, arm64), Windows (x64,

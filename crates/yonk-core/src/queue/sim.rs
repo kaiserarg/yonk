@@ -217,9 +217,10 @@ impl Backend for Fake {
     }
 }
 
-/// A random PR stream run to completion. Returns the fake for inspection.
+/// A random PR stream run to completion, with some PRs queued at the front.
+/// Returns the fake for inspection.
 fn simulate(seed: u64) -> (Fake, State, Vec<Entry>) {
-    simulate_with(seed, None, step)
+    simulate_urgent(seed, None, 15, |_| None, step)
 }
 
 /// [`simulate`] with this stepper, and this interference instead of a random
@@ -236,6 +237,17 @@ fn simulate_with(
 fn simulate_quick(
     seed: u64,
     interference: Option<u64>,
+    quick: impl FnOnce(&[Entry]) -> Option<World>,
+    step: impl FnMut(&mut State, &mut dyn Backend, usize) -> Result<Step>,
+) -> (Fake, State, Vec<Entry>) {
+    simulate_urgent(seed, interference, 0, quick, step)
+}
+
+/// [`simulate_quick`] with this percentage of the PRs queued at the front.
+fn simulate_urgent(
+    seed: u64,
+    interference: Option<u64>,
+    urgent_percent: u64,
     quick: impl FnOnce(&[Entry]) -> Option<World>,
     mut step: impl FnMut(&mut State, &mut dyn Backend, usize) -> Result<Step>,
 ) -> (Fake, State, Vec<Entry>) {
@@ -286,12 +298,17 @@ fn simulate_quick(
     let max_batch = 1 + rng.below(8) as usize;
 
     // PRs arrive a few at a time between steps.
+    // Drawn apart, so the other choices don't depend on which PRs are urgent.
+    let mut urgent = Rng(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
     let mut pending = prs.clone().into_iter();
     let mut idle_steps = 0;
     for _ in 0..10_000 {
         for _ in 0..rng.below(3) {
             if let Some(e) = pending.next() {
-                state.enqueue(e);
+                match urgent.chance(urgent_percent) {
+                    true => state.enqueue_front(e),
+                    false => state.enqueue(e),
+                }
             }
         }
         match step(&mut state, &mut fake, max_batch) {
@@ -1010,6 +1027,26 @@ fn a_resumed_hold_skips_held_prs_and_starts_over_when_all_are_held() {
     let mut watch = MainWatch::resume(old, one, &queued(2));
     let seen = drain(&mut queued(2), &mut fake, &mut watch);
     assert_eq!(seen[0], "split [1] [2]");
+}
+
+#[test]
+fn an_urgent_pr_is_tried_first_on_a_held_main_and_held_like_any_other() {
+    let mut fake = broken_until("h3");
+    let mut state = queued(2);
+    let mut watch = MainWatch::default();
+    drain(&mut state, &mut fake, &mut watch);
+    assert!(watch.broken().is_some());
+    // Urgent and broken like the rest: held, not ejected, and not in the way.
+    for (pr, head) in [(4, "h4"), (3, "h3")] {
+        state.enqueue_front(Entry {
+            pr,
+            head: head.into(),
+            touches: vec![],
+        });
+    }
+    let seen = drain(&mut state, &mut fake, &mut watch);
+    assert_eq!(seen[..2], ["hold 4", "land [3]"]);
+    assert!(state.entries.is_empty() && state.urgent.is_empty());
 }
 
 #[test]

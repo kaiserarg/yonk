@@ -1680,7 +1680,14 @@
    "path": "packages/features/ee/billing/service/billingProvider/IBillingProviderService.ts",
    "reason": "toplevel_region",
    "detail": null,
-   "results": []
+   "results": [
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "46a46e0f321efb1e9633fb8e722a55c8dafead8768ef1577d71649f16b1a4aca",
+     "tokens": null
+    }
+   ]
   },
   {
    "repo": "calcom/cal.com+pairs",
@@ -1688,7 +1695,14 @@
    "path": "packages/features/ee/billing/service/billingProvider/StripeBillingService.ts",
    "reason": "toplevel_region",
    "detail": null,
-   "results": []
+   "results": [
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "4d443973c4ad9617e6521b69c05846d092c3b633a66336a8f39ae6b4cd163125",
+     "tokens": null
+    }
+   ]
   },
   {
    "repo": "calcom/cal.com+pairs",
@@ -1851,6 +1865,12 @@
      "verdict": "right",
      "sha256": "74b609206bcc1208ba3b774ac08343e0da31ceb1fd93caa6a3686dd7e62c73d3",
      "tokens": "4f99e633908d6beabe6369bb3f8463f7e90fae308082be2c42ef1114d9eb3150"
+    },
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "0084a9f65ce650506d00abb8d74fea8da555b6973bc9b00c847e9d192d498931",
+     "tokens": null
     }
    ]
   },
@@ -1986,7 +2006,14 @@
    "path": "apps/web/modules/shell/navigation/NavigationItem.tsx",
    "reason": "same_entity_both_sides",
    "detail": null,
-   "results": []
+   "results": [
+    {
+     "tool": "yonk",
+     "verdict": "right",
+     "sha256": "3825de5d3424d47f0b3f5668a225db778d2dd48f9c1225ee8183a326340ee4d6",
+     "tokens": null
+    }
+   ]
   },
   {
    "repo": "cline/cline+pairs",

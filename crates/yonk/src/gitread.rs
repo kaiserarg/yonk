@@ -9,8 +9,8 @@ use anyhow::Result;
 use yonk_core::gitread::{self as core, GitError};
 
 pub use yonk_core::gitread::{
-    commit, diff_raw, diff_raw_and_submodules, diff_raw_with_submodules, files_in, files_under,
-    parse_raw, RawEntry, Renames, TreeFiles,
+    commit, diff_raw, diff_raw_with_submodules, files_in, files_under, parse_raw, RawEntry,
+    Renames, TreeFiles,
 };
 
 /// Run `git -C <repo> <args>` and return its stdout. The error is an `anyhow`

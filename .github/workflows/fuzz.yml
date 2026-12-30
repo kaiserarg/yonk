@@ -30,7 +30,8 @@ jobs:
   fuzz:
     name: build and smoke run
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # A nightly run is 15 minutes for each of three targets, plus the builds.
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: fuzz
@@ -65,14 +66,14 @@ jobs:
             -Cdebug-assertions
             -Coverflow-checks
         run: cargo build --locked --release --target x86_64-unknown-linux-gnu
-      - name: Fuzz both targets from the seeds
+      - name: Fuzz each target from the seeds
         run: |
           case "$FUZZ_SECONDS" in
             ''|*[!0-9]*) echo "::error::seconds must be a whole number"; exit 1 ;;
           esac
           # Each target fuzzes for FUZZ_SECONDS from its own seeds, with the
           # -max_len fuzz/README.md gives it.
-          for spec in merge_files:4096 delete_vs_change:64; do
+          for spec in merge_files:4096 delete_vs_change:64 structured:4096; do
             target=${spec%%:*}
             mkdir -p "corpus/$target" "artifacts/$target"
             cp "seeds/$target"/* "corpus/$target/"

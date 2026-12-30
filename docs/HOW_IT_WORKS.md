@@ -48,7 +48,8 @@ the files, picking the conflict style, writing the result, the exit code) is
 ### 0. Git calls the driver
 
 [`yonk setup`](../crates/yonk/src/setup.rs) (or `yonk init`) registers the
-driver in Git config as `yonk merge --marker-size %L %O %A %B %P` and routes
+driver in Git config as `yonk merge --marker-size %L %O %A %B %P
+--theirs-label=%Y` and routes
 files to it through `.gitattributes`: one line for every extension of every
 registered language pack (`*.ts`, `*.mts`, `*.cts`, `*.tsx`, `*.js`, `*.jsx`,
 `*.mjs`, `*.cjs`, `*.py`, `*.pyi`, `*.go`, `*.rs` and `*.java`) and for every
@@ -61,19 +62,23 @@ changelog globs (`CHANGELOG*`, `History*`, `NEWS*`, ...:
 [`changelog::ATTR_PATTERNS`](../crates/yonk-core/src/structured/changelog.rs)). Files that no
 attribute routes to Yonk never reach it; Git merges them as usual.
 
-For standalone cherry-pick dependency checks, append `--theirs-label=%Y`
-to the driver command. Git 2.44 and newer expand `%Y` to its label for the other side of the merge and hand
-it to the driver as one argument. `git merge` also sets one
-`GITHEAD_<commit>` variable naming the merged head, but rebase and
-cherry-pick set none, so the label is how the driver learns which commit a
-pick replays. Git labels a pick `<abbrev> (<subject>)` and appends
-`:path` when paths differ. Yonk resolves the prefix against objects,
-ignoring refs, and requires exactly one matching commit.
+The `--theirs-label=%Y` in the driver command names the commit a cherry-pick
+or rebase is applying, for the two merge-time rules that read other files of
+the merge: the npm dependency check and the deleted-method rule (step 9). Git
+2.44 and newer expand `%Y` to its label for the other side of the merge and
+hand it to the driver as one argument. `git merge` also sets one
+`GITHEAD_<commit>` variable naming the merged head, but rebase and cherry-pick
+set none, so the label is how the driver learns which commit a pick replays.
+Git labels a pick `<abbrev> (<subject>)` and appends `:path` when paths
+differ. Yonk resolves the prefix against objects, ignoring refs, and requires
+exactly one matching commit.
 
-With the default driver command or a literal `%Y` from older Git, the
-driver reads Git's sequencer state, which names the commit a
-rebase or a multi-pick cherry-pick is running but leaves a standalone
-cherry-pick with no usable identity (see step 9).
+With a literal `%Y` from older Git, a driver command without the argument,
+or `git rebase --apply` (which labels with the bare subject), the driver
+reads Git's sequencer state, which names the commit a rebase or a
+multi-pick cherry-pick is running but leaves a standalone cherry-pick with
+no usable identity (see step 9). `yonk setup` replaces an earlier driver
+command with the current one.
 
 Because Git's `rebase`, `cherry-pick`, `pull --rebase` and `stash pop` replay
 changes through the same merge machinery as `git merge`, the driver runs for
@@ -368,8 +373,9 @@ a type checker: uses through strings or reflection are invisible, and a name
 reused elsewhere can produce a false alarm
 ([`checks/mod.rs`](../crates/yonk-core/src/checks/mod.rs)). Inside the merge
 driver, the same checks only decide whether to keep an entity conflict over
-Git's clean result (step 8) — with one exception, the npm dependency break,
-which the driver reports itself:
+Git's clean result (step 8). The exceptions include two rules for which the
+driver reads other files of the merge from Git: the npm dependency break and
+the deleted-method rule.
 
 **The npm dependency break at merge time** (bead yonk-jmjg): a clean merge
 of a JavaScript or TypeScript file that keeps a side's new import of a
@@ -390,6 +396,16 @@ its `package.json` files cannot be read (a label naming no commit here, a
 root or merge commit picked, a git failure), the driver keeps Git's line
 merge with a warning rather than trust a clean merge it could not check
 ([`merge_cmd.rs`](../crates/yonk/src/merge_cmd.rs)).
+
+**The deleted-method rule** (beads yonk-zerh0 and yonk-3ud2r): when one side
+adds a call to a method that the other side deleted in another file, and
+nothing the call could mean still defines it, the driver keeps Git's conflict
+in the calling file. It applies only where the entity merge is clean and Git's
+line merge conflicts, in a `git merge` of one commit, a cherry-pick or a
+rebase. A pick is identified as above; unlike the npm check, it keeps the
+merge as it is when it cannot read what it needs. The exact conditions are in
+[ARCHITECTURE.md](ARCHITECTURE.md)
+([`crossfile_conflicts.rs`](../crates/yonk-core/src/checks/crossfile_conflicts.rs)).
 
 ## When Yonk falls back to git
 

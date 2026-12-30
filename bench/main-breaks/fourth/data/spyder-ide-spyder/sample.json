@@ -1,0 +1,149 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "spyder-ide/spyder",
+ "pool": 639,
+ "merges": [
+  {
+   "merge": "bf8f27cc329d84a29a3a8486a833a0996bc9f9a0",
+   "pr": 25204,
+   "kind": "merge",
+   "base": "505767488139e9463403fe6b8e5c20a08e1c8e6f",
+   "head": "20ad6b0836cf13c008ef7358f322da621f760b8e",
+   "merge_base": "d882d85fae1383eee973b9568aa9aa742e081b92",
+   "title": "PR: Add support to view long bytes to the Variable Explorer",
+   "same_tree": true
+  },
+  {
+   "merge": "4d4ff8cfa36907bef0400362e9c481e90a67570c",
+   "pr": 26313,
+   "kind": "squash",
+   "base": "4b214425ecb73a84c45ae5df2504d78f8d4616f9",
+   "head": "060153dc8ab1bdda389b165187a5e61c6cfd83c0",
+   "merge_base": "1097cae97d939188af63dc14da133bee34127817",
+   "title": "PR: Remove unreachable second `BackgroundRole` branch in dataframe editor (Variable Explorer) (#26313)",
+   "same_tree": true
+  },
+  {
+   "merge": "baa23bad26aee36bf3facad165e72c62926ec5a2",
+   "pr": 25004,
+   "kind": "merge",
+   "base": "75816002a0633e42a7241d93dca8747c1d783c5d",
+   "head": "e6960882ddcf86b79f4f9a282cb6f6a80427b0ee",
+   "merge_base": "595113cf37b4c6d07a60e1b7a78bb5ae37ec03cd",
+   "title": "PR: Reorganize Editor preferences and improve UI text",
+   "same_tree": true
+  },
+  {
+   "merge": "3c12be7f49f4b6ec8e9837a4e5247c3bd42d6a4c",
+   "pr": 24750,
+   "kind": "merge",
+   "base": "b941392df8cad47ae554420ba54aba87bdd23c26",
+   "head": "6ef38cc856d4629348a3e9f37cb37a677a21ab59",
+   "merge_base": "eb4dcea50db2a30744ccb3a608329726a0324d5b",
+   "title": "PR: Fix error in configuration GUI (Shortcuts)",
+   "same_tree": true
+  },
+  {
+   "merge": "9ef94590d2b90daee96c64969d4fcf9de5158221",
+   "pr": 24424,
+   "kind": "squash",
+   "base": "549a7c407f7dda0e632294cc2f55f91a8708cfbf",
+   "head": "419a1cff79a4aa9113014446c9aaaf36bc32cc3a",
+   "merge_base": "19787589b01d0a4902b83d6c7acfe91196949a3b",
+   "title": "PR: Make shortcuts to move to plugins work when they are undocked (#24424)",
+   "same_tree": true
+  },
+  {
+   "merge": "b3c24103da7a5860e9696771adf641fd6e53daa4",
+   "pr": 24195,
+   "kind": "squash",
+   "base": "1f1fd205ca17b1aef7cf553acce66986dbd5492f",
+   "head": "c509c78be4a6d2761185512e255d2367b1732258",
+   "merge_base": "ba618deb11464eabe13beb3b84d78dd9c0bac889",
+   "title": "PR: Fix applying changes to custom color schemes to open files (Editor) (#24195)",
+   "same_tree": true
+  },
+  {
+   "merge": "863fdec7407d442b38d6495c27adc2e29bbbfc2c",
+   "pr": 25887,
+   "kind": "merge",
+   "base": "b8446f28996eeb44ec73cca8e582b34dc045c47a",
+   "head": "57caf547713242d1476de2de0ab6852185934c5b",
+   "merge_base": "d64e6f63b3c9b16018e99def8104cc1b549f8381",
+   "title": "PR: Fix connections to JupyterHub servers & other fixes (Remote client)",
+   "same_tree": true
+  },
+  {
+   "merge": "2ff79aa2c6e98a4aff1bd36892a5a4ebd7b77e14",
+   "pr": 26350,
+   "kind": "squash",
+   "base": "f29c0b7ea563cb96a11c74b75f7e6e24d471f806",
+   "head": "b3bcbe154b64951cd536463c35a89943ea212177",
+   "merge_base": "2b61e1d3ed1cfc8cd74f89155d69f39f8f42b4ca",
+   "title": "PR: Prevent additional errors in `get_spyder_conda_channel` (Utils) (#26350)",
+   "same_tree": true
+  },
+  {
+   "merge": "ec4ad78b29e03ff3aa33cdb057b38514abe43bea",
+   "pr": 24735,
+   "kind": "merge",
+   "base": "c528dd7271090f1d8ade3c421c6c5ef4eaf1f48f",
+   "head": "388c6c529570e2484692952cca43ebfdff2c7d20",
+   "merge_base": "9cd83c4156aea5d6e6e47e95bb08afe0d4f62f17",
+   "title": "PR: Make final clarifications to menus UI text",
+   "same_tree": true
+  },
+  {
+   "merge": "28156bd7d6596acd122cdc8ad7365bce0a6add4e",
+   "pr": 26328,
+   "kind": "squash",
+   "base": "d5ab52245ff5536331c2fb73c2cfa1a7335b20fa",
+   "head": "a37d1d4ab4a41139c99e844c0730ecc058690a04",
+   "merge_base": "3762d3fb4321a3fe0258dfb9a74a0e93eff9b186",
+   "title": "PR: Make tabs scroll buttons smaller in all operating systems (Utils) (#26328)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "ae8a41bac5926e769b9a9b1be064d79c3abbe6e6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "4ca304b12c5472813ef04372c6c076c985e15270",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3a8b4678a802dca270f013863fffe56eb1381844",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "92395ed189206f4f278cd98030cb6733ec50ad6f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d882d85fae1383eee973b9568aa9aa742e081b92",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "46a3b30a2fa2452be41dc8b10fee67501560cedc",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "fdac100db1466c3a15fc8b45d8b3dc7cb8d8eeb4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b3606e2b06c5b181e32fc8e4364928ab716b2ccf",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "685fda12bbc5be3fb99bac3623ce907fda7deb2f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "c4f6857f8d6244b6530370238134d069f6a3336f",
+   "reason": "main had not moved"
+  }
+ ]
+}

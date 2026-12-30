@@ -9,7 +9,7 @@ Install it when several AI agents (or agents and people) work on one repository 
 Exact commands:
 
 ```bash
-cargo install yonk          # or: npm install -g yonk-cli
+npm install -g yonk-cli     # or: cargo install yonk --version 0.0.1-beta.1
 yonk init                   # one step: merge driver plus agent hooks, skill and MCP server (--agent, --dry-run, --undo)
 yonk setup                  # register the merge driver in git config + .gitattributes (--global for all repos)
 yonk demo                   # watch 8 scripted agent branches merge with git, then with yonk (offline)

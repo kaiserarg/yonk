@@ -1,0 +1,267 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "dagger/dagger",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [
+  {
+   "candidate": "5becb3e69e5bae13996d4c43f61ec44e7f69d986",
+   "merge": "df8053379c6720e1d0af202bfc1bf7eef0785723",
+   "pr": 14290,
+   "kind": "squash",
+   "base": "c49d8f9bec0853bde642554956be2497e59c2421",
+   "head": "d29bd370645e849c3ec7f81978b63b92e10db08b",
+   "merge_base": "17ba33f01e2470ae7888c51b030afd2c1a1db4bb",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 1113,
+   "findings": [
+    {
+     "path": "core/schema/workspace.go",
+     "kind": "both-edited",
+     "symbol": "workspaceSchema.Install",
+     "side": null,
+     "message": "both sides edited `workspaceSchema.Install`; the combined change was never seen by either side, review it",
+     "line": 31
+    },
+    {
+     "path": "internal/cmd/dagger/capabilities.go",
+     "kind": "both-edited",
+     "symbol": "init",
+     "side": null,
+     "message": "both sides edited `init`; the combined change was never seen by either side, review it",
+     "line": 156
+    },
+    {
+     "path": "internal/cmd/dagger/capabilities_test.go",
+     "kind": "both-edited",
+     "symbol": "TestMayCallEngineCommands",
+     "side": null,
+     "message": "both sides edited `TestMayCallEngineCommands`; the combined change was never seen by either side, review it",
+     "line": 244
+    },
+    {
+     "path": "internal/cmd/dagger/capabilities_test.go",
+     "kind": "both-edited",
+     "symbol": "TestWorkspaceConfigCommands",
+     "side": null,
+     "message": "both sides edited `TestWorkspaceConfigCommands`; the combined change was never seen by either side, review it",
+     "line": 546
+    },
+    {
+     "path": "internal/cmd/dagger/engine.go",
+     "kind": "both-edited",
+     "symbol": "finalizeEngineParams",
+     "side": null,
+     "message": "both sides edited `finalizeEngineParams`; the combined change was never seen by either side, review it",
+     "line": 181
+    },
+    {
+     "path": "internal/cmd/dagger/main.go",
+     "kind": "both-edited",
+     "symbol": "init",
+     "side": null,
+     "message": "both sides edited `init`; the combined change was never seen by either side, review it",
+     "line": 109
+    },
+    {
+     "path": "internal/cmd/dagger/main.go",
+     "kind": "both-edited",
+     "symbol": "rootCmd",
+     "side": null,
+     "message": "both sides edited `rootCmd`; the combined change was never seen by either side, review it",
+     "line": 162
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "4adae4936a4432f01f50b633a31f2c42d284bbee",
+   "merge": "3f0299a03ab4a881bdaeb0b886b3c53327da4900",
+   "pr": 14243,
+   "kind": "merge",
+   "base": "ab8f7f90b11f52bea9b22ccfdea5edb0f07263c7",
+   "head": "3c9a43fcc19c8e34b13ff3c77c312fc20ba42d34",
+   "merge_base": "ee26234869fefd577f035c2824c4eb7fe7ecaf11",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 290,
+   "findings": [
+    {
+     "path": "core/llm.go",
+     "kind": "both-edited",
+     "symbol": "LLM.AttachDependencyResults",
+     "side": null,
+     "message": "both sides edited `LLM.AttachDependencyResults`; the combined change was never seen by either side, review it",
+     "line": 1796
+    },
+    {
+     "path": "core/object.go",
+     "kind": "both-edited",
+     "symbol": "ModuleObject.Install",
+     "side": null,
+     "message": "both sides edited `ModuleObject.Install`; the combined change was never seen by either side, review it",
+     "line": 1083
+    },
+    {
+     "path": "core/object_reload.go",
+     "kind": "broken-reference",
+     "symbol": "ResultCallModule",
+     "side": "theirs",
+     "message": "`ResultCallModule` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+     "line": 107
+    },
+    {
+     "path": "core/object_reload_test.go",
+     "kind": "broken-reference",
+     "symbol": "ResultCallModule",
+     "side": "theirs",
+     "message": "`ResultCallModule` was renamed or deleted by theirs, but ours added 1 use of it that the merge kept",
+     "line": 302
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "9f59bedb377b35332825ca6184c3546463b58814",
+   "merge": "33310e94a845c17b9763949c611b9a2056a4d21e",
+   "pr": 14608,
+   "kind": "merge",
+   "base": "b542c6df4d1c228eeae271cdcc2402bb25a0f195",
+   "head": "6aedfca7302184df087a6d3a11365e8916aa4e7b",
+   "merge_base": "5455a02542ecf9630e7a8a60177f653f5351c49b",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 336,
+   "findings": [
+    {
+     "path": "cmd/init/main_test.go",
+     "kind": "broken-reference",
+     "symbol": "Pipe",
+     "side": "ours",
+     "message": "`Pipe` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 73
+    },
+    {
+     "path": "engine/engineutil/executor_spec.go",
+     "kind": "both-edited",
+     "symbol": "Client.setupNestedClient",
+     "side": null,
+     "message": "both sides edited `Client.setupNestedClient`; the combined change was never seen by either side, review it",
+     "line": 1228
+    },
+    {
+     "path": "engine/engineutil/init_fds_test.go",
+     "kind": "broken-reference",
+     "symbol": "Pipe",
+     "side": "ours",
+     "message": "`Pipe` was renamed or deleted by ours, but theirs added 3 uses of it that the merge kept",
+     "line": 21
+    },
+    {
+     "path": "engine/engineutil/session_helper_status.go",
+     "kind": "broken-reference",
+     "symbol": "Pipe",
+     "side": "ours",
+     "message": "`Pipe` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 21
+    },
+    {
+     "path": "engine/server/session_attachables_expect_test.go",
+     "kind": "broken-reference",
+     "symbol": "Pipe",
+     "side": "ours",
+     "message": "`Pipe` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
+     "line": 19
+    }
+   ],
+   "conflicts": [
+    "core/integration/container_dagger_cli_test.go"
+   ]
+  }
+ ],
+ "sample": [
+  {
+   "merge": "d6d005c55c9169164868d80107781b15cf834c51",
+   "status": "ok",
+   "exit": 0,
+   "files": 431,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7c41c975fc9ee293510f3871fd9cfb8ae3c45a4e",
+   "status": "ok",
+   "exit": 0,
+   "files": 61,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "500a3f24fca506fd817dfe8900261cc3fa303f3c",
+   "status": "ok",
+   "exit": 0,
+   "files": 22,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3991a28b9dbcfb6e9badbf35fa3b54e9419d07f2",
+   "status": "ok",
+   "exit": 0,
+   "files": 15,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a146ff7c02fa58dc6f968a05097ebe5c38042dea",
+   "status": "ok",
+   "exit": 0,
+   "files": 68,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "33f23ebacfcf7d00e1499c54bcd13ae3bcc0ff2f",
+   "status": "ok",
+   "exit": 0,
+   "files": 134,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "fac14591b118b40c78fed4a89d413c87cbd18eed",
+   "status": "ok",
+   "exit": 0,
+   "files": 2,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b1854acf625372030e7ca68d834fab7acea58564",
+   "status": "ok",
+   "exit": 0,
+   "files": 42,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "de468c9624ba68eee78ac392e7f2154fb7ece03f",
+   "status": "ok",
+   "exit": 0,
+   "files": 22,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "cd883fb3a11a99d00fd19fb243aa4ecb2b765e69",
+   "status": "ok",
+   "exit": 0,
+   "files": 43,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

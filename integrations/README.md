@@ -1,7 +1,7 @@
 # Yonk integrations
 
 Ready-made files that teach coding agents to use Yonk. Every integration
-assumes Yonk is installed (`npm i -g yonk-cli`, `cargo install yonk`, or the
+assumes Yonk is installed (`npm i -g yonk-cli`, `cargo install yonk --version 0.0.1-beta.1`, or the
 install script) and that `yonk setup` has registered the merge driver in the
 repository.
 
@@ -31,7 +31,7 @@ receipt with the command that undoes it. It only adds or removes Yonk's own
 entry in config files you already have, a second run changes nothing, and
 `--dry-run` shows the plan. `--harness <name>` picks harnesses by hand. It
 installs only what is documented here: the pre-edit hook for Claude Code,
-Codex and Cursor (Cursor's payload fields are provisional), a provisional
+Codex, Gemini CLI and Cursor (Cursor's payload fields are provisional), a provisional
 pre-edit hook for Grok Build (see [Grok Build](#grok-build-provisional)), the
 drift radar hook (`yonk dupes --from-hook`) for Claude Code, Codex and,
 provisionally, Grok Build, and no user-global config (for
@@ -75,7 +75,7 @@ gets the same three layers:
 Step 1 is the same for all of them:
 
 ```bash
-npm i -g yonk-cli          # or: cargo install yonk, or the install script
+npm i -g yonk-cli          # or: cargo install yonk --version 0.0.1-beta.1, or the install script
 cd your-repo
 yonk setup                 # git config + .gitattributes; add --global for all repos
 ```
@@ -222,7 +222,7 @@ log:
   1a2b3c4 main: change hello
 ```
 
-Both configs run the same command:
+The Claude Code and Codex configs run the same command:
 
 ```bash
 yonk orient --budget 300 2>/dev/null || true
@@ -234,9 +234,14 @@ yonk orient --budget 300 2>/dev/null || true
   outside a git repository, the hook prints nothing and exits 0, so it never
   gets in the way of a session.
 
+Gemini CLI and Cursor expect JSON from a session-start hook, not plain text, so
+their configs run `yonk orient --from-hook gemini` or
+`yonk orient --from-hook cursor` (also `2>/dev/null || true`), which puts the
+brief in that JSON. They pass no `--budget`: the answer is one line of JSON.
+
 It adds context to every session, so it is opt-in: `yonk init --agent`
-installs it only with `--orient-hook` (Claude Code and Codex; the flag implies
-`--agent`), and `yonk init --agent --undo` removes it again:
+installs it only with `--orient-hook` (Claude Code, Codex, Cursor and Gemini
+CLI; the flag implies `--agent`), and `yonk init --agent --undo` removes it again:
 
 ```bash
 yonk init --orient-hook
@@ -248,7 +253,9 @@ Or add it by hand, as below.
 | --- | --- | --- | --- | --- |
 | Claude Code | [`claude-code/hooks/orient.json`](claude-code/hooks/orient.json), into `.claude/settings.json` | `SessionStart`, `startup\|resume\|clear\|compact` | stdout of a `SessionStart` hook that exits 0 is added to Claude's context | Confirmed (https://code.claude.com/docs/en/hooks) |
 | Codex | [`codex/hooks/orient.json`](codex/hooks/orient.json), into `.codex/hooks.json` | `SessionStart`, `startup\|resume\|clear` | plain-text stdout of a `SessionStart` hook is added as extra developer context | Confirmed (https://developers.openai.com/codex/hooks) |
-| Gemini CLI, Cursor, Grok Build, OpenCode | none shipped | | Gemini CLI and Cursor expect JSON from session-start hooks, not plain text; OpenCode has plugins, not hooks | The instruction file tells the agent to run `yonk orient` itself |
+| Gemini CLI | [`gemini-cli/hooks/orient.json`](gemini-cli/hooks/orient.json), into `.gemini/settings.json` | `SessionStart`, no matcher | the hook answers in JSON, with the brief in `hookSpecificOutput.additionalContext` | Runs only in a folder you have trusted |
+| Cursor | [`cursor/hooks/orient.json`](cursor/hooks/orient.json), into `.cursor/hooks.json` | `sessionStart` | the hook answers in JSON, with the brief in `additional_context` | Provisional: users report Cursor versions that accept the field but never show it to the agent |
+| Grok Build, OpenCode | none shipped | | | The instruction file tells the agent to run `yonk orient` itself |
 
 ### Claude Code
 
@@ -277,6 +284,35 @@ cp integrations/codex/hooks/orient.json .codex/hooks.json
 Then run `/hooks` in Codex and trust the hook: Codex runs a new or changed
 project hook only after you review it.
 
+### Gemini CLI
+
+Merge the `hooks` object of
+[`gemini-cli/hooks/orient.json`](gemini-cli/hooks/orient.json) into
+`.gemini/settings.json` (append its group to `hooks.SessionStart`), or copy it
+if the project has no settings file:
+
+```bash
+cp integrations/gemini-cli/hooks/orient.json .gemini/settings.json
+```
+
+The group has no `matcher`, because Gemini CLI compares it as an exact string
+for session events, and its `timeout` is in milliseconds. Gemini CLI ignores
+project hooks in a folder you have not trusted, and warns before it runs a new
+or changed one ([details](gemini-cli/README.md#session-start-hook)).
+
+### Cursor
+
+Append the entry of
+[`cursor/hooks/orient.json`](cursor/hooks/orient.json) to `hooks.sessionStart`
+in `.cursor/hooks.json`, or copy the file if the project has none:
+
+```bash
+cp integrations/cursor/hooks/orient.json .cursor/hooks.json
+```
+
+If the brief does not appear in a session, the agent can run `yonk orient`
+itself.
+
 ## Agent orchestrators
 
 Running several agents in parallel through Conductor, Vibe Kanban, OpenHands
@@ -287,8 +323,8 @@ PowerShell twin) and the setup hook config for each of those tools.
 
 ## Pre-edit hook: `yonk radar` before every edit
 
-`claude-code/hooks/yonk-radar.py` is the hook script (Codex, Cursor and Grok
-Build use the same file; OpenCode, which has plugins instead of hook configs,
+`claude-code/hooks/yonk-radar.py` is the hook script (Codex, Cursor, Grok
+Build and Gemini CLI use the same file; OpenCode, which has plugins instead of hook configs,
 gets the same check and message from `opencode/plugin/yonk-radar.ts`; Python
 3.8+, standard library only). It reads the harness's pre-tool-use payload on stdin; when the
 tool is an edit or write tool, it runs `yonk radar --json <file>` from the
@@ -414,6 +450,13 @@ Exit code 2 with the reason on stderr blocks the call.
    and is silent otherwise; `YONK_DUPES_HOOK=off` turns it off. Merge its
    `PreToolUse` group into `.codex/hooks.json` next to the radar's, and trust
    it with `/hooks`. `yonk init --agent` installs it with the radar hook.
+
+### Gemini CLI
+
+Gemini CLI runs `BeforeTool` hooks from `.gemini/settings.json`. `yonk init`
+copies the script to `.gemini/hooks/yonk-radar.py` and adds the group of
+[`gemini-cli/hooks/settings.json`](gemini-cli/hooks/settings.json) (matcher
+`write_file|replace`); see [`gemini-cli/README.md`](gemini-cli/README.md#pre-edit-hook).
 
 ### Cursor (provisional)
 

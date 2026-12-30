@@ -516,6 +516,7 @@ impl Repo {
         let repo = RepoTree {
             repo: self,
             rev: ours,
+            merged: "HEAD",
             skip: &paths,
         };
         Ok(check_merge_in(&files, &repo))
@@ -536,6 +537,8 @@ impl Repo {
 struct RepoTree<'a> {
     repo: &'a Repo,
     rev: &'a str,
+    /// The merge commit, for which files the merge kept.
+    merged: &'a str,
     skip: &'a BTreeSet<String>,
 }
 
@@ -578,6 +581,20 @@ impl RepoFiles for RepoTree<'_> {
     fn files_under(&self, dir: &str) -> Option<Vec<String>> {
         let skip = |p: &str| self.skip.contains(p);
         crate::gitread::files_under(dir, self.rev, &skip, |args| self.ls(args))
+    }
+
+    fn in_merged_tree(&self, paths: &[String]) -> Option<Vec<String>> {
+        // The whole tree: asked for a path in a submodule, `ls-tree` says nothing.
+        let tree = self.ls(&["ls-tree", "-r", "-z", "--full-tree", self.merged])?;
+        let entries = tree
+            .split_terminator('\0')
+            .map(|entry| {
+                // "<mode> <type> <id>\t<path>"
+                let (meta, path) = entry.split_once('\t')?;
+                Some((path, meta.split(' ').next()?))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        crate::bench::checked::files_among(paths, entries.into_iter())
     }
 
     fn read(&self, paths: &[String]) -> Vec<Option<String>> {
@@ -834,6 +851,7 @@ mod tests {
             let tree = RepoTree {
                 repo: &repo,
                 rev: "HEAD",
+                merged: "HEAD",
                 skip: &skip,
             };
             let got = tree.read(&[
@@ -883,6 +901,53 @@ mod tests {
             assert_eq!(unknown.files_named(&names), None);
             assert_eq!(unknown.files_in(""), None);
             assert_eq!(unknown.files_under(""), None);
+        }
+    }
+
+    /// Theirs empties or deletes `a/page.txt` while ours embeds it. Only the
+    /// merge commit's tree tells the two apart, and Go embeds an empty file.
+    #[test]
+    fn check_knows_which_files_the_merge_kept() {
+        for delete in [false, true] {
+            let tmp = TempDir::new().unwrap();
+            let global = tmp.0.join("gitconfig");
+            std::fs::write(&global, "").unwrap();
+            let repo = Repo {
+                dir: tmp.0.join("repo"),
+                global,
+            };
+            std::fs::create_dir(&repo.dir).unwrap();
+            repo.ok(&["init", "-q", "-b", "main"]).unwrap();
+            repo.write("go.mod", "module example.com/m\n\ngo 1.22\n")
+                .unwrap();
+            repo.write("a/a.go", "package a\n").unwrap();
+            repo.write("a/page.txt", "page\n").unwrap();
+            repo.commit("base").unwrap();
+            repo.ok(&["checkout", "-q", "-b", "empty"]).unwrap();
+            if delete {
+                std::fs::remove_file(repo.dir.join("a/page.txt")).unwrap();
+            } else {
+                repo.write("a/page.txt", "").unwrap();
+            }
+            repo.commit("empty").unwrap();
+            repo.ok(&["checkout", "-q", "main"]).unwrap();
+            let embed = "package a\n\nimport _ \"embed\"\n\n//go:embed page.txt\nvar Page string\n";
+            repo.write("a/embed.go", embed).unwrap();
+            repo.commit("embed").unwrap();
+            let before = repo.rev("HEAD").unwrap();
+            assert!(matches!(repo.merge("empty").unwrap(), Merged::Clean));
+            let findings = repo.check(&before, "empty").unwrap();
+            let found: Vec<&str> = findings.iter().map(|f| f.symbol.as_str()).collect();
+            let want: &[&str] = if delete { &["a/page.txt"] } else { &[] };
+            assert_eq!(found, want, "delete: {delete}: {findings:#?}");
+
+            let tree = RepoTree {
+                repo: &repo,
+                rev: &before,
+                merged: "no-such-rev",
+                skip: &BTreeSet::new(),
+            };
+            assert_eq!(tree.in_merged_tree(&["go.mod".to_string()]), None);
         }
     }
 

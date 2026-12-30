@@ -2,6 +2,7 @@
 //! [`Backend`] that builds candidates with the yonk merge driver, tests them
 //! in a throwaway worktree and lands them by compare-and-swap.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::engine::{Backend, Build, Entry, Touch, Verdict, QUICK_FAILED};
 use super::error::{bail, Context, Result};
+use super::state;
 use crate::failure::{Report, Stage};
 use crate::verify::diff_entities;
 use crate::{merge, packet, test_output};
@@ -438,6 +440,27 @@ fn merge_dir(git: &Git, ours: &str, theirs: &str) -> Option<MergeDir> {
     read.then_some(made)
 }
 
+/// How a batch becomes commits on main. Either way each commit is built before
+/// the tests, the tests run on the last one, and main moves to exactly that
+/// commit. The files are the same with both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Method {
+    /// One merge commit per pull request, its head the second parent.
+    #[default]
+    Merge,
+    /// One commit per pull request with one parent, so main stays linear. It
+    /// has the pull request's title and number and its `Co-authored-by`
+    /// lines, and records the head it was made from: a later pull request that
+    /// builds on that head is merged as if it had landed with [`Method::Merge`].
+    Squash,
+}
+
+/// How the trailer of a squash commit starts: `#<pr> <head>`.
+const SQUASHED: &str = "Yonk-Queue: ";
+
+/// Longest title a squash commit takes.
+const TITLE_LIMIT: usize = 200;
+
 /// The real backend.
 pub struct GitBackend<'a> {
     pub git: &'a Git,
@@ -681,8 +704,15 @@ impl GitBackend<'_> {
     /// Merge `batch` onto `tip`: the result, how many PRs from the front of
     /// `batch` a merged candidate holds, and, if that is not all of them, why
     /// the batch ends there.
-    fn merge_batch(&self, tip: &str, batch: &[&Entry]) -> Result<(Build, usize, Option<String>)> {
+    fn merge_batch(
+        &self,
+        method: Method,
+        tip: &str,
+        batch: &[&Entry],
+    ) -> Result<(Build, usize, Option<String>)> {
         let all = batch.len();
+        // Heads that main holds as squash commits only.
+        let mut squashed = BTreeSet::new();
         // Every PR must be fine on main by itself, even one that an earlier PR
         // of the batch would fix.
         for e in batch {
@@ -696,8 +726,22 @@ impl GitBackend<'_> {
             if self.git.run(&["merge-base", tip, &e.head]).is_err() {
                 return reject("no common history with main".into());
             }
+            let landed = match self.squashed_heads(tip, &e.head)? {
+                Ok(heads) => heads,
+                Err(pr) => {
+                    return reject(format!(
+                        "main holds PR #{pr} as a squash commit and its head can't be \
+                         fetched: update this PR with main"
+                    ))
+                }
+            };
+            let history = self.with_heads(tip, &landed)?;
+            if !landed.is_empty() && self.git.is_ancestor(&e.head, &history)? {
+                return reject("already on main".into());
+            }
+            squashed.extend(landed);
             if let Some(check) = &self.strict_check {
-                if let Some(reason) = check(&self.git.repo, tip, &e.head)? {
+                if let Some(reason) = check(&self.git.repo, &history, &e.head)? {
                     return reject(match self.clashing_pr(check, tip, &e.head, &reason) {
                         Some(pr) => clash_reason(&reason, pr),
                         None => reason,
@@ -705,7 +749,15 @@ impl GitBackend<'_> {
                 }
             }
         }
-        let mut cur = tip.to_string();
+        let titles = match method {
+            Method::Merge => BTreeMap::new(),
+            Method::Squash => state::load(self.git, self.remote.as_deref())?.state.titles,
+        };
+        // Merges happen on a chain of merge commits, so that a PR that builds
+        // on an earlier one has the same merge base with both methods. With
+        // squash, `candidate` follows it with the same trees.
+        let mut cur = self.with_heads(tip, &squashed)?;
+        let mut candidate = tip.to_string();
         for (i, e) in batch.iter().enumerate() {
             let ids = |prs: &[&Entry]| {
                 let ids: Vec<String> = prs.iter().map(|e| format!("#{}", e.pr)).collect();
@@ -733,17 +785,183 @@ impl GitBackend<'_> {
                         e.pr,
                         ids(&batch[..i])
                     );
-                    return Ok((Build::Merged(cur), i, Some(clash)));
+                    return Ok((Build::Merged(candidate), i, Some(clash)));
                 }
             }
             let msg = queue_merge_subject(e.pr);
-            cur = self
+            let merge = self
                 .git
                 .run(&["commit-tree", &tree, "-p", &cur, "-p", &e.head, "-m", &msg])?
                 .trim()
                 .to_string();
+            candidate = match method {
+                Method::Merge => merge.clone(),
+                Method::Squash => {
+                    let title = titles.get(&e.pr).map(String::as_str);
+                    self.squash_commit(&tree, &candidate, &cur, e, title)?
+                }
+            };
+            cur = merge;
         }
-        Ok((Build::Merged(cur), all, None))
+        Ok((Build::Merged(candidate), all, None))
+    }
+
+    /// The commits of `args`, a `git rev-list`, with their messages.
+    fn messages(&self, args: &[&str]) -> Result<Vec<(String, String)>> {
+        let format = [
+            "rev-list",
+            "--no-commit-header",
+            "--encoding=UTF-8",
+            "--format=%H%x00%B%x00",
+        ];
+        let out = self.git.run(&[&format[..], args].concat())?;
+        let mut fields = out.split('\0');
+        let mut commits = Vec::new();
+        while let (Some(id), Some(message)) = (fields.next(), fields.next()) {
+            commits.push((id.trim_start().to_string(), message.to_string()));
+        }
+        Ok(commits)
+    }
+
+    /// The heads of the PRs that main got as squash commits since `head`
+    /// branched off, present in the repository. `Err` names a PR whose head
+    /// can't be had: merging without it could undo what `head` did to it.
+    fn squashed_heads(
+        &self,
+        tip: &str,
+        head: &str,
+    ) -> Result<std::result::Result<BTreeSet<String>, u64>> {
+        let grep = format!("--grep=^{SQUASHED}");
+        let not_head = format!("^{head}");
+        let log = self.messages(&["--first-parent", &grep, tip, &not_head, "--"])?;
+        let mut heads = BTreeSet::new();
+        for (_, message) in log {
+            let Some((pr, head)) = squashed(&message) else {
+                continue;
+            };
+            let entry = Entry {
+                pr,
+                head: head.to_string(),
+                touches: Vec::new(),
+            };
+            if !self.have_head(&entry)? {
+                return Ok(Err(pr));
+            }
+            heads.insert(entry.head);
+        }
+        Ok(Ok(heads))
+    }
+
+    /// `tip` as main would be had the squashed `heads` been merged instead: a
+    /// commit with its tree that also has them as parents. Never lands.
+    fn with_heads(&self, tip: &str, heads: &BTreeSet<String>) -> Result<String> {
+        if heads.is_empty() {
+            return Ok(tip.to_string());
+        }
+        let tree = format!("{tip}^{{tree}}");
+        let mut args = vec![
+            "commit-tree",
+            &tree,
+            "-m",
+            "history (yonk queue)",
+            "-p",
+            tip,
+        ];
+        for head in heads {
+            args.extend(["-p", head]);
+        }
+        Ok(self.git.run(&args)?.trim().to_string())
+    }
+
+    /// The squash commit of `entry` on `parent`: `tree`, with the message and
+    /// author taken from the commits `entry` adds to `before`.
+    fn squash_commit(
+        &self,
+        tree: &str,
+        parent: &str,
+        before: &str,
+        entry: &Entry,
+        title: Option<&str>,
+    ) -> Result<String> {
+        const FORMAT: &str = "--format=%an%x00%ae%x00%s%x00\
+                              %(trailers:key=Co-authored-by,valueonly,separator=%x01)%x00";
+        let not_before = format!("^{before}");
+        let log = |args: &[&str]| {
+            let start = ["log", "--no-show-signature", "--encoding=UTF-8", FORMAT];
+            self.git.run(&[&start[..], args].concat())
+        };
+        let mut out = log(&[
+            "--no-merges",
+            "--topo-order",
+            "--reverse",
+            &entry.head,
+            &not_before,
+            "--",
+        ])?;
+        // Only merges: take the head.
+        if out.trim().is_empty() {
+            out = log(&["-n", "1", &entry.head, "--"])?;
+        }
+        let fields: Vec<&str> = out.split('\0').collect();
+        let commits: Vec<[&str; 4]> = fields
+            .chunks_exact(4)
+            .map(|c| [c[0].trim_start(), c[1], c[2], c[3]])
+            .collect();
+        let [name, email, subject, _] = *commits.first().context("the PR has no commit")?;
+
+        let title = [title.unwrap_or_default(), subject]
+            .into_iter()
+            .map(one_line)
+            .find(|t| !t.is_empty())
+            .unwrap_or_else(|| "Pull request".into());
+        let number = format!("(#{})", entry.pr);
+        let subject = match title.ends_with(&number) {
+            true => title,
+            false => format!("{title} {number}"),
+        };
+
+        // Everyone but the author, once per address.
+        let mut seen = BTreeSet::from([email.to_lowercase()]);
+        let mut trailers = String::new();
+        for [name, email, _, listed] in &commits {
+            let own = format!("{name} <{email}>");
+            for who in std::iter::once(own.as_str()).chain(listed.split('\x01')) {
+                let who = one_line(who);
+                let address = who
+                    .rsplit_once('<')
+                    .map_or(who.as_str(), |(_, rest)| rest.trim_end_matches('>'));
+                if !who.is_empty() && seen.insert(address.to_lowercase()) {
+                    trailers.push_str(&format!("Co-authored-by: {who}\n"));
+                }
+            }
+        }
+        trailers.push_str(&format!("{SQUASHED}#{} {}", entry.pr, entry.head));
+
+        let mut cmd = self.git.command(&[
+            "commit-tree",
+            tree,
+            "-p",
+            parent,
+            "-m",
+            &subject,
+            "-m",
+            &trailers,
+        ]);
+        if !name.is_empty() && !email.is_empty() {
+            cmd.env("GIT_AUTHOR_NAME", name)
+                .env("GIT_AUTHOR_EMAIL", email);
+        }
+        let out = cmd
+            .stdin(Stdio::null())
+            .output()
+            .context("running git commit-tree")?;
+        if !out.status.success() {
+            bail!(
+                "git commit-tree failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
     /// The PR landed by this queue that made `check` report `reason` for
@@ -753,22 +971,12 @@ impl GitBackend<'_> {
         let base = self.git.run(&["merge-base", tip, head]).ok()?;
         let not_base = format!("^{}", base.trim());
         let log = self
-            .git
-            .run(&[
-                "rev-list",
-                "--first-parent",
-                "--reverse",
-                "--no-commit-header",
-                "--format=%H %s",
-                tip,
-                &not_base,
-            ])
+            .messages(&["--first-parent", "--reverse", tip, &not_base])
             .ok()?;
         // Main since the PR branched off, oldest first.
         let commits: Vec<(&str, Option<u64>)> = log
-            .lines()
-            .filter_map(|l| l.split_once(' '))
-            .map(|(id, subject)| (id, queue_merge_pr(subject)))
+            .iter()
+            .map(|(id, message)| (id.as_str(), queued_pr(message)))
             .collect();
         if commits.iter().all(|(_, pr)| pr.is_none()) {
             return None;
@@ -803,10 +1011,13 @@ impl GitBackend<'_> {
         let mut report = Report::new(Stage::Conflict);
         // It names every conflicted file.
         report.set_log(reason);
-        let Ok(Err(paths)) = self.merge_tree(tip, &entry.head) else {
+        let Some(history) = self.history(tip, &entry.head) else {
             return report;
         };
-        let Ok(base) = self.git.run(&["merge-base", tip, &entry.head]) else {
+        let Ok(Err(paths)) = self.merge_tree(&history, &entry.head) else {
+            return report;
+        };
+        let Ok(base) = self.git.run(&["merge-base", &history, &entry.head]) else {
             return report;
         };
         let base = base.trim();
@@ -862,13 +1073,9 @@ impl GitBackend<'_> {
     fn changed_by(&self, base: &str, tip: &str, path: &str, entity: Option<&str>) -> Option<u64> {
         /// More changes to one file than this are not looked at.
         const COMMITS: usize = 200;
-        let log = self
-            .git
-            .run(&[
-                "rev-list",
+        let commits = self
+            .messages(&[
                 "--first-parent",
-                "--no-commit-header",
-                "--format=%H %s",
                 &format!("--max-count={}", COMMITS + 1),
                 tip,
                 &format!("^{base}"),
@@ -877,7 +1084,6 @@ impl GitBackend<'_> {
                 &format!(":(top,literal){path}"),
             ])
             .ok()?;
-        let commits: Vec<(&str, &str)> = log.lines().filter_map(|l| l.split_once(' ')).collect();
         if commits.len() > COMMITS {
             return None;
         }
@@ -894,7 +1100,7 @@ impl GitBackend<'_> {
         };
         let mut by = commits.iter().filter(|(id, _)| changed(id));
         match (by.next(), by.next()) {
-            (Some((_, subject)), None) => queue_merge_pr(subject),
+            (Some((_, message)), None) => queued_pr(message),
             _ => None,
         }
     }
@@ -904,9 +1110,46 @@ impl GitBackend<'_> {
     fn rejected_by_check(&self, tip: &str, entry: &Entry) -> bool {
         self.strict_check.is_some()
             && matches!(self.git.rev_parse(&entry.head), Ok(Some(_)))
-            && matches!(self.git.is_ancestor(&entry.head, tip), Ok(false))
+            && self
+                .history(tip, &entry.head)
+                .is_some_and(|h| matches!(self.git.is_ancestor(&entry.head, &h), Ok(false)))
             && self.git.run(&["merge-base", tip, &entry.head]).is_ok()
     }
+
+    /// [`GitBackend::with_heads`] for one PR, if it can be told.
+    fn history(&self, tip: &str, head: &str) -> Option<String> {
+        let heads = self.squashed_heads(tip, head).ok()?.ok()?;
+        self.with_heads(tip, &heads).ok()
+    }
+}
+
+/// The PR and head of a squash commit of this queue, from its message.
+fn squashed(message: &str) -> Option<(u64, &str)> {
+    let message = message.trim_end();
+    let subject = message.lines().next()?;
+    let trailer = message.lines().next_back()?.strip_prefix(SQUASHED)?;
+    let (pr, head) = trailer.strip_prefix('#')?.split_once(' ')?;
+    let pr: u64 = pr.parse().ok()?;
+    let id = matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit());
+    // A copy of the trailer in another commit, such as a revert, doesn't count.
+    (id && subject.ends_with(&format!("(#{pr})"))).then_some((pr, head))
+}
+
+/// The PR a commit of main was made from, by either [`Method`].
+fn queued_pr(message: &str) -> Option<u64> {
+    let merged = message.lines().next().and_then(queue_merge_pr);
+    merged.or_else(|| squashed(message).map(|(pr, _)| pr))
+}
+
+/// `text` without line breaks and other control characters, at most
+/// [`TITLE_LIMIT`] characters.
+fn one_line(text: &str) -> String {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let line: String = words.join(" ").chars().take(TITLE_LIMIT).collect();
+    line.trim_end().to_string()
 }
 
 /// `reason`, with the PR that caused it.
@@ -953,14 +1196,14 @@ impl Backend for GitBackend<'_> {
     /// this method would take them all as landed. A batch that
     /// [`Backend::build_prefix`] would end early is a conflict here.
     fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build> {
-        Ok(match self.merge_batch(tip, batch)? {
+        Ok(match self.merge_batch(Method::Merge, tip, batch)? {
             (_, _, Some(clash)) => Build::Conflict(clash),
             (build, _, None) => build,
         })
     }
 
     fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> Result<(Build, usize)> {
-        let (build, built, _) = self.merge_batch(tip, batch)?;
+        let (build, built, _) = self.merge_batch(Method::Merge, tip, batch)?;
         Ok((build, built))
     }
 
@@ -1031,11 +1274,13 @@ impl Backend for GitBackend<'_> {
     }
 }
 
-/// [`GitBackend`] with a quick check: a shell command that runs like the test
-/// command, before it. Without a command it is the same as the inner backend.
+/// [`GitBackend`] with the choices a run makes: a quick check, a shell command
+/// that runs like the test command, before it, and the [`Method`]. Without a
+/// command and with [`Method::Merge`] it is the same as the inner backend.
 pub struct QuickBackend<'a> {
     pub inner: GitBackend<'a>,
     pub quick_cmd: Option<String>,
+    pub method: Method,
 }
 
 impl QuickBackend<'_> {
@@ -1052,11 +1297,15 @@ impl Backend for QuickBackend<'_> {
     }
 
     fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build> {
-        self.inner.build(tip, batch)
+        Ok(match self.inner.merge_batch(self.method, tip, batch)? {
+            (_, _, Some(clash)) => Build::Conflict(clash),
+            (build, _, None) => build,
+        })
     }
 
     fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> Result<(Build, usize)> {
-        self.inner.build_prefix(tip, batch)
+        let (build, built, _) = self.inner.merge_batch(self.method, tip, batch)?;
+        Ok((build, built))
     }
 
     fn test(&mut self, tip: &str, candidate: &str, batch: &[&Entry]) -> Result<Verdict> {
@@ -1443,5 +1692,79 @@ git merge-file "$2" "$1" "$3"
         assert_eq!(text, "ONE\n2\n3\n4\n5\n6\nSEVEN\n");
         assert!(!log.contains("GITHEAD_"), "{log}");
         assert!(log.contains(&format!("head={head}")), "{log}");
+    }
+}
+
+#[cfg(test)]
+mod squash_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_squash_commit_of_this_queue_names_its_pr_and_head() {
+        let head = "a".repeat(40);
+        let trailer = format!("Yonk-Queue: #7 {head}");
+        let squash = format!("Fix it (#7)\n\nCo-authored-by: A <a@b>\n{trailer}\n");
+        assert_eq!(squashed(&squash), Some((7, head.as_str())));
+        assert_eq!(queued_pr(&squash), Some(7));
+        assert_eq!(queued_pr("Merge PR #3 (yonk queue)\n"), Some(3));
+        for message in [
+            format!("Revert \"Fix it (#7)\"\n\n{trailer}"),
+            format!("Fix it (#7)\n\n{trailer}\n\nReverted."),
+            format!("Fix it (#8)\n\n{trailer}"),
+            "Fix it (#7)\n\nYonk-Queue: #7 HEAD".to_string(),
+            "Fix it (#7)".to_string(),
+        ] {
+            assert_eq!(squashed(&message), None, "{message}");
+        }
+    }
+
+    #[test]
+    fn a_title_is_one_bounded_line() {
+        assert_eq!(one_line(" a\r\n\nb\t\u{1b}c "), "a b c");
+        assert_eq!(one_line(&"é".repeat(300)).chars().count(), TITLE_LIMIT);
+        assert_eq!(one_line("\n"), "");
+    }
+
+    #[test]
+    fn a_pr_is_refused_if_a_squashed_head_cannot_be_had() {
+        let dir = temp_path("squash-gone");
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = Git { repo: dir.clone() };
+        let run = |args: &[&str]| git.run(args).unwrap().trim().to_string();
+        run(&["init", "-q", "-b", "main"]);
+        run(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        run(&["checkout", "-q", "-b", "pr"]);
+        run(&["commit", "-q", "--allow-empty", "-m", "work"]);
+        let head = run(&["rev-parse", "HEAD"]);
+        run(&["checkout", "-q", "main"]);
+        let trailer = format!("Yonk-Queue: #1 {}", "b".repeat(40));
+        run(&[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x (#1)",
+            "-m",
+            &trailer,
+        ]);
+        let mut backend = GitBackend {
+            git: &git,
+            remote: None,
+            main: "main".into(),
+            test_cmd: "true".into(),
+            yonk: "false".into(),
+            strict_check: None,
+        };
+        let tip = backend.tip().unwrap();
+        let entry = Entry {
+            pr: 2,
+            head,
+            touches: Vec::new(),
+        };
+        let Build::Reject { pr: 2, reason } = backend.build(&tip, &[&entry]).unwrap() else {
+            panic!("built without the squashed head");
+        };
+        assert!(reason.contains("PR #1"), "{reason}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

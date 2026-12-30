@@ -1,0 +1,378 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "makeplane/plane",
+ "head": "e20ae6edc0ac7a925b38b6b40b585499a7d8d7f4",
+ "first_parent_commits": 1743,
+ "matched": {
+  "repair": 24,
+  "revert": 2
+ },
+ "dropped": {
+  "old_target": 0,
+  "nothing_in_window": 10
+ },
+ "repair": [
+  {
+   "sha": "2578c5311bdf988dcaebe3bcd10f505888e1d75d",
+   "group": "repair",
+   "pr": null,
+   "time": 1772610919,
+   "title": "fix: dependabot and codeql CI",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bf52fa22bef162faaa8d34b50684ab70a65fa1d1",
+     "pr": null,
+     "hours_before": 42.5,
+     "title": "Change Dependabot update interval from weekly to daily"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ac835bf287a18e76a80fbf86270e5760445c0e80",
+   "group": "repair",
+   "pr": 7762,
+   "time": 1757504423,
+   "title": "[WEB-4874]fix: calendar picker build errors and styles override (#7762)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "43b7a6ad0abf56cb5e42ad662279df1395c53e1f",
+     "pr": 7732,
+     "hours_before": 17.3,
+     "title": "[WEB-4855] refactor: chart tick improvements (#7732)"
+    },
+    {
+     "sha": "498613284e3bb8028fafd937e07a7b0e667d2286",
+     "pr": 7730,
+     "hours_before": 17.3,
+     "title": "[WEB-4841] chore: calendar component migration UI to propel (#7730)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "45ba8cbc832595f0bf4727ccc79ae495e96cbc0b",
+   "group": "repair",
+   "pr": 6732,
+   "time": 1741609459,
+   "title": "fix: build errors (#6732)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a9045adf17149b27b5147f81802f30986817a033",
+     "pr": 6724,
+     "hours_before": 0.7,
+     "title": "[WEB-3504]chore: issue properties refactor (#6724)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "54e4a0f6dd2b1bf31b236e70a215f8c4a3cebb9b",
+   "group": "repair",
+   "pr": 7715,
+   "time": 1756903291,
+   "title": "fix: build error due to exports in propel package (#7715)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "473535fcfabdf0062be20604cf5202bdde156a58",
+     "pr": 7712,
+     "hours_before": 0.8,
+     "title": "[WEB-4844] fix: export prople package dist (#7712)"
+    },
+    {
+     "sha": "b99ddc24e742e82c32d60a5604dd45ebac8a0b00",
+     "pr": 7679,
+     "hours_before": 4.2,
+     "title": "[WEB-4810] feat: migrate to tsdown from tsup (#7679)"
+    },
+    {
+     "sha": "4b74751e4e338b8ce753abb9a571fd154d2a473d",
+     "pr": 7693,
+     "hours_before": 21.1,
+     "title": "[WEB-4837] feat: adding more packages to catalog (#7693)"
+    },
+    {
+     "sha": "1c28bd5887c85bd3f940c8e09e2e14d7f653358f",
+     "pr": 7708,
+     "hours_before": 21.5,
+     "title": "[WEB-4724] fix: editor tooltip (#7708)"
+    },
+    {
+     "sha": "652a6cc8856b50f4956681080ef42274114d0d6e",
+     "pr": 7639,
+     "hours_before": 23.2,
+     "title": "[WEB-4734] feat:  replace emoji picker with frimousse (#7639)"
+    },
+    {
+     "sha": "26b48bfcf070a740791eaa19f2875f3cd7e9b9e4",
+     "pr": 7646,
+     "hours_before": 23.9,
+     "title": "[WEB-4724] feat: migrate tooltips from blueprintjs to base-ui (#7646)"
+    },
+    {
+     "sha": "f2edf637debfa9c4610c2cc19f44200385fb1b16",
+     "pr": 7611,
+     "hours_before": 46.5,
+     "title": "[WEB-4809] chore: added common libs to pnpm workspace catalog (#7611)"
+    },
+    {
+     "sha": "7437deaa868b0688b1e36934cc2cf39849602dc2",
+     "pr": 7641,
+     "hours_before": 46.5,
+     "title": "[WEB-4689]chore: added accordion to propel (#7641)"
+    },
+    {
+     "sha": "34181fba803531c3c4f2d11ddd50ad776bbe8fe8",
+     "pr": null,
+     "hours_before": 46.6,
+     "title": "chore: version bump"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "9237f568dd1345b14ad052050d47b2f9c0f9cdd6",
+   "group": "repair",
+   "pr": 7868,
+   "time": 1759153532,
+   "title": "[WEB-5044] fix: ruff lint and format errors (#7868)",
+   "files": 261,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1fb22bd252da10d93724359239142eecefdda132",
+     "pr": 7735,
+     "hours_before": 4.7,
+     "title": "[WEB-4805] fix: upgraded psycopgy packages to fix linting and removed unused imports (#7735)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "961cdf6c8faab890339909b955275ea89b255e16",
+   "group": "repair",
+   "pr": 8041,
+   "time": 1761832292,
+   "title": "fix: storybook build error (#8041)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0e8128594b096604488353e1804960412d1c6f22",
+     "pr": 7984,
+     "hours_before": 23.1,
+     "title": "[WEB-5191 | WEB-5197] chore: actions and arrows icon revamp (#7984)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4f68aaafa6bdb089f857c0509e842fed1f575ec0",
+   "group": "repair",
+   "pr": 6870,
+   "time": 1743777432,
+   "title": "fix: web build (#6870)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9c1b158291c2bb15a73d818a9597bc854afcbfc0",
+     "pr": 6841,
+     "hours_before": 3.2,
+     "title": "feat: hide create account button on ENABLE_SIGNUP=0 (#6841)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "807148671f8e23efd5013929947e254064a9c964",
+   "group": "repair",
+   "pr": 6760,
+   "time": 1742202526,
+   "title": "fix: build (#6760)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d2b81ad2daa9b64e76dab58c8cb509e29916ea08",
+     "pr": 6741,
+     "hours_before": 0.4,
+     "title": "fix: favorite mutation on quick actions (#6741)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "57479f45544d654370e7b8b1ecc25587942de583",
+   "group": "repair",
+   "pr": 7433,
+   "time": 1753388091,
+   "title": "fix: lint  (#7433)",
+   "files": 96,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3c6e2b444753e8fcf32c00bb425ba65f60bb994b",
+     "pr": 7466,
+     "hours_before": 11.6,
+     "title": "[WEB-4552] fix: stickies layout + minified layout filter (#7466)"
+    },
+    {
+     "sha": "b7be45d08a20709c84ef6acf52ab425466c7cc5d",
+     "pr": 7469,
+     "hours_before": 11.9,
+     "title": "chore: upgrade axios version to 1.11.0 (#7469)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "75f89c4c12f3e96ff3e66fda920cfda49cda9d8a",
+   "group": "repair",
+   "pr": 7220,
+   "time": 1750149530,
+   "title": "fix: docker build (#7220)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2014400bede47a358947bcf9fdd2a280fff2adc2",
+     "pr": 7145,
+     "hours_before": 20.8,
+     "title": "refactor: move web utils to packages (#7145)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "322af8c436047cbba784e1fedb97c652e1b252f0",
+   "group": "repair",
+   "pr": null,
+   "time": 1748611098,
+   "title": "[WEB-4223] fix: remove build process from utils package #7138",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "046a8a1bcf94ad770980d578af269b5cb3d36fbe",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "[WEB-4189] chore: add tailwind container-queries plugin #7125"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8b0a797906f3a373770b51f3fcccf92d2228e431",
+   "group": "repair",
+   "pr": 8213,
+   "time": 1764663954,
+   "title": "fix: import error (#8213)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "60220801acf3b0242a52c993d49ab314e5063979",
+     "pr": 7234,
+     "hours_before": 20.7,
+     "title": "[WEB-4338] fix: incorrect error code in project retrieve API (#7234)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "270f282c3c44f932e042416e5875e4237b0c74cc",
+   "group": "repair",
+   "pr": null,
+   "time": 1744107247,
+   "title": "fix: copy url util build error",
+   "files": 14,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "37699362ad9ac3a24c5b3e68f70f076af63016c7",
+     "pr": 6890,
+     "hours_before": 0.4,
+     "title": "[WEB-3797] fix: remove leading slash from URL to copy (#6890)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d8f58d28edac25a076cfac53652673de91926a90",
+   "group": "repair",
+   "pr": 7482,
+   "time": 1755532636,
+   "title": "fix: CI to include lint and format along with build (#7482)",
+   "files": 236,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9c21fd320c7bcbc78894cb13d1cbd2c5ff102ac2",
+     "pr": 7585,
+     "hours_before": 1.9,
+     "title": "feat: adding baseui components to propel package (#7585)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "c04ae51d20a44c4aa100e762775d12c63a99e984",
+   "group": "revert",
+   "pr": 8118,
+   "time": 1763127289,
+   "title": "[WEB-5423] revert: update imports for pragmatic-drag-and-drop to use cjs entry points and add TypeScript error handling (#8118)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "19a0ef490b1746a184708afb06a08bd40183281c",
+     "pr": 8110,
+     "hours_before": 2.8,
+     "title": "[WEB-5423] fix: typescript errors and add types check step to pull request workflow (#8110)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6129e8e53bf1a77ced35c02cd5afa0508976871a",
+   "group": "revert",
+   "pr": 8476,
+   "time": 1767111392,
+   "title": "Revert \"[WEB-4959]chore: refactor project member page #8464\" (#8476)",
+   "files": 15,
+   "target": "c97e41851530fbb0426c542fa8739ab95218f8a5",
+   "same_files": [
+    {
+     "sha": "d61b157929d76daced61881189f71b5b87797030",
+     "pr": 8465,
+     "hours_before": 1.8,
+     "title": "chore: remove posthog events (#8465)"
+    },
+    {
+     "sha": "c97e41851530fbb0426c542fa8739ab95218f8a5",
+     "pr": null,
+     "hours_before": 6.8,
+     "title": "[WEB-4959]chore: refactor project member page #8464"
+    },
+    {
+     "sha": "866338289ed23033190989789b7bd6a680f88445",
+     "pr": 8468,
+     "hours_before": 8.4,
+     "title": "chore: navigation preference enhancements (#8468)"
+    }
+   ],
+   "same_files_total": 3
+  }
+ ]
+}

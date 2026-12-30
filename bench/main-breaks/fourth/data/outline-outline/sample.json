@@ -1,0 +1,141 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "outline/outline",
+ "pool": 3724,
+ "merges": [
+  {
+   "merge": "025f422695256be2d65182247e77f57b5edaef5e",
+   "pr": 11938,
+   "kind": "squash",
+   "base": "b2aad71cb420fdec6ce92fb8b0f17d0b4703b422",
+   "head": "d1ffb62dab878e5e2a99f6d8e86d0d944d7f57c4",
+   "merge_base": "12c71f267e7e598b8b5fe47e5d70fce0ce6c90ef",
+   "title": "chore: Disable public document subscription when SMTP is not configured (#11938)",
+   "same_tree": true
+  },
+  {
+   "merge": "be6a43991f9bd2b217b16d590499cd3e7ddd2dd3",
+   "pr": 13826,
+   "kind": "squash",
+   "base": "d502fce2de3108bffb9bc72f85ee1363c615dad1",
+   "head": "7f043fe6cd323a5059de361f4dcb4eabb3239358",
+   "merge_base": "cced36fc01b3aacf390e88b58422ae1d3bbdb367",
+   "title": "chore(deps): bump the sentry group with 2 updates (#13826)",
+   "same_tree": true
+  },
+  {
+   "merge": "00b124d03c1e82baea84ff032a36950be5e2189e",
+   "pr": 14684,
+   "kind": "squash",
+   "base": "fd66b5e020c4ae958293c3d8b981bde39f99bdb5",
+   "head": "71fe4d0a24852732ac17886603ae5b479efb68d7",
+   "merge_base": "ee3c88bc14a6f1bf91ce5230272d0b6d5062db89",
+   "title": "chore: Rename APIContext to Context and flatten its fields (#14684)",
+   "same_tree": true
+  },
+  {
+   "merge": "3014a86b99f0a367884b6713e2ab31572e2794f8",
+   "pr": 13978,
+   "kind": "squash",
+   "base": "45925be3955e911451305d145ec37be9b635d35c",
+   "head": "c1929bdd28625387002db5ea56ee8dc7ab2008f3",
+   "merge_base": "15d659299365012ae217d34deced6a9d05ade204",
+   "title": "fix: Preserve lists in table cells on Markdown round-trip (#13978)",
+   "same_tree": true
+  },
+  {
+   "merge": "0589f62bde0da09264f0ed85b4bcea4903e68874",
+   "pr": 9549,
+   "kind": "squash",
+   "base": "58bfb1b79b3077f99ebe5f781073b5a59e87c424",
+   "head": "64cc51c222ef3275fa9e7e80076e651495874803",
+   "merge_base": "ebb06a7c34bf353834d5788abe562971b5153055",
+   "title": "fix: Make shared document content available to screenreaders (#9549)",
+   "same_tree": true
+  },
+  {
+   "merge": "f49b047648ea9d2ece1630485ff883d9eae2dadb",
+   "pr": 13403,
+   "kind": "squash",
+   "base": "1ed8ca2b78b3a794c9ceee51a9c9d40c7b585f75",
+   "head": "0480206684cea9c0124c96641728400757d8e512",
+   "merge_base": "d77dcdf853868c5d5fe125c895c9b71f0eff5c68",
+   "title": "feat: Convert  prefixed Markdown links to mentions on server writes (#13403)",
+   "same_tree": true
+  },
+  {
+   "merge": "0b84bd981239d68315af35042f3dc566c80cd36b",
+   "pr": 14403,
+   "kind": "squash",
+   "base": "76bfd221609f2b214d6b3323a501ad039b2b9369",
+   "head": "064b812281d7dd84f4ed48adfde0c437a69b01aa",
+   "merge_base": "98d1e83c487bbaac96ba0985d4dbb40ca58289ef",
+   "title": "chore(deps): bump react-dropzone from 20.1.2 to 20.1.4 (#14403)",
+   "same_tree": true
+  },
+  {
+   "merge": "68d05987e1d54efe39568ab5584d651bd8defd55",
+   "pr": 13891,
+   "kind": "squash",
+   "base": "49817d067608621c070d705c6e30eecccd18406a",
+   "head": "6c3fb81e7f68d7cb9a2705ab6f14d21ed72a96c8",
+   "merge_base": "abc47b442a389b7ea3f71c6824d523b192eb4721",
+   "title": "New Crowdin updates (#13891)",
+   "same_tree": true
+  },
+  {
+   "merge": "6190684d594f43ce3863e64a7f4cafc5ccf47add",
+   "pr": 13145,
+   "kind": "squash",
+   "base": "6268bc149a0b4f639d64af987d3d8a90fb30463f",
+   "head": "150609f285b40fa610ccdb7db7b90a81cf96c02d",
+   "merge_base": "42cd66f79f33f21c025ae90e2e41523ef76c3af1",
+   "title": "fix: `collaboratorIds `async/distributed nature should not guard persistence (#13145)",
+   "same_tree": true
+  },
+  {
+   "merge": "046526839c7f8dd3a95a6273ea1859ea5e365624",
+   "pr": 13330,
+   "kind": "squash",
+   "base": "34383b1690ec2bcc56b26baab3fe34499ab9097f",
+   "head": "b12631a03bfc616df725252fb03d2a1b9c6d63dd",
+   "merge_base": "10aa8e1f10b5091c7f466f15824999bd89b890e9",
+   "title": "fix: Guests can enumerate users and groups through mention suggestions (#13330)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "f6da244c337c26b36a1b5a382801b7e95085e1f3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "00d723960109f931d7232b87874c8d6cd12b5e5e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "4aa4868a5472587d86b978fba68750403fad8156",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8ca53c0c3ad63e4d7434f4cd173e027991fcd6cf",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0b5bd31017a7d1c5c9dbf9bdc97b942da74cc713",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "468f5dbf208aa231feea2d424b95dc0667cb2d97",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7589ce38dea7adb174987c5d2b9b8e106d585d9f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3fd893e728db23fd47ba46496b985e2f66a40e1f",
+   "reason": "main had not moved"
+  }
+ ]
+}

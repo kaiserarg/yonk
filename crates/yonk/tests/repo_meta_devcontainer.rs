@@ -166,10 +166,10 @@ fn top_readme_shows_the_codespaces_badge() {
 fn site_links_to_the_codespace() {
     let snippet = badge_snippet();
     let url = codespaces_url(&snippet);
-    let page = read("site/src/index.html");
+    let page = read("site/src/pages/home.html");
     assert!(
         page.contains(&format!("href=\"{url}\"")),
-        "site/src/index.html must link to {url}"
+        "site/src/pages/home.html must link to {url}"
     );
     assert!(
         !page.contains("codespaces/badge.svg"),

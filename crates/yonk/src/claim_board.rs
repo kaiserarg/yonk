@@ -5,12 +5,15 @@
 //! Every lookup resolves against the process's working directory, so callers
 //! keep their own error wording (CLI flags vs. MCP arguments) on top.
 
-use std::path::PathBuf;
+use std::hash::{BuildHasher, Hasher};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use yonk_core::claims::Board;
 use yonk_core::claims_sync::{self, SyncOptions};
+use yonk_core::file_lock::Lock;
 
 /// Remote used when sync is on and no remote was named.
 pub const DEFAULT_REMOTE: &str = "origin";
@@ -25,13 +28,72 @@ pub fn board() -> Result<Board> {
 }
 
 /// The agent id: `flag` if non-empty, else `$YONK_AGENT_ID`, else
-/// `$YONK_AGENT` (each if non-empty), else the worktree's top-level path.
+/// `$YONK_AGENT` (each if non-empty), else [`default_agent_id`].
 /// Callers add their own "how to fix it" context to the error.
 pub fn agent_id(flag: Option<String>) -> Result<String> {
     if let Some(a) = pick_agent([flag, env_var("YONK_AGENT_ID"), env_var("YONK_AGENT")]) {
         return Ok(a);
     }
-    git(&["rev-parse", "--show-toplevel"])
+    let top = git(&["rev-parse", "--show-toplevel"])?;
+    Ok(cwd_default_agent_id(&top))
+}
+
+/// [`default_agent_id`] for the worktree `top` of the repository containing the
+/// working directory.
+pub fn cwd_default_agent_id(top: &str) -> String {
+    let common = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .or_else(|_| git(&["rev-parse", "--git-common-dir"]));
+    match common {
+        Ok(dir) => default_agent_id(top, Path::new(&dir)),
+        Err(_) => top.to_string(),
+    }
+}
+
+/// The id of an agent nobody named: `<worktree path>#<random id>`. The path
+/// tells worktrees apart; the random id, made once per clone and kept in its
+/// common git dir, tells apart machines that use the same path (cloud
+/// sandboxes). It names no user or host. A repository that can't store one
+/// gives the bare path, as older versions did.
+pub fn default_agent_id(top: &str, common_dir: &Path) -> String {
+    match clone_id(common_dir) {
+        Some(id) => format!("{top}#{id}"),
+        None => top.to_string(),
+    }
+}
+
+/// Hex digits in a clone's random id.
+const CLONE_ID_LEN: usize = 12;
+
+/// This clone's random id, from `<common>/yonk/clone-id`, made on first use.
+/// Racing first uses agree on one.
+fn clone_id(common_dir: &Path) -> Option<String> {
+    let file = common_dir.join("yonk").join("clone-id");
+    let read = || {
+        let id = std::fs::read_to_string(&file).ok()?;
+        let id = id.trim();
+        let valid = id.len() == CLONE_ID_LEN && id.bytes().all(|b| b.is_ascii_hexdigit());
+        valid.then(|| id.to_string())
+    };
+    if let Some(id) = read() {
+        return Some(id);
+    }
+    std::fs::create_dir_all(file.parent()?).ok()?;
+    let _lock = Lock::acquire(&file).ok()?;
+    if let Some(id) = read() {
+        return Some(id);
+    }
+    // std seeds `RandomState` from the operating system.
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u32(std::process::id());
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH);
+    hasher.write_u128(nanos.map_or(0, |d| d.as_nanos()));
+    let mut id = format!("{:016x}", hasher.finish());
+    id.truncate(CLONE_ID_LEN);
+    // Renamed into place, so a reader never sees half an id.
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, format!("{id}\n")).ok()?;
+    std::fs::rename(&tmp, &file).ok()?;
+    Some(id)
 }
 
 /// The agent id named by the environment: `$YONK_AGENT_ID`, else

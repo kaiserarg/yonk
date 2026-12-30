@@ -187,7 +187,7 @@ replays that command). If Claude Squad adds a setup hook, run
 In any worktree:
 
 ```bash
-git config --get merge.yonk.driver        # yonk merge --marker-size %L %O %A %B %P
+git config --get merge.yonk.driver        # yonk merge --marker-size %L %O %A %B %P --theirs-label=%Y
 git check-attr merge -- src/index.ts      # src/index.ts: merge: yonk
 ```
 

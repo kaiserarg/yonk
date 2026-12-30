@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "yonk check --json",
-  "description": "`yonk check --json` prints one of two documents. After a merge (`yonk check [REV] --json`): one line describing the merge commit and its findings. In PR mode (`yonk check --base B --head H --json`, same as `--format json`): pretty-printed findings with a line number each, plus the files the in-memory merge leaves conflicted. `clear` is false when a finding counts as a break (any but both-edited, or any with --strict).",
+  "description": "`yonk check --json` prints one of two documents. After a merge (`yonk check [REV] --json`): one line describing the merge commit and its findings. In PR mode (`yonk check --base B --head H --json`, same as `--format json`): pretty-printed findings with a line number each, plus the files the in-memory merge leaves conflicted. `clear` is false when a finding counts as a break (any but both-edited, or any with --strict), or with --strict when `git_clean_conflicts` is not empty.",
   "schema_version": 1,
   "oneOf": [
     { "$ref": "#/$defs/merge_report" },
@@ -42,13 +42,14 @@
     },
     "pr_report": {
       "type": "object",
-      "required": ["schema", "schema_version", "findings", "conflicts", "files", "clear"],
+      "required": ["schema", "schema_version", "findings", "conflicts", "git_clean_conflicts", "files", "clear"],
       "additionalProperties": false,
       "properties": {
         "schema": { "const": "yonk/check" },
         "schema_version": { "const": 1 },
         "findings": { "type": "array", "items": { "$ref": "#/$defs/located_finding" } },
         "conflicts": { "type": "array", "description": "Paths the merge leaves in conflict (not checked).", "items": { "type": "string" } },
+        "git_clean_conflicts": { "type": "array", "description": "Those of `conflicts` that git would merge without asking.", "items": { "type": "string" } },
         "files": { "type": "integer", "minimum": 0 },
         "clear": { "type": "boolean" }
       }

@@ -1,0 +1,41 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "thanos-io/thanos",
+ "head": "2c2b49a5196d3e24c321acca47dd8d0826b8920c",
+ "first_parent_commits": 416,
+ "matched": {
+  "repair": 0,
+  "revert": 1
+ },
+ "dropped": {
+  "old_target": 0,
+  "nothing_in_window": 0
+ },
+ "repair": [],
+ "revert": [
+  {
+   "sha": "26f6e643655f98b5aa617d9f439df43d00decc29",
+   "group": "revert",
+   "pr": 8300,
+   "time": 1749528719,
+   "title": "Revert capnp to v3.0.0-alpha (#8300)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "60533e4a22e91ee4fb5765c15b4373993dacbe7c",
+     "pr": 8302,
+     "hours_before": 0.2,
+     "title": "build(deps): bump golang.org/x/time from 0.11.0 to 0.12.0 (#8302)"
+    },
+    {
+     "sha": "95a2b00f1736c5eceece6eb96179987efc1a6e76",
+     "pr": 8303,
+     "hours_before": 0.2,
+     "title": "build(deps): bump github.com/alicebob/miniredis/v2 from 2.22.0 to 2.35.0 (#8303)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ]
+}

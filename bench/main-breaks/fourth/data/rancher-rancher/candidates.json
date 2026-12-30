@@ -1,0 +1,420 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "rancher/rancher",
+ "head": "3cd44411c21f9a75e9d99e579d4e910a246db7b7",
+ "first_parent_commits": 2294,
+ "matched": {
+  "repair": 12,
+  "revert": 25
+ },
+ "dropped": {
+  "old_target": 8,
+  "nothing_in_window": 11
+ },
+ "repair": [
+  {
+   "sha": "57688a2055dec50001583ab57428a55794d46683",
+   "group": "repair",
+   "pr": 58455,
+   "time": 1793297374,
+   "title": "Fix the main build after the session token kind rename (#58455)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c9add06ea5e1dd46d2b82f5f9efc16b6d89436c3",
+     "pr": 58414,
+     "hours_before": 2.1,
+     "title": "Apply the same TTL limits to v3 and ext tokens (#58414)"
+    },
+    {
+     "sha": "7420782f575719a51cde63d3ac937686165fb8cf",
+     "pr": 58332,
+     "hours_before": 25.7,
+     "title": "Prevent users from creating ext.Token objects of kind session (#58332)"
+    },
+    {
+     "sha": "8527eb9d293fe9383ee84b56b92680629528807e",
+     "pr": 58339,
+     "hours_before": 28.0,
+     "title": "Limit session ext.Token to the login session lifetime (#58339)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "c4811cb9f2aff20b614fdfd089e23292d994cb72",
+   "group": "repair",
+   "pr": 53214,
+   "time": 1767644036,
+   "title": "Fix linter issues part 3 (#53214)",
+   "files": 69,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "450af69d2a04db952a4eaec62ed61313f674458b",
+     "pr": 52463,
+     "hours_before": 6.0,
+     "title": "Add snapshot name and metadata content validation (#52463)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e69897f9b6b5c5ea986667a19971c38104191908",
+   "group": "repair",
+   "pr": 55080,
+   "time": 1778773009,
+   "title": "pkg/cluster: resolve semantic merge conflict in TestGetPrivateRegistry (#55080)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "812c73d0f9c7feaf85ab6beac23e03288a7e746c",
+     "pr": 54890,
+     "hours_before": 19.5,
+     "title": "[main] Initial work for SDR pull secret support (#54890)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9cbfa78409875b45dad7d0ea0a3b94bdf1b45e64",
+   "group": "repair",
+   "pr": 50981,
+   "time": 1752264808,
+   "title": "Fix Dockerfile linter issues (#50981)",
+   "files": 13,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c6baf0316b0bb3e2b048fc2d1ebcd5ac528d8e6b",
+     "pr": 50988,
+     "hours_before": 3.5,
+     "title": "Bump Kubectl and Helm in multiple Dockerfiles (#50988)"
+    },
+    {
+     "sha": "176a49d9250a27ca8204c7d2ced172e4d0305d02",
+     "pr": 50986,
+     "hours_before": 4.0,
+     "title": "correct the SUC chart version and go mod to 107.0.0 (#50986)"
+    },
+    {
+     "sha": "802a32194ea883f46253d8cf02cdbcd6dd0da3a3",
+     "pr": 51000,
+     "hours_before": 4.1,
+     "title": "Push images only when explicitly asked by dev (#51000)"
+    },
+    {
+     "sha": "49361958dc670f47381ab70c0c3f1bfa81eb19bc",
+     "pr": 50091,
+     "hours_before": 25.4,
+     "title": "Add support for local replace directive to `make quick` (#50091)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "42175b9031298671b633df75251ebe409a18a583",
+   "group": "repair",
+   "pr": 53101,
+   "time": 1765899463,
+   "title": "Fix linter issues part 1 (#53101)",
+   "files": 48,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4457051c3bbe9bb21ae332bd3595935a17fa8229",
+     "pr": 53045,
+     "hours_before": 25.2,
+     "title": "Start using golangci-lint v2 (#53045)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "879010cba6f9e77fe4fe7a250071d9895b1df156",
+   "group": "revert",
+   "pr": 50174,
+   "time": 1746633183,
+   "title": "Revert \"checking if version is dev instead of release to skip filter\"",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "988d656734499d76837434c53ffdb455fffc9fb8",
+     "pr": 49746,
+     "hours_before": 17.3,
+     "title": "checking if version is dev instead of release to skip filter"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "48951407e43fb41ecd08842694246ee8f553afdc",
+   "group": "revert",
+   "pr": 55850,
+   "time": 1782798445,
+   "title": "Revert \"Update dependency helm/helm to v4.2.2 (#55832)\" (#55850)",
+   "files": 1,
+   "target": "30514e89ba791bfe8cab922a08dfa3d9f726b250",
+   "same_files": [
+    {
+     "sha": "30514e89ba791bfe8cab922a08dfa3d9f726b250",
+     "pr": 55832,
+     "hours_before": 15.5,
+     "title": "Update dependency helm/helm to v4.2.2 (#55832)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "556713dce4adf8dc2657e409595d2814722d6c30",
+   "group": "revert",
+   "pr": 49241,
+   "time": 1740552808,
+   "title": "Revert \"[main] Remove GKE,AKS,EKS Kev1 drivers\"",
+   "files": 20,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "329a57323d9b6fa9321c60b81af79307370fc3a3",
+     "pr": 48794,
+     "hours_before": 11.4,
+     "title": "[main] Remove GKE,AKS,EKS Kev1 drivers"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "360019af088bcc280f7da834af1a3655f03ad044",
+   "group": "revert",
+   "pr": 48632,
+   "time": 1736434529,
+   "title": "Revert: Update references to new 2.10 UI branches",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e9f0646414809cbaee8a1de474d8da152b522f06",
+     "pr": 48625,
+     "hours_before": 19.4,
+     "title": "bump rancher-machine image to v0.15.0-rancher125 (#48625)"
+    },
+    {
+     "sha": "e3c46e3783f47f013f19da1f1720fca2b25d9218",
+     "pr": 48624,
+     "hours_before": 19.6,
+     "title": "Merge pull request #48624 from HarrisonWAffel/main-bump-wins-v0.5.0-rc.1"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "eb8797469fb5dc6cc58410c0bc179830fc5955ec",
+   "group": "revert",
+   "pr": 57943,
+   "time": 1791917794,
+   "title": "Revert \"Remove git and openssh-clients from server and agent images (#57841)\" (#57943)",
+   "files": 1,
+   "target": "614a6e6c18f4d10b6bc127c1d3b7cc74037a9333",
+   "same_files": [
+    {
+     "sha": "a232231d324b51721cf5bb71fe9b428b8109e0f0",
+     "pr": 57889,
+     "hours_before": 3.0,
+     "title": "[main] bump machine to v0.15.0-rancher146-rc.6 (#57889)"
+    },
+    {
+     "sha": "614a6e6c18f4d10b6bc127c1d3b7cc74037a9333",
+     "pr": 57841,
+     "hours_before": 4.4,
+     "title": "Remove git and openssh-clients from server and agent images (#57841)"
+    },
+    {
+     "sha": "574367b850d9b9eb676eaf613e8a8b0820dc01b5",
+     "pr": 57904,
+     "hours_before": 6.9,
+     "title": "Update dependency go to v1.27.2 (#57904)"
+    },
+    {
+     "sha": "a9794f18f7375ee3f0797c241d12672ae9d38d1f",
+     "pr": 57884,
+     "hours_before": 24.8,
+     "title": "[main] Bump system-agent to v0.16.0-rc.4 (#57884)"
+    },
+    {
+     "sha": "0ccc851f077ec0418e825159990c70614ab94f75",
+     "pr": 57821,
+     "hours_before": 27.5,
+     "title": "Bump Harvester Docker machine driver to v1.1.0 (#57821)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "76fb14457e2ae9176ac5d5f3ae2990497e057859",
+   "group": "revert",
+   "pr": 50675,
+   "time": 1750152728,
+   "title": "Revert the indirect k8s bump",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ea176de5c5cb3e3191c06ca5983fa50b3a11ada1",
+     "pr": 50669,
+     "hours_before": 3.2,
+     "title": "Bump steve to v0.6.16 to fix issue 448673"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "839cb0ff3ceb4b34372019098e2a1be76248acf3",
+   "group": "revert",
+   "pr": 51489,
+   "time": 1755201003,
+   "title": "Revert \"47898 bug onleader fix merge\" #51488 (#51489)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4ea1aad659eea2d5da3f93f254893e38bd3c6b48",
+     "pr": 51440,
+     "hours_before": 47.8,
+     "title": "47898 bug onleader fix merge (#51440)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8b550e0770d6e402c0c02634eeec6a6d8dccd58c",
+   "group": "revert",
+   "pr": 52390,
+   "time": 1760747577,
+   "title": "Revert steve to v0.7.19 (#52390)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1bdc3aa343858c19adfe25db8496f8eb249acc4b",
+     "pr": 52383,
+     "hours_before": 10.2,
+     "title": "Bump steve to v0.7.20 and dynamiclistener to v0.7.3-rc.1 (#52383)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "247e314c336e79868a3f8a913d80751b221b279e",
+   "group": "revert",
+   "pr": 54028,
+   "time": 1772711867,
+   "title": "Revert \"Fix cleanup of Generic OIDC provider (#53999)\" (#54028)",
+   "files": 2,
+   "target": "bc0f052748e565e214e592846e59649b3637d40c",
+   "same_files": [
+    {
+     "sha": "bc0f052748e565e214e592846e59649b3637d40c",
+     "pr": 53999,
+     "hours_before": 16.1,
+     "title": "Fix cleanup of Generic OIDC provider (#53999)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "70fc7d2355e78d5571830c4018820b1b085b003c",
+   "group": "revert",
+   "pr": 52474,
+   "time": 1761262334,
+   "title": "Revert \"49324 the api extension service from remotedialer proxy is never used…\" (#52474)",
+   "files": 2,
+   "target": "d38abb166689d66b0371aed68d4f0223eb037b99",
+   "same_files": [
+    {
+     "sha": "c789f9fd64eb1d4d0d19005eb8b7f50288ce8e8e",
+     "pr": 52426,
+     "hours_before": 16.3,
+     "title": "Add cleaner for unused user tokens. (#52426)"
+    },
+    {
+     "sha": "d38abb166689d66b0371aed68d4f0223eb037b99",
+     "pr": 52433,
+     "hours_before": 26.1,
+     "title": "49324 the api extension service from remotedialer proxy is never used (#52433)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "b54aa4a638263f06552206f0c7c77898116f14af",
+   "group": "revert",
+   "pr": 50605,
+   "time": 1749589495,
+   "title": "Revert \"[main] block rancher until kube apiserver connects\"",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fdfd4f9c7f1d1ecae3f00de5a56ae32a1695fc39",
+     "pr": 50395,
+     "hours_before": 16.4,
+     "title": "Enforce RKE1 Resource Pre-Upgrade Validation in Rancher Manager (#50395)"
+    },
+    {
+     "sha": "d70a032a3dfe39816677ca3656ee02cf7f4c7467",
+     "pr": 50532,
+     "hours_before": 28.1,
+     "title": "[main] Remove rancher imperative api feature"
+    },
+    {
+     "sha": "96e385334c35b00fdd3301b4436e2e882b54e8af",
+     "pr": 50417,
+     "hours_before": 30.3,
+     "title": "[main] block rancher until kube apiserver connects"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "392b25534125eb65a6ceaff42ab66ffdae74f957",
+   "group": "revert",
+   "pr": 49785,
+   "time": 1744230130,
+   "title": "Revert change to error returned while installing chart",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fe3195494e538b2316ddcae6ec4327c91f57bfe7",
+     "pr": 49766,
+     "hours_before": 24.9,
+     "title": "Disable `TestRancherManagedChartsSuite` and `TestGitRepoRetries` for now"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "10b24f3b6c4a7c80bd2930ae14b18ad7a65d1c3e",
+   "group": "revert",
+   "pr": 56851,
+   "time": 1787577266,
+   "title": "Revert \"Fix automerge rules (#56835)\" (#56851)",
+   "files": 1,
+   "target": "0cb5a982bf163b0a91d312e369b0e5f1fd90bfe2",
+   "same_files": [
+    {
+     "sha": "0cb5a982bf163b0a91d312e369b0e5f1fd90bfe2",
+     "pr": 56835,
+     "hours_before": 6.5,
+     "title": "Fix automerge rules (#56835)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

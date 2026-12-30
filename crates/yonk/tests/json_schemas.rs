@@ -3,7 +3,8 @@
 //!
 //! - `every_json_command_has_schema` walks `yonk --help` (and each
 //!   subcommand's help) for every command with a `--json` flag and fails when
-//!   one has no schema file, or a schema file has no command.
+//!   one has no schema file, or a schema file has no command and is not one
+//!   of [`EXTRA_DOCUMENTS`].
 //! - `json_outputs_match_schemas` runs each of those commands with `--json`
 //!   in a temp git repo built here and validates every document against its
 //!   schema; it fails if a command was not exercised.
@@ -118,6 +119,32 @@ fn json_commands() -> BTreeSet<Vec<String>> {
     out
 }
 
+/// Documents a command prints besides its own `schemas/<command>.schema.json`:
+/// each one's schema name and the arguments that print it, which
+/// `json_outputs_match_schemas` runs.
+const EXTRA_DOCUMENTS: &[(&str, &[&str])] =
+    &[("check-history", &["check", "--history", "2", "--json"])];
+
+/// The schema names that are neither a command's nor an extra document's.
+fn orphan_schemas<'a>(have: &'a BTreeSet<String>, commands: &BTreeSet<String>) -> Vec<&'a String> {
+    have.iter()
+        .filter(|n| !commands.contains(*n))
+        .filter(|n| !EXTRA_DOCUMENTS.iter().any(|(extra, _)| extra == n))
+        .collect()
+}
+
+#[test]
+fn a_schema_for_nothing_is_an_orphan() {
+    let commands = BTreeSet::from(["check".to_string()]);
+    let have = ["check", "check-history", "check-histroy", "nothing"]
+        .map(str::to_string)
+        .into();
+    assert_eq!(
+        orphan_schemas(&have, &commands),
+        ["check-histroy", "nothing"]
+    );
+}
+
 #[test]
 fn every_json_command_has_schema() {
     let commands = json_commands();
@@ -143,11 +170,15 @@ fn every_json_command_has_schema() {
         missing.is_empty(),
         "commands with --json but no schemas/<name>.schema.json: {missing:?}"
     );
-    let orphans: Vec<_> = have.difference(&wanted).collect();
+    let orphans = orphan_schemas(&have, &wanted);
     assert!(
         orphans.is_empty(),
-        "schemas/ files for no command with --json: {orphans:?}"
+        "schemas/ files for no command with --json and not in EXTRA_DOCUMENTS: {orphans:?}"
     );
+    for (name, _) in EXTRA_DOCUMENTS {
+        assert!(have.contains(*name), "no schemas/{name}.schema.json");
+        assert!(!wanted.contains(*name), "{name} is a command's own schema");
+    }
     for (name, s) in &schemas {
         let version = s["schema_version"]
             .as_u64()
@@ -1311,6 +1342,10 @@ fn json_outputs_match_schemas() {
         &[1],
     ));
 
+    for (name, args) in EXTRA_DOCUMENTS {
+        run(&case(name, args, &[0, 2]));
+    }
+
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 
     // Every command with --json was exercised and its output validated.
@@ -1577,4 +1612,90 @@ fn undo_json_matches_schema() {
     assert_eq!(o.status.code(), Some(2));
     let err: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(err["schema"], "yonk/error");
+}
+
+// ---------------------------------------------------------------------------
+// `check --history --json` (bead yonk-z98at), with and without a finding.
+
+/// Runs `yonk check --history <n> --json`, checks the exit code and validates
+/// the document against `schemas/check-history.schema.json`.
+fn history_doc(repo: &Repo, n: &str, exit: i32) -> Value {
+    let args = ["check", "--history", n, "--json"];
+    let o = repo.yonk(&args);
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(
+        o.status.code(),
+        Some(exit),
+        "yonk {args:?}\nstdout: {stdout}\nstderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let doc: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("yonk {args:?}: not one JSON document ({e}): {stdout}"));
+    let errs = errors(&schemas()["check-history"], &doc);
+    assert!(
+        errs.is_empty(),
+        "yonk {args:?} does not match schemas/check-history.schema.json:\n  {}\n{doc:#}",
+        errs.join("\n  ")
+    );
+    doc
+}
+
+#[test]
+fn check_history_json_matches_schema() {
+    let r = Repo::named("history");
+    r.write("prices.py", "def net(gross):\n    return gross / 1.2\n");
+    r.commit("base");
+    let branch = |name: &str, files: &[(&str, &str)]| {
+        r.git(&["checkout", "-q", "-b", name, "main"]);
+        for (path, text) in files {
+            r.write(path, text);
+        }
+        r.commit(name);
+        r.git(&["checkout", "-q", "main"]);
+    };
+    branch(
+        "rename",
+        &[(
+            "prices.py",
+            "def net_price(gross):\n    return gross / 1.2\n",
+        )],
+    );
+    branch(
+        "caller",
+        &[(
+            "summary.py",
+            "from prices import net\n\n\ndef total(xs):\n    return sum(net(x) for x in xs)\n",
+        )],
+    );
+    branch("other", &[("other.py", "def other():\n    return 1\n")]);
+    let merge = |name: &str| r.git(&["merge", "-q", "--no-ff", "--no-edit", name]);
+
+    // Nothing to check: a root commit alone.
+    let doc = history_doc(&r, "2", 0);
+    assert_eq!(doc["clear"], Value::Null, "{doc}");
+    assert_eq!(doc["changes"][0]["findings"], Value::Null, "{doc}");
+
+    // Without a finding.
+    merge("rename");
+    merge("other");
+    let doc = history_doc(&r, "2", 0);
+    assert_eq!(doc["clear"], true, "{doc}");
+    assert_eq!(doc["changes"][0]["findings"], json!([]), "{doc}");
+
+    // With one.
+    merge("caller");
+    let doc = history_doc(&r, "2", 2);
+    assert_eq!(doc["clear"], false, "{doc}");
+    assert_eq!(
+        doc["changes"][0]["findings"][0]["kind"], "broken-reference",
+        "{doc}"
+    );
+
+    // A squashed change without its pull request's head: `pr` and `fetch`.
+    r.write("notes.txt", "notes\n");
+    r.commit("notes (#7)");
+    let doc = history_doc(&r, "2", 2);
+    assert_eq!(doc["changes"][0]["pr"], 7, "{doc}");
+    assert_eq!(doc["changes"][0]["status"], "skipped", "{doc}");
+    assert!(doc["fetch"].is_string(), "{doc}");
 }

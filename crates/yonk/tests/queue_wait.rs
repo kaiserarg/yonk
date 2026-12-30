@@ -5,6 +5,7 @@
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -106,14 +107,28 @@ fn save_state(dir: &Path, text: &str) -> String {
     commit
 }
 
-/// A running `yonk queue wait --pr 1` that has seen the PR in the queue.
+/// A running `yonk queue wait --pr 1`.
 struct Waiting {
     child: Child,
     stderr: BufReader<ChildStderr>,
 }
 
 impl Waiting {
+    /// One that has seen the PR in the queue.
     fn start(dir: &Path, extra: &[&str]) -> Waiting {
+        let mut waiting = Waiting::spawn(dir, extra);
+        assert_eq!(waiting.line(), "waiting for #1 (1 queued)\n");
+        waiting
+    }
+
+    /// One with `--join-timeout` that has read the queue without the PR.
+    fn joining(dir: &Path) -> Waiting {
+        let mut waiting = Waiting::spawn(dir, &["--join-timeout", "50"]);
+        assert_eq!(waiting.line(), "waiting for #1 to join the queue\n");
+        waiting
+    }
+
+    fn spawn(dir: &Path, extra: &[&str]) -> Waiting {
         let mut child = queue(dir, &["wait", "--pr", "1", "--timeout", "60"])
             .args(extra)
             .stdout(Stdio::piped())
@@ -121,9 +136,7 @@ impl Waiting {
             .spawn()
             .expect("yonk runs");
         let stderr = BufReader::new(child.stderr.take().unwrap());
-        let mut waiting = Waiting { child, stderr };
-        assert_eq!(waiting.line(), "waiting for #1 (1 queued)\n");
-        waiting
+        Waiting { child, stderr }
     }
 
     /// The next line on stderr.
@@ -306,4 +319,74 @@ fn a_failed_read_is_retried_not_taken_for_an_outcome() {
     land(&dir);
     let (code, out, _) = waiting.finish();
     assert_eq!(code, Some(0), "{out}");
+}
+
+#[test]
+fn joins_late_and_lands() {
+    // No queue at all when the wait starts.
+    let dir = repo("join-land");
+    let mut waiting = Waiting::joining(&dir);
+    enqueue(&dir);
+    assert_eq!(waiting.line(), "waiting for #1 (1 queued)\n");
+    land(&dir);
+    let (code, out, _) = waiting.finish();
+    let main = git(&dir, &["rev-parse", "main"]);
+    assert_eq!((code, out), (Some(0), format!("landed #1 as {main}\n")));
+}
+
+#[test]
+fn joins_late_and_is_sent_back_between_two_reads() {
+    let dir = repo("join-eject");
+    let waiting = Waiting::joining(&dir);
+    // Both within one pause: the wait may never read the PR as queued.
+    enqueue(&dir);
+    eject(&dir);
+    let (code, out, err) = waiting.finish();
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(out.contains("tests failed"), "{out}");
+}
+
+#[test]
+fn never_joins() {
+    let dir = repo("join-never");
+    let out = yonk(&dir, &["wait", "--pr", "1", "--join-timeout", "1", "--json"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("#1 wasn't queued within 1 seconds"), "{err}");
+    let doc = doc(&String::from_utf8(out.stdout).unwrap());
+    assert_eq!(doc["schema"], "yonk/error");
+}
+
+#[test]
+fn an_earlier_ejection_is_not_the_outcome_of_a_pr_labeled_again() {
+    let dir = repo("join-again");
+    enqueue(&dir);
+    eject(&dir);
+    let out = yonk(&dir, &["wait", "--pr", "1", "--join-timeout", "1"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(out.stdout, b"", "{out:?}");
+
+    let mut waiting = Waiting::joining(&dir);
+    enqueue(&dir);
+    assert_eq!(waiting.line(), "waiting for #1 (1 queued)\n");
+    land(&dir);
+    let (code, out, _) = waiting.finish();
+    assert_eq!(code, Some(0), "{out}");
+}
+
+#[test]
+fn a_timeout_shorter_than_the_join_timeout_limits_the_wait() {
+    let dir = repo("join-short");
+    let start = Instant::now();
+    let wait = ["wait", "--pr", "1", "--timeout", "1", "--join-timeout", "300"];
+    let out = yonk(&dir, &wait);
+    assert!(start.elapsed() < Duration::from_secs(100));
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("wasn't queued within 1 seconds"), "{err}");
+
+    // Once it has joined, `--timeout` ends the wait as it always did.
+    enqueue(&dir);
+    let out = yonk(&dir, &wait);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
 }

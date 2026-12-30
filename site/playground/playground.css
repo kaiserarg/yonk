@@ -1,79 +1,39 @@
-:root {
-  --bg: #fbfbfa;
-  --fg: #1d1d1b;
-  --muted: #6b6b66;
-  --line: #deddd8;
-  --panel: #ffffff;
-  --accent: #2f6f4f;
-  --warn: #9a5b00;
-  --bad: #a12a2a;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color-scheme: light dark;
+/* The playground's own parts. Everything else is the site's ../style.css. */
+.play { padding-top: clamp(40px, 5vw, 72px); }
+.play .intro { padding: 0; margin-bottom: 32px; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 16px; align-items: end; margin-bottom: 20px; }
+.controls label { display: grid; gap: 5px; max-width: 100%; color: var(--soft); font-size: 15px; }
+.controls .grow { flex: 1 1 300px; }
+.controls input, .controls select, .controls button { width: 100%; min-height: 44px; padding: 6px 12px; border: 1px solid var(--field); border-radius: 8px; background: var(--paper); color: var(--ink); font: 400 16px var(--sans); }
+.controls input { font: 400 15px var(--mono); }
+.controls button { width: auto; padding-inline: 18px; border-color: var(--ink); background: var(--ink); color: var(--paper); font-weight: 600; cursor: pointer; }
+.controls .quiet { border-color: var(--field); background: none; color: var(--ink); }
+#share-status { align-self: center; }
+#share-status:empty { display: none; }
+.inputs, .results { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.results { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 16px; }
+.pane { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--paper); }
+.pane:focus-within { border-color: var(--field); }
+.pane-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 48px; padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--grey); font-size: 16px; font-weight: 600; letter-spacing: 0; }
+.pane-title h2 { font-size: 16px; font-weight: 600; line-height: 1.5; letter-spacing: 0; }
+.pane-title small { color: var(--soft); font-size: 15px; font-weight: 400; }
+.pane-title .badge { margin-left: auto; }
+.ours .pane-title { background: var(--a); }
+.theirs .pane-title { background: var(--b); }
+.ours small, .theirs small { color: var(--ink); }
+.pane textarea, .pane pre { flex: 1; margin: 0; padding: 14px 18px; border: 0; background: none; color: var(--ink); font: 400 14px/1.6 var(--mono); tab-size: 4; }
+.pane textarea { min-height: 19rem; outline: 0; resize: vertical; white-space: pre; overflow: auto; }
+.pane pre { min-height: 10rem; overflow: auto; white-space: pre; }
+.pane pre span { display: block; width: max-content; min-width: calc(100% + 36px); margin-inline: -18px; padding-inline: 18px; }
+.badge.conflict { background: var(--bill); color: var(--night); }
+.badge.clean { background: var(--ink); color: var(--paper); }
+.checks { margin-top: 28px; }
+.checks h2 { margin-bottom: 10px; font-size: 19px; font-weight: 600; letter-spacing: -0.01em; }
+#findings { display: grid; gap: 8px; margin: 0 0 16px; padding: 0; list-style: none; }
+#findings li:not(.none) { padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+#findings .kind { margin-right: 10px; color: var(--bad-ink); font: 700 14px var(--mono); }
+#findings .none { color: var(--soft); }
+@media (max-width: 900px) {
+  .inputs, .results { grid-template-columns: minmax(0, 1fr); }
+  .pane textarea { min-height: 12rem; }
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #161615;
-    --fg: #e9e8e4;
-    --muted: #a3a29c;
-    --line: #34342f;
-    --panel: #1e1e1c;
-    --accent: #7cc39b;
-    --warn: #e0a84a;
-    --bad: #ef8080;
-  }
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  padding: 1rem 1.25rem 2rem;
-  background: var(--bg);
-  color: var(--fg);
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-}
-header h1 { margin: 0; font-size: 1.4rem; }
-.logo { font-family: var(--mono); color: var(--accent); }
-.tagline { margin: .25rem 0 1rem; color: var(--muted); }
-.controls { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: end; margin-bottom: 1rem; }
-.controls label { display: flex; flex-direction: column; font-size: .8rem; color: var(--muted); gap: .2rem; }
-input, select, button {
-  font: inherit;
-  color: var(--fg);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: .3rem .5rem;
-}
-input { font-family: var(--mono); }
-button { cursor: pointer; }
-button:hover { border-color: var(--accent); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-#share-status { font-size: .85rem; color: var(--muted); }
-main { display: grid; gap: 1rem; }
-.inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
-@media (max-width: 900px) { .inputs { grid-template-columns: 1fr; } }
-.pane { display: flex; flex-direction: column; }
-.pane-title { font-weight: 600; font-size: .9rem; margin: 0 0 .3rem; display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
-.pane-title small { color: var(--muted); font-weight: 400; }
-textarea, pre {
-  font: 13px/1.45 var(--mono);
-  color: var(--fg);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: .6rem .7rem;
-  margin: 0;
-  tab-size: 4;
-}
-textarea { min-height: 16rem; resize: vertical; white-space: pre; overflow: auto; }
-pre { min-height: 8rem; overflow: auto; white-space: pre; }
-.badge { font-size: .8rem; font-weight: 600; padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor; }
-.badge.clean { color: var(--accent); }
-.badge.conflict { color: var(--bad); }
-.compare { font-size: .85rem; font-weight: 400; color: var(--muted); }
-.marker { color: var(--bad); font-weight: 600; }
-#findings { margin: 0; padding-left: 1.2rem; }
-#findings li { margin: .2rem 0; }
-#findings .kind { font-family: var(--mono); font-size: .8rem; color: var(--warn); margin-right: .4rem; }
-#findings .none { list-style: none; margin-left: -1.2rem; color: var(--muted); }
-footer { margin-top: 1.5rem; font-size: .85rem; color: var(--muted); }
-footer a { color: var(--accent); }

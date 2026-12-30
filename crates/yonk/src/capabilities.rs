@@ -538,7 +538,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "queue run",
         writes: "the main branch, the queue ref and throwaway worktrees",
         dry_run: DryRun::Refused,
-        dry_run_note: "refused: `yonk queue status` shows the next batch without landing it",
+        dry_run_note: "refused: `yonk queue run --watch-only` says what would land without \
+                       changing anything",
         exit_codes: &[
             OK,
             ERR,
@@ -1221,6 +1222,13 @@ pub fn apply_dry_run(cmd: Cmd, dry_run: bool) -> Result<Cmd> {
                 }
                 QueueCmd::Status { .. } | QueueCmd::Stats(..) | QueueCmd::Wait(..) => {
                     Cmd::Queue(a)
+                }
+                QueueCmd::Run { .. } => {
+                    return Err(refuse(
+                        "queue run",
+                        "`yonk queue run --watch-only` tests the queue and says what would \
+                         land, without changing anything",
+                    ))
                 }
                 _ => return Err(refuse(
                     "queue",

@@ -191,7 +191,7 @@ fn autoclaim_claims_changed_entities() {
     assert_eq!(ttl, Some(2 * 3600), "default TTL");
 
     // A file yonk can't split into entities is claimed whole; the owner
-    // falls back to the worktree path. A relative path resolves against cwd.
+    // falls back to the worktree path and the clone's id. A relative path resolves against cwd.
     repo.write("notes.txt", "hello\nworld\n");
     let payload = repo.payload("src/a.ts").replace(
         &repo.path().join("src/a.ts").to_string_lossy().to_string(),
@@ -201,7 +201,9 @@ fn autoclaim_claims_changed_entities() {
     let top = repo.path().canonicalize().unwrap();
     let all = claims(&repo.who());
     assert!(
-        all.iter().any(|(a, t)| t == "notes.txt" && Path::new(a).canonicalize().ok() == Some(top.clone())),
+        all.iter().any(|(a, t)| t == "notes.txt"
+            && a.rsplit_once('#')
+                .is_some_and(|(p, _)| Path::new(p).canonicalize().ok() == Some(top.clone()))),
         "{all:?}"
     );
 
@@ -378,4 +380,79 @@ fn hook_entry_is_a_post_tool_use_hook_for_edit_tools() {
     let hooks = groups[0]["hooks"].as_array().unwrap();
     assert_eq!(hooks[0]["type"], "command");
     assert_eq!(hooks[0]["command"], "yonk claim --auto --from-hook");
+}
+
+/// Two machines that check a repository out at the same path: the same path
+/// string, each with its own stored id.
+#[test]
+fn default_agent_id_differs_between_clones_at_one_path() {
+    let claim = |repo: &Repo| {
+        repo.write("src/a.ts", &BASE.replace("return 1", "return 10"));
+        assert_silent_success(
+            &hook(repo.path(), repo.payload("src/a.ts").as_bytes(), &[]),
+            "hook",
+        );
+        repo.who()[0]["agent"].as_str().unwrap().to_string()
+    };
+    let first = Repo::new("same-path");
+    let top = first.path().canonicalize().unwrap();
+    let one = claim(&first);
+    // Stable across runs, and the manual claim is the same agent's.
+    assert_eq!(claim(&first), one);
+    let out = yonk(first.path(), &["claim", "src/a.ts::foo"], b"", &[]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(claims(&first.who()), pairs(&one, &["src/a.ts::foo"]));
+    drop(first);
+
+    let second = Repo::new("same-path");
+    let two = claim(&second);
+    assert_ne!(one, two);
+    for id in [&one, &two] {
+        let (path, random) = id.rsplit_once('#').expect("path#id");
+        assert_eq!(Path::new(path).canonicalize().unwrap(), top);
+        assert_eq!(random.len(), 12, "{id}");
+    }
+}
+
+#[test]
+fn default_agent_id_differs_between_worktrees_of_one_clone() {
+    let repo = Repo::new("worktrees");
+    let other = repo.path().with_extension("wt");
+    let _ = std::fs::remove_dir_all(&other);
+    repo.git(&["worktree", "add", "-q", "-b", "other", other.to_str().unwrap()]);
+    let claim = |dir: &Path, target: &str| {
+        let out = yonk(dir, &["claim", target], b"", &[]);
+        assert!(out.status.success(), "{out:?}");
+    };
+    claim(repo.path(), "src/a.ts::foo");
+    claim(&other, "src/a.ts::bar");
+    let all = claims(&repo.who());
+    let _ = std::fs::remove_dir_all(&other);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_ne!(all[0].0, all[1].0);
+    // One clone, one random id.
+    let random = |id: &str| id.rsplit_once('#').map(|(_, r)| r.to_string());
+    assert_eq!(random(&all[0].0), random(&all[1].0));
+}
+
+/// A claim made under the bare worktree path, as older versions did, counts as
+/// another agent's until it expires.
+#[test]
+fn claim_under_the_old_bare_path_id_is_not_taken_over() {
+    let repo = Repo::new("old-id");
+    let top = repo.path().canonicalize().unwrap();
+    let old = top.to_str().unwrap();
+    let out = yonk(
+        repo.path(),
+        &["claim", "--agent", old, "src/a.ts::foo"],
+        b"",
+        &[],
+    );
+    assert!(out.status.success(), "{out:?}");
+    repo.write("src/a.ts", &BASE.replace("return 1", "return 10"));
+    assert_silent_success(
+        &hook(repo.path(), repo.payload("src/a.ts").as_bytes(), &[]),
+        "hook",
+    );
+    assert_eq!(claims(&repo.who()), pairs(old, &["src/a.ts::foo"]));
 }

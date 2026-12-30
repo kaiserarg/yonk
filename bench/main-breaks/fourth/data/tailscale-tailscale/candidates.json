@@ -1,0 +1,228 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "tailscale/tailscale",
+ "head": "b3c6c81757947c70eb17104a2c5403dfbf3580a5",
+ "first_parent_commits": 3454,
+ "matched": {
+  "repair": 6,
+  "revert": 12
+ },
+ "dropped": {
+  "old_target": 9,
+  "nothing_in_window": 1
+ },
+ "repair": [
+  {
+   "sha": "9aa16bf97b977e10b83900473bfd2dd8c3f043e8",
+   "group": "repair",
+   "pr": null,
+   "time": 1759192116,
+   "title": "feature/featuretags, Makefile: fix bug with CLI build tag and depaware, add variant",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ba76578447a033f0b8033a90405cf9e0643ff12a",
+     "pr": null,
+     "hours_before": 1.1,
+     "title": "ipn/ipnlocal, feature/posture: pull posture out into a modular feature"
+    },
+    {
+     "sha": "038cdb4640275e44fd8cf5a95f23d5d5b4987ba3",
+     "pr": null,
+     "hours_before": 1.3,
+     "title": "feature/clientupdate: move clientupdate to a modular feature, disabled for tsnet"
+    },
+    {
+     "sha": "39e35379d41fc78871362bf9dea2111a92744e21",
+     "pr": null,
+     "hours_before": 3.4,
+     "title": "wgengine/router{,/osrouter}: split OS router implementations into subpackage"
+    },
+    {
+     "sha": "65d6c80695b27b57a45572caad0f96d8f374f327",
+     "pr": null,
+     "hours_before": 3.7,
+     "title": "cmd/tailscale/cli,client,ipn: add appc-routes cli command"
+    },
+    {
+     "sha": "976389c0f73de5048191cca329bfef4886fc5f21",
+     "pr": null,
+     "hours_before": 4.3,
+     "title": "feature/sdnotify: move util/systemd to a modular feature"
+    },
+    {
+     "sha": "7bcab4ab2841883251edfbc4523704ef176ca3a6",
+     "pr": null,
+     "hours_before": 8.1,
+     "title": "feature/featuretags: make CLI connection error diagnostics modular"
+    },
+    {
+     "sha": "11b770fbc90c8b46d4b575ce5d087a3ee8d28fa9",
+     "pr": null,
+     "hours_before": 8.9,
+     "title": "feature/logtail: pull logtail + netlog out to modular features"
+    },
+    {
+     "sha": "01e645fae1d3e97d1b43a78ad9b6e5cf5d390c74",
+     "pr": null,
+     "hours_before": 29.6,
+     "title": "util/backoff: rename logtail/backoff package to util/backoff"
+    },
+    {
+     "sha": "475b520aa2d1cced66f6134712991944068287c9",
+     "pr": null,
+     "hours_before": 33.4,
+     "title": "tsconst, util/linuxfw, wgengine/router: move Linux fw consts to tsconst"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "db07a342044973fad31ca13d6c6f5482988d1cc0",
+   "group": "repair",
+   "pr": null,
+   "time": 1786544691,
+   "title": "k8s-operator/reconciler/peerrelay: add missing tsclient import",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0e93fdea5a876ea57e2dc4ecf53445e58762d08e",
+     "pr": null,
+     "hours_before": 0.5,
+     "title": "cmd/k8s-operator,k8s-operator/reconciler: dedupe auth key reissuance"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c083a9b05330372aa0435f4c89fb1784c826f9bb",
+   "group": "repair",
+   "pr": 16864,
+   "time": 1755193686,
+   "title": "net/batching: fix compile-time assert (#16864)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "16bc0a5558aac7617cb94b497db71242a2452db3",
+     "pr": 16848,
+     "hours_before": 21.6,
+     "title": "net/{batching,packet},wgengine/magicsock: export batchingConn (#16848)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d566ac8ac902d65a50cf64c41b6cf0f970573b4d",
+   "group": "repair",
+   "pr": null,
+   "time": 1794269527,
+   "title": "ipn/ipnlocal, feature/acme: fix ts_omit_serve build with acme",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "211f737bb4299bb6f44920c517894bf288f4d667",
+     "pr": 21857,
+     "hours_before": 4.6,
+     "title": "ipn/ipnlocal: add shared login bootstrap orchestration (#21857)"
+    },
+    {
+     "sha": "c38365bcff86bc93a7d29cf19a15ad9be3d42400",
+     "pr": 22215,
+     "hours_before": 4.9,
+     "title": "ipn/ipnlocal: don't follow symlinks out of served directories (#22215)"
+    },
+    {
+     "sha": "62d055f4c38b610d63a8cee7fa4a7e65b01564eb",
+     "pr": null,
+     "hours_before": 24.7,
+     "title": "ipn/ipnlocal: skip log directory lookup when logtail is omitted"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "e649227ef2f81163a16c93ff0b42fc175e00ea43",
+   "group": "repair",
+   "pr": 15729,
+   "time": 1744938307,
+   "title": "cmd/tsidp: fix interface{} linter warnings (#15729)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b34a2bdb229f6e5aebf5022d842bc6ba3a224082",
+     "pr": 15127,
+     "hours_before": 0.6,
+     "title": "cmd/tsidp: add groups claim to tsidp (#15127)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "44ec3a1b89874f8e7ecd649b17a197f5638c7e53",
+   "group": "revert",
+   "pr": 20771,
+   "time": 1786059203,
+   "title": "Revert \"net/dns: scope quad-100 on macOS so DoH profiles aren't shadowed (#20603)\" (#20771)",
+   "files": 6,
+   "target": "7e01825e51d60bb93da572ea6500fa87e9effea1",
+   "same_files": [
+    {
+     "sha": "7e01825e51d60bb93da572ea6500fa87e9effea1",
+     "pr": 20603,
+     "hours_before": 3.5,
+     "title": "net/dns: scope quad-100 on macOS so DoH profiles aren't shadowed (#20603)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b60f6b849af1fae1cf343be98f7fb1714c9ea165",
+   "group": "revert",
+   "pr": null,
+   "time": 1738169265,
+   "title": "Revert \"ssh,tempfork/gliderlabs/ssh: replace github.com/tailscale/golang-x-crypto/ssh with golang.org/x/crypto/ssh\"",
+   "files": 22,
+   "target": "46fd4e58a27495263336b86ee961ee28d8c332b7",
+   "same_files": [
+    {
+     "sha": "46fd4e58a27495263336b86ee961ee28d8c332b7",
+     "pr": null,
+     "hours_before": 20.4,
+     "title": "ssh,tempfork/gliderlabs/ssh: replace github.com/tailscale/golang-x-crypto/ssh with golang.org/x/crypto/ssh"
+    },
+    {
+     "sha": "2691b9f6be2925188159d914411298e13dc409df",
+     "pr": null,
+     "hours_before": 43.3,
+     "title": "tempfork/acme: add new package for x/crypto package acme fork, move"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6c914409cd0300e04506d6f825f7e53e7ff7f3a2",
+   "group": "revert",
+   "pr": null,
+   "time": 1744310088,
+   "title": "Revert \"ipn/ipnstate: add home DERP to tailscale status JSON\"",
+   "files": 2,
+   "target": "476a4c6ff174d46ce3b125c018c07c43713e1c10",
+   "same_files": [
+    {
+     "sha": "476a4c6ff174d46ce3b125c018c07c43713e1c10",
+     "pr": null,
+     "hours_before": 1.4,
+     "title": "ipn/ipnstate: add home DERP to tailscale status JSON"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

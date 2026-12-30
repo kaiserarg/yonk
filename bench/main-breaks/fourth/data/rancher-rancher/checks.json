@@ -1,0 +1,141 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "rancher/rancher",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [
+  {
+   "candidate": "57688a2055dec50001583ab57428a55794d46683",
+   "merge": "c9add06ea5e1dd46d2b82f5f9efc16b6d89436c3",
+   "pr": 58414,
+   "kind": "squash",
+   "base": "43e085364435ed46a7f62b0405247c42c4fac861",
+   "head": "66c78857c4ec95bdc2180446895cf9ea01f8ee4c",
+   "merge_base": "8527eb9d293fe9383ee84b56b92680629528807e",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 50,
+   "findings": [
+    {
+     "path": "pkg/generated/openapi/zz_generated_openapi.go",
+     "kind": "both-edited",
+     "symbol": "schema_pkg_apis_extcattleio_v1_TokenSpec",
+     "side": null,
+     "message": "both sides edited `schema_pkg_apis_extcattleio_v1_TokenSpec`; the combined change was never seen by either side, review it",
+     "line": 53
+    }
+   ],
+   "conflicts": [
+    "pkg/ext/stores/tokens/tokens.go"
+   ]
+  },
+  {
+   "candidate": "e69897f9b6b5c5ea986667a19971c38104191908",
+   "merge": "812c73d0f9c7feaf85ab6beac23e03288a7e746c",
+   "pr": 54890,
+   "kind": "squash",
+   "base": "2800aaac25b5a2c448f800e1f46df2b89dd57f7b",
+   "head": "37821e4372dde0970d580a4cc0ca1f57e6bddc0f",
+   "merge_base": "903508cb5454047bcce7278c746b5a1858d915da",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 163,
+   "findings": [],
+   "conflicts": [
+    "pkg/cluster/private_registry_test.go"
+   ]
+  }
+ ],
+ "sample": [
+  {
+   "merge": "f6deb018afae44f4528fde095bbac0bb475414c7",
+   "status": "ok",
+   "exit": 0,
+   "files": 20,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "759050a0cab0dd8e0b79de4bf926a123045c1759",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d61783103edb76cd4e446e6537d79be06114cfe6",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3f2d8751a0227ca0b5c9e7e00c94813fd54a7fec",
+   "status": "ok",
+   "exit": 0,
+   "files": 10,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "feb4e163516dcf344415e742d275f4b39ff4a062",
+   "status": "ok",
+   "exit": 0,
+   "files": 582,
+   "findings": [
+    {
+     "path": "cmd/agent/main.go",
+     "kind": "both-edited",
+     "symbol": "run",
+     "side": null,
+     "message": "both sides edited `run`; the combined change was never seen by either side, review it",
+     "line": 78
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "d513177e119ce076bb5dbeb77088debd3897f90d",
+   "status": "ok",
+   "exit": 0,
+   "files": 29,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "11f4b2550ab3317ddc7d18bad23db673a3a5bb14",
+   "status": "ok",
+   "exit": 0,
+   "files": 391,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "a540000ff8add9e6cd3042755ba60dca127f54f6",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b31c7b8a7b63aa9eabc42483999fddec59c2cafe",
+   "status": "ok",
+   "exit": 0,
+   "files": 35,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "8d87d3b8d0913c8918a903de75a46a95454e3a2a",
+   "status": "ok",
+   "exit": 0,
+   "files": 36,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

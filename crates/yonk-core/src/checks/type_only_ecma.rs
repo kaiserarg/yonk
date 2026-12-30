@@ -7,7 +7,13 @@
 //! The same happens without a change to the import when the declaration itself
 //! stops being a value: one side turns `export enum E` or `export class K` into
 //! a type alias or an interface, and the other adds `E.A` or `new K()` in a file
-//! that imports the name through a relative path (bead yonk-1lp83.303).
+//! that imports the name through a relative path (bead yonk-1lp83.303). The
+//! import may be by name (`import { E } from "./a"`), of the whole module
+//! (`import * as a from "./a"`, then `a.E.A`), or of `E` from a file of the
+//! merge that says `export { E } from "./a"` and has no other `E` (bead
+//! yonk-r4tix). A namespace name that is used for anything but `a.x` gives no
+//! finding through that namespace; the file's other imports, and other files,
+//! are still judged.
 //!
 //! Names are compared without resolving scopes. So a use this module does not
 //! know, such as a parameter or a local that may shadow the import, makes the
@@ -22,7 +28,12 @@
 //!   value;
 //! - `enum E {}` with a separate `export { E }`, `declare enum` and
 //!   `declare class`, and default exports;
-//! - default and namespace imports, `import x = require()`, and re-exports;
+//! - default imports and `import x = require()`;
+//! - a re-exporting file that neither side changed, as it is not in the merge;
+//! - `a["E"]` and `const { E } = a` of a namespace import;
+//! - `export * from`, `export * as`, a re-export under another name, a separate
+//!   `import` and `export`, a second re-export, and a namespace import of the
+//!   re-exporting file;
 //! - `./a` for `a/index.ts`, as an `a.ts` outside the merge would win, and path
 //!   aliases;
 //! - importers in JavaScript or outside the merge.
@@ -407,7 +418,12 @@ fn used_as_value<'a>(
         }
         let tree = g.tree(v)?;
         for local in locals(files, g, home, &tree, v, name)? {
-            if !uses(&tree, g.src[v], local)?.is_empty() {
+            // A use beside `f(a)` is still a use.
+            let Some(found) = local.uses(&tree, g.src[v], name, true) else {
+                local.skip()?;
+                continue;
+            };
+            if !found.is_empty() {
                 return Some(true);
             }
         }
@@ -432,8 +448,11 @@ fn added_use<'a>(
         let bound = imports(&tree, g.src[v])?;
         let mut found = Vec::new();
         for local in locals(files, g, home, &tree, v, name)? {
-            if bound.get(local).is_some_and(|b| *b == [false]) {
-                found.push((local, uses(&tree, g.src[v], local)?));
+            if bound.get(local.name).is_some_and(|b| *b == [false]) {
+                match local.uses(&tree, g.src[v], name, false) {
+                    Some(uses) => found.push((local, uses)),
+                    None => local.skip()?,
+                }
             }
         }
         Some(found)
@@ -447,10 +466,17 @@ fn added_use<'a>(
         let Some((_, after)) = after.iter().find(|(l, _)| *l == local) else {
             continue;
         };
-        if !uses(&*g.tree(x)?, g.src[x], local)?.is_empty() {
+        let Some(typed) = local.uses(&*g.tree(x)?, g.src[x], name, false) else {
+            local.skip()?;
+            continue;
+        };
+        if !typed.is_empty() {
             continue;
         }
-        let before = uses(&*g.tree(BASE)?, g.src[BASE], local)?;
+        let Some(before) = local.uses(&*g.tree(BASE)?, g.src[BASE], name, false) else {
+            local.skip()?;
+            continue;
+        };
         // The enum's or class' lost member may be reported already.
         let known = |member: &str| {
             out.iter().any(|o| {
@@ -470,8 +496,41 @@ fn added_use<'a>(
     None
 }
 
+/// A name under which a file imports what may be used.
+#[derive(Clone, Copy, PartialEq)]
+struct Local<'s> {
+    name: &'s str,
+    /// The name of a whole module, as `a` in `import * as a`.
+    namespace: bool,
+}
+
+impl<'s> Local<'s> {
+    /// Each use as a value of what `self` gives access to as `imported`.
+    /// `passed_on`: see [`member_uses`].
+    fn uses(
+        self,
+        tree: &Tree,
+        src: &'s str,
+        imported: &str,
+        passed_on: bool,
+    ) -> Option<Vec<Found<'s>>> {
+        if self.namespace {
+            member_uses(tree, src, self.name, imported, passed_on)
+        } else {
+            uses(tree, src, self.name)
+        }
+    }
+
+    /// What to do when [`uses`](Self::uses) can't tell: `Some` to leave out a
+    /// namespace and go on, as it says nothing about the other locals, and
+    /// `None` to give up on a name.
+    fn skip(self) -> Option<()> {
+        self.namespace.then_some(())
+    }
+}
+
 /// The local names under which version `v` of `g`, with the syntax tree `tree`,
-/// imports `home`'s `name`.
+/// imports `home`'s `name`, or the whole of `home`.
 fn locals<'a>(
     files: &[FileAnalysis<'a>],
     g: &FileAnalysis<'a>,
@@ -479,10 +538,102 @@ fn locals<'a>(
     tree: &Tree,
     v: usize,
     name: &str,
-) -> Option<Vec<&'a str>> {
+) -> Option<Vec<Local<'a>>> {
     let mut found = named_imports(tree, g.src[v])?;
-    found.retain(|(_, imported, source)| *imported == name && leads_to(files, g, source, home));
-    Some(found.into_iter().map(|(local, ..)| local).collect())
+    found.retain(|(_, imported, source)| {
+        *imported == name
+            && (leads_to(files, g, source, home)
+                || files.iter().any(|via| {
+                    !std::ptr::eq(via, g)
+                        && leads_to(files, g, source, via)
+                        && reexports(files, via, home, v, name)
+                }))
+    });
+    let named = found.into_iter().map(|(local, ..)| Local {
+        name: local,
+        namespace: false,
+    });
+    let mut namespaces = namespace_imports(tree, g.src[v])?;
+    namespaces.retain(|(_, source)| leads_to(files, g, source, home));
+    let namespaces = namespaces.into_iter().map(|(local, _)| Local {
+        name: local,
+        namespace: true,
+    });
+    Some(named.chain(namespaces).collect())
+}
+
+/// Whether version `v` of `via` says `export { name } from` of `home`, and has
+/// no other identifier `name`, such as a declaration or an import of its own.
+fn reexports<'a>(
+    files: &[FileAnalysis<'a>],
+    via: &FileAnalysis<'a>,
+    home: &FileAnalysis<'a>,
+    v: usize,
+    name: &str,
+) -> bool {
+    let src = via.src[v];
+    if std::ptr::eq(via, home)
+        || !is_ts_code(via)
+        || !mentions(src, name)
+        || !mentions(src, "from")
+        || src.contains("declare module")
+        || !via.tree_ok(v)
+    {
+        return false;
+    }
+    let Some(tree) = via.tree(v) else {
+        return false;
+    };
+    let (mut spelled, mut from_home) = (0, false);
+    walk(&tree, |node| {
+        let identifier = matches!(
+            node.kind(),
+            "identifier"
+                | "type_identifier"
+                | "shorthand_property_identifier"
+                | "shorthand_property_identifier_pattern"
+        );
+        if !identifier || src.get(node.byte_range()) != Some(name) {
+            return;
+        }
+        spelled += 1;
+        let spec = node.parent().filter(|s| {
+            s.kind() == "export_specifier"
+                && s.child_by_field_name("name") == Some(node)
+                && s.child_by_field_name("alias").is_none()
+                && !has(*s, "type")
+        });
+        let statement = spec
+            .and_then(|s| s.parent())
+            .and_then(|clause| clause.parent())
+            .filter(|s| s.kind() == "export_statement" && !has(*s, "type"));
+        from_home |= statement
+            .and_then(|s| s.child_by_field_name("source"))
+            .and_then(|source| plain_string(source, src))
+            .is_some_and(|source| leads_to(files, via, source, home));
+    });
+    spelled == 1 && from_home
+}
+
+/// The local name and source of each top-level `import * as`.
+fn namespace_imports<'s>(tree: &Tree, src: &'s str) -> Option<Vec<(&'s str, &'s str)>> {
+    let mut out = Vec::new();
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    for statement in root.named_children(&mut cursor) {
+        let namespace =
+            child(statement, "import_clause").and_then(|c| child(c, "namespace_import"));
+        let Some(namespace) = namespace.filter(|_| statement.kind() == "import_statement") else {
+            continue;
+        };
+        let source = statement.child_by_field_name("source")?;
+        let Some(source) = plain_string(source, src) else {
+            continue;
+        };
+        let local = child(namespace, "identifier")?;
+        out.push((src.get(local.byte_range())?, source));
+    }
+    Some(out)
 }
 
 /// The local name, imported name and source of each name that the top-level
@@ -642,27 +793,89 @@ fn uses<'s>(tree: &Tree, src: &'s str, name: &str) -> Option<Vec<Found<'s>>> {
                 | "shorthand_property_identifier"
                 | "shorthand_property_identifier_pattern"
         );
-        if !identifier || out.is_none() || src.get(node.byte_range()) != Some(name) {
-            return;
-        }
-        match classify(node, name) {
-            Use::Harmless => {}
-            Use::Value(code) => match (src.get(code.byte_range()), &mut out) {
-                (Some(code), Some(uses)) => uses.push(Found {
-                    code,
-                    line: node.start_position().row + 1,
-                    member: node
-                        .parent()
-                        .filter(|p| p.kind() == "member_expression")
-                        .and_then(|p| p.child_by_field_name("property"))
-                        .and_then(|p| src.get(p.byte_range())),
-                }),
-                _ => out = None,
-            },
-            Use::Unknown => out = None,
+        if identifier && src.get(node.byte_range()) == Some(name) {
+            judge(&mut out, src, node, name);
         }
     });
     out
+}
+
+/// [`uses`] for `namespace.name`. `None` too when the namespace's name is used
+/// for anything but reading a member of it, or a type. With `passed_on`, it may
+/// also be read as a whole, as in `f(a)`, which declares no other `a`.
+fn member_uses<'s>(
+    tree: &Tree,
+    src: &'s str,
+    namespace: &str,
+    name: &str,
+    passed_on: bool,
+) -> Option<Vec<Found<'s>>> {
+    let mut out = Some(Vec::new());
+    walk(tree, |node| {
+        let identifier = matches!(
+            node.kind(),
+            "identifier"
+                | "type_identifier"
+                | "shorthand_property_identifier"
+                | "shorthand_property_identifier_pattern"
+        );
+        if !identifier || src.get(node.byte_range()) != Some(namespace) {
+            return;
+        }
+        let Some(parent) = node.parent() else {
+            out = None;
+            return;
+        };
+        match parent.kind() {
+            "namespace_import" | "nested_type_identifier" | "type_query" => {}
+            "member_expression" if parent.child_by_field_name("object") == Some(node) => {
+                let member = parent.child_by_field_name("property");
+                if member.and_then(|m| src.get(m.byte_range())) == Some(name) {
+                    judge(&mut out, src, parent, name);
+                }
+            }
+            // `<a>` is an HTML element, whatever `a` is.
+            "jsx_opening_element" | "jsx_closing_element" | "jsx_self_closing_element"
+                if parent.child_by_field_name("name") == Some(node)
+                    && namespace.starts_with(char::is_lowercase) => {}
+            _ if passed_on && reads_whole(node, parent) => {}
+            _ => out = None,
+        }
+    });
+    out
+}
+
+/// Whether the identifier `node` reads the value of its name, and so declares
+/// nothing.
+fn reads_whole(node: Node, parent: Node) -> bool {
+    let is = |field: &str| parent.child_by_field_name(field) == Some(node);
+    node.kind() == "shorthand_property_identifier"
+        || match parent.kind() {
+            "arguments" | "array" | "return_statement" | "spread_element" => true,
+            "subscript_expression" => is("object"),
+            "variable_declarator" | "pair" => is("value"),
+            _ => false,
+        }
+}
+
+/// Add to `out` what `node`, which stands for the imported `name`, is.
+fn judge<'s>(out: &mut Option<Vec<Found<'s>>>, src: &'s str, node: Node, name: &str) {
+    match classify(node, name) {
+        Use::Harmless => {}
+        Use::Value(code) => match (src.get(code.byte_range()), out.as_mut()) {
+            (Some(code), Some(uses)) => uses.push(Found {
+                code,
+                line: node.start_position().row + 1,
+                member: node
+                    .parent()
+                    .filter(|p| p.kind() == "member_expression")
+                    .and_then(|p| p.child_by_field_name("property"))
+                    .and_then(|p| src.get(p.byte_range())),
+            }),
+            _ => *out = None,
+        },
+        Use::Unknown => *out = None,
+    }
 }
 
 fn classify<'t>(node: Node<'t>, name: &str) -> Use<'t> {

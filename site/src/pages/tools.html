@@ -1,0 +1,61 @@
+<!-- title: Tools: give every agent the repo by function | Yonk -->
+<!-- description: Commands for parallel coding agents: claim a function, see collisions before an edit, edit and rename by name, find duplicates across branches and run only the tests a change reaches. -->
+<section class="band intro" aria-labelledby="page-title">
+  <h1 id="page-title">The cheapest conflict is the one nobody starts</h1>
+  <p>Yonk knows your code by function, so agents can use it before they merge. They see who is working where, read only what they need, and test only what they touched.</p>
+  <div class="keys"><span class="who a">Agent A</span> <span class="who b">Agent B</span> <span class="small">Two agents, two worktrees, one repo. All output below is real.</span></div>
+</section>
+
+<div class="band tight runs">
+  <section class="split start" aria-labelledby="plan">
+    <div class="lead"><h2 id="plan">Hand out work that won&rsquo;t collide</h2><p>Give Yonk the task list before anyone starts. It finds the tasks that change the same function, and says which can run side by side.</p><p><a class="more" href="{{ROOT}}docs/cli/plan/">yonk plan</a></p></div>
+    {{TOOL_PLAN}}
+  </section>
+  <section class="split start" aria-labelledby="claim">
+    <div class="lead"><h2 id="claim">Claim the work</h2><p>An agent names the function it is about to change. The next one to ask is told who has it, and picks something else.</p><p>Claims live in the repo&rsquo;s Git directory and expire after two hours. <code>--sync</code> shares them between machines through your Git remote.</p><p><a class="more" href="{{ROOT}}docs/cli/claim/">yonk claim</a></p></div>
+    {{TOOL_CLAIM}}
+  </section>
+  <section class="split start" aria-labelledby="radar">
+    <div class="lead"><h2 id="radar">See a collision early</h2><p>Agent A has already committed a change to <code>total</code>. Before Agent B edits it, Yonk shows the other version.</p><p>With <code>yonk init --agent</code> this runs by itself before each edit in Claude Code, Codex and Cursor.</p><p><a class="more" href="{{ROOT}}docs/cli/radar/">yonk radar</a></p></div>
+    {{TOOL_RADAR}}
+  </section>
+  <section class="split start" aria-labelledby="read">
+    <div class="lead"><h2 id="read">Read less</h2><p><code>outline</code> lists a file in a few lines. <code>context</code> gives one function, everyone who calls it, and the tests that reach it. An agent can skip the other files.</p><p><a class="more" href="{{ROOT}}docs/cli/context/">yonk context</a></p></div>
+    {{TOOL_READ}}
+  </section>
+  <section class="split start" aria-labelledby="edit">
+    <div class="lead"><h2 id="edit">Edit by name</h2><p>Send the new function and say which one it replaces. There is no old text to quote back. Yonk parses the file first and refuses an edit that would break it.</p><p><a class="more" href="{{ROOT}}docs/cli/edit/">yonk edit</a></p></div>
+    {{TOOL_EDIT}}
+  </section>
+  <section class="split start" aria-labelledby="refactor">
+    <div class="lead"><h2 id="refactor">Rename across branches</h2><p>One command renames a function and every caller. Keep the line it prints in your commit message, and Yonk repeats the rename on calls that other branches bring in later.</p><p><a class="more" href="{{ROOT}}docs/cli/refactor/">yonk refactor</a></p></div>
+    {{TOOL_REFACTOR}}
+  </section>
+  <section class="split start" aria-labelledby="dupes">
+    <div class="lead"><h2 id="dupes">Spot the helper written twice</h2><p>Two agents needed a slug, and each wrote one. The names differ, the code does not. Yonk compares structure across worktrees and branches.</p><p><a class="more" href="{{ROOT}}docs/cli/dupes/">yonk dupes</a></p></div>
+    {{TOOL_DUPES}}
+  </section>
+  <section class="split start" aria-labelledby="verify">
+    <div class="lead"><h2 id="verify">Run the tests that matter</h2><p>Yonk follows the change to the tests that can reach it. It works with Vitest, Jest, Bun, pytest, <code>go test</code>, <code>cargo test</code> and JUnit.</p><p>Try <code>yonk verify --learn</code> in CI first. It still runs every test, and reports any failure that skipping would have missed.</p><p><a class="more" href="{{ROOT}}docs/cli/verify/">yonk verify</a></p></div>
+    {{TOOL_VERIFY}}
+  </section>
+</div>
+
+<section class="grey" aria-labelledby="rest-title"><div class="band">
+  <div class="lead wide">
+    <h2 id="rest-title">The rest of the day</h2>
+    <p>Shorter output for the commands an agent runs all the time, and a way back when something goes wrong.</p>
+  </div>
+  <dl class="grid3">
+    <div><dt><a href="{{ROOT}}docs/cli/orient/">yonk orient</a></dt><dd>Where an agent starts: branch, changed functions, other agents&rsquo; claims and open conflicts, in about 150 tokens.</dd></div>
+    <div><dt><a href="{{ROOT}}docs/cli/headsup/">yonk headsup</a></dt><dd>Tells other agents when a function their code uses has changed.</dd></div>
+    <div><dt><a href="{{ROOT}}docs/cli/run/">yonk run</a></dt><dd>Runs the tests and prints a summary and the first lines of each failure, not the whole log.</dd></div>
+    <div><dt><a href="{{ROOT}}docs/cli/conflicts/">yonk conflicts</a></dt><dd>A real conflict, cut down to the function: base, both sides, and the commits behind them.</dd></div>
+    <div><dt><a href="{{ROOT}}docs/cli/resolve/">yonk resolve</a></dt><dd>Fixes one conflicted function, checks the file again and stages it.</dd></div>
+    <div><dt><a href="{{ROOT}}docs/cli/undo/">yonk undo</a></dt><dd>Takes back the last Yonk command that changed the repo.</dd></div>
+    <div><dt><a href="{{ROOT}}docs/cli/sync/">yonk sync</a></dt><dd>Brings a branch up to date with main, then runs the checks.</dd></div>
+    <div><dt><a href="{{ROOT}}docs/cli/land/">yonk land</a></dt><dd>Syncs, runs your check, pushes and opens the pull request.</dd></div>
+    <div><dt><a href="{{ROOT}}docs/cli/env/">yonk env</a></dt><dd>Starts your Compose services for each worktree, on ports that don&rsquo;t clash.</dd></div>
+  </dl>
+  <p class="after"><a class="more" href="{{ROOT}}queue/">Land it with the merge queue</a> <a class="more" href="{{ROOT}}docs/cli/">All {{COMMAND_COUNT}} commands</a></p>
+</div></section>

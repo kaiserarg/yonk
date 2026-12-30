@@ -1,0 +1,97 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "thanos-io/thanos",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [],
+ "sample": [
+  {
+   "merge": "050d688f477ba0313f078672c2499eea75c5bb51",
+   "status": "ok",
+   "exit": 0,
+   "files": 33,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "200c4753ab7f2f22c694efdd7d2684abd826ac79",
+   "status": "ok",
+   "exit": 0,
+   "files": 29,
+   "findings": [
+    {
+     "path": "pkg/cacheutil/redis_client.go",
+     "kind": "both-edited",
+     "symbol": "NewRedisClientWithConfig",
+     "side": null,
+     "message": "both sides edited `NewRedisClientWithConfig`; the combined change was never seen by either side, review it",
+     "line": 180
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "ca2e23ffb5551feb9688c4379a19bcdf4118a275",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "9623c276f137280a1021f9e7d5b0cfa649560c71",
+   "status": "ok",
+   "exit": 0,
+   "files": 19,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b3645c80170e5e445191d80631b278fefd9abd6f",
+   "status": "ok",
+   "exit": 0,
+   "files": 8,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e3bceed5d7f25e4454a20c3e1f18196db41705fc",
+   "status": "ok",
+   "exit": 0,
+   "files": 17,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c5112be829af6965a94a165113906ed892c45001",
+   "status": "ok",
+   "exit": 0,
+   "files": 7,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "23063063f5e565be300c513d98aaa950ad538437",
+   "status": "ok",
+   "exit": 0,
+   "files": 12,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "60533e4a22e91ee4fb5765c15b4373993dacbe7c",
+   "status": "ok",
+   "exit": 0,
+   "files": 3,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2a5a856e34adb2653dda700c4d87637236afb2dd",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

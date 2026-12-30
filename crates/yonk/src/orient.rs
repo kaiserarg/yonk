@@ -37,6 +37,8 @@
 //!
 //! `--from-hook gemini` and `--from-hook cursor` wrap the text brief in
 //! the selected harness's session-start JSON response without reading stdin.
+//! That response is one line, which `--budget` cannot trim, so the brief is
+//! capped inside it: at `--budget` tokens, else at 300.
 
 use std::borrow::Cow;
 use std::io::Write;
@@ -44,12 +46,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{bail, Context, Result};
-use clap::Args;
+use clap::{Args, Parser};
 use serde_json::{json, Value};
 use yonk_core::claims::{self, Claim};
 
 /// Commits listed under `log:`.
 const LOG_COMMITS: usize = 5;
+
+/// The cap on a `--from-hook` response without `--budget`, in tokens: what
+/// the Claude Code and Codex hooks pass.
+const HOOK_TOKENS: u64 = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Hook {
@@ -96,7 +102,12 @@ pub fn run(args: OrientArgs) -> Result<ExitCode> {
         git(&cwd, &["rev-parse", "--show-toplevel"]).context("not inside a git repository")?;
     let top = PathBuf::from(top);
     let brief = collect(&top)?;
-    let out = output(&args, &brief);
+    // The global `--budget`, which `OrientArgs` does not carry.
+    let budget = args
+        .from_hook
+        .and_then(|_| crate::Cli::try_parse_from(std::env::args_os()).ok())
+        .and_then(|cli| cli.out.budget);
+    let out = output(&args, &brief, budget);
     let mut stdout = std::io::stdout().lock();
     // A closed pipe (`yonk orient | head -1`) is not an error.
     let _ = writeln!(stdout, "{out}");
@@ -104,7 +115,7 @@ pub fn run(args: OrientArgs) -> Result<ExitCode> {
 }
 
 /// What the command prints, without the final line break.
-fn output(args: &OrientArgs, brief: &Brief) -> String {
+fn output(args: &OrientArgs, brief: &Brief, budget: Option<u64>) -> String {
     // Only line breaks: a file name on the last line may end in a space.
     let text = || {
         let mut text = render(brief);
@@ -112,13 +123,46 @@ fn output(args: &OrientArgs, brief: &Brief) -> String {
         text
     };
     if let Some(hook) = args.from_hook {
-        // Keep the response on one line so --budget cannot split the JSON.
-        hook_envelope(hook, &text()).to_string()
+        hook_response(hook, &text(), budget.unwrap_or(HOOK_TOKENS))
     } else if args.json {
         crate::json_out::stamp("orient", to_json(brief)).to_string()
     } else {
         text()
     }
+}
+
+/// The hook's response: one line, so `--budget`, which cuts between lines,
+/// cannot split the JSON and so cannot trim it either. The cap is applied
+/// here: trailing lines of the brief are left out, and counted, until the
+/// response and its line break fit in `tokens` (about 4 bytes each). The
+/// first line always stays.
+fn hook_response(hook: Hook, brief: &str, tokens: u64) -> String {
+    let max = usize::try_from(tokens.saturating_mul(4)).unwrap_or(usize::MAX);
+    let full = hook_envelope(hook, brief).to_string();
+    let lines: Vec<&str> = brief.split('\n').collect();
+    if full.len() < max || lines.len() < 2 {
+        return full;
+    }
+    // The bytes `s` takes inside a JSON string.
+    let escaped = |s: &str| Value::from(s).to_string().len() - 2;
+    let note = |n: usize| {
+        let s = if n == 1 { "" } else { "s" };
+        format!("... {n} more line{s}; run `yonk orient`")
+    };
+    // `used`: the envelope holding the first `keep` lines.
+    let mut used = hook_envelope(hook, lines[0]).to_string().len();
+    let mut keep = 1;
+    while keep + 1 < lines.len() {
+        let next = used + escaped("\n") + escaped(lines[keep]);
+        let tail = escaped("\n") + escaped(&note(lines.len() - keep - 1));
+        if next + tail >= max {
+            break;
+        }
+        used = next;
+        keep += 1;
+    }
+    let cut = format!("{}\n{}", lines[..keep].join("\n"), note(lines.len() - keep));
+    hook_envelope(hook, &cut).to_string()
 }
 
 fn hook_envelope(hook: Hook, brief: &str) -> Value {
@@ -220,7 +264,8 @@ fn other_claims(top: &Path, paths: &[&str]) -> Vec<Claim> {
     let Ok(live) = board.who(None, claims::now_secs()) else {
         return Vec::new();
     };
-    let me = crate::claim_board::env_agent().unwrap_or_else(|| top.display().to_string());
+    let me = crate::claim_board::env_agent()
+        .unwrap_or_else(|| crate::claim_board::cwd_default_agent_id(&top.display().to_string()));
     let mut out: Vec<Claim> = live
         .into_iter()
         .filter(|c| c.agent != me && paths.contains(&c.path.as_str()))
@@ -556,10 +601,54 @@ mod tests {
                 panic!("expected orient")
             };
             assert_eq!(args.from_hook, Some(hook));
-            let line = output(&args, &b);
+            let line = output(&args, &b, None);
             assert!(!line.contains('\n'));
             assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn hook_response_is_capped_at_a_line() {
+        // Quotes and backslashes take more bytes in JSON than in the brief.
+        let lines: Vec<String> = (0..200).map(|i| format!("M \"a\\{i}é.js\"")).collect();
+        let text = lines.join("\n");
+        for hook in [Hook::Gemini, Hook::Cursor] {
+            let full = hook_envelope(hook, &text).to_string();
+            for tokens in [1, 40, 100, 300, 1000, full.len() as u64 / 4, u64::MAX] {
+                let line = hook_response(hook, &text, tokens);
+                let fits = (full.len() as u64) < tokens.saturating_mul(4);
+                assert_eq!(line == full, fits, "{tokens}");
+                if fits {
+                    continue;
+                }
+                let v: Value = serde_json::from_str(&line).unwrap();
+                let got = match hook {
+                    Hook::Gemini => &v["hookSpecificOutput"]["additionalContext"],
+                    Hook::Cursor => &v["additional_context"],
+                };
+                let (kept, note) = got.as_str().unwrap().rsplit_once('\n').unwrap();
+                let keep = kept.split('\n').count();
+                assert_eq!(kept, lines[..keep].join("\n"), "whole leading lines");
+                let left = lines.len() - keep;
+                assert_eq!(note, format!("... {left} more lines; run `yonk orient`"));
+                // Within the cap, unless not even the first line is.
+                assert!(keep == 1 || (line.len() as u64) < tokens * 4, "{tokens}");
+                // And no further line would have fit.
+                let more = format!(
+                    "{}\n... {} more lines; run `yonk orient`",
+                    lines[..=keep].join("\n"),
+                    left - 1
+                );
+                let longer = hook_envelope(hook, &more).to_string();
+                assert!(left < 3 || longer.len() as u64 >= tokens * 4, "{tokens}");
+            }
+        }
+        // A lone line is never cut.
+        let one = "x".repeat(5000);
+        assert_eq!(
+            hook_response(Hook::Cursor, &one, 1),
+            hook_envelope(Hook::Cursor, &one).to_string()
+        );
     }
 
     #[test]
@@ -742,6 +831,7 @@ mod tests {
                         from_hook,
                     },
                     &b,
+                    None,
                 )
             };
             assert_eq!(out(None), want);
@@ -1135,7 +1225,7 @@ mod property_tests {
             ),
             (Hook::Cursor, json!({"additional_context": text})),
         ] {
-            let line = output(&args(false, Some(hook)), b);
+            let line = output(&args(false, Some(hook)), b, Some(u64::MAX));
             prop_assert!(!line.contains('\n'), "{:?}", line);
             let got: Value =
                 serde_json::from_str(&line).map_err(|e| TestCaseError::fail(e.to_string()))?;
@@ -1169,7 +1259,7 @@ mod property_tests {
             }));
 
             // The text, line by line.
-            let text = output(&args(false, None), &b);
+            let text = output(&args(false, None), &b, None);
             prop_assert_eq!(render(&b), format!("{text}\n"));
             let lines: Vec<&str> = text.split('\n').collect();
             let summary = usize::from(untracked > 0 || files.is_empty());
@@ -1242,7 +1332,7 @@ mod property_tests {
             }
 
             // The JSON: the same facts, every name as it is.
-            let doc: Value = serde_json::from_str(&output(&args(true, None), &b))
+            let doc: Value = serde_json::from_str(&output(&args(true, None), &b, None))
                 .map_err(|e| TestCaseError::fail(e.to_string()))?;
             let claims: Vec<Value> = extras
                 .claims
@@ -1375,14 +1465,14 @@ mod property_tests {
             let want = 1 + tracked + summary + extras.lines();
             let b = extras.brief(status);
 
-            let text = output(&args(false, None), &b);
+            let text = output(&args(false, None), &b, None);
             prop_assert_eq!(text.split('\n').count(), want, "{}", text);
             prop_assert!(
                 !text.split('\n').any(|l| l.contains(is_break)),
                 "{:?}",
                 text
             );
-            let doc: Value = serde_json::from_str(&output(&args(true, None), &b))
+            let doc: Value = serde_json::from_str(&output(&args(true, None), &b, None))
                 .map_err(|e| TestCaseError::fail(e.to_string()))?;
             prop_assert_eq!(doc["files"].as_array().map(Vec::len), Some(tracked));
             prop_assert_eq!(&doc["untracked"], &json!(untracked));

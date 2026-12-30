@@ -3,20 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Yonk playground: semantic merge in your browser</title>
-<meta name="description" content="Paste base, ours and theirs and watch Yonk merge them function by function. Runs entirely in your browser (WebAssembly).">
+<title>Playground: try a merge in your browser | Yonk</title>
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0f1112">
+<meta name="description" content="Paste base, ours and theirs and compare Git's merge with Yonk's, function by function. Runs entirely in your browser (WebAssembly).">
+<link rel="canonical" href="https://kaiserarg.github.io/yonk/playground/">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<script src="../theme.js"></script>
+<link rel="stylesheet" href="../style.css">
 <link rel="stylesheet" href="playground.css">
 </head>
 <body>
-<header>
-  <h1><span class="logo">yonk</span> playground</h1>
-  <p class="tagline">Paste three versions of a file and watch Yonk merge them function by function.
-    Everything runs in your browser; nothing is uploaded.</p>
-</header>
+<a class="skip" href="#main">Skip to content</a>
+<svg class="sprite" width="0" height="0" aria-hidden="true"><symbol id="mark" viewBox="0 0 16 16"><path fill="currentColor" d="M10 0h3v1h-3zM9 1h5v1h-5zM9 2h2v1h-2zM12 2h1v1h-1zM9 3h5v1h-5zM9 4h3v1h-3zM9 5h3v1h-3zM9 6h3v1h-3zM0 7h1v1h-1zM9 7h3v1h-3zM0 8h2v1h-2zM7 8h5v1h-5zM0 9h12v1h-12zM0 10h13v1h-13zM0 11h4v1h-4zM9 11h4v1h-4zM1 12h4v1h-4zM8 12h4v1h-4zM2 13h9v1h-9z"/><path fill="#ff7a3d" d="M13 2h2v1h-2zM14 3h2v1h-2zM5 14h1v1h-1zM8 14h1v1h-1zM5 15h2v1h-2zM8 15h2v1h-2z"/></symbol></svg>
+<header class="dark"><div class="band top">
+  <a class="brand" href="../" aria-label="Yonk home"><svg class="mark" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><use href="#mark"/></svg><span>yonk</span></a>
+  <nav aria-label="Main"><details class="menu"><summary aria-current="true">Product</summary><div class="drop"><a href="../checks/"><strong>Checks</strong> <span>Breaks that Git merges without a word</span></a><a href="../queue/"><strong>Merge queue</strong> <span>Pull requests tested together, then landed</span></a><a href="../tools/"><strong>Agent tools</strong> <span>Claims, edits and tests by function</span></a><a href="../playground/" aria-current="page"><strong>Playground</strong> <span>Try a merge in the browser</span></a></div></details> <a href="../benchmark/">Benchmark</a> <a href="../docs/">Docs</a></nav>
+  <div class="actions"><button class="theme" type="button" hidden aria-label="Use light theme"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.200" fill="none" stroke="currentColor" stroke-width="1.600"/><path d="M10 2.800a7.200 7.200 0 0 1 0 14.400Z" fill="currentColor"/></svg></button><a href="https://github.com/kaiserarg/yonk">GitHub</a><a class="button" href="../#install">Install</a></div>
+</div></header>
+
+<main id="main" class="band play">
+<div class="intro">
+  <h1>Try a merge</h1>
+  <p>Pick an example or paste your own three versions of a file. Yonk and Git merge them side by side, as you type. Nothing is uploaded.</p>
+</div>
 
 <section class="controls" aria-label="Merge settings">
-  <label>Example
+  <label class="grow">Example
     <select id="example"><option value="">(your own)</option></select>
   </label>
   <label>File name
@@ -29,34 +42,51 @@
       <option value="zdiff3">zdiff3</option>
     </select>
   </label>
+  <button id="clear" type="button" class="quiet">Clear</button>
   <button id="share" type="button">Copy share link</button>
   <span id="share-status" role="status" aria-live="polite"></span>
 </section>
 
-<main>
-  <div class="inputs">
-    <label class="pane"><span class="pane-title">Base <small>(common ancestor)</small></span>
-      <textarea id="base" spellcheck="false"></textarea></label>
-    <label class="pane"><span class="pane-title">Ours</span>
-      <textarea id="ours" spellcheck="false"></textarea></label>
-    <label class="pane"><span class="pane-title">Theirs</span>
-      <textarea id="theirs" spellcheck="false"></textarea></label>
-  </div>
-  <section class="result" aria-label="Merge result">
-    <div class="pane-title">Merged
-      <span id="status" class="badge" role="status" aria-live="polite">loading…</span>
-      <span id="compare" class="compare"></span>
-    </div>
-    <pre id="merged" tabindex="0"></pre>
-    <div class="pane-title">Semantic checks</div>
-    <ul id="findings"></ul>
+<div class="inputs">
+  <label class="pane ours"><span class="pane-title">Agent A <small>ours</small></span>
+    <textarea id="ours" spellcheck="false"></textarea></label>
+  <label class="pane"><span class="pane-title">Before <small>base, what both started from</small></span>
+    <textarea id="base" spellcheck="false"></textarea></label>
+  <label class="pane theirs"><span class="pane-title">Agent B <small>theirs</small></span>
+    <textarea id="theirs" spellcheck="false"></textarea></label>
+</div>
+
+<div class="results">
+  <section class="pane" aria-labelledby="git-name">
+    <div class="pane-title"><h2 id="git-name">Git</h2>
+      <span id="git-status" class="badge">loading</span></div>
+    <pre id="git-merged" tabindex="0" role="region" aria-label="Git's result"></pre>
   </section>
+  <section class="pane" aria-labelledby="yonk-name">
+    <div class="pane-title"><h2 id="yonk-name">Yonk</h2>
+      <span id="status" class="badge" role="status" aria-live="polite">loading</span></div>
+    <pre id="merged" tabindex="0" role="region" aria-label="Yonk's result"></pre>
+  </section>
+</div>
+
+<section class="checks" aria-labelledby="checks-name">
+  <h2 id="checks-name">Checks</h2>
+  <ul id="findings"></ul>
+  <p class="small"><span id="compare"></span> <span id="version"></span></p>
+</section>
 </main>
 
-<footer>
-  <p>Languages: TypeScript, TSX, JavaScript, Python, Go; any other file name gets a line-by-line merge, like git.
-    The file name's extension picks the language.
-    <a href="https://github.com/kaiserarg/yonk">Yonk on GitHub</a> · <span id="version"></span></p>
+<footer class="dark">
+  <div class="band foot">
+    <div class="closing">
+      <h2>Fly in formation.</h2>
+      <a class="button" href="../#install">Install Yonk</a>
+    </div>
+    <div class="links">
+      <a class="brand" href="#main" aria-label="Back to top"><svg class="mark" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><use href="#mark"/></svg><span>yonk</span></a>
+      <nav aria-label="Footer"><div><h3>Product</h3><ul><li><a href="../checks/">Checks</a></li><li><a href="../queue/">Merge queue</a></li><li><a href="../tools/">Agent tools</a></li><li><a href="../playground/">Playground</a></li></ul></div><div><h3>Learn</h3><ul><li><a href="../docs/">Docs</a></li><li><a href="../docs/cli/">Commands</a></li><li><a href="../benchmark/">Benchmark</a></li><li><a href="../docs/comparison/">Comparison</a></li></ul></div><div><h3>Project</h3><ul><li><a href="https://github.com/kaiserarg/yonk">GitHub</a></li><li><a href="https://github.com/kaiserarg/yonk/blob/main/CHANGELOG.md">Changelog</a></li><li><a href="https://github.com/kaiserarg/yonk/blob/main/SECURITY.md">Security</a></li><li><a href="../llms.txt">llms.txt</a></li></ul></div></nav>
+    </div>
+  </div>
 </footer>
 <script type="module" src="playground.js"></script>
 </body>

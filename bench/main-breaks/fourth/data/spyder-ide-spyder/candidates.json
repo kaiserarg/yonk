@@ -1,0 +1,35 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "spyder-ide/spyder",
+ "head": "3b4af79887071c33d317f0b22fe58b56e3d37985",
+ "first_parent_commits": 669,
+ "matched": {
+  "repair": 1,
+  "revert": 0
+ },
+ "dropped": {
+  "old_target": 0,
+  "nothing_in_window": 0
+ },
+ "repair": [
+  {
+   "sha": "d6fbf35385a32fb9455b5d263142a50a6f5d35b6",
+   "group": "repair",
+   "pr": 23841,
+   "time": 1741210956,
+   "title": "PR: Fix running `test_update_outline` on CI",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "87521dbfe34afc3e507cc12e7038908500e8fec8",
+     "pr": 23876,
+     "hours_before": 25.2,
+     "title": "PR: Update Ubuntu to 22.04 because the 20.04 image will be removed (CI)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": []
+}

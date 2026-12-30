@@ -200,13 +200,17 @@ fn merged(dir: &Path, file: &str, out: &Output) -> Merged {
     }
 }
 
-/// Has the driver get git's label for the other side in a pick of `rev`.
-/// Before Git 2.44 `%Y` stays as it is, so the label is written out there.
-fn use_label(dir: &Path, rev: &str) {
+fn git_is_older_than_2_44(dir: &Path) -> bool {
     let version = String::from_utf8(git(dir, &["--version"]).stdout).unwrap();
     let mut parts = version.split_whitespace().nth(2).unwrap().split('.');
     let mut part = || parts.next().unwrap().parse::<u32>().unwrap();
-    let label = if (part(), part()) < (2, 44) {
+    (part(), part()) < (2, 44)
+}
+
+/// Has the driver get git's label for the other side in a pick of `rev`.
+/// Before Git 2.44 `%Y` stays as it is, so the label is written out there.
+fn use_label(dir: &Path, rev: &str) {
+    let label = if git_is_older_than_2_44(dir) {
         let id = String::from_utf8(git(dir, &["rev-parse", "--short", rev]).stdout).unwrap();
         format!("'{} (theirs)'", id.trim())
     } else {
@@ -393,6 +397,39 @@ fn a_cherry_pick_without_a_label_stays_as_it_was() {
 }
 
 #[test]
+fn each_of_several_cherry_picks_is_checked_without_a_label() {
+    // Git keeps the pick it is running first in `sequencer/todo`, with an
+    // abbreviated id.
+    let (count, close) = (service_with(COUNT), service_with(CLOSE));
+    let dir = repo(
+        "several",
+        &[
+            ("service.ts", SERVICE),
+            ("other.ts", SERVICE),
+            ("registry.ts", REGISTRY),
+        ],
+        &[
+            ("service.ts", Some(count.as_bytes())),
+            ("other.ts", Some(count.as_bytes())),
+            ("registry.ts", Some(REGISTRY_WITHOUT.as_bytes())),
+        ],
+        &[("service.ts", Some(close.as_bytes()))],
+    );
+    ok(&dir, &["checkout", "-q", "feature"]);
+    apply(&dir, &[("other.ts", Some(close.as_bytes()))], "second");
+    ok(&dir, &["checkout", "-q", "main"]);
+    let out = git(&dir, &["cherry-pick", "main..feature"]);
+    assert_kept(&merged(&dir, "service.ts", &out), "ours", "registry.ts");
+
+    // Resolved, and not to nothing, which would stop the sequence.
+    write(&dir, &[("service.ts", &format!("// resolved\n{count}"))]);
+    ok(&dir, &["add", "service.ts"]);
+    let editor = [("GIT_EDITOR", Path::new("true"))];
+    let out = git_env(&dir, &["cherry-pick", "--continue"], &editor);
+    assert_kept(&merged(&dir, "other.ts", &out), "ours", "registry.ts");
+}
+
+#[test]
 fn a_picked_merge_commit_stays_as_it_was() {
     // Two parents: what git merged against is not known.
     let dir = deleted_by_ours("mainline");
@@ -470,4 +507,65 @@ fn a_file_git_merges_clean_costs_no_git_call() {
             assert!(log.contains(call), "{how:?} {call}: {log}");
         }
     }
+}
+
+#[test]
+fn a_single_cherry_pick_is_checked_by_the_command_setup_installs() {
+    let dir = deleted_by_ours("setup-pick");
+    if git_is_older_than_2_44(&dir) {
+        eprintln!("skipped: git older than 2.44 does not expand %Y");
+        return;
+    }
+    // The installed command is a bare `yonk`, found on PATH.
+    let bin = Path::new(env!("CARGO_BIN_EXE_yonk")).parent().unwrap();
+    let old = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::iter::once(bin.to_owned()).chain(std::env::split_paths(&old));
+    let path = PathBuf::from(std::env::join_paths(dirs).unwrap());
+    let env = [("PATH", path.as_path())];
+    let setup = Command::new(env!("CARGO_BIN_EXE_yonk"))
+        .current_dir(&*dir)
+        .arg("setup")
+        .env("PATH", &path)
+        .env("HOME", &*dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", dir.join(".no-global-config"))
+        .output()
+        .expect("yonk runs");
+    assert!(setup.status.success(), "{setup:?}");
+    let out = git_env(&dir, &["cherry-pick", "feature"], &env);
+    assert!(!out.status.success(), "{out:?}");
+    assert_kept(&merged(&dir, "service.ts", &out), "ours", "registry.ts");
+}
+
+#[test]
+fn an_unexpanded_label_merges_as_before() {
+    // `%%Y` hands the driver a literal `%Y`, as git older than 2.44 does.
+    let driver = format!(
+        "{} merge --marker-size %L %O %A %B %P --theirs-label=%%Y",
+        env!("CARGO_BIN_EXE_yonk")
+    );
+    // A rebase's state still names the commit.
+    let dir = deleted_by_ours("unexpanded-rebase");
+    ok(&dir, &["config", "merge.yonk.driver", &driver]);
+    assert_kept(&pick(&dir, How::Rebase), "ours", "registry.ts");
+    // A single cherry-pick leaves none, so it is not checked.
+    let dir = deleted_by_ours("unexpanded-pick");
+    ok(&dir, &["config", "merge.yonk.driver", &driver]);
+    let out = git(&dir, &["cherry-pick", "feature"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_clean(&merged(&dir, "service.ts", &out), "unexpanded");
+}
+
+#[test]
+fn a_rebase_that_applies_patches_is_checked_with_the_label() {
+    // `git rebase --apply` labels the other side with the bare subject.
+    let dir = deleted_by_ours("apply-backend");
+    let driver = format!(
+        "{} merge --marker-size %L %O %A %B %P --theirs-label=%Y",
+        env!("CARGO_BIN_EXE_yonk")
+    );
+    ok(&dir, &["config", "merge.yonk.driver", &driver]);
+    let out = git(&dir, &["rebase", "--apply", "main", "feature"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert_kept(&merged(&dir, "service.ts", &out), "ours", "registry.ts");
 }

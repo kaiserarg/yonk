@@ -1,0 +1,220 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "vercel/ai",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [
+  {
+   "candidate": "53295a32ac206051b29f755cb17c22d0d6452ae7",
+   "merge": "d9e04cbbfc928a352c9ca14ca6834abcab4d8bef",
+   "pr": 22019,
+   "kind": "squash",
+   "base": "92e2a4b31bd7982e960c142de1081be3e112cea7",
+   "head": "6b836dc5cd7fabb23403560a0f84b4834ead9fcd",
+   "merge_base": "15f1a4d0531ac641a4a4d9cc602c0536c1906834",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 453,
+   "findings": [
+    {
+     "path": "packages/workflow/src/workflow-agent.test.ts",
+     "kind": "broken-reference",
+     "symbol": "streamTextIterator",
+     "side": "ours",
+     "message": "`streamTextIterator` was renamed or deleted by ours, but theirs added 3 uses of it that the merge kept",
+     "line": 4653
+    }
+   ],
+   "conflicts": [
+    "packages/workflow/src/workflow-agent.ts"
+   ]
+  },
+  {
+   "candidate": "4c24f8bdcfcdda9abba421e7b0c3102fe6ee0f9a",
+   "merge": "bfb756d839d435e3fd0afa22135c59d4587c79f2",
+   "pr": 13744,
+   "kind": "squash",
+   "base": "a0b0a0cb47bf17aaf7388296953a126c8c9e5432",
+   "head": "8cc10a88b5da11d52e006d84ac19a440c1b8ae79",
+   "merge_base": "429b88a791a3989a4c74dbf823664b79fd02b477",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 1853,
+   "findings": [
+    {
+     "path": "packages/openai-compatible/src/chat/convert-to-openai-compatible-chat-messages.ts",
+     "kind": "both-edited",
+     "symbol": "convertToOpenAICompatibleChatMessages",
+     "side": null,
+     "message": "both sides edited `convertToOpenAICompatibleChatMessages`; the combined change was never seen by either side, review it",
+     "line": 31
+    },
+    {
+     "path": "packages/openai/src/chat/convert-to-openai-chat-messages.ts",
+     "kind": "both-edited",
+     "symbol": "convertToOpenAIChatMessages",
+     "side": null,
+     "message": "both sides edited `convertToOpenAIChatMessages`; the combined change was never seen by either side, review it",
+     "line": 17
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "1e36b26e5582e4c6f6c5e3ef3e77e76cfc323bb2",
+   "merge": "6cca1126a3019f66e2943e9feb8ae42d15c76acd",
+   "pr": 15310,
+   "kind": "squash",
+   "base": "e67d80ed8f52648a83b33a48f244ed09c0484f1c",
+   "head": "bdfdddd80ac094376edbd091f4884191dc239706",
+   "merge_base": "334ae5dc77ad1320f26eec98136b5aec38086aa8",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 588,
+   "findings": [
+    {
+     "path": "packages/ai/src/generate-text/stream-text.test.ts",
+     "kind": "both-edited",
+     "symbol": "describe('streamText')",
+     "side": null,
+     "message": "both sides edited `describe('streamText')`; the combined change was never seen by either side, review it",
+     "line": null
+    },
+    {
+     "path": "packages/ai/src/generate-text/stream-text.ts",
+     "kind": "both-edited",
+     "symbol": "DefaultStreamTextResult.constructor",
+     "side": null,
+     "message": "both sides edited `DefaultStreamTextResult.constructor`; the combined change was never seen by either side, review it",
+     "line": 825
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "ed18394a4ecfbcae8ff88fdef7f27d72ecd987f5",
+   "merge": "23eb659f2c48dfff40336ec6c88356e4f40a0995",
+   "pr": 17782,
+   "kind": "squash",
+   "base": "e79bc7afdc1a040eda59312da15e1271bfa3e7c4",
+   "head": "9721521f2b28494b55d6f8cf1cdae3581c1f9915",
+   "merge_base": "8fcb72c3477ec8379b0d8773d38f64e71d4b0016",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 2658,
+   "findings": [
+    {
+     "path": "packages/openai-compatible/src/chat/openai-compatible-chat-language-model.ts",
+     "kind": "both-edited",
+     "symbol": "OpenAICompatibleChatLanguageModel.doGenerate",
+     "side": null,
+     "message": "both sides edited `OpenAICompatibleChatLanguageModel.doGenerate`; the combined change was never seen by either side, review it",
+     "line": 328
+    },
+    {
+     "path": "packages/openai-compatible/src/chat/openai-compatible-chat-language-model.ts",
+     "kind": "both-edited",
+     "symbol": "OpenAICompatibleChatLanguageModel.doStream",
+     "side": null,
+     "message": "both sides edited `OpenAICompatibleChatLanguageModel.doStream`; the combined change was never seen by either side, review it",
+     "line": 427
+    }
+   ],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "f20e6b4c9c94c4918cd5865b8ed497c9d9fd4463",
+   "status": "ok",
+   "exit": 0,
+   "files": 143,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "668b51d8be6a735f5a16342c583846491edc2539",
+   "status": "ok",
+   "exit": 0,
+   "files": 8,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "53f9cbf95ecd2d31a1578deb27801af4a8cc4d35",
+   "status": "ok",
+   "exit": 0,
+   "files": 245,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4a7dd4447e561f5c8252aaa45e702ce63e234940",
+   "status": "ok",
+   "exit": 0,
+   "files": 154,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "78fcb187275bdd4fc81d6cbc9c606694b3e7b724",
+   "status": "ok",
+   "exit": 0,
+   "files": 50,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "df983e6d365756b612a0f7c61254614cab471927",
+   "status": "ok",
+   "exit": 0,
+   "files": 68,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "0aa09da7e898b840117613c9e5ad2a4dd2874d82",
+   "status": "ok",
+   "exit": 0,
+   "files": 112,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f70bd8af37eb984fe1b30a9b4bb984cb71ffeb8b",
+   "status": "ok",
+   "exit": 0,
+   "files": 18,
+   "findings": [
+    {
+     "path": "packages/deepseek/src/chat/deepseek-chat-language-model.ts",
+     "kind": "both-edited",
+     "symbol": "DeepSeekChatLanguageModel.getArgs",
+     "side": null,
+     "message": "both sides edited `DeepSeekChatLanguageModel.getArgs`; the combined change was never seen by either side, review it",
+     "line": 102
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "96c7104944cf34e28e3761ef46d1d1be63579c04",
+   "status": "ok",
+   "exit": 0,
+   "files": 23,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "b1de2384476d4861c32f96d050fb94016e9f6732",
+   "status": "ok",
+   "exit": 0,
+   "files": 28,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

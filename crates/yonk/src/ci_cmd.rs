@@ -144,7 +144,7 @@ pub struct RunArgs {
     /// The change's branch name (default: `--head` if it is a branch, else the current one).
     #[arg(long)]
     pub branch: Option<String>,
-    /// Agent id for claims (default: $YONK_AGENT_ID, else $YONK_AGENT, else the worktree path).
+    /// Agent id for claims (default: $YONK_AGENT_ID, else $YONK_AGENT, else the worktree path and this clone's id).
     #[arg(long)]
     pub agent: Option<String>,
     /// Who made the change, for the policy step.

@@ -271,9 +271,8 @@ fn gemini_and_grok_configs_parse() {
     assert!((5..=60).contains(&timeout), "{rel}: timeout {timeout} s");
 }
 
-/// Installing a hook snippet now must never block an ordinary edit: the radar
-/// script fails open on these payloads (outside a repository, and for tool
-/// names it does not know).
+/// The hook must never block an ordinary edit: the radar script fails open on
+/// these payloads (outside a repository, and for tool names it does not know).
 #[test]
 fn gemini_and_grok_hook_payloads_never_block_a_plain_edit() {
     let script = repo_root().join("integrations/claude-code/hooks/yonk-radar.py");

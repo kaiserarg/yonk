@@ -1,6 +1,6 @@
 # Fuzzing Yonk
 
-One target, `merge_files`, feeds arbitrary bytes to
+The first target, `merge_files`, feeds arbitrary bytes to
 `yonk_core::merge_files`, which must never panic (no panics on user input).
 It also asserts a few properties that hold for any input: a side that didn't
 change yields the other side, and a conflict outcome has at least one block.
@@ -21,12 +21,18 @@ Python and Go. The merge must conflict, or be clean only where git's line
 merge is clean and byte-identical to it. `seeds/delete_vs_change/` holds one
 seed per language; run it like `merge_files`, with `-max_len=64`.
 
+A third target, `structured`, feeds the structured mergers (JSON, YAML, TOML,
+lockfiles, Markdown, changelogs and the other formats listed in
+`fuzz_targets/structured.rs`) directly and through `merge_files`, and asserts
+that divergent edits of one value conflict. `seeds/structured/` holds its
+seeds; run it like `merge_files`, with `-max_len=4096`.
+
 This crate has its own `[workspace]`, so `cargo test --workspace` never
 builds libFuzzer. CI covers it instead: the `fuzz` job
 (`.github/workflows/fuzz.yml`, called from `ci.yml`) runs fmt, clippy and a
 plain build, then the stable instrumented build below, and fuzzes each
-target (`merge_files` and `delete_vs_change`) for 60 s from its seeds; a
-crash fails CI and uploads `fuzz/artifacts/`. Start the
+target (`merge_files`, `delete_vs_change` and `structured`) for 60 s from
+its seeds; a crash fails CI and uploads `fuzz/artifacts/`. Start the
 workflow by hand from the Actions tab to fuzz longer (`seconds` input).
 
 ## With cargo-fuzz (nightly)

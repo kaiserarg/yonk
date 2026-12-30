@@ -1,0 +1,113 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "open-policy-agent/opa",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [
+  {
+   "candidate": "532cf8c880dcda38206e9399ecb262663d32cf43",
+   "merge": "e161170dd970c583c09f01225255273e807a1c88",
+   "pr": 8685,
+   "kind": "squash",
+   "base": "775000513136f6db99cf398d2f228d866621e02c",
+   "head": "5253966fdf9873114e78605d99debd9fcd37d497",
+   "merge_base": "796db6b8d2fd6ebccdc41fb643ac442195e9adc9",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 0,
+   "files": 199,
+   "findings": [
+    {
+     "path": "docs/src/pages/support/index.jsx",
+     "kind": "both-edited",
+     "symbol": "vendors",
+     "side": null,
+     "message": "both sides edited `vendors`; the combined change was never seen by either side, review it",
+     "line": 9
+    }
+   ],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "8186bd17e08e87cf8658971541f3b1e56c33ef7e",
+   "status": "ok",
+   "exit": 0,
+   "files": 87,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "3bb5178a49640c0dc89a389d0b5f2d0706f0d0a1",
+   "status": "ok",
+   "exit": 0,
+   "files": 209,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "343ddf583f594160e40c21ada23115a1275ffbad",
+   "status": "ok",
+   "exit": 0,
+   "files": 11,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "2a1bd4f14e88d9c425cc8c368f24f8e03f33ce52",
+   "status": "ok",
+   "exit": 0,
+   "files": 111,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "11c2ed2cc30d2bc1f3c301c6114e0d05dbdece9b",
+   "status": "ok",
+   "exit": 0,
+   "files": 64,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "78f31260f6e7426d1d3d9d0c9b95941eaa31fd93",
+   "status": "ok",
+   "exit": 0,
+   "files": 9,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "c7231bdd0b371328fc0a69857cc5c19df5586fe3",
+   "status": "ok",
+   "exit": 0,
+   "files": 41,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d11307a829f5667b21ed6e37f74e0f361d44b71a",
+   "status": "ok",
+   "exit": 0,
+   "files": 14,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f75131f0e5932d24a76e638021ec66a8f07630fc",
+   "status": "ok",
+   "exit": 0,
+   "files": 5,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "37ef8a3448b318d13347e871ef1edee660184c9c",
+   "status": "ok",
+   "exit": 0,
+   "files": 14,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

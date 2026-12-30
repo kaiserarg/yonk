@@ -46,7 +46,7 @@ pub struct ClaimArgs {
     #[arg(long, default_value = "replace", value_parser = INTENTS)]
     pub intent: String,
     /// Agent id (default: $YONK_AGENT_ID, else $YONK_AGENT, else the worktree
-    /// path).
+    /// path and this clone's id).
     #[arg(long)]
     pub agent: Option<String>,
     /// Print a `yonk/claim` JSON report instead of text (exit codes unchanged).
@@ -92,7 +92,8 @@ pub struct WhoArgs {
     #[arg(long, value_parser = INTENTS, requires = "target")]
     pub intent: Option<String>,
     /// Agent id whose own claims `--intent` ignores (default: $YONK_AGENT,
-    /// else the worktree path).
+    /// else the worktree path
+    /// and this clone's id).
     #[arg(long)]
     pub agent: Option<String>,
     #[command(flatten)]

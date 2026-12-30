@@ -6,7 +6,7 @@ use proptest::{
     strategy::ValueTree,
     test_runner::{Config, RngSeed, TestRunner},
 };
-use std::{cell::LazyCell, collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, path::Path};
 use yonk_core::{line, merge_files, MergeOptions, MergeOutcome};
 
 fn config() -> Config {
@@ -435,20 +435,6 @@ fn written_twice(path: &str, case: &Case, text: &str) -> bool {
     })
 }
 
-/// Whether one side deleted the definition `text` and the other moved it, or
-/// moved something across it.
-fn deleted_and_moved(path: &str, case: &Case, text: &str) -> bool {
-    case.base
-        .iter()
-        .filter(|x| !x.is_comment() && x.render(path) == text)
-        .any(|x| {
-            (0..2).any(|i| {
-                case.sides[i].deleted.contains(&x.id)
-                    && moved_across(&case.base, &case.sides[1 - i], &x.id)
-            })
-        })
-}
-
 /// Whether the last base items before `x` and `c`, both on `side`, that
 /// `other` kept are the other way round on `other`. Additions follow the item
 /// they were put after, so base `a b g`, ours `a d b X g` and theirs `b a g`
@@ -470,20 +456,9 @@ fn anchors_swapped(base: &[Item], side: &Side, other: &Side, x: &str, c: &str) -
 }
 
 /// Check one clean result of `case`, whose files are `files`.
-///
-/// One shape gets a wrong clean merge from git too, and Yonk takes git's text.
-/// It passes only when the result is exactly that text: a definition one side
-/// deleted and the other moved ([`deleted_and_moved`]). Base `X a b c`, ours
-/// `b X a c`, theirs `X a c`: `b` stays. For a swap Yonk takes
-/// `git merge-file`'s text, which can be clean where `git merge` conflicts:
-/// Go, base `X a b c`, ours `b o X p a c` (`o` and `p` constants), theirs
-/// `X a c`.
 fn check(path: &str, case: &Case, files: &[String; 3], merged: &str) -> Result<(), String> {
     let out = blocks(merged);
     let [b, o, t] = files.each_ref().map(|f| blocks(f));
-    let same = |diff| git_clean(files, diff).as_deref() == Some(merged);
-    let as_git = LazyCell::new(|| same(line::DiffAlgorithm::Histogram));
-    let as_merge_file = LazyCell::new(|| same(line::DiffAlgorithm::Myers));
     // Three-way count per block: a definition's text is unique, and a
     // comment's count follows the side that changed it.
     let all: BTreeSet<&String> = b.iter().chain(&o).chain(&t).chain(&out).collect();
@@ -509,11 +484,7 @@ fn check(path: &str, case: &Case, files: &[String; 3], merged: &str) -> Result<(
         } else {
             continue;
         };
-        let known = || {
-            n + 1 == want && written_twice(path, case, text)
-                || deleted_and_moved(path, case, text) && (*as_git || *as_merge_file)
-        };
-        if n != want && !known() {
+        if n != want && !(n + 1 == want && written_twice(path, case, text)) {
             return Err(format!("{text:?}: {n} copies, want {want}"));
         }
     }

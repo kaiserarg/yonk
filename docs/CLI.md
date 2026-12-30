@@ -342,7 +342,7 @@ Options:
       --ttl <TTL>                  How long the claim lives, e.g. 30m, 2h, 1d [default: 2h]
       --force                      Claim even when another agent holds an overlapping claim
       --intent <INTENT>            What you plan to do: replace (rewrite), extend (only add), remove (delete) or read. extend+extend and anything+read don't clash; replace or remove clash with every other writer [default: replace] [possible values: replace, extend, remove, read]
-      --agent <AGENT>              Agent id (default: $YONK_AGENT_ID, else $YONK_AGENT, else the worktree path)
+      --agent <AGENT>              Agent id (default: $YONK_AGENT_ID, else $YONK_AGENT, else the worktree path and this clone's id)
       --json                       Print a `yonk/claim` JSON report instead of text (exit codes unchanged)
       --sync                       Share claims across machines: sync with the remote's refs/yonk/claims first (falls back to local claims with a warning when offline)
       --remote <NAME>              Remote to sync claims with (default: origin). Implies --sync
@@ -374,7 +374,7 @@ Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
       --json                       Print a `yonk/who` JSON document (see docs/EMBEDDING.md)
       --intent <INTENT>            Only list other agents' claims that clash with a plan to do this to the target (replace, extend, remove or read). Exits 4 if any clash [possible values: replace, extend, remove, read]
-      --agent <AGENT>              Agent id whose own claims `--intent` ignores (default: $YONK_AGENT, else the worktree path)
+      --agent <AGENT>              Agent id whose own claims `--intent` ignores (default: $YONK_AGENT, else the worktree path and this clone's id)
       --sync                       Share claims across machines: sync with the remote's refs/yonk/claims first (falls back to local claims with a warning when offline)
       --remote <NAME>              Remote to sync claims with (default: origin). Implies --sync
       --from-hook                  Read a Claude Code PreToolUse hook payload (JSON) on stdin and report other agents' live claims on the file about to be edited, as hook output for Claude. Prints nothing when there are none; always exits 0
@@ -496,7 +496,7 @@ Arguments:
 Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
       --json                       Print the report as JSON
-      --agent <AGENT>              Agent id whose own claims are ignored (default: $YONK_AGENT_ID, else $YONK_AGENT, else the worktree path)
+      --agent <AGENT>              Agent id whose own claims are ignored (default: $YONK_AGENT_ID, else $YONK_AGENT, else the worktree path and this clone's id)
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
@@ -648,7 +648,7 @@ Options:
           Print the report as JSON
 
       --strict
-          Exit 2 on any finding, including functions both sides edited
+          Exit 2 on any finding, including functions both sides edited, and in PR mode on a conflict in a file that git merges cleanly
 
       --base <BASE>
           PR mode: the branch the PR merges into (its target), e.g. `origin/main`. Merges `--head` onto it in memory and checks the result
@@ -1366,7 +1366,7 @@ Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
       --head <REV>                 The change's head commit or branch [default: HEAD]
       --branch <BRANCH>            The change's branch name (default: `--head` if it is a branch, else the current one)
-      --agent <AGENT>              Agent id for claims (default: $YONK_AGENT_ID, else $YONK_AGENT, else the worktree path)
+      --agent <AGENT>              Agent id for claims (default: $YONK_AGENT_ID, else $YONK_AGENT, else the worktree path and this clone's id)
       --actor <ACTOR>              Who made the change, for the policy step [default: agent] [possible values: agent, human, bot]
       --repo <DIR>                 The repository (default: the current directory)
       --strict                     Fail the check step on any finding, a function both sides edited included
@@ -1483,6 +1483,8 @@ Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
       --pr <PR>                    PR number
       --head <HEAD>                The PR's head commit [default: HEAD]
+      --front                      For an urgent PR: put it ahead of the queued PRs and of the halves of a split batch, to be built next, with the same tests. The batch being tested is not interrupted, and urgent PRs keep their order of arrival
+      --title <TITLE>              The PR's title, for its commit with `run --method squash` [default: the subject of its first commit]
   -C, --repo <REPO>                The repository (default: the current directory)
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
       --main <MAIN>                The branch PRs land on [default: main]
@@ -1587,6 +1589,7 @@ Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
       --pr <PR>                    PR number
       --timeout <SECS>             Stop waiting after this many seconds [default: no limit]
+      --join-timeout <SECS>        If the PR isn't queued yet, wait up to this many seconds for it to join, then for its outcome. The two are told apart by the queue's history: only a stay in the queue at or after the first read of this wait counts, so an earlier result is ignored, also one that came just before the wait started. `--timeout` still limits the whole wait
       --json                       Print JSON
   -C, --repo <REPO>                The repository (default: the current directory)
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
@@ -1620,9 +1623,11 @@ Options:
       --max-steps <MAX_STEPS>      Stop after this many steps (builds), even if PRs remain [default: 100]
       --once                       Run one step only
   -C, --repo <REPO>                The repository (default: the current directory)
-      --strict-check               Eject PRs that `yonk check` finds would break main
+      --method <METHOD>            How PRs land: `merge` keeps their commits under one merge commit each; `squash` puts one commit per PR on main, with its title, number and `Co-authored-by` lines. The tests run on those commits [default: merge] [possible values: merge, squash]
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
+      --strict-check               Eject PRs that `yonk check` finds would break main
       --main <MAIN>                The branch PRs land on [default: main]
+      --watch-only                 Try the queue: build and test as usual, and print what would land and what would be sent back, and why. Main, the queue and the pull requests stay as they are. The test commands do run
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments

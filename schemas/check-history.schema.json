@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk check --history --json",
+  "description": "`yonk check --history <N> --json` replays the last N first-parent commits of HEAD, newest first, through the semantic check. It exits 2 when at least one change would have been stopped, else 0; an error that stops the whole run prints a `yonk/error` document instead. A change that was not checked is `skipped` or `failed`, with the reason, and what was never looked at is null, not empty or false.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "changes", "summary", "clear", "fetch", "note"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "yonk/check-history"},
+    "schema_version": {"const": 1},
+    "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}},
+    "summary": {"$ref": "#/$defs/summary"},
+    "clear": {
+      "type": ["boolean", "null"],
+      "description": "True when no checked change would have been stopped; null when nothing was checked."
+    },
+    "fetch": {
+      "type": ["string", "null"],
+      "description": "The `git fetch` command that gets the missing pull request heads; null when none is missing."
+    },
+    "note": {"type": "string", "description": "What a finding does and does not prove."}
+  },
+  "$defs": {
+    "change": {
+      "type": "object",
+      "required": [
+        "commit",
+        "title",
+        "pr",
+        "base",
+        "head",
+        "status",
+        "reason",
+        "stopped",
+        "findings",
+        "conflicts",
+        "files"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "commit": {"type": "string", "description": "The first-parent commit's object id."},
+        "title": {"type": "string"},
+        "pr": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "The N of the `(#N)` that ends the title."
+        },
+        "base": {
+          "type": ["string", "null"],
+          "description": "With `head`, the two commits checked; null when the change was skipped before they were known, or the check panicked."
+        },
+        "head": {"type": ["string", "null"]},
+        "status": {"enum": ["checked", "skipped", "failed"]},
+        "reason": {
+          "type": ["string", "null"],
+          "description": "Why the change was skipped or failed; null when checked."
+        },
+        "stopped": {
+          "type": ["boolean", "null"],
+          "description": "Whether the check would have stopped it; null unless checked."
+        },
+        "findings": {
+          "type": ["array", "null"],
+          "description": "Null when no report was made. A skipped change has one when the merge ran but compared nothing.",
+          "items": {"$ref": "#/$defs/located_finding"}
+        },
+        "conflicts": {
+          "type": ["array", "null"],
+          "description": "Paths the merge leaves in conflict (not checked).",
+          "items": {"type": "string"}
+        },
+        "files": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["requested", "found", "checked", "skipped", "failed", "stopped", "shallow"],
+      "additionalProperties": false,
+      "properties": {
+        "requested": {"type": "integer", "minimum": 0, "description": "The N asked for."},
+        "found": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Commits looked at: `checked` + `skipped` + `failed`."
+        },
+        "checked": {"type": "integer", "minimum": 0},
+        "skipped": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0},
+        "stopped": {"type": "integer", "minimum": 0},
+        "shallow": {"type": "boolean"}
+      }
+    },
+    "located_finding": {
+      "type": "object",
+      "required": ["path", "kind", "symbol", "side", "message", "line"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"type": ["string", "null"]},
+        "kind": {"$ref": "#/$defs/finding_kind"},
+        "symbol": {"type": "string"},
+        "side": {"enum": [null, "ours", "theirs"]},
+        "message": {"type": "string"},
+        "line": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Best-effort 1-based line in the merged file."
+        }
+      }
+    },
+    "finding_kind": {
+      "enum": [
+        "broken-reference",
+        "duplicate-definition",
+        "both-edited",
+        "arity-mismatch",
+        "missing-field",
+        "lockfile-mismatch",
+        "pin-mismatch"
+      ]
+    }
+  }
+}

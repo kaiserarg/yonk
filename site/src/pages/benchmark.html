@@ -1,0 +1,52 @@
+<!-- title: Benchmark: Yonk on real merges, misses included -->
+<!-- description: Yonk, Git, Mergiraf and weave replayed on real merges from open-source repositories, with every repository, the wrong merges found and how to run it on your own repo. -->
+<section class="band intro" aria-labelledby="page-title">
+  <h1 id="page-title">Benchmarked on real merges, misses included</h1>
+  <p>{{BENCH_HEADLINE}}</p>
+  <div class="cta"><div class="cmd"><code>yonk bench</code><button type="button" data-copy="yonk bench" hidden>Copy</button></div></div>
+  <p class="small">Run it in your own repo to replay your past merges.</p>
+</section>
+
+<section class="band tight" aria-labelledby="git-title">
+  <div class="lead wide">
+    <h2 id="git-title">Against Git</h2>
+    <p>{{BENCH_REMOVED}} of the {{BENCH_GIT}} files that Git left in conflict merged cleanly with Yonk. These histories were written by people, whose conflicts mostly come from two sides editing the same lines.</p>
+  </div>
+  <div class="split start">
+    <div>{{BENCH_BARS}}<p class="small">Files merged, out of the files Git left in conflict. Most of the win is changelogs and config, not code.</p></div>
+    <div>{{BENCH_KIND_TABLE}}</div>
+  </div>
+  {{BENCH_TABLE}}
+  <p class="small">{{BENCH_RUN}}</p>
+</section>
+
+<section class="grey" aria-labelledby="tools-title"><div class="band">
+  <div class="lead wide">
+    <h2 id="tools-title">Against other merge tools</h2>
+    <p>On pull requests written by agents, Mergiraf merges a few more files than Yonk, and gets more of them wrong. On merges made by people, Yonk clears the most.</p>
+  </div>
+  <div class="charts">
+    <div>{{AGENT_BARS}}</div>
+    <div>{{HUMAN_BARS}}</div>
+  </div>
+  <p class="small"><a href="{{ROOT}}docs/comparison/">How the tools differ, feature by feature</a></p>
+</div></section>
+
+<section class="band" aria-labelledby="losses-title">
+  <div class="lead wide"><h2 id="losses-title">Where Yonk loses</h2></div>
+  <dl class="grid3">
+    <div><dt>Edits inside one function</dt><dd>{{CODE_LOSS}} When two sides change the same function, Yonk is more likely to leave the conflict to you.</dd></div>
+    <div><dt>Speed</dt><dd>A median of 6.6 ms a file, against 2.1 ms for Git&rsquo;s line merge.</dd></div>
+    <div><dt>Wrong merges</dt><dd>Two of its merges on agent pull requests were wrong, and one in the 20-repo run. Each known case is <a href="{{REPO}}/blob/main/docs/BENCHMARK.md">written up with its status</a>.</dd></div>
+  </dl>
+</section>
+
+<section class="grey" aria-labelledby="method-title"><div class="band split start">
+  <div class="lead"><h2 id="method-title">How it is measured</h2></div>
+  <div class="lead">
+    <p>We take the latest merges in a public repository and run each one again, once with plain Git and once with Yonk as the merge driver. Then we count the files left in conflict.</p>
+    <p>A file counts against Yonk when Git merged it correctly and Yonk did not. It counts as a caught break when Git&rsquo;s clean result refers to something the merge removed.</p>
+    <p>In the comparison on agent pull requests, Claude read the merged files one by one, working for Yonk. The verdicts are public, so you can check them.</p>
+    <p><a class="more" href="{{REPO}}/blob/main/docs/BENCHMARK.md">Every run, with commits and commands</a></p>
+  </div>
+</div></section>

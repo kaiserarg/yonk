@@ -731,6 +731,31 @@ fn check_and_driver_agree_on_local_and_type_providers() {
 }
 
 #[test]
+fn a_fallback_conflict_is_written_in_gits_conflict_style() {
+    // No `--conflict-style`, unlike `run_driver`: git's config decides.
+    let dir = repo("fallback-style", &[("package.json", PKG)], &[], &[]);
+    ok(&dir, &["config", "merge.conflictStyle", "diff3"]);
+    let files = ["b.tmp", "o.tmp", "t.tmp"];
+    for (f, text) in files.iter().zip(FALLBACK) {
+        std::fs::write(dir.join(f), text).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_yonk"))
+        .current_dir(&*dir)
+        .env("YONK_STATS", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", dir.join(".no-global-config"))
+        .env("GITHEAD_0123456789abcdef0123456789abcdef01234567", "feature")
+        .arg("merge")
+        .args(files)
+        .arg("lib/w.ts")
+        .output()
+        .expect("yonk runs");
+    let merged = read(&dir, "o.tmp");
+    assert_eq!(out.status.code(), Some(1), "{merged}");
+    assert!(merged.contains("|||||||"), "{merged}");
+}
+
+#[test]
 fn an_unreadable_pick_context_keeps_gits_line_merge() {
     // A pick is known (git's label names one) but its manifests cannot
     // be read: the commit does not exist, or is this repo's root (a pick

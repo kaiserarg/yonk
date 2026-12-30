@@ -1006,7 +1006,7 @@ fn broken_calls<'f, 'a>(
 /// one of `keywords`, or any keyword if there are none.
 fn passes(f: &FileAnalysis, v: usize, method: &str, keywords: &BTreeSet<&str>) -> bool {
     let src = f.src[v];
-    if !mentions(src, method) {
+    if !f.mentions(v, method) {
         return false;
     }
     let Some(tree) = f.tree(v) else {
@@ -1039,7 +1039,7 @@ fn has_keyword(args: Node, keywords: &BTreeSet<&str>, src: &str) -> bool {
 /// `p(run, width=2)` after `from functools import partial as p`.
 fn hands_over(f: &FileAnalysis, v: usize, name: &str, keywords: &BTreeSet<&str>) -> bool {
     let src = f.src[v];
-    if !mentions(src, name) {
+    if !f.mentions(v, name) {
         return false;
     }
     let Some(tree) = f.tree(v) else {
@@ -1068,33 +1068,31 @@ fn calls<'a>(
     forked: &Forked<'a>,
 ) -> Option<Vec<Call<'a>>> {
     if matches!(via, Via::Partial | Via::ModulePartial)
-        && (matches!(callee, Callee::Method { .. }) || !mentions(f.src[v], "partial"))
+        && (matches!(callee, Callee::Method { .. }) || !f.mentions(v, "partial"))
     {
         return Some(Vec::new());
     }
     let by_super = via == Via::Super;
     if by_super {
         // An older version may make the same call as `B.__init__(self, ..)`.
-        let src = f.src[v];
-        let may_call = mentions(src, "super") || v != MERGED && mentions(src, "__init__");
+        let may_call = f.mentions(v, "super") || v != MERGED && f.mentions(v, "__init__");
         if !matches!(callee, Callee::Constructor(_)) || !may_call {
             return Some(Vec::new());
         }
     }
     let by_base = via == Via::Base;
-    if by_base && !(matches!(callee, Callee::Constructor(_)) && mentions(f.src[v], "__init__")) {
+    if by_base && !(matches!(callee, Callee::Constructor(_)) && f.mentions(v, "__init__")) {
         return Some(Vec::new());
     }
     let name = match callee {
         Callee::Method { class, name } if matches!(via, Via::Param | Via::New) => {
-            let src = f.src[v];
             // `x.__m` means another name in a class.
-            if !mentions(src, name) || !mentions(src, class) || name.starts_with("__") {
+            if !f.mentions(v, name) || !f.mentions(v, class) || name.starts_with("__") {
                 return Some(Vec::new());
             }
             if ["setattr", "patch", "sys.modules"]
                 .iter()
-                .any(|word| mentions(src, word))
+                .any(|word| f.mentions(v, word))
             {
                 return None;
             }
@@ -1114,12 +1112,11 @@ fn calls<'a>(
         Callee::Method { .. } => return Some(Vec::new()),
     };
     let src = f.src[v];
-    if !mentions(src, name) {
+    if !f.mentions(v, name) {
         return Some(Vec::new());
     }
     // Either may replace a constructor.
-    if (by_super || by_base)
-        && (mentions(home.src[v], "__init_subclass__") || mentions(src, "setattr"))
+    if (by_super || by_base) && (home.mentions(v, "__init_subclass__") || f.mentions(v, "setattr"))
     {
         return None;
     }
@@ -1223,7 +1220,7 @@ fn calls<'a>(
         if v == MERGED && with_keyword(&calls) {
             forked.get_or_init(|| self::forked(files)).as_ref()?;
             let unread = files.iter().any(|f| {
-                f.lang == Language::Python && !f.tree_ok(MERGED) && mentions(f.src[MERGED], name)
+                f.lang == Language::Python && !f.tree_ok(MERGED) && f.mentions(MERGED, name)
             });
             if unread {
                 return None;
@@ -1338,7 +1335,7 @@ fn super_calls<'a>(
             let name = def_name(class, src)?;
             let forked = forked.get_or_init(|| self::forked(files)).as_ref()?;
             let unread = files.iter().any(|f| {
-                f.lang == Language::Python && !f.tree_ok(MERGED) && mentions(f.src[MERGED], name)
+                f.lang == Language::Python && !f.tree_ok(MERGED) && f.mentions(MERGED, name)
             });
             if unread || forked.contains(name) {
                 return None;
@@ -1507,11 +1504,11 @@ fn rebinds(node: Node, name: &str, src: &str) -> bool {
 fn replaced(files: &[FileAnalysis], name: &str) -> bool {
     files.iter().any(|f| {
         let src = f.src[MERGED];
-        if f.lang != Language::Python || !mentions(src, name) {
+        if f.lang != Language::Python || !f.mentions(MERGED, name) {
             return false;
         }
         let quoted = [format!("\"{name}\""), format!("'{name}'")];
-        if mentions(src, "setattr") && quoted.iter().any(|q| src.contains(q)) {
+        if f.mentions(MERGED, "setattr") && quoted.iter().any(|q| src.contains(q)) {
             return true;
         }
         let Some(tree) = f.tree(MERGED).filter(|_| f.tree_ok(MERGED)) else {
@@ -1585,7 +1582,7 @@ fn forked<'a>(files: &[FileAnalysis<'a>]) -> Option<HashSet<&'a str>> {
     for f in files.iter().filter(python) {
         let src = f.src[MERGED];
         let quoted = ["\"__init__\"", "'__init__'"];
-        if mentions(src, "setattr") && quoted.iter().any(|q| src.contains(q)) {
+        if f.mentions(MERGED, "setattr") && quoted.iter().any(|q| src.contains(q)) {
             return None;
         }
         let tree = f.tree(MERGED)?;
@@ -1741,8 +1738,8 @@ fn module_calls<'a>(
     let stem = home.path.and_then(module_stem);
     if std::ptr::eq(f, home)
         || f.path.is_none()
-        || !mentions(src, name)
-        || !stem.is_some_and(|stem| mentions(src, stem))
+        || !f.mentions(v, name)
+        || !stem.is_some_and(|stem| f.mentions(v, stem))
     {
         return Some(Vec::new());
     }
@@ -1778,13 +1775,13 @@ fn module_calls<'a>(
             !std::ptr::eq(m, home)
                 && m.path
                     .is_some_and(|p| p.rsplit('/').next() == Some("__init__.py"))
-                && k.parts.iter().skip(1).any(|part| mentions(m.src[v], part))
+                && k.parts.iter().skip(1).any(|part| m.mentions(v, part))
         })
     };
     if kept.iter().any(|k| !k.top_level || rebound(k) || hidden(k))
         || ["setattr", "patch", "sys.modules"]
             .iter()
-            .any(|word| mentions(src, word))
+            .any(|word| f.mentions(v, word))
     {
         return None;
     }
@@ -2044,7 +2041,7 @@ fn unused<'a>(
         && !files.iter().any(|m| {
             m.lang == Language::Python
                 && !std::ptr::eq(m, f)
-                && aliases.iter().any(|alias| mentions(m.src[v], alias))
+                && aliases.iter().any(|alias| m.mentions(v, alias))
         })
 }
 

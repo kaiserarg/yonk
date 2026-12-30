@@ -222,6 +222,8 @@ class UnitTests(unittest.TestCase):
             self.assertTrue(body.startswith(forecast.MARKER), body)
             self.assertIn(headline, body)
             self.assertIn(forecast.INSTALL, body)
+            self.assertIn("`npm install -g yonk-cli && yonk setup`", body)
+            self.assertNotIn("npx", body)
             if result["unresolved"]:
                 self.assertNotIn("merge this conflict cleanly", body)
 

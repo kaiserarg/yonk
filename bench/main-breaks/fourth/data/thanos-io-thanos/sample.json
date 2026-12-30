@@ -1,0 +1,141 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "thanos-io/thanos",
+ "pool": 415,
+ "merges": [
+  {
+   "merge": "050d688f477ba0313f078672c2499eea75c5bb51",
+   "pr": 8937,
+   "kind": "merge",
+   "base": "9623c276f137280a1021f9e7d5b0cfa649560c71",
+   "head": "1ae7847aacbda10834be3d84a46e5ab1604169a8",
+   "merge_base": "f63ec8ac40c9b12cfde59de6be68fc7bbedc1238",
+   "title": "compactv2: propagate series set error in RelabelModifier",
+   "same_tree": true
+  },
+  {
+   "merge": "200c4753ab7f2f22c694efdd7d2684abd826ac79",
+   "pr": 8594,
+   "kind": "merge",
+   "base": "de96b8309b9d0307063b33d22da5a08f91739415",
+   "head": "dcdaa71a0440fb7f75432a86a96596232a238113",
+   "merge_base": "a1c5191720d9ffaa5e48c893dc29c253068076bf",
+   "title": "Query: Support per endpoint TLS configuration",
+   "same_tree": true
+  },
+  {
+   "merge": "ca2e23ffb5551feb9688c4379a19bcdf4118a275",
+   "pr": 8036,
+   "kind": "squash",
+   "base": "2ff07b2ce72c454791ec12ef5d8f5748eaf19460",
+   "head": "9ca985ed6eda90f1aea69454244c28f0e7f370ef",
+   "merge_base": "bed76cf4dd48928a093126d6ccfac78a71474e5a",
+   "title": "add block lifecycle callback (#8036)",
+   "same_tree": true
+  },
+  {
+   "merge": "9623c276f137280a1021f9e7d5b0cfa649560c71",
+   "pr": 9030,
+   "kind": "merge",
+   "base": "bc87f185c3b7ffb55ee2ccf80b8d7840e8797871",
+   "head": "45f1dceb25d2aa033826b4cff761b3043f6f2387",
+   "merge_base": "35b8b991177def87ed52dcf10f9b6d87f07282c8",
+   "title": "CONTRIBUTING: add AI guidance",
+   "same_tree": true
+  },
+  {
+   "merge": "b3645c80170e5e445191d80631b278fefd9abd6f",
+   "pr": 7970,
+   "kind": "squash",
+   "base": "51c7dcd8c27814fd4f3d64e5d6294cdd1772ccb5",
+   "head": "6f8aa180844c855698d002985a24fa9302fd2a47",
+   "merge_base": "d0d93dbf3efcf11cce28b81cb1392eb5f88aa34f",
+   "title": "sidecar: fix limit mintime (#7970)",
+   "same_tree": true
+  },
+  {
+   "merge": "e3bceed5d7f25e4454a20c3e1f18196db41705fc",
+   "pr": 9021,
+   "kind": "merge",
+   "base": "531d98aa0f996d39ae8766793abe5f27e4bd4f08",
+   "head": "923e8e94fbe08a17d4e6178a3a20977a28e6ea6c",
+   "merge_base": "35b8b991177def87ed52dcf10f9b6d87f07282c8",
+   "title": "dedup: add xincrease and xrate to isCounter",
+   "same_tree": true
+  },
+  {
+   "merge": "c5112be829af6965a94a165113906ed892c45001",
+   "pr": 8935,
+   "kind": "merge",
+   "base": "e86ec80a7334b2871967d310016ad546a1e65671",
+   "head": "c4db1d67ddd096d7b65c2c1d9cb8ed7b9568e351",
+   "merge_base": "6e9c5121075ac81d7378eaf30b2c05bd292e0beb",
+   "title": "fix double-allocation in capnp WriteRequest",
+   "same_tree": true
+  },
+  {
+   "merge": "23063063f5e565be300c513d98aaa950ad538437",
+   "pr": 8627,
+   "kind": "merge",
+   "base": "49dde505913b6b838ca0cd77bb63dd50b8b6fdba",
+   "head": "70f5908e1f3997581ca3dbf42cd590f378efa12f",
+   "merge_base": "4359ab0ad674d4e9356762e48aba5a122a035bbe",
+   "title": "query: batch query gRPC responses",
+   "same_tree": true
+  },
+  {
+   "merge": "60533e4a22e91ee4fb5765c15b4373993dacbe7c",
+   "pr": 8302,
+   "kind": "squash",
+   "base": "95a2b00f1736c5eceece6eb96179987efc1a6e76",
+   "head": "c0ec387df2502eb93cb18f1b6361873e3fb3885e",
+   "merge_base": "23d60b861573b0dcbbd40bc4c184f72f5b385372",
+   "title": "build(deps): bump golang.org/x/time from 0.11.0 to 0.12.0 (#8302)",
+   "same_tree": true
+  },
+  {
+   "merge": "2a5a856e34adb2653dda700c4d87637236afb2dd",
+   "pr": 8225,
+   "kind": "squash",
+   "base": "cff147dbc0539e962656a5de0c3c4f41034f0d29",
+   "head": "849818f2858e2a85bc8f0294a567bfb1608289a5",
+   "merge_base": "7d7ea650b76cd201de8ee2c73f31497914026293",
+   "title": "tools: Extend bucket ls options (#8225)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "1473450480ec2fd9485336dd7a460a7c86b87ff4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1e740e385f37ee82b3d61216e892c80324fd43de",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9d02e48b0d7319598177309ed61231d39ed1647d",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9431fbb0e85751d26bfb2805f4a1f5f40ea1bced",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "aec3c15b6803a4c24286ad3d3a9dca6f357657aa",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "c3f6dca0186c225b0142b44952646656e0f8be5a",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0414eef64d6a3897ae4c09ac2fcb0aa1c1fb9cd1",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "53e4ed7be9f1f68848101a0f9026677cd16cd860",
+   "reason": "main had not moved"
+  }
+ ]
+}

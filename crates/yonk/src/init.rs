@@ -41,9 +41,10 @@
 //!   docs do not list yet and lets unknown payloads through, and its
 //!   session-start hook depends on Cursor showing the context; Grok Build's
 //!   field names come from its source, not its docs
-//!   (`integrations/grok-build/README.md`); the receipt says so for both. For
-//!   OpenCode and Gemini CLI the pre-edit hook step is reported as skipped,
-//!   with the reason, instead of a config that does nothing. User-global files
+//!   (`integrations/grok-build/README.md`); the receipt says so for both. Gemini
+//!   CLI gets the radar hook (`BeforeTool`) only. For OpenCode's pre-edit hook
+//!   and Gemini CLI's drift radar and heads-up hooks the step is reported as
+//!   skipped, with the reason, instead of a config that does nothing. User-global files
 //!   (`~/.codex/config.toml`) are never written; the receipt gives the command.
 //! - Config files the user owns (`.claude/settings.json`, `.mcp.json`,
 //!   `.codex/hooks.json`, `.cursor/mcp.json`, `opencode.json`,
@@ -178,7 +179,16 @@ pub fn run(args: InitArgs) -> Result<ExitCode> {
         cwd: std::env::current_dir().context("reading the current directory")?,
         env: Vec::new(),
     };
-    let receipt = execute(&args, &ctx)?;
+    let refusal = (!args.undo)
+        .then(crate::doctor::yonk_missing_later)
+        .flatten();
+    if let Some(why) = refusal.as_ref().filter(|_| !args.dry_run) {
+        bail!("{why}");
+    }
+    let mut receipt = execute(&args, &ctx)?;
+    if let (Some(why), Some(notes)) = (refusal, receipt["notes"].as_array_mut()) {
+        notes.push(Value::from(format!("the real run would refuse: {why}")));
+    }
     println!("{}", serde_json::to_string_pretty(&receipt)?);
     Ok(ExitCode::SUCCESS)
 }
@@ -796,8 +806,9 @@ const SYNC_CLAIMS_BY_HAND: &str = "the auto-claim hook already in .claude/settin
      to its `yonk claim --auto` command";
 /// Receipt note when the auto-claim hook shares claims.
 const SYNC_CLAIMS_NOTE: &str = "the auto-claim hook shares claims through `origin`: set a \
-     different YONK_AGENT_ID on each machine. The default id is the worktree path, so two \
-     machines with the same path look like one agent and their collisions are hidden.";
+     different YONK_AGENT_ID on each machine. The default id is the worktree path \
+     plus a random id made once per clone, so only machines started from a copy of one \
+     clone look like one agent.";
 /// Identifies Yonk's drift radar hook entry in a settings file.
 const DUPES_MARK: &str = "yonk dupes --from-hook";
 /// Identifies Yonk's `yonk orient` session-start hook entry in a settings file.
@@ -911,23 +922,30 @@ fn yonk_mcp_server() -> Value {
 }
 
 fn claude_code(run: &mut Run) -> Result<()> {
-    run.put(
-        "hook",
-        ".claude/hooks/yonk-headsup.py",
-        (!run.undo).then_some(assets::HEADSUP.as_bytes()),
-        true,
-    )?;
     if run.undo {
-        run.put("hook", HOOK_SCRIPT_PATH, None, false)?;
-        for rel in [CLAUDE_SETTINGS, CLAUDE_LOCAL_SETTINGS] {
-            run.edit_json("hook", rel, Map::new(), remove_claude_hooks)?;
-        }
+        undo_hooks(
+            run,
+            &HookUndo {
+                what: "hook",
+                settings: &[CLAUDE_SETTINGS, CLAUDE_LOCAL_SETTINGS],
+                remove: remove_claude_hooks,
+                scripts: &[".claude/hooks/yonk-headsup.py", HOOK_SCRIPT_PATH],
+                risk: "Claude Code could block every tool call",
+                also: "",
+            },
+        )?;
         run.put("skill", ".claude/skills/yonk/SKILL.md", None, false)?;
         run.put("skill", ".claude/skills/yonk/reference.md", None, false)?;
         return run.edit_json("mcp", ".mcp.json", Map::new(), |m| {
             Ok(remove_entry(m, "mcpServers", "yonk"))
         });
     }
+    run.put(
+        "hook",
+        ".claude/hooks/yonk-headsup.py",
+        Some(assets::HEADSUP.as_bytes()),
+        true,
+    )?;
     run.put(
         "hook",
         HOOK_SCRIPT_PATH,
@@ -1291,21 +1309,30 @@ fn remove_codex_hooks(m: &mut Map<String, Value>) -> std::result::Result<bool, S
 }
 
 fn codex(run: &mut Run) -> Result<()> {
-    run.put(
-        "hook",
-        ".codex/hooks/yonk-headsup.py",
-        (!run.undo).then_some(assets::HEADSUP.as_bytes()),
-        true,
-    )?;
     if run.undo {
-        run.put("hook", CODEX_HOOK_SCRIPT, None, false)?;
-        run.edit_json("hook", CODEX_HOOKS, Map::new(), remove_codex_hooks)?;
+        undo_hooks(
+            run,
+            &HookUndo {
+                what: "hook",
+                settings: &[CODEX_HOOKS],
+                remove: remove_codex_hooks,
+                scripts: &[".codex/hooks/yonk-headsup.py", CODEX_HOOK_SCRIPT],
+                risk: "Codex could block every tool call",
+                also: "",
+            },
+        )?;
         return run.edit_text("instructions", "AGENTS.md", |old| {
             let old = old?;
             let rest = remove_snippet(old);
             (!rest.trim().is_empty() || rest == old).then_some(rest)
         });
     }
+    run.put(
+        "hook",
+        ".codex/hooks/yonk-headsup.py",
+        Some(assets::HEADSUP.as_bytes()),
+        true,
+    )?;
     run.edit_text("instructions", "AGENTS.md", |old| {
         Some(install_snippet(old.unwrap_or(""), assets::CODEX_SNIPPET))
     })?;
@@ -1503,20 +1530,29 @@ fn remove_cursor_entry(
 }
 
 fn cursor(run: &mut Run) -> Result<()> {
-    run.put(
-        "hook",
-        ".cursor/hooks/yonk-headsup.py",
-        (!run.undo).then_some(assets::HEADSUP.as_bytes()),
-        true,
-    )?;
     if run.undo {
-        run.put("hook", CURSOR_HOOK_SCRIPT, None, false)?;
-        run.edit_json("hook", CURSOR_HOOKS, Map::new(), remove_cursor_hook)?;
+        undo_hooks(
+            run,
+            &HookUndo {
+                what: "hook",
+                settings: &[CURSOR_HOOKS],
+                remove: remove_cursor_hook,
+                scripts: &[".cursor/hooks/yonk-headsup.py", CURSOR_HOOK_SCRIPT],
+                risk: "Cursor could block every tool call",
+                also: "",
+            },
+        )?;
         run.put("instructions", ".cursor/rules/yonk.mdc", None, false)?;
         return run.edit_json("mcp", ".cursor/mcp.json", Map::new(), |m| {
             Ok(remove_entry(m, "mcpServers", "yonk"))
         });
     }
+    run.put(
+        "hook",
+        ".cursor/hooks/yonk-headsup.py",
+        Some(assets::HEADSUP.as_bytes()),
+        true,
+    )?;
     run.put(
         "hook",
         CURSOR_HOOK_SCRIPT,
@@ -1759,8 +1795,8 @@ const GEMINI_SNIPPET: &str = "\
 [Yonk](https://github.com/kaiserarg/yonk) merges this repository function by
 function, so agents editing different functions of one file do not conflict,
 and it flags what a clean merge can still break. Git hooks check each merge.
-No pre-edit hook covers Gemini CLI yet, so before you edit a function run
-`yonk radar <path>::<name>` to see whether another agent is changing it.
+`yonk radar <path>::<name>` shows who else is changing a function. A hook may
+block your edit once for that: retry if yours does not overlap.
 
 **At the start of a session**, run `yonk orient` to see where things stand,
 unless a session-start hook already put that brief in your context.
@@ -1781,10 +1817,26 @@ const GEMINI_ORIENT_COMMAND: &str = "yonk orient --from-hook gemini 2>/dev/null 
 const GEMINI_ORIENT_NOTE: &str = "Gemini CLI ignores project settings, hooks included, in a \
      folder you have not trusted, and warns before it runs a new or changed project hook: \
      trust the folder to get the session-start brief";
-/// Why the pre-edit and heads-up hooks are not installed.
-const GEMINI_HOOK_SKIPPED: &str = "the radar, drift radar and heads-up hooks do not read \
-     Gemini CLI's edit tools (write_file, replace) yet; GEMINI.md tells Gemini CLI to run \
-     `yonk radar` itself";
+/// Why the drift radar and heads-up hooks are not installed.
+const GEMINI_HOOK_SKIPPED: &str = "the drift radar and heads-up hooks do not read Gemini \
+     CLI's edit tools (write_file, replace) yet; only the radar hook is installed";
+const GEMINI_HOOK_SCRIPT: &str = ".gemini/hooks/yonk-radar.py";
+
+/// The `BeforeTool` group of `integrations/gemini-cli/hooks/settings.json`,
+/// checked by `gemini_files_match_integrations`.
+fn gemini_radar_hook_group() -> Value {
+    json!({
+        "matcher": "write_file|replace",
+        "hooks": [
+            {
+                "name": "yonk-radar",
+                "type": "command",
+                "command": "python3 \"$GEMINI_PROJECT_DIR/.gemini/hooks/yonk-radar.py\"",
+                "timeout": 30000
+            }
+        ]
+    })
+}
 
 /// The `SessionStart` group `--orient-hook` adds.
 fn gemini_orient_hook_group() -> Value {
@@ -1800,25 +1852,27 @@ fn gemini_orient_hook_group() -> Value {
     })
 }
 
-/// Adds the MCP server and, with `orient`, the session-start hook, each
-/// unless already there.
+/// Adds the MCP server, the radar hook and, with `orient`, the session-start
+/// hook, each unless already there.
 fn add_gemini_settings(
     m: &mut Map<String, Value>,
     orient: bool,
 ) -> std::result::Result<bool, String> {
     let mut changed = add_entry(m, "mcpServers", "yonk", yonk_mcp_server())?;
+    changed |= add_hook(m, "BeforeTool", HOOK_MARK, gemini_radar_hook_group())?;
     if orient {
         changed |= add_hook(m, "SessionStart", ORIENT_MARK, gemini_orient_hook_group())?;
     }
     Ok(changed)
 }
 
-/// Removes the session-start hook (whether or not `--orient-hook` added it)
-/// and the MCP server.
+/// Removes the radar hook, the session-start hook (whether or not
+/// `--orient-hook` added it) and the MCP server.
 fn remove_gemini_settings(m: &mut Map<String, Value>) -> std::result::Result<bool, String> {
     let orient = remove_hook(m, "SessionStart", ORIENT_MARK);
+    let radar = remove_hook(m, "BeforeTool", HOOK_MARK);
     let server = remove_entry(m, "mcpServers", "yonk");
-    Ok(orient || server)
+    Ok(orient || radar || server)
 }
 
 fn gemini_cli(run: &mut Run) -> Result<()> {
@@ -1828,12 +1882,18 @@ fn gemini_cli(run: &mut Run) -> Result<()> {
             let rest = remove_snippet(old);
             (!rest.trim().is_empty() || rest == old).then_some(rest)
         })?;
-        return run.edit_json("mcp", GEMINI_SETTINGS, Map::new(), remove_gemini_settings);
+        return undo_gemini_hook(run);
     }
     run.edit_text("instructions", GEMINI_INSTRUCTIONS, |old| {
         Some(install_snippet(old.unwrap_or(""), GEMINI_SNIPPET))
     })?;
-    // One edit for the server and the hook: they share the file, and a dry run
+    run.put(
+        "hook",
+        GEMINI_HOOK_SCRIPT,
+        Some(assets::HOOK_SCRIPT.as_bytes()),
+        true,
+    )?;
+    // One edit for the server and the hooks: they share the file, and a dry run
     // must report the same steps as the real run.
     let orient = run.orient;
     run.edit_json("mcp", GEMINI_SETTINGS, Map::new(), |m| {
@@ -1844,6 +1904,132 @@ fn gemini_cli(run: &mut Run) -> Result<()> {
         run.notes.push(GEMINI_ORIENT_NOTE.to_owned());
     }
     Ok(())
+}
+
+fn undo_gemini_hook(run: &mut Run) -> Result<()> {
+    undo_hooks(
+        run,
+        &HookUndo {
+            what: "mcp",
+            settings: &[GEMINI_SETTINGS],
+            remove: remove_gemini_settings,
+            scripts: &[GEMINI_HOOK_SCRIPT],
+            risk: "Gemini CLI would block every write_file and replace",
+            also: " (and `mcpServers.yonk`)",
+        },
+    )
+}
+
+// --- Undoing hooks ----------------------------------------------------------
+
+/// Removes Yonk's entries from the settings it was handed; `Err` is why not.
+type RemoveEntries = fn(&mut Map<String, Value>) -> std::result::Result<bool, String>;
+
+/// A harness's hook scripts and the settings files whose hooks may run them.
+struct HookUndo<'a> {
+    /// The receipt's `what` for the settings edit.
+    what: &'a str,
+    settings: &'a [&'a str],
+    remove: RemoveEntries,
+    scripts: &'a [&'a str],
+    /// What the harness does when a hook runs a missing script.
+    risk: &'a str,
+    /// What else to remove by hand from a settings file left untouched.
+    also: &'a str,
+}
+
+/// What a settings file holds once undo has edited it.
+enum SettingsAfter {
+    /// It cannot be read, so it cannot be edited either.
+    Unreadable(String),
+    /// It cannot be edited.
+    Untouched(String),
+    Edited(Map<String, Value>),
+}
+
+/// Removes the settings entries, then each script that no hook may still run:
+/// `python3` exits 2 on a missing file, which a harness takes as "block".
+fn undo_hooks(run: &mut Run, undo: &HookUndo) -> Result<()> {
+    // Decided before the edits, so that a dry run decides the same.
+    let after: Vec<(&str, SettingsAfter)> = undo
+        .settings
+        .iter()
+        .filter_map(|&rel| Some((rel, settings_after(&run.root.join(rel), undo.remove)?)))
+        .collect();
+    for &rel in undo.settings {
+        match after.iter().find(|(r, _)| *r == rel) {
+            Some((_, SettingsAfter::Unreadable(why))) => {
+                run.skip(undo.what, format!("{rel} {why}; left untouched"))
+            }
+            _ => run.edit_json(undo.what, rel, Map::new(), undo.remove)?,
+        }
+    }
+    for &script in undo.scripts {
+        let mark = script.rsplit('/').next().unwrap_or(script);
+        let (files, whys): (Vec<&str>, Vec<String>) = after
+            .iter()
+            .filter_map(|(rel, after)| {
+                let why = match after {
+                    SettingsAfter::Unreadable(why) | SettingsAfter::Untouched(why) => why.clone(),
+                    SettingsAfter::Edited(m) if m.get("hooks").is_some_and(|h| runs(h, mark)) => {
+                        "has another hook that runs it".to_owned()
+                    }
+                    SettingsAfter::Edited(_) => return None,
+                };
+                Some((*rel, format!("{rel} {why}")))
+            })
+            .unzip();
+        let exists = run.root.join(script).exists();
+        if whys.is_empty() {
+            run.put("hook", script, None, false)?;
+            // The settings went first, so the harness folder held `hooks/` then.
+            if let Some((dir, _)) = script.split_once('/') {
+                if exists && !run.dry_run {
+                    let _ = std::fs::remove_dir(run.root.join(dir));
+                }
+            }
+        } else if exists {
+            run.skip(
+                "hook",
+                format!(
+                    "kept {script}: {}, and {} if a hook there ran a missing script. By hand: \
+                     remove any hook that runs {mark}{} from {}, then delete {script}",
+                    whys.join("; "),
+                    undo.risk,
+                    undo.also,
+                    files.join(" and "),
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `None` when there is no settings file at `path`.
+fn settings_after(path: &Path, remove: RemoveEntries) -> Option<SettingsAfter> {
+    let bytes = match read_bytes(path) {
+        Ok(bytes) => bytes?,
+        Err(e) => return Some(SettingsAfter::Unreadable(format!("cannot be read ({e:#})"))),
+    };
+    Some(match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Object(mut settings)) => match remove(&mut settings) {
+            Ok(_) => SettingsAfter::Edited(settings),
+            Err(reason) => SettingsAfter::Untouched(format!("cannot be edited ({reason})")),
+        },
+        Ok(_) => SettingsAfter::Untouched("is not a JSON object".to_owned()),
+        Err(e) => SettingsAfter::Untouched(format!("is not plain JSON ({e})")),
+    })
+}
+
+/// Whether any string under `hooks` names `mark`: the harnesses nest their
+/// commands in different shapes.
+fn runs(hooks: &Value, mark: &str) -> bool {
+    match hooks {
+        Value::String(s) => s.contains(mark),
+        Value::Array(list) => list.iter().any(|v| runs(v, mark)),
+        Value::Object(map) => map.values().any(|v| runs(v, mark)),
+        _ => false,
+    }
 }
 
 /// The most bytes an always-loaded instruction file (Codex's `AGENTS.md`
@@ -2294,7 +2480,11 @@ mod tests {
         assert_eq!(oc["mcp"]["yonk"]["command"], json!(["yonk", "mcp"]));
         assert_eq!(
             json_of(&ctx, GEMINI_SETTINGS),
-            json!({ "theme": "dark", "mcpServers": { "yonk": yonk_mcp_server() } })
+            json!({
+                "theme": "dark",
+                "mcpServers": { "yonk": yonk_mcp_server() },
+                "hooks": { "BeforeTool": [gemini_radar_hook_group()] }
+            })
         );
         assert_eq!(read(&ctx, GEMINI_INSTRUCTIONS).unwrap(), GEMINI_SNIPPET);
         assert_idempotent(&ctx, &agent());
@@ -4260,6 +4450,23 @@ mod tests {
             codex["hooks"]["SessionStart"],
             json!([codex_orient_hook_group()])
         );
+        // Whole files: copied into a project that has none, they must load.
+        let cursor: Value = serde_json::from_str(include_str!(
+            "../../../integrations/cursor/hooks/orient.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            cursor,
+            json!({ "version": 1, "hooks": { CURSOR_ORIENT_EVENT: [cursor_orient_entry()] } })
+        );
+        let gemini: Value = serde_json::from_str(include_str!(
+            "../../../integrations/gemini-cli/hooks/orient.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            gemini,
+            json!({ "hooks": { "SessionStart": [gemini_orient_hook_group()] } })
+        );
     }
 
     fn orient_args(harnesses: &[Harness]) -> InitArgs {
@@ -4567,6 +4774,14 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(settings["mcpServers"]["yonk"], yonk_mcp_server());
+        let hooks: Value = serde_json::from_str(include_str!(
+            "../../../integrations/gemini-cli/hooks/settings.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            hooks,
+            json!({ "hooks": { "BeforeTool": [gemini_radar_hook_group()] } })
+        );
         // The README shows the hook for a manual install.
         let readme = include_str!("../../../integrations/gemini-cli/README.md");
         let shown = readme
@@ -4608,7 +4823,17 @@ mod tests {
         };
         let r = init(&ctx, &plain);
         assert!(!has_note(&r), "{r:#}");
-        assert_eq!(json_of(&ctx, GEMINI_SETTINGS)["hooks"], theirs["hooks"]);
+        let now = json_of(&ctx, GEMINI_SETTINGS);
+        assert_eq!(
+            now["hooks"]["SessionStart"],
+            theirs["hooks"]["SessionStart"]
+        );
+        // The radar hook lands after the user's own `BeforeTool` hook.
+        assert_eq!(
+            now["hooks"]["BeforeTool"],
+            json!([theirs["hooks"]["BeforeTool"][0], gemini_radar_hook_group()])
+        );
+        assert_eq!(read(&ctx, GEMINI_HOOK_SCRIPT).unwrap(), assets::HOOK_SCRIPT);
 
         let args = orient_args(&[Harness::GeminiCli]);
         let r = init(&ctx, &args);
@@ -4622,7 +4847,10 @@ mod tests {
                 gemini_orient_hook_group()
             ])
         );
-        assert_eq!(now["hooks"]["BeforeTool"], theirs["hooks"]["BeforeTool"]);
+        assert_eq!(
+            now["hooks"]["BeforeTool"],
+            json!([theirs["hooks"]["BeforeTool"][0], gemini_radar_hook_group()])
+        );
         assert_eq!(now["mcpServers"]["yonk"], yonk_mcp_server());
         assert_idempotent(&ctx, &args);
         assert_idempotent(&ctx, &plain);
@@ -4630,6 +4858,7 @@ mod tests {
         init(&ctx, &undo_all());
         assert_eq!(read(&ctx, GEMINI_SETTINGS).unwrap(), original);
         assert_eq!(read(&ctx, GEMINI_INSTRUCTIONS).unwrap(), "# Mine\n");
+        assert!(read(&ctx, GEMINI_HOOK_SCRIPT).is_none());
     }
 
     /// Into a fresh repository: a dry run matches the real one, the group has
@@ -4669,7 +4898,10 @@ mod tests {
             },
         );
         let settings = json_of(&ctx, GEMINI_SETTINGS);
-        assert!(settings.get("hooks").is_none(), "{settings:#}");
+        assert_eq!(
+            settings["hooks"],
+            json!({ "BeforeTool": [gemini_radar_hook_group()] })
+        );
     }
 
     /// Hand-written Yonk entries are kept, not doubled; settings Yonk cannot
@@ -4680,9 +4912,14 @@ mod tests {
         let (_tmp, ctx) = sandbox();
         let by_hand = json!({
             "mcpServers": { "yonk": { "command": "/opt/yonk", "args": ["mcp"] } },
-            "hooks": { "SessionStart": [
-                { "hooks": [{ "type": "command", "command": "yonk orient --from-hook gemini" }] }
-            ] }
+            "hooks": {
+                "SessionStart": [
+                    { "hooks": [{ "type": "command", "command": "yonk orient --from-hook gemini" }] }
+                ],
+                "BeforeTool": [
+                    { "hooks": [{ "type": "command", "command": "python3 x/yonk-radar.py" }] }
+                ]
+            }
         })
         .to_string();
         write(&ctx, GEMINI_SETTINGS, &by_hand);
@@ -4695,6 +4932,7 @@ mod tests {
             "{\"mcpServers\": 3}\n",
             "{\"hooks\": []}\n",
             "{\"hooks\": {\"SessionStart\": {}}}\n",
+            "{\"hooks\": {\"BeforeTool\": {}}}\n",
         ] {
             let (_tmp, ctx) = sandbox();
             write(&ctx, GEMINI_SETTINGS, bad);

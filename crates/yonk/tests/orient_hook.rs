@@ -210,3 +210,59 @@ fn hook_fails_open() {
         );
     }
 }
+
+/// `--from-hook` prints one line, which `--budget` cannot cut, so the brief
+/// is capped inside it: at 300 tokens, or at `--budget` when given.
+#[cfg(unix)]
+#[test]
+fn from_hook_caps_the_brief() {
+    let tmp = TempDir::new("orient-hook-cap");
+    let repo = tmp.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    for i in 0..300 {
+        std::fs::write(repo.join(format!("file_{i:03}.py")), "x = 1\n").unwrap();
+    }
+    git(&repo, &["add", "-A"]);
+
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_yonk"))
+            .arg("orient")
+            .args(args)
+            .current_dir(&repo)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .expect("run yonk");
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for (harness, pointer) in [
+        ("gemini", "/hookSpecificOutput/additionalContext"),
+        ("cursor", "/additional_context"),
+    ] {
+        let cases: &[(&[&str], usize)] = &[
+            (&[], 1200),
+            (&["--budget", "100"], 400),
+            (&["--budget=1000"], 4000),
+        ];
+        for (extra, bytes) in cases {
+            let mut args = vec!["--from-hook", harness];
+            args.extend_from_slice(extra);
+            let stdout = run(&args);
+            assert_eq!(stdout.lines().count(), 1, "{args:?}: {stdout}");
+            // Close to the cap, not far under it.
+            assert!(
+                stdout.len() <= *bytes && stdout.len() > bytes - 100,
+                "{args:?}: {} bytes",
+                stdout.len()
+            );
+            let v: Value = serde_json::from_str(&stdout).unwrap();
+            let brief = v.pointer(pointer).and_then(Value::as_str).unwrap();
+            assert!(brief.starts_with("main "), "{brief}");
+            assert!(brief.ends_with("; run `yonk orient`"), "{brief}");
+        }
+    }
+}

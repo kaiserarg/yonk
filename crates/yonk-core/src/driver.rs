@@ -264,8 +264,32 @@ pub fn npm_breaks(
     style: impl FnOnce() -> ConflictStyle,
     opts: &MergeOptions,
 ) -> bool {
+    let check = npm_check(manifests, path, versions, report, style, opts);
+    matches!(check, NpmCheck::Broke(_))
+}
+
+/// What [`npm_check`] did to a report.
+pub enum NpmCheck {
+    /// Nothing: no break, or nothing for the check to do.
+    Passed,
+    /// These imports were put in a conflict.
+    Broke(Vec<npm_deps::MissingImport>),
+    /// The check couldn't be made, and git's line merge (written in
+    /// `opts.line.style`) replaced a clean entity merge.
+    Unchecked,
+}
+
+/// [`npm_breaks`], for a caller that reports what it did.
+pub fn npm_check(
+    manifests: Option<&[Manifest]>,
+    path: &str,
+    versions: [&str; 3],
+    report: &mut MergeReport,
+    style: impl FnOnce() -> ConflictStyle,
+    opts: &MergeOptions,
+) -> NpmCheck {
     let MergeOutcome::Clean(merged) = &report.outcome else {
-        return false;
+        return NpmCheck::Passed;
     };
     let [base, ours, theirs] = versions;
     let found = manifests.and_then(|manifests| {
@@ -291,11 +315,12 @@ pub fn npm_breaks(
     let Some(found) = found else {
         if matches!(report.strategy, MergeStrategy::Entity) {
             *report = git_line_report(versions, opts);
+            return NpmCheck::Unchecked;
         }
-        return false;
+        return NpmCheck::Passed;
     };
     if found.is_empty() {
-        return false;
+        return NpmCheck::Passed;
     }
     let (merged, blocks) =
         npm_deps::conflict_imports(merged, &found, style(), opts.line.marker_size);
@@ -303,7 +328,7 @@ pub fn npm_breaks(
         merged,
         conflicts: blocks.max(1),
     };
-    true
+    NpmCheck::Broke(found)
 }
 
 /// git's line merge, for a file the npm check can't decide.
@@ -396,7 +421,7 @@ fn manifest_batch(repo: &Path, paths: Vec<String>, commits: &[String; 3]) -> Opt
 
 /// A `package.json` as a merge driver merges it; markers when it conflicts,
 /// and `npm_deps` then takes its packages as unknown.
-fn merged_manifest(base: &str, ours: &str, theirs: &str) -> String {
+pub fn merged_manifest(base: &str, ours: &str, theirs: &str) -> String {
     if ours == theirs || base == theirs {
         return ours.to_owned();
     }

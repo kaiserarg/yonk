@@ -1,0 +1,288 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "outline/outline",
+ "head": "797cab9c9d9536d06c08d2c34d103e1150c535ee",
+ "first_parent_commits": 3964,
+ "matched": {
+  "repair": 7,
+  "revert": 18
+ },
+ "dropped": {
+  "old_target": 7,
+  "nothing_in_window": 5
+ },
+ "repair": [
+  {
+   "sha": "45f08855338855b82004c9eff70461a3f09fc1d3",
+   "group": "repair",
+   "pr": 8940,
+   "time": 1744477668,
+   "title": "fix: bundle-size CI (#8940)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "016c8c802c5b70baf1cb4cd5fc1e70e7144ae997",
+     "pr": 8927,
+     "hours_before": 40.0,
+     "title": "Finalize moving docker publish to GH actions (#8927)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9b7ccf8cb553fb0e04994c4b608f1f97ffc98567",
+   "group": "repair",
+   "pr": 12196,
+   "time": 1777414426,
+   "title": "fix: Resolve no-floating-promises lint errors (#12196)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7ed41eadc644388a1b10cfb59080eade4a81fa1c",
+     "pr": 12003,
+     "hours_before": 44.8,
+     "title": "Add per-share branding: title and logoUrl overrides (#12003)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "d85ead5a461e66e124d2419284d59a267c6e57a6",
+   "group": "revert",
+   "pr": 12682,
+   "time": 1781378769,
+   "title": "Revert optional mention label (#12682)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1f09e08971cc7973d217687612dc395854a1d90d",
+     "pr": null,
+     "hours_before": 0.8,
+     "title": "Merge branch 'main' of github.com:outline/outline"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "94f302f712480827b86b9081c277d9479824c8d6",
+   "group": "revert",
+   "pr": 10426,
+   "time": 1760925731,
+   "title": "Revert \"Update en_US translations from upstream (#10425)\" (#10426)",
+   "files": 1,
+   "target": "d2ef7e770d7d135a15906b1dcf8baaf14e51dcb8",
+   "same_files": [
+    {
+     "sha": "d2ef7e770d7d135a15906b1dcf8baaf14e51dcb8",
+     "pr": 10425,
+     "hours_before": 0.2,
+     "title": "Update en_US translations from upstream (#10425)"
+    },
+    {
+     "sha": "515e160bdb3ebb177ed93b1ad1205fb82751a1e8",
+     "pr": 10258,
+     "hours_before": 5.1,
+     "title": "feat: Allow editing image source URLs (#10258)"
+    },
+    {
+     "sha": "e86593f234e8750ac15c628d98fc8d9fc68e4f94",
+     "pr": 10331,
+     "hours_before": 6.4,
+     "title": "feat: add group mentions (#10331)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "417216cb16f94f0cfb22b639762f262abaf9fa06",
+   "group": "revert",
+   "pr": 9659,
+   "time": 1752717378,
+   "title": "Revert \"chore: Patch `prop-types` default export (#9656)\" (#9659)",
+   "files": 2,
+   "target": "f5db27396a63a5ac55039ab66116a5ffbb936217",
+   "same_files": [
+    {
+     "sha": "f5db27396a63a5ac55039ab66116a5ffbb936217",
+     "pr": 9656,
+     "hours_before": 1.5,
+     "title": "chore: Patch `prop-types` default export (#9656)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2116041cd5776c8d3b884fdf1e22d9297c09a304",
+   "group": "revert",
+   "pr": 8495,
+   "time": 1739928352,
+   "title": "Revert \"Move document history to `revisions.list` API (#8458)\" (#8495)",
+   "files": 9,
+   "target": "839ce889ada62f1444b4b10507d16b05dcc9fc4b",
+   "same_files": [
+    {
+     "sha": "839ce889ada62f1444b4b10507d16b05dcc9fc4b",
+     "pr": 8458,
+     "hours_before": 28.2,
+     "title": "Move document history to `revisions.list` API (#8458)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7fddd99c28b3cb042c12d57b10838c79d1ac9e04",
+   "group": "revert",
+   "pr": 9955,
+   "time": 1755466948,
+   "title": "Revert \"fix: Frontend requests do not send Content-Type in request (#9954)\" (#9955)",
+   "files": 5,
+   "target": "7ab7e6efb752d911a4baeac0586b2a0e6901b9c4",
+   "same_files": [
+    {
+     "sha": "7ab7e6efb752d911a4baeac0586b2a0e6901b9c4",
+     "pr": 9954,
+     "hours_before": 1.7,
+     "title": "fix: Frontend requests do not send Content-Type in request (#9954)"
+    },
+    {
+     "sha": "e0f40f9bc13a5131447ff458a38a2fb2030d7807",
+     "pr": 9950,
+     "hours_before": 30.2,
+     "title": "chore: Make no-unused-vars rule strict (#9950)"
+    },
+    {
+     "sha": "c83a6b4f41ee015f79eefe0f46cc5b3f9d665fcf",
+     "pr": 9949,
+     "hours_before": 30.2,
+     "title": "fix: Usage of ctx.attachment overrides explicit Content-Type (#9949)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "9313fd22dad63ae8bcd1b1bc2f9c3d499779e67b",
+   "group": "revert",
+   "pr": 13885,
+   "time": 1790334751,
+   "title": "Revert \"fix(editor): reserve layout space for images (#13850)\" (#13885)",
+   "files": 1,
+   "target": "361f4b126dc50b3016dcb038beb0f476a7af2e50",
+   "same_files": [
+    {
+     "sha": "361f4b126dc50b3016dcb038beb0f476a7af2e50",
+     "pr": 13850,
+     "hours_before": 36.2,
+     "title": "fix(editor): reserve layout space for images (#13850)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3449c7b8ea25c27b5c9b5aa4ac05bd862086d07d",
+   "group": "revert",
+   "pr": 9658,
+   "time": 1752715771,
+   "title": "Revert \"chore: Keep classnames, Sentry depends on consistency (#9649)\" (#9658)",
+   "files": 1,
+   "target": "cd83f412946419fc47e782b4d38929ca7b6c9ff4",
+   "same_files": [
+    {
+     "sha": "cd83f412946419fc47e782b4d38929ca7b6c9ff4",
+     "pr": 9649,
+     "hours_before": 22.4,
+     "title": "chore: Keep classnames, Sentry depends on consistency (#9649)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7e05fc101727a1d314b8ea11710b3aa7ab269739",
+   "group": "revert",
+   "pr": 9065,
+   "time": 1745685889,
+   "title": "Revert \"Add recency boost to search results (#9038)\" (#9065)",
+   "files": 4,
+   "target": "2bc47cfcef581f7736cebaf07ebac46280126364",
+   "same_files": [
+    {
+     "sha": "2bc47cfcef581f7736cebaf07ebac46280126364",
+     "pr": 9038,
+     "hours_before": 4.3,
+     "title": "Add recency boost to search results (#9038)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2c7ec179fa32c36d5f3814dda382c5264b55635a",
+   "group": "revert",
+   "pr": 11636,
+   "time": 1772626465,
+   "title": "Revert \"fix: Upgrade framer-motion to v5, fix tab animation (#11632)\" (#11636)",
+   "files": 4,
+   "target": "526833ec6eabcd45611c788210d62b1ba0eef36f",
+   "same_files": [
+    {
+     "sha": "526833ec6eabcd45611c788210d62b1ba0eef36f",
+     "pr": 11632,
+     "hours_before": 9.9,
+     "title": "fix: Upgrade framer-motion to v5, fix tab animation (#11632)"
+    },
+    {
+     "sha": "dd9b28e898e9df7b6c5f38b0a496c5be44bf1b63",
+     "pr": 11631,
+     "hours_before": 11.7,
+     "title": "feat: Add async loading ELK layout engine (#11631)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "d3fd0fc537e8125d45c5c6c9993f7d2b1b0f8b8a",
+   "group": "revert",
+   "pr": 11550,
+   "time": 1771979423,
+   "title": "Revert \"chore: Move to `findAndCountAll` instead of separate queries (#11536)\" (#11550)",
+   "files": 11,
+   "target": "c68c6af8f42ae9509ba9a8e1ea9f5ebc58f432c0",
+   "same_files": [
+    {
+     "sha": "c68c6af8f42ae9509ba9a8e1ea9f5ebc58f432c0",
+     "pr": 11536,
+     "hours_before": 20.7,
+     "title": "chore: Move to `findAndCountAll` instead of separate queries (#11536)"
+    },
+    {
+     "sha": "3886c179c5dc4429aaef0c43d44742dbc57b6f68",
+     "pr": 11531,
+     "hours_before": 23.1,
+     "title": "Remove default user scope on `GroupUser` (#11531)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "72bff1ec8a538066466eeae2134df1b02f9f082b",
+   "group": "revert",
+   "pr": 8787,
+   "time": 1742903901,
+   "title": "Revert \"Change aws-sdk dependency update frequency from weekly to monthly (#…\" (#8787)",
+   "files": 1,
+   "target": "323c5f597878c78e9f2b5278dc95fa80a8e4aa62",
+   "same_files": [
+    {
+     "sha": "323c5f597878c78e9f2b5278dc95fa80a8e4aa62",
+     "pr": 8774,
+     "hours_before": 14.6,
+     "title": "Change aws-sdk dependency update frequency from weekly to monthly (#8774)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

@@ -472,3 +472,448 @@ fn every_readme_token_row_follows_its_results() {
         assert_eq!(differ, [row], "{pointer}");
     }
 }
+
+/// Looks numbers up in `results.json`, by JSON pointer.
+struct Numbers<'a>(&'a Value);
+
+impl Numbers<'_> {
+    fn at(&self, pointer: &str) -> f64 {
+        self.0
+            .pointer(pointer)
+            .and_then(Value::as_f64)
+            .unwrap_or_else(|| panic!("results.json has no number at {pointer}"))
+    }
+
+    /// The first tokenizer's count (`o200k_base`).
+    fn o200k(&self, pointer: &str) -> f64 {
+        self.at(&format!("{pointer}/0"))
+    }
+
+    /// A count with commas; halves round up.
+    fn int(&self, pointer: &str) -> String {
+        commas(self.at(pointer).round())
+    }
+
+    fn tok(&self, pointer: &str) -> String {
+        commas(self.o200k(pointer).round())
+    }
+
+    fn repo_sum(&self, field: &str) -> String {
+        let repos = self.0["repos"].as_array().expect("results.json has repos");
+        let sum: u64 = repos
+            .iter()
+            .map(|r| r[field].as_u64().expect("a repo has the count"))
+            .sum();
+        commas(sum as f64)
+    }
+}
+
+fn millions(n: f64) -> String {
+    format!("{:.2}M", n / 1e6)
+}
+
+fn thousands(n: f64) -> String {
+    format!("{:.0}k", n / 1e3)
+}
+
+/// Runs of white space as one space, so that line wraps don't matter.
+fn unwrapped(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Every table row and sentence of `docs/bench/TOKENS.md` that quotes a
+/// number `results.json` has. Numbers it lacks (earlier runs, the 53 nest
+/// merges, the 4 sites of a rename) are not checked.
+fn tokens_doc_quotes(results: &Value) -> Vec<String> {
+    let n = Numbers(results);
+    let kind = |k: &str, rest: &str| format!("/conflicts/removed_by_kind/{k}/{rest}");
+    let count = |k: &str| n.int(&kind(k, "n"));
+    let range = |kinds: &[&str], unit: fn(f64) -> String| {
+        let sum = |end: &str| -> f64 {
+            kinds
+                .iter()
+                .map(|k| n.o200k(&kind(k, &format!("totals/{end}"))))
+                .sum()
+        };
+        format!("{} to {}", unit(sum("low")), unit(sum("high")))
+    };
+    let still_git = n.o200k("/conflicts/still_conflicted/git_hunk_tokens");
+    let still_yonk = n.o200k("/conflicts/still_conflicted/yonk_hunk_tokens");
+    let still_saved = (1.0 - still_yonk / still_git) * 100.0;
+    let git_low = n.o200k("/conflicts/all_conflicted_files/git_low");
+    let yonk_low = n.o200k("/conflicts/all_conflicted_files/yonk_low");
+    let saved = n.o200k("/conflicts/all_conflicted_files/saved_share") * 100.0;
+    let files = n.int("/conflicts/conflicted_files");
+    let removed = n.int("/conflicts/removed_by_yonk");
+
+    let read = |name: &str| n.tok(&format!("/reads/medians/{name}"));
+    let read_total = |name: &str| n.o200k(&format!("/reads/totals/{name}"));
+    let reads = n.int("/reads/n");
+    let edits = n.int("/edits/n");
+    let edit = |name: &str| n.tok(&format!("/edits/medians/{name}"));
+    let edit_total = |name: &str| thousands(n.o200k(&format!("/edits/totals/{name}")));
+    let tabs = n.int("/edits/tabs_drift_fails");
+    let dedent = n.int("/edits/dedent_drift_fails");
+    let patch_tabs = n.int("/edits/patch_tabs_drift_fails");
+    let patch_dedent = n.int("/edits/patch_dedent_drift_fails");
+    let small_times = n.o200k("/edits/yonk_vs_sr_small").round() as usize;
+    let small_times = ["zero", "one", "two", "three", "four", "five", "six"]
+        .get(small_times)
+        .map_or_else(|| small_times.to_string(), |w| w.to_string());
+
+    let renames = n.int("/refactor/n");
+    let rename_median = |name: &str| n.o200k(&format!("/refactor/medians/{name}"));
+    let rename_total = |name: &str| n.o200k(&format!("/refactor/totals/{name}"));
+    let rename = n.tok("/refactor/medians/yonk_refactor");
+    let vs = |name: &str| n.o200k(&format!("/refactor/{name}"));
+    // "Over 100x" is the ratio rounded down to a hundred.
+    let over = (rename_median("sr_total_with_reads") / rename_median("yonk_refactor") / 100.0)
+        .floor()
+        * 100.0;
+
+    let fixed = |name: &str| n.tok(&format!("/overhead/{name}"));
+    let every_session = [
+        "skill_description",
+        "agents_md_snippet",
+        "mcp_tool_definitions",
+    ]
+    .iter()
+    .map(|name| n.o200k(&format!("/overhead/{name}")))
+    .sum::<f64>();
+
+    let date = results["date"].as_str().expect("results.json has a date");
+    let commit = results["yonk_commit"]
+        .as_str()
+        .expect("results.json has a commit");
+
+    vec![
+        // Method
+        format!(
+            "use {} functions and methods per repo (evenly spaced, two lines or more), {reads} in all",
+            n.int("/settings/sample")
+        ),
+        format!(
+            "context uses up to {} per repo, {} in all",
+            n.int("/settings/context_sample"),
+            n.int("/context/n")
+        ),
+        format!(
+            "Renames use up to {} top-level functions per repo that have at least two callers; {renames} qualified",
+            n.int("/settings/refactor_sample")
+        ),
+        format!("Run of {}, Yonk `{commit}`", &date[..10.min(date.len())]),
+        // 1. Merge conflicts
+        format!(
+            "The newest {} two-parent merges of each repo",
+            n.int("/settings/merges")
+        ),
+        format!(
+            "| Of {} merges ({} conflicted) | Files |",
+            n.repo_sum("merges"),
+            n.repo_sum("conflicted_merges")
+        ),
+        format!(
+            "| Conflicted files with markers | {files} | {} (low) |",
+            millions(git_low)
+        ),
+        format!(
+            "| Merged cleanly by Yonk | {removed} | {} to {} |",
+            millions(n.o200k("/conflicts/removed/totals/low")),
+            millions(n.o200k("/conflicts/removed/totals/high"))
+        ),
+        format!(
+            "| of which changelogs | {} | {} |",
+            count("changelog"),
+            range(&["changelog"], millions)
+        ),
+        format!(
+            "| of which config (mostly `package.json`) | {} | {} |",
+            count("config"),
+            range(&["config"], thousands)
+        ),
+        format!(
+            "| of which source code | {} | {} |",
+            count("code"),
+            range(&["code"], thousands)
+        ),
+        format!(
+            "| of which lockfiles and docs | {} | {} |",
+            commas(n.at(&kind("lockfile", "n")) + n.at(&kind("docs", "n"))),
+            range(&["lockfile", "docs"], thousands)
+        ),
+        format!(
+            "| Still conflicted with Yonk | {} | {} with git, {} with Yonk (-{still_saved:.0}%) |",
+            n.int("/conflicts/still_conflicted/files"),
+            millions(still_git),
+            millions(still_yonk)
+        ),
+        format!(
+            "| **All conflicted files** | {files} | **{} with git, {} with Yonk (-{saved:.0}%)** |",
+            millions(git_low),
+            millions(yonk_low)
+        ),
+        format!(
+            "(median {} tokens a file even when it reads only the hunks)",
+            n.tok(&kind("changelog", "medians/low"))
+        ),
+        format!("Second come `package.json` files ({},", count("config")),
+        format!(
+            "Each is small: a median of {} tokens",
+            n.tok(&kind("config", "medians/low"))
+        ),
+        format!(
+            "a median of {} tokens (hunks only) to {} (whole file) for each of the {} code files",
+            n.tok(&kind("code", "medians/low")),
+            n.tok(&kind("code", "medians/high")),
+            count("code")
+        ),
+        format!("resolving them costs {still_saved:.0}% fewer tokens"),
+        format!("more files removed than the {removed} here"),
+        // 2. Reading
+        format!(
+            "| {reads} functions (median file {} lines, function {} lines) | Median | Total |",
+            n.int("/reads/median_file_lines"),
+            n.int("/reads/median_fn_lines")
+        ),
+        format!(
+            "| Read the whole file | {} | {} |",
+            read("read_file"),
+            millions(read_total("read_file"))
+        ),
+        format!(
+            "| Read exactly the function's lines | {} | {} |",
+            read("read_range"),
+            thousands(read_total("read_range"))
+        ),
+        format!(
+            "| `yonk show path::name` | {} | {} |",
+            read("yonk_show"),
+            thousands(read_total("yonk_show"))
+        ),
+        format!(
+            "`yonk show` costs {:.1}% of reading whole files",
+            read_total("yonk_show") / read_total("read_file") * 100.0
+        ),
+        format!(
+            "it costs {:.2}x of that in total and {} tokens more at the median",
+            n.o200k("/reads/yonk_show_vs_read_range"),
+            commas(
+                n.o200k("/reads/medians/yonk_show").round()
+                    - n.o200k("/reads/medians/read_range").round()
+            )
+        ),
+        format!(
+            "on {} functions: median {} against {} tokens, {:.0}% of the total",
+            n.int("/context/n"),
+            n.tok("/context/medians/yonk_context"),
+            n.tok("/context/medians/baseline"),
+            n.o200k("/context/yonk_vs_baseline") * 100.0
+        ),
+        // 3. Editing
+        format!("one new line inside each of the {edits} functions"),
+        format!(
+            "| Search-and-replace, whole function as `old_string` | {} | {} | {tabs} / {dedent} |",
+            edit("sr_whole"),
+            edit_total("sr_whole")
+        ),
+        format!(
+            "| Search-and-replace, smallest unique snippet | {} | {} | |",
+            edit("sr_small"),
+            edit_total("sr_small")
+        ),
+        format!(
+            "| `yonk edit replace path::name` with the new function | {} | {} | none (no old text) |",
+            edit("yonk_edit"),
+            edit_total("yonk_edit")
+        ),
+        format!(
+            "smallest snippet unique in the function | {} | {} | **{patch_tabs} / {patch_dedent}** |",
+            edit("yonk_patch"),
+            edit_total("yonk_patch")
+        ),
+        format!(
+            "a whole-function search-and-replace ({:.2}x) but {small_times} times a small targeted one",
+            n.o200k("/edits/yonk_vs_sr_whole")
+        ),
+        format!(
+            "totals {:.2}x of it ({:.2}x with Anthropic's tokenizer)",
+            n.o200k("/edits/yonk_patch_vs_sr_small"),
+            n.at("/edits/yonk_patch_vs_sr_small/1")
+        ),
+        format!(
+            "In none of the {edits} did it land a wrong edit"
+        ),
+        format!("it fails for {tabs} of the {edits} functions"),
+        format!("stripped it fails for {dedent} (most methods)"),
+        format!(
+            "a median of {} tokens (the error",
+            edit("retry")
+        ),
+        format!(
+            "lands the exact edit in all {} cases both ways",
+            n.int("/edits/patch_window_found")
+        ),
+        // 4. Renaming
+        format!("{renames} renames (median"),
+        format!(
+            "| `yonk refactor rename` | {rename} | {} | |",
+            thousands(rename_total("yonk_refactor"))
+        ),
+        format!(
+            "| grep, then one search-and-replace per changed line | {} | {} | {}x |",
+            n.tok("/refactor/medians/sr_total"),
+            thousands(rename_total("sr_total")),
+            vs("yonk_vs_sr")
+        ),
+        format!(
+            "(Claude Code's `Edit` requires it) | {} | {} | {}x |",
+            n.tok("/refactor/medians/sr_total_with_reads"),
+            millions(rename_total("sr_total_with_reads")),
+            vs("yonk_vs_sr_with_reads")
+        ),
+        format!(
+            "| grep, then one `replace_all` edit per file | {} | {} | {}x |",
+            n.tok("/refactor/medians/replace_all_total"),
+            thousands(rename_total("replace_all_total")),
+            vs("yonk_vs_replace_all")
+        ),
+        format!(
+            "Yonk is about {:.0}x cheaper than per-site edits, {:.1}x cheaper than `replace_all`, and over {over:.0}x cheaper",
+            rename_median("sr_total") / rename_median("yonk_refactor"),
+            rename_median("replace_all_total") / rename_median("yonk_refactor")
+        ),
+        format!(
+            "in {} of the {renames} renames",
+            n.int("/refactor/renames_where_grep_finds_more")
+        ),
+        // 5. Drift radar
+        format!(
+            "On the {} duplicate functions it warned about (the radar found {} duplicate groups",
+            n.int("/dupes/warned"),
+            n.int("/dupes/groups")
+        ),
+        format!(
+            "adds a median of {} tokens to a write that cost {}",
+            n.tok("/dupes/medians/warning"),
+            n.tok("/dupes/medians/duplicate_written")
+        ),
+        // 6. Fixed costs
+        format!(
+            "| Claude Code skill description | {} |",
+            fixed("skill_description")
+        ),
+        format!("| Claude Code skill body | {} |", fixed("skill_body")),
+        format!(
+            "| `AGENTS.md` snippet (Codex and others) | {} |",
+            fixed("agents_md_snippet")
+        ),
+        format!(
+            "| MCP tool definitions ({} tools) | {} |",
+            n.int("/overhead/mcp_tools"),
+            fixed("mcp_tool_definitions")
+        ),
+        format!(
+            "At most about {} tokens a session ({};",
+            commas((every_session / 100.0).round() * 100.0),
+            commas(every_session)
+        ),
+        format!("(median {}) avoided by `yonk show`", read("read_file")),
+    ]
+}
+
+/// The paragraph under the README's token table, as `results.json` has it.
+fn readme_token_paragraph(results: &Value) -> String {
+    let n = Numbers(results);
+    let small = n.o200k("/edits/medians/sr_small").round();
+    let replace = n.o200k("/edits/medians/yonk_edit").round();
+    format!(
+        "The honest part: most of the merge saving is changelogs, not code (the {} source files \
+         Yonk merged cleanly would have cost an agent only {} tokens to resolve, reading just the \
+         hunks). `yonk show` saves nothing against an agent that already reads just the right line \
+         range. For a small edit inside a function, `yonk edit patch` only matches \
+         search-and-replace, and `yonk edit replace` costs {:.1}x as much ({} tokens). The drift \
+         radar buys less duplicated code, not cheaper sessions. Reproduce it with \
+         `bench/tokens/run.sh`.",
+        n.int("/conflicts/removed_by_kind/code/n"),
+        thousands(n.o200k("/conflicts/removed_by_kind/code/totals/low")),
+        replace / small,
+        commas(replace)
+    )
+}
+
+fn token_results() -> Value {
+    serde_json::from_str(&repo_file("bench/tokens/results.json")).unwrap()
+}
+
+/// Bead yonk-ooz3g: a new token run must update the benchmark page too.
+#[test]
+fn tokens_doc_matches_results_json() {
+    let doc = unwrapped(&repo_file("docs/bench/TOKENS.md"));
+    let missing: Vec<String> = tokens_doc_quotes(&token_results())
+        .into_iter()
+        .filter(|quote| !doc.contains(quote.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "docs/bench/TOKENS.md drifted from bench/tokens/results.json; it should say:\n{}\n",
+        missing.join("\n")
+    );
+}
+
+/// Bead yonk-ooz3g: and the text under the README's table.
+#[test]
+fn readme_token_paragraph_matches_results_json() {
+    let readme = repo_file("README.md");
+    let (_, section) = readme
+        .split_once("\n## Token savings")
+        .expect("README has a \"Token savings\" section");
+    // The first paragraph after the table.
+    let paragraph = section
+        .split("\n\n")
+        .skip_while(|block| !block.starts_with('|'))
+        .nth(1)
+        .expect("a paragraph follows the token table");
+    assert_eq!(
+        unwrapped(paragraph),
+        readme_token_paragraph(&token_results())
+    );
+}
+
+/// The two checks above have teeth: changing a result changes what they want.
+#[test]
+fn the_token_text_checks_follow_their_results() {
+    let results = token_results();
+    let doc = tokens_doc_quotes(&results);
+    let readme = readme_token_paragraph(&results);
+    let changed = |pointer: &str| {
+        let mut changed = results.clone();
+        let n = changed.pointer_mut(pointer).expect(pointer);
+        *n = Value::from(n.as_f64().unwrap() as u64 * 10 + 1000);
+        changed
+    };
+    for pointer in [
+        "/repos/0/conflicted_merges",
+        "/settings/merges",
+        "/conflicts/removed_by_kind/docs/totals/high/0",
+        "/conflicts/removed_by_kind/changelog/medians/low/0",
+        "/conflicts/still_conflicted/yonk_hunk_tokens/0",
+        "/reads/median_fn_lines",
+        "/context/medians/baseline/0",
+        "/edits/patch_dedent_drift_fails",
+        "/edits/medians/retry/0",
+        "/refactor/renames_where_grep_finds_more",
+        "/dupes/groups",
+        "/overhead/mcp_tools",
+        "/overhead/agents_md_snippet/0",
+    ] {
+        assert_ne!(tokens_doc_quotes(&changed(pointer)), doc, "{pointer}");
+    }
+    for pointer in [
+        "/conflicts/removed_by_kind/code/n",
+        "/conflicts/removed_by_kind/code/totals/low/0",
+        "/edits/medians/sr_small/0",
+        "/edits/medians/yonk_edit/0",
+    ] {
+        assert_ne!(readme_token_paragraph(&changed(pointer)), readme, "{pointer}");
+    }
+}

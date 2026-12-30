@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "yonk orient --from-hook cursor 2>/dev/null || true",
+        "timeout": 10
+      }
+    ]
+  }
+}

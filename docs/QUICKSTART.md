@@ -8,12 +8,12 @@ against a real run.
 ## 1. Install (one line)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh | sh
+npm install -g yonk-cli
 ```
 
-npm, cargo-binstall and Windows are in the
-[install table](../README.md#install). Until the first release, build from
-source instead (a few minutes with a Rust toolchain):
+No Node? The install script, cargo and Windows are in the
+[install table](../README.md#install). To build the newest code from source
+instead (a few minutes with a Rust toolchain):
 
 ```bash
 cargo install --git https://github.com/kaiserarg/yonk yonk

@@ -14,6 +14,7 @@
 pub mod engine;
 mod error;
 pub mod git;
+pub mod size;
 pub mod state;
 
 #[cfg(test)]

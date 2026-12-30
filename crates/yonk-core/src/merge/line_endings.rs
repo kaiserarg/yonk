@@ -82,6 +82,9 @@ fn merge_lf(texts: [&str; 3], opts: &line::MergeOptions, lang: Language) -> Opti
     let ((pb, gb), (po, go), (pt, gt)) = (b.ok()?, o.ok()?, t.ok()?);
     let parses = [&pb, &po, &pt];
     let src = Sources { base, ours, theirs };
+    if !crate::parse::DottedWhole::active() && super::dotted_must_stay_whole(parses, src) {
+        return None;
+    }
     let file_opts = MergeOptions {
         // The versions as they are on disk passed the size check already.
         max_file_bytes: usize::MAX,

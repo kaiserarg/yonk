@@ -1,0 +1,125 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "sympy/sympy",
+ "pool": 1075,
+ "merges": [
+  {
+   "merge": "253955e71906a3cbfce5fbd68b556f2281f7befd",
+   "pr": 28844,
+   "kind": "squash",
+   "base": "27c2a5613e5dcb6bb5c0c43f412f4afe4c807f1e",
+   "head": "4a5132ee9f388c5f2211454b9b6b9178df030019",
+   "merge_base": "4d31e134de209cb3a2afb4c4d8507ad9fce2e097",
+   "title": "fix(simplify): handle simple integer strings in nsimplify (#28844)",
+   "same_tree": true
+  },
+  {
+   "merge": "82adf208cdd8905b07bed6c152460d6dcc3ac3e2",
+   "pr": 29957,
+   "kind": "squash",
+   "base": "e2bfd560488dceb1cb0be072f57f29b0b756f085",
+   "head": "3113924f836a77b8572055f93cc4963d95211dc5",
+   "merge_base": "bdbabc83ebbfc0913dca115ecfe8a82d302216e8",
+   "title": "[GSoC] refactor `ask` by removing all instances of `context` (#29957)",
+   "same_tree": true
+  },
+  {
+   "merge": "daaf3571d42b67466fc74b687567432b48bad9f0",
+   "pr": 27629,
+   "kind": "merge",
+   "base": "34b70b1a30f67c3ea9bab59a23c0c62a3ef8d9cd",
+   "head": "f2169bd63fb3d0dc93ba80e35ee1591d2cde5428",
+   "merge_base": "930b991f260ddb50c66d8094a091750d742bbecc",
+   "title": "#27621  hyperlink functions in the tutorials",
+   "same_tree": true
+  },
+  {
+   "merge": "bc9a0f2e6e39b7b6ba32528417992cfdfc62e076",
+   "pr": 30275,
+   "kind": "merge",
+   "base": "48b80f446e32c88b60a79f0fce01b90e9cdd5703",
+   "head": "79389816140fac1f61083577d4eb544d400a1be9",
+   "merge_base": "a54e8d5119877c3b58ec64d236fedb46099975d4",
+   "title": "ArrayTensorProduct: normalize scalar factors and fix Mul argument shapes",
+   "same_tree": true
+  },
+  {
+   "merge": "cca60aa383104536465f57dce37a2c6da370cf30",
+   "pr": 31007,
+   "kind": "squash",
+   "base": "ceb4071329f097a1d39302e0acc8185cda44d6b7",
+   "head": "06b1c67a6170a8f317935864cdc486bad9bcce8f",
+   "merge_base": "81a4fafbf9c60c6ef434a495aaa34a03c65118fc",
+   "title": "factor_terms: watch for unwanted hollow mul (#31007)",
+   "same_tree": true
+  },
+  {
+   "merge": "410277478e711376b2f25a9e161be9e1cecc6c4c",
+   "pr": 31228,
+   "kind": "squash",
+   "base": "0c1095e41c7f8002d880061773d04c3cd2fbee0c",
+   "head": "68b1bfc94fe701485b44910e1f42901a19816db6",
+   "merge_base": "2542c76f562a5a52444e22868a463c7aafa4c4a3",
+   "title": "Docs: point to constant_renumber in dsolve docstring (#31228)",
+   "same_tree": true
+  },
+  {
+   "merge": "a7c459d910e8bc6de9eb2b6635ba70c123ce39ce",
+   "pr": 30563,
+   "kind": "squash",
+   "base": "c169dc6c618c091c38283abc7d20fcc3033ad70c",
+   "head": "4673b0b6c544b99837bd3e09922bac5d03b3b791",
+   "merge_base": "fe6ffa53d1464e4ac139088b178e61cb645eb30a",
+   "title": "better simplification of Quaternion.norm (#30563)",
+   "same_tree": true
+  },
+  {
+   "merge": "0fd7bd5ac57898606e3ae28ed5df8de57d78918e",
+   "pr": 27896,
+   "kind": "merge",
+   "base": "427c7089253ae7cf9187820298883fc7db1cc6f7",
+   "head": "ea204f4686d2a656fd7cf9f87b53663fd493a0ac",
+   "merge_base": "78efaa914e025c4f6d1467fe977da271139647c8",
+   "title": "`FURB188` has been fixed",
+   "same_tree": true
+  },
+  {
+   "merge": "0249235a74bb20bcff3e7795c376331207acb120",
+   "pr": 29457,
+   "kind": "merge",
+   "base": "48fbb838e95a5e401aa0cdc03e2779b0b89970ba",
+   "head": "92c0c8b916f0393045c091389ce893a6ea2ae768",
+   "merge_base": "d780c8bd9d0593dc451b9d8e2f1b537eaf916273",
+   "title": "assumptions: Fix `inconsistent assumptions` in `satask` for `0*irrational`",
+   "same_tree": true
+  },
+  {
+   "merge": "8e9c3a13f277fbbb30d30dda29edcfabaf4aba38",
+   "pr": 31375,
+   "kind": "squash",
+   "base": "4170d84893d41e399e7a61d73ef54be97c66614f",
+   "head": "0fabe33de3291603abf4c5ca4280fa7b4fa2a69b",
+   "merge_base": "e5bace11b60ac65153dc0f568aa163bbed0e721a",
+   "title": "Print float literals in Rust floor and ceiling arithmetic (#31375)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "277cf8cb6964ecbe1762072fe660b3c3e2877113",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "c741214e5be1cdd0ede61bc01eecf0eb3a67ea4e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "cb5c6d356b8ec0d4a024a38d46c5a371f4e0aad0",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f6d8906c03eec71d4cbbe0275722a7915d965a97",
+   "reason": "main had not moved"
+  }
+ ]
+}

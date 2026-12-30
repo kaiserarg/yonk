@@ -1,0 +1,145 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "vercel/ai",
+ "pool": 7585,
+ "merges": [
+  {
+   "merge": "f20e6b4c9c94c4918cd5865b8ed497c9d9fd4463",
+   "pr": 14317,
+   "kind": "squash",
+   "base": "7be1bb7fdbea82f2b4bdc1355a8864847bdb37f0",
+   "head": "d61f8ef0b0438cf0d1eb8f9055f61b2da13e6203",
+   "merge_base": "4963f11b75ab4332b98d3faf3418e3f3bdc70351",
+   "title": "fix(deps): update dependency opentelemetry/api to v1.9.1 (#14317)",
+   "same_tree": true
+  },
+  {
+   "merge": "668b51d8be6a735f5a16342c583846491edc2539",
+   "pr": 20374,
+   "kind": "squash",
+   "base": "8cdb2a79bf35e01809067d8fe6926469548be2d9",
+   "head": "d6201ee6b16fc70a494ec424adf4fc90a47c711b",
+   "merge_base": "ceb601c166b4ea9ce53d8780598cea5104eec509",
+   "title": "fix(harness-acp): remove problematic condition that leads to errors when using `stopWhen` (#20374)",
+   "same_tree": true
+  },
+  {
+   "merge": "53f9cbf95ecd2d31a1578deb27801af4a8cc4d35",
+   "pr": 16250,
+   "kind": "squash",
+   "base": "f0be56fd6660668fc0a8794ffabaea1dde77a23b",
+   "head": "5580c237447c139778227383421cdaf498ed9e0c",
+   "merge_base": "ec3ab67cedb02775ea006a2cd0a6f512bcfc8118",
+   "title": "fix(black-forest-labs): remove duplicate parseProviderOptions call in doGenerate (#16250)",
+   "same_tree": true
+  },
+  {
+   "merge": "4a7dd4447e561f5c8252aaa45e702ce63e234940",
+   "pr": 13834,
+   "kind": "squash",
+   "base": "252f7727dc142b17469117216ffe8a526c76c60c",
+   "head": "b06dc244ebb9676e222cede6c08279ac9c73298f",
+   "merge_base": "c725112e32062c702b026aae73418602fc540983",
+   "title": "chore(provider/gateway): combine slack messages from Update Gateway Model Settings workflow (#13834)",
+   "same_tree": true
+  },
+  {
+   "merge": "78fcb187275bdd4fc81d6cbc9c606694b3e7b724",
+   "pr": 11751,
+   "kind": "squash",
+   "base": "c918fdb721eb8155125605f7a2bcddbec37f4fae",
+   "head": "682d2ef3f12ad47a87c513419b6b59a77c1e73d1",
+   "merge_base": "f40161956618ac968e7d3ede5a297c43c14e30f6",
+   "title": "fix(compat, groq): send reasoning-end before text-start in streaming (#11751)",
+   "same_tree": true
+  },
+  {
+   "merge": "df983e6d365756b612a0f7c61254614cab471927",
+   "pr": 7516,
+   "kind": "squash",
+   "base": "02e07be157509bf0521088ff7d164abc5245c985",
+   "head": "38ef3a6a080159d65362532030ee17cc8fc388f1",
+   "merge_base": "ae3a4fd8dddf65a63e4e21f8901f815a4d7def0d",
+   "title": "feat(codemods): added v4→v5 migration codemods (#7516)",
+   "same_tree": true
+  },
+  {
+   "merge": "0aa09da7e898b840117613c9e5ad2a4dd2874d82",
+   "pr": 12079,
+   "kind": "squash",
+   "base": "56cf5b48f4981ce544aca753c75e09b84ac66f14",
+   "head": "e2b2b8cb3021089dc2f7ecab9d7cf482ce091bd4",
+   "merge_base": "8e659e8aec4035cfd7e089393b200600dbdaa617",
+   "title": "test(e2e): add missing provider tests (#12079)",
+   "same_tree": true
+  },
+  {
+   "merge": "f70bd8af37eb984fe1b30a9b4bb984cb71ffeb8b",
+   "pr": 19402,
+   "kind": "squash",
+   "base": "068be494a50974be6c5e78469d45488d4e801d4e",
+   "head": "e19d51ac1cb5958686cc6d460ee2e37690021d0b",
+   "merge_base": "9e9bf11e0331a6d81d159126e4a878c82ffda9b6",
+   "title": "feat: support DeepSeek assistant prefix completion (#19402)",
+   "same_tree": true
+  },
+  {
+   "merge": "96c7104944cf34e28e3761ef46d1d1be63579c04",
+   "pr": 18646,
+   "kind": "squash",
+   "base": "fa2c2bb004588407f085522be63408819071f0aa",
+   "head": "0ea54bfb09cbcfc37e2e532c886e6f3ec34cc23f",
+   "merge_base": "401a4ba53319a314f257351b6bb4bd3480c82faf",
+   "title": "docs: update outdated Vercel product names (#18646)",
+   "same_tree": true
+  },
+  {
+   "merge": "b1de2384476d4861c32f96d050fb94016e9f6732",
+   "pr": 7138,
+   "kind": "squash",
+   "base": "90ca2b9dd1699620418bf5159145bace6eac47e7",
+   "head": "12a62534d6c028c17ebe6f6c78ad85077f0aa804",
+   "merge_base": "ce6145084b2a23722561a88331f804e89858e2a2",
+   "title": "update provider documentation to use shorter method names (#7138)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "91d706b94aac346d9c70f867e290b6f70aba3e59",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "cdc12a150e96485541116cf37f5ae26d87514e58",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "90fb95aaed891fe099a3740f008be882e975278f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d62590a3d6cb826d1c170bf1e536642a21d398d5",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a56e32017d800a9e2f4fc0ccc9a09e63911a9420",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7839e79ddab8e095691a395853d97cbc6df85073",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7c6d3bee6d8b186a317a0d8548f8ab1b8fb7f6c3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "665ecb16be78609a925bf48d89a7207414df1709",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "c78c1bec0500e39bb6ab3afe2a64652e75d4d557",
+   "reason": "main had not moved"
+  }
+ ]
+}

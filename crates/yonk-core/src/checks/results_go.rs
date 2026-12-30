@@ -1,8 +1,8 @@
 //! Part of check 1, [`FindingKind::BrokenReference`]: one side changes what a
 //! Go function returns, and the other adds a use written for the old results
 //! that is no plain assignment: `return Load()`, `g(Load())`, `Load()[0]`,
-//! `x += Load()` or `Get() == nil`. Git merges this cleanly, but the result
-//! does not compile. The arity check ([`super::arity`]) covers
+//! `x += Load()`, `for range Load()` or `Get() == nil`. Git merges this
+//! cleanly, but the result does not compile. The arity check ([`super::arity`]) covers
 //! `x, err := Load()` and `Load() + 1`.
 //!
 //! # What counts
@@ -18,8 +18,13 @@
 //!   several values in a list, `Load().N`, an element of a literal, the
 //!   condition of an `if`, what a `for` ranges over, and the forms below.
 //! - *A use as exactly one value* when `Load` now returns several: `Load()[0]`,
-//!   `Load()[1:]`, `Load().N` and `x += Load()` (or another such operator). The
-//!   message gives the line in the merge.
+//!   `Load()[1:]`, `Load().N`, `x += Load()` (or another such operator) and
+//!   `range Load()`. The message gives the line in the merge.
+//! - *`range a.Load()`* in another package of the module, when `Load` returned
+//!   one result and now returns several. The file must import exactly the path
+//!   that the innermost `go.mod` in or above the package's directory gives it,
+//!   be in the same module and not give the import's name to something else.
+//!   The package must not be `main` or an external test package.
 //! - *`Get() == nil`* and `!=`, in either order, when the only result was a
 //!   pointer and is now a basic type, or a type that the merge's files declare
 //!   as a struct or a basic type.
@@ -38,12 +43,12 @@
 //! - such a use was broken before the merge: the side that changed the results
 //!   still has one, or base or the other side has one that never compiled.
 //!
-//! Missed on purpose: methods, calls from other packages (`a.Load()`), generic
-//! functions, one value among several (`return Load(), nil`) when `Load` still
+//! Missed on purpose: methods, calls from other packages (`a.Load()`) but for
+//! `range`, generic functions, one value among several (`return Load(), nil`) when `Load` still
 //! returns something, `switch Get() { case nil: }`, and results whose number
 //! still fits but whose types don't. When `Load` now returns several, also
-//! `xs[Load()]`, the bounds of a slice, `Load().(T)`, `Load()()`, `if Load()`,
-//! `range Load()` and an element of a literal.
+//! `xs[Load()]`, the bounds of a slice, `Load().(T)`, `Load()()`, `if Load()`
+//! and an element of a literal.
 //!
 //! # Cost
 //!
@@ -51,7 +56,10 @@
 //! when one side changed the number of results, or a pointer to something else,
 //! and the other side changed a file that has the function's name; then only
 //! those of the files in that directory that have the names involved, each
-//! distinct version once.
+//! distinct version once. For another package, only after such a change to an
+//! exported function, when the other side changed a file elsewhere that has the
+//! name, `range` and `import`; then the `go.mod` files are read from the
+//! repository, and the trees of the files with the import path and the name.
 
 use super::{
     arity::{go_param_list, ParamRole},
@@ -88,17 +96,20 @@ struct Candidate<'a> {
     side: MergeSide,
     /// The text of the new results.
     results: &'a str,
+    /// Whether another package may have got a use.
+    imported: bool,
 }
 
 /// Run this check over the analyzed files (see [`super::run`]).
 pub(super) fn run(
     files: &[FileAnalysis],
     opaque: &[&str],
-    _repo: Option<&dyn RepoFiles>,
+    repo: Option<&dyn RepoFiles>,
     out: &mut Vec<Finding>,
 ) {
     let mut dirs: BTreeMap<&str, Vec<&FileAnalysis>> = BTreeMap::new();
-    for f in files.iter().filter(|f| f.lang == Language::Go) {
+    let go: Vec<&FileAnalysis> = files.iter().filter(|f| f.lang == Language::Go).collect();
+    for &f in &go {
         if let Some(path) = f.path {
             dirs.entry(go_dir(path)).or_default().push(f);
         }
@@ -107,7 +118,7 @@ pub(super) fn run(
         if skipped_dir(dir) {
             continue;
         }
-        let candidates = candidates(&files);
+        let candidates = candidates(&files, &go);
         // A file that can't be read may declare anything.
         if candidates.is_empty() || !files.iter().all(|f| (0..4).all(|v| f.tree_ok(v))) {
             continue;
@@ -130,6 +141,9 @@ pub(super) fn run(
         for c in &candidates {
             // `None` means something is unclear: report nothing.
             let _ = package.judge(c, opaque, out);
+            if c.imported {
+                let _ = package.judge_importers(c, &go, opaque, repo, out);
+            }
         }
     }
 }
@@ -143,14 +157,15 @@ fn listed(list: &str, name: &str) -> bool {
 
 /// The functions of one directory whose results one side changed in a way
 /// that can break a use, when the other side changed a file that has the
-/// name. Goes by the text alone and reads no tree.
-fn candidates<'f>(files: &[&'f FileAnalysis]) -> Vec<Candidate<'f>> {
-    let mut found: BTreeMap<(&str, MergeSide), &str> = BTreeMap::new();
+/// name: one of the directory, or one of `all` that may import it. Goes by the
+/// text alone and reads no tree.
+fn candidates<'f>(files: &[&'f FileAnalysis], all: &[&FileAnalysis]) -> Vec<Candidate<'f>> {
+    let mut found: BTreeMap<(&str, MergeSide), (&str, bool)> = BTreeMap::new();
     let mut base = None;
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (x, y) = (side.version(), side.other().version());
         if files.iter().all(|f| f.src[x] == f.src[BASE])
-            || files.iter().all(|f| f.src[y] == f.src[BASE])
+            || all.iter().all(|f| f.src[y] == f.src[BASE])
         {
             continue;
         }
@@ -162,26 +177,35 @@ fn candidates<'f>(files: &[&'f FileAnalysis]) -> Vec<Candidate<'f>> {
             };
             let pointer = was == 1 && now == 1 && old.contains('*') && !new.contains('*');
             let defined = |v: usize| files.iter().map(|f| count(&f.defs[v], name)).sum::<usize>();
-            if (was != now || pointer)
+            if !((was != now || pointer)
                 && !listed(SKIPPED, name)
                 && user.get(name) == Some(&(old, was))
-                && (0..4).all(|v| defined(v) == 1)
-                && files.iter().any(|f| {
-                    f.src[y] != f.src[BASE]
-                        && mentions(f.src[y], name)
-                        && mentions(f.src[MERGED], name)
-                })
+                && (0..4).all(|v| defined(v) == 1))
             {
-                found.insert((name, side), new);
+                continue;
+            }
+            let used = |f: &&FileAnalysis| {
+                f.src[y] != f.src[BASE] && mentions(f.src[y], name) && mentions(f.src[MERGED], name)
+            };
+            let imported = was == 1
+                && now > 1
+                && exported(name)
+                && all.iter().any(|f| {
+                    let text = f.src[y];
+                    used(f) && mentions(text, "range") && mentions(text, "import")
+                });
+            if imported || files.iter().any(used) {
+                found.insert((name, side), (new, imported));
             }
         }
     }
     found
         .into_iter()
-        .map(|((name, side), results)| Candidate {
+        .map(|((name, side), (results, imported))| Candidate {
             name,
             side,
             results,
+            imported,
         })
         .collect()
 }
@@ -374,26 +398,103 @@ impl<'a> Package<'_, 'a> {
                 UseKind::Value { .. } => {
                     ("nothing".to_string(), format!("`{text}` used as a value"))
                 }
-                UseKind::Single => {
-                    let before = f.src[MERGED].bytes().take(added.at);
-                    let line = 1 + before.filter(|&b| b == b'\n').count();
-                    (
-                        results(new.count),
-                        format!("`{text}` on line {line}, which takes one value"),
-                    )
-                }
+                UseKind::Single => (results(new.count), one_value(f, added)),
             };
-            out.push(Finding {
-                path: f.path.map(str::to_string),
-                kind: FindingKind::BrokenReference,
-                symbol: name.to_string(),
-                side: Some(c.side),
-                message: format!(
-                    "{} changed `{name}` to return {now}, but {} added {use_}",
-                    c.side.name(),
-                    c.side.other().name(),
-                ),
+            out.push(finding(f, c, &now, &use_));
+        }
+        Some(())
+    }
+
+    /// Report `range a.Load()` in another package, once per file.
+    fn judge_importers(
+        &self,
+        c: &Candidate,
+        all: &[&FileAnalysis<'a>],
+        opaque: &[&str],
+        repo: Option<&dyn RepoFiles>,
+        out: &mut Vec<Finding>,
+    ) -> Option<()> {
+        let (x, y) = (c.side.version(), c.side.other().version());
+        let name = c.name;
+        let (package, old) = self.declared(BASE, name)?;
+        let (_, new) = self.declared(x, name)?;
+        for (v, results) in [(BASE, old), (y, old), (x, new), (MERGED, new)] {
+            if self.declared(v, name)? != (package, results) {
+                return None;
+            }
+        }
+        let declaring = self
+            .files
+            .iter()
+            .find(|f| count(&f.defs[MERGED], name) > 0)?
+            .path?;
+        if package == "main" || package.ends_with("_test") || declaring.ends_with("_test.go") {
+            return None;
+        }
+        if old.count != 1 || new.count < 2 || opaque.iter().any(|t| in_package(t, package)) {
+            return None;
+        }
+        // The side that changed the results must have no broken use at home.
+        for f in (0..self.files.len()).filter_map(|i| self.at(i, x, package)) {
+            let broken = |u: &Use| match u.kind {
+                UseKind::Return(n) => n != new.count,
+                UseKind::Single => true,
+                UseKind::Value { .. } | UseKind::Nil => false,
+            };
+            if f.uses_of(name)?.any(broken) {
+                return None;
+            }
+        }
+        let dir = go_dir(declaring);
+        let may_use = |text: &str| mentions(text, name) && mentions(text, "range");
+        let users: Vec<&FileAnalysis> = all
+            .iter()
+            .copied()
+            .filter(|f| {
+                f.path.is_some_and(|p| !skipped_dir(go_dir(p))) && f.src.iter().any(|s| may_use(s))
+            })
+            .collect();
+        let dirs = users.iter().filter_map(|f| Some(go_dir(f.path?)));
+        let modules = modules(dirs.chain([dir]), opaque, repo);
+        let (module, path) = import_path(dir, &modules)?;
+        if opaque.iter().any(|t| t.contains(&path) && may_use(t)) {
+            return None;
+        }
+        let mut found = Vec::new();
+        for f in users {
+            let at = go_dir(f.path?);
+            if innermost(&modules, at).map(|m| m.0) != Some(module) {
+                continue;
+            }
+            let mut uses: [Vec<Use>; 4] = Default::default();
+            for v in [BASE, OURS, THEIRS, MERGED] {
+                let src = f.src[v];
+                if src.contains(&path) && may_use(src) {
+                    if !f.tree_ok(v) {
+                        return None;
+                    }
+                    uses[v] = imported_ranges(f, v, name, &path, package)?;
+                }
+            }
+            if !uses[x].is_empty() {
+                return None;
+            }
+            let times = |v: usize, u: &Use| {
+                let same = |o: &&Use| (o.within, &o.text) == (u.within, &u.text);
+                uses[v].iter().filter(same).count()
+            };
+            let added = uses[MERGED].iter().find(|u| times(y, u) > times(BASE, u));
+            if let Some(added) = added.filter(|_| !constrained(f)) {
+                found.push(finding(f, c, &results(new.count), &one_value(f, added)));
+            }
+        }
+        for new in found {
+            let reported = out.iter().any(|o| {
+                o.kind != FindingKind::BothEdited && o.path == new.path && o.symbol == new.symbol
             });
+            if !reported {
+                out.push(new);
+            }
         }
         Some(())
     }
@@ -429,6 +530,30 @@ impl<'a> Package<'_, 'a> {
             _ => false,
         }
     }
+}
+
+/// That the side of `c` changed the results to `now`, and the other added
+/// `use_` to `f`.
+fn finding(f: &FileAnalysis, c: &Candidate, now: &str, use_: &str) -> Finding {
+    Finding {
+        path: f.path.map(str::to_string),
+        kind: FindingKind::BrokenReference,
+        symbol: c.name.to_string(),
+        side: Some(c.side),
+        message: format!(
+            "{} changed `{}` to return {now}, but {} added {use_}",
+            c.side.name(),
+            c.name,
+            c.side.other().name(),
+        ),
+    }
+}
+
+/// The text of a use that takes one value, and its line in the merge.
+fn one_value(f: &FileAnalysis, u: &Use) -> String {
+    let before = f.src[MERGED].bytes().take(u.at);
+    let line = 1 + before.filter(|&b| b == b'\n').count();
+    format!("`{}` on line {line}, which takes one value", u.text)
 }
 
 /// `1 result`, `2 results`.
@@ -467,6 +592,179 @@ fn constrained(f: &FileAnalysis) -> bool {
                 .strip_prefix("//")
                 .is_some_and(|l| l.starts_with("go:build") || l.trim_start().starts_with("+build"))
         })
+}
+
+// --------------------------------------------------------------- Modules
+
+fn exported(name: &str) -> bool {
+    name.starts_with(char::is_uppercase)
+}
+
+/// The directory of a `go.mod`, and the module's path.
+type Module = (String, String);
+
+/// The modules in or above `from`. Empty if there is none, or it is unclear
+/// which there are.
+fn modules<'d>(
+    from: impl Iterator<Item = &'d str>,
+    opaque: &[&str],
+    repo: Option<&dyn RepoFiles>,
+) -> Vec<Module> {
+    let mut dirs: BTreeSet<&str> = BTreeSet::new();
+    for mut at in from {
+        while dirs.insert(at) && !at.is_empty() {
+            at = go_dir(at);
+        }
+    }
+    let paths: Vec<String> = dirs
+        .iter()
+        .map(|d| match *d {
+            "" => "go.mod".to_string(),
+            d => format!("{d}/go.mod"),
+        })
+        .collect();
+    let read = repo.map(|r| r.read(&paths)).unwrap_or_default();
+    let mut known = Vec::new();
+    for (dir, text) in dirs.iter().zip(read) {
+        let Some(text) = text else { continue };
+        let Some(module) = module_line(&text) else {
+            return Vec::new();
+        };
+        known.push((dir.to_string(), module.to_string()));
+    }
+    // A changed `go.mod` is only here, without its path. At the root it is the
+    // common one; elsewhere no import path fits it.
+    let changed: Vec<&str> = opaque.iter().filter_map(|t| module_line(t)).collect();
+    match (known.is_empty(), changed.as_slice()) {
+        (_, []) => known,
+        (true, [module]) => vec![(String::new(), module.to_string())],
+        _ => Vec::new(),
+    }
+}
+
+/// The path in the `module` line of a `go.mod`, which must be the first line
+/// that is not a comment.
+fn module_line(text: &str) -> Option<&str> {
+    let mut lines = text
+        .lines()
+        .filter_map(|l| Some(l.split("//").next()?.trim()));
+    let rest = lines.find(|l| !l.is_empty())?.strip_prefix("module")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let path = rest.trim().trim_matches(['"', '`']);
+    (!path.is_empty() && !path.contains(char::is_whitespace)).then_some(path)
+}
+
+/// `dir` relative to the directory `at`, if it is that or below it.
+fn below<'d>(dir: &'d str, at: &str) -> Option<&'d str> {
+    match at {
+        "" => Some(dir),
+        _ if dir == at => Some(""),
+        _ => dir.strip_prefix(at)?.strip_prefix('/'),
+    }
+}
+
+/// The module that holds `dir`: its directory and path.
+fn innermost<'m>(modules: &'m [Module], dir: &str) -> Option<(&'m str, &'m str)> {
+    modules
+        .iter()
+        .filter(|(at, _)| below(dir, at).is_some())
+        .max_by_key(|(at, _)| at.len())
+        .map(|(at, module)| (at.as_str(), module.as_str()))
+}
+
+/// The directory of the module that holds `dir`, and the import path of the
+/// package in `dir`.
+fn import_path<'m>(dir: &str, modules: &'m [Module]) -> Option<(&'m str, String)> {
+    let (at, module) = innermost(modules, dir)?;
+    let path = match below(dir, at)? {
+        "" => module.to_string(),
+        rest => format!("{module}/{rest}"),
+    };
+    Some((at, path))
+}
+
+/// The `range q.name()` of version `v` of a file, where `q` is its import of
+/// `path`, whose package is `package`. `None` if the version can't be read.
+fn imported_ranges<'a>(
+    f: &FileAnalysis<'a>,
+    v: usize,
+    name: &str,
+    path: &str,
+    package: &'a str,
+) -> Option<Vec<Use<'a>>> {
+    let src = f.src[v];
+    let tree = f.tree(v)?;
+    let text = |n: Node| src.get(n.byte_range());
+    let uses = GoUses::new(&tree, src, "");
+    let mut names: Vec<&str> = Vec::new();
+    let mut type_parameters: HashSet<&str> = HashSet::new();
+    let mut around: Vec<(usize, &str)> = Vec::new();
+    let mut found = Vec::new();
+    walk(&tree, |node| {
+        while around.last().is_some_and(|f| f.0 <= node.start_byte()) {
+            around.pop();
+        }
+        match node.kind() {
+            "import_spec" => {
+                let at = node_field(node, "path", src);
+                if at.is_some_and(|p| p.trim_matches(['"', '`']) == path) {
+                    match node.child_by_field_name("name") {
+                        None => names.push(package),
+                        Some(n) if n.kind() == "package_identifier" => names.extend(text(n)),
+                        Some(_) => {}
+                    }
+                }
+            }
+            "function_declaration" | "method_declaration" => {
+                let within = node_field(node, "name", src).unwrap_or_default();
+                around.push((node.end_byte(), within));
+            }
+            "type_parameter_declaration" => {
+                let mut c = node.walk();
+                let declared = node.children_by_field_name("name", &mut c);
+                type_parameters.extend(declared.filter_map(text));
+            }
+            "range_clause" => {
+                let call = node.child_by_field_name("right").map(unwrapped);
+                let function = call
+                    .filter(|c| c.kind() == "call_expression")
+                    .and_then(|c| c.child_by_field_name("function"))
+                    .filter(|f| f.kind() == "selector_expression");
+                let part = |field| function?.child_by_field_name(field);
+                let (Some(call), Some(operand), Some(member)) =
+                    (call, part("operand"), part("field"))
+                else {
+                    return;
+                };
+                let qualifier = text(operand).filter(|_| operand.kind() == "identifier");
+                let Some((qualifier, whole)) = qualifier.zip(text(node)) else {
+                    return;
+                };
+                let at = call.start_byte();
+                let shadowed = uses
+                    .bindings
+                    .get(qualifier)
+                    .is_some_and(|all| all.iter().any(|b| b.range.contains(&at)));
+                let Some(name) = text(member).filter(|&m| m == name) else {
+                    return;
+                };
+                if !names.contains(&qualifier) || type_parameters.contains(qualifier) || shadowed {
+                    return;
+                }
+                found.push(Use {
+                    name,
+                    kind: UseKind::Single,
+                    at,
+                    within: around.last().map_or("", |f| f.1),
+                    text: whole.split_whitespace().collect::<Vec<_>>().join(" "),
+                });
+            }
+            _ => {}
+        }
+    });
+    Some(found)
 }
 
 // ----------------------------------------------------------------- Files
@@ -526,8 +824,8 @@ enum UseKind {
     Return(usize),
     /// As a value; `spreads` if it may be several, as in `g(Load())`.
     Value { spreads: bool },
-    /// Where Go takes exactly one value: `Load()[0]`, `Load()[1:]`, `Load().N`
-    /// or `x += Load()`. Each is also a `Value`, for when `Load` returns nothing.
+    /// Where Go takes exactly one value: `Load()[0]`, `Load()[1:]`, `Load().N`,
+    /// `range Load()` or `x += Load()`. Each is also a `Value`, for when `Load` returns nothing.
     Single,
     /// Compared with `nil`.
     Nil,
@@ -697,6 +995,9 @@ impl<'a> Facts<'a> {
                     };
                     if let Some(v) = node.child_by_field_name(field) {
                         add(v, value, None);
+                        if field == "right" {
+                            add(v, UseKind::Single, Some(node));
+                        }
                     }
                 }
                 "type_identifier" => facts.type_identifiers.extend(text(node)),

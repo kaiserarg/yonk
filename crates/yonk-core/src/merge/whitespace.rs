@@ -29,7 +29,9 @@
 //! - JS/TS units that may hold JSX, where text whitespace is content, are
 //!   left alone entirely: in JS and TSX any `<a`, `</`, `<>` or `/>` counts,
 //!   in TS only a closer (`</`, `/>`), so generics are fine there (bead
-//!   yonk-todgi, see [`may_hold_jsx`]);
+//!   yonk-todgi, see [`may_hold_jsx`]). A `.ts` file whose three versions
+//!   all parsed with the TypeScript grammar has no JSX, so nothing is
+//!   looked for there (bead yonk-cw5k9.60);
 //! - a run of spaces between two word characters, or two operator
 //!   characters (`+ +` is not `++`), stays one space, and so does one next
 //!   to a `.` where a number is involved (`1 .x` is not `1.x`); elsewhere a
@@ -89,13 +91,19 @@ mod python;
 /// other side. `Some` only for a clean merge; `None` when the language is
 /// not whitespace-insensitive, nothing is whitespace-only, or the merge
 /// still conflicts. In Python only blank lines count ([`yield_layout`]).
-pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language) -> Option<String> {
+/// `plain_ts` is [`layout_lang`]'s.
+pub(super) fn merge(
+    texts: [&str; 3],
+    opts: &line::MergeOptions,
+    lang: Language,
+    plain_ts: bool,
+) -> Option<String> {
     if lang == Language::Python {
         let [b, o, t] = texts;
         let versions = [python::lines(b)?, python::lines(o)?, python::lines(t)?];
         return yield_layout(texts, versions, opts, |l| l.starts_with('#'));
     }
-    let go = layout_lang(texts, lang)?;
+    let go = layout_lang(texts, lang, plain_ts)?;
     let target =
         blank_count(texts[1]) as i64 + blank_count(texts[2]) as i64 - blank_count(texts[0]) as i64;
     // Keep the first clean merge unless a later layout conserves blank
@@ -363,8 +371,10 @@ fn blank_count(text: &str) -> usize {
 }
 
 /// Whether whitespace is layout in `lang` (`Some(go)` for JS, TS and Go)
-/// and no version may hold JSX; `None` otherwise.
-fn layout_lang(texts: [&str; 3], lang: Language) -> Option<bool> {
+/// and no version may hold JSX; `None` otherwise. With `plain_ts`, all three
+/// versions of the `.ts` file parsed with the TypeScript grammar, which has
+/// no JSX: a `</` there is in a string, a comment or a regex.
+fn layout_lang(texts: [&str; 3], lang: Language, plain_ts: bool) -> Option<bool> {
     let go = lang == Language::Go;
     if !(go
         || lang == Language::JavaScript
@@ -373,7 +383,7 @@ fn layout_lang(texts: [&str; 3], lang: Language) -> Option<bool> {
     {
         return None;
     }
-    if !go && texts.iter().any(|t| may_hold_jsx(t, lang)) {
+    if !go && !plain_ts && texts.iter().any(|t| may_hold_jsx(t, lang)) {
         return None;
     }
     Some(go)
@@ -398,8 +408,9 @@ pub(super) fn undo_touching(
     texts: [&str; 3],
     opts: &line::MergeOptions,
     lang: Language,
+    plain_ts: bool,
 ) -> Option<[String; 2]> {
-    let go = layout_lang(texts, lang)?;
+    let go = layout_lang(texts, lang, plain_ts)?;
     let [b, o, t] = texts.map(|text| lines(text, go));
     if !same_block([&b, &o, &t]) {
         return None;
@@ -1430,7 +1441,7 @@ mod tests {
         // The plain line merge must conflict, or the case proves nothing.
         let [b, o, t] = texts;
         assert!(!super::super::line_merge(b, o, t, &Default::default()).is_clean());
-        merge(texts, &line::MergeOptions::default(), lang)
+        merge(texts, &line::MergeOptions::default(), lang, false)
     }
 
     #[test]
@@ -2167,7 +2178,7 @@ mod tests {
     /// [`undo_touching`] then the statement merge, as `unit_merge` runs them.
     fn composed(texts: [&str; 3], lang: Language) -> Option<String> {
         let opts = line::MergeOptions::default();
-        let [o, t] = undo_touching(texts, &opts, lang)?;
+        let [o, t] = undo_touching(texts, &opts, lang, false)?;
         super::super::statements::merge([texts[0], &o, &t], lang, &opts)
     }
 
@@ -2183,7 +2194,7 @@ mod tests {
         // Ours' space line gets base's blank line back; theirs is as is.
         let undone = UPDATE_OURS.replace("\n  \n", "\n\n");
         assert_eq!(
-            undo_touching(texts, &opts, js),
+            undo_touching(texts, &opts, js, false),
             Some([undone, UPDATE_THEIRS.to_owned()])
         );
         let want = "function update(w) {\n  var me = this;\n\n  // Update Lifecycle\n  me.beforeUpdate();\n  me.w = w;\n}\n";
@@ -2203,46 +2214,46 @@ mod tests {
         let far = format!("{}x( 1 );\n", UPDATE_OURS);
         let base = format!("{UPDATE_BASE}x(1);\n");
         let theirs = format!("{UPDATE_THEIRS}x(1);\n");
-        let [o, _] = undo_touching([&base, &far, &theirs], &opts, js).unwrap();
+        let [o, _] = undo_touching([&base, &far, &theirs], &opts, js, false).unwrap();
         assert!(o.ends_with("}\nx( 1 );\n") && o.contains("\n\n  // Update"));
         // No layout change touches the other side: nothing to do.
         let o = UPDATE_OURS.replace("\n  \n", "\n\n");
         assert_eq!(
-            undo_touching([UPDATE_BASE, &o, UPDATE_THEIRS], &opts, js),
+            undo_touching([UPDATE_BASE, &o, UPDATE_THEIRS], &opts, js, false),
             None
         );
         // A CRLF line and a missing final newline are not layout here.
         let crlf = UPDATE_OURS.replace("\n  \n", "\n  \r\n");
         assert_eq!(
-            undo_touching([UPDATE_BASE, &crlf, UPDATE_THEIRS], &opts, js),
+            undo_touching([UPDATE_BASE, &crlf, UPDATE_THEIRS], &opts, js, false),
             None
         );
         let b = "function f() {\n  a();\n}";
         let o = "function f() {\n  a(1);\n}";
         let t = "function f() {\n  a();\n} \n";
-        assert_eq!(undo_touching([b, o, t], &opts, js), None);
+        assert_eq!(undo_touching([b, o, t], &opts, js, false), None);
         // Python, and JS that may hold JSX, are left alone.
         let py = [
             "def f():\n\n    a()\n",
             "def f():\n    x = 1\n    \n    a()\n",
             "def f():\n\n    b()\n",
         ];
-        assert_eq!(undo_touching(py, &opts, Language::Python), None);
+        assert_eq!(undo_touching(py, &opts, Language::Python, false), None);
         let jsx = UPDATE_OURS.replace("me.w = w;", "me.w = <a/>;");
         assert_eq!(
-            undo_touching([UPDATE_BASE, &jsx, UPDATE_THEIRS], &opts, js),
+            undo_touching([UPDATE_BASE, &jsx, UPDATE_THEIRS], &opts, js, false),
             None
         );
         // So is TS that holds JSX, but a generic is not JSX there.
         let ts = Language::TypeScript;
         assert_eq!(
-            undo_touching([UPDATE_BASE, &jsx, UPDATE_THEIRS], &opts, ts),
+            undo_touching([UPDATE_BASE, &jsx, UPDATE_THEIRS], &opts, ts, false),
             None
         );
         let generic = UPDATE_OURS.replace("me.w = w;", "me.w = g<string>(w);");
         let texts = [UPDATE_BASE, &generic, UPDATE_THEIRS];
-        assert!(undo_touching(texts, &opts, ts).is_some());
-        assert_eq!(undo_touching(texts, &opts, Language::Tsx), None);
+        assert!(undo_touching(texts, &opts, ts, false).is_some());
+        assert_eq!(undo_touching(texts, &opts, Language::Tsx, false), None);
     }
 
     /// Undoing the layout never resolves a real clash: theirs also rewrites
@@ -2259,7 +2270,7 @@ mod tests {
         // a blank line) is never swapped for base's line.
         let stmt = UPDATE_OURS.replace("\n  \n", "\n  me.ready = 1;\n");
         assert_eq!(
-            undo_touching([UPDATE_BASE, &stmt, UPDATE_THEIRS], &opts, js),
+            undo_touching([UPDATE_BASE, &stmt, UPDATE_THEIRS], &opts, js, false),
             None
         );
     }
@@ -2269,7 +2280,7 @@ mod tests {
         opts: &line::MergeOptions,
         lang: Language,
     ) -> Option<(bool, Vec<String>)> {
-        let go = layout_lang(texts, lang)?;
+        let go = layout_lang(texts, lang, false)?;
         let mut candidates = Vec::new();
         visit_clean(texts, opts, go, |text| {
             candidates.push(text);
@@ -2377,7 +2388,7 @@ mod tests {
             for ours in ["split", "renamed", "deleted", "args"] {
                 let texts = repeat_case(go, ours);
                 let texts = texts.each_ref().map(String::as_str);
-                let got = undo_touching(texts, &line::MergeOptions::default(), lang);
+                let got = undo_touching(texts, &line::MergeOptions::default(), lang, false);
                 assert_eq!(got, None, "{ours} go={go}");
             }
         }
@@ -2392,7 +2403,7 @@ mod tests {
         ];
         let texts = texts.each_ref().map(String::as_str);
         let opts = line::MergeOptions::default();
-        let [o, _] = undo_touching(texts, &opts, Language::JavaScript).expect("adjusted");
+        let [o, _] = undo_touching(texts, &opts, Language::JavaScript, false).expect("adjusted");
         assert_ne!(o, texts[1]);
         assert!(o.ends_with("x(1);\n"), "{o}");
     }
@@ -2441,7 +2452,7 @@ mod tests {
             for wrap in &wraps {
                 for texts in [[base, wrap, &stmt], [base, &stmt, wrap]] {
                     assert_eq!(run(texts, lang), None, "{texts:#?}");
-                    assert_eq!(undo_touching(texts, &opts, lang), None, "{texts:#?}");
+                    assert_eq!(undo_touching(texts, &opts, lang, false), None, "{texts:#?}");
                 }
             }
         }

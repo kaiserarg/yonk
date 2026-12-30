@@ -1,0 +1,133 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "lobehub/lobe-chat",
+ "pool": 3915,
+ "merges": [
+  {
+   "merge": "d0eb3581079993e93e2aec627d39a38e0f3831d4",
+   "pr": 22070,
+   "kind": "squash",
+   "base": "42eb62973cdf6ee497116029b86702176d309617",
+   "head": "acf55bd9390e15dd54990fb2b34b9c5a080ab3d0",
+   "merge_base": "c0e4591793acb5dcacc61c6e43d8a4877729df5b",
+   "title": "🐛 fix(hetero): keep Claude Code stdin open through the turn a background task's end wakes (#22070)",
+   "same_tree": true
+  },
+  {
+   "merge": "23fade3cf80d00a75c6ea76b7b8eb80a44a06da8",
+   "pr": 8033,
+   "kind": "squash",
+   "base": "3e02c2502ea1494aa563d5aef05e70db3b8ee0a5",
+   "head": "96ff2cafd21657dbd7f63e206b1b364922b6d7d1",
+   "merge_base": "ee660d64a6ba2c1bd835ff6db6ce19b59f0c12e2",
+   "title": "✨ feat: add more provider support for search & crawl (#8033)",
+   "same_tree": true
+  },
+  {
+   "merge": "69c038a36bb2a195245def9a5945133fb4e1a411",
+   "pr": 11591,
+   "kind": "squash",
+   "base": "7d151c51d29d0c0d817a74a63fd1912c2c09fd40",
+   "head": "7df5d984c8744ced2ccdc906f723b2a41c40a9a6",
+   "merge_base": "14b9bf73535ebc5f6bd90ba3557277248e32854c",
+   "title": "🔧 chore: cleanup redundant displayName properties (#11591)",
+   "same_tree": true
+  },
+  {
+   "merge": "c0c99a7eded7760cb06173f7affaed9797a58109",
+   "pr": 11698,
+   "kind": "squash",
+   "base": "6df77315b9b59d9eb7cbc5677b1a3f9c88c7a50c",
+   "head": "52a70410f6ede8cab7e963556eb1053d172f9928",
+   "merge_base": "de6009da7e50f907a78118d1e3b56497f59fd57f",
+   "title": "🐛 fix(model-runtime): filter unsupported image types (SVG) before sending to vision models (#11698)",
+   "same_tree": true
+  },
+  {
+   "merge": "b63c791c2871485530e3199233bf643ba427cb19",
+   "pr": 11871,
+   "kind": "squash",
+   "base": "75ae79a5f91f02c0f1c45df37750cbf197e39839",
+   "head": "3b28946a486a3377e9a9a6513d973001d62c68af",
+   "merge_base": "89572e461fd8e11aeb7b7ca03f87ecc4940742fd",
+   "title": "🐛 fix: tts and translate error (#11871)",
+   "same_tree": true
+  },
+  {
+   "merge": "6d1b24e2de650806f3f0146eefa6d3fe5c410d55",
+   "pr": 23694,
+   "kind": "squash",
+   "base": "df959471468a2607cef672edf0e5b1ff71bb0080",
+   "head": "50ead885bf053c406d5029ddef67127d08c9b021",
+   "merge_base": "4c855b0f6757273a03f5203a715bd07cfccc70f2",
+   "title": "✨ feat(channel): let a user's chat turn message people and Channels for them (#23694)",
+   "same_tree": true
+  },
+  {
+   "merge": "8c09fdb14957f18f6501c11ce7b17d8f203da857",
+   "pr": 22131,
+   "kind": "squash",
+   "base": "cc3d7a85ad4bcfc3926e1ad52d299e80b41d8b05",
+   "head": "050c2adbf072f50450ef36c617f42e63e275a029",
+   "merge_base": "51247c9152611cf1ee07b479a26de525f2677f7c",
+   "title": "🐛 fix(oauth-apps): stamp last use for JWT tokens, paint list and page from a local replica (#22131)",
+   "same_tree": true
+  },
+  {
+   "merge": "fd93f6d0c7b3353cbd001663126a4eda1e33c1fa",
+   "pr": 10327,
+   "kind": "squash",
+   "base": "c0542e80a30c35219aee5a7af5f1837cd7b23991",
+   "head": "3fc917eed5ebe06ca0fb195ec15a4b6058d43509",
+   "merge_base": "4ae407844eb72247ec2f2491ef032be415c35439",
+   "title": "Update dependency node to v24.11.1 (#10327)",
+   "same_tree": true
+  },
+  {
+   "merge": "30b2639c4bef21d9827fd91071e5cdf7da80700a",
+   "pr": 6497,
+   "kind": "squash",
+   "base": "81867c413c50a884ea13599e20e7249706881466",
+   "head": "c457a4a6950b57c7286a6024e1093b9f4c3e1b01",
+   "merge_base": "cd30fcc32d0bb86970c63a5139ec619b8ecdc0a2",
+   "title": "💄 style(chat): auto send message from URL (#6497)",
+   "same_tree": true
+  },
+  {
+   "merge": "7d2387a90957ffb50ead1e452372e02612729266",
+   "pr": 22749,
+   "kind": "squash",
+   "base": "8004b155b99faf49243aa1ecedea8ab8889c98c6",
+   "head": "98cb991a49b59847419449d3ff26d3afce6c3498",
+   "merge_base": "3e750d654b4b9ee00bf791c6aa72b39f0d8d7b05",
+   "title": "♻️ refactor(notification): move the inbox modal stream, counts and transfer requests onto lobechat/replica (#22749)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "7f60544950091ab35833c05189ab9338d707428c",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "6100d210388354a003b02816e27c274d0c9cfdb8",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "fcea43b77c40ebac876ff9d9729b16a7936a8403",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "9d90eba3109dce4571088943907c2b2fa0a1f5d4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1fae49042d6d9247080115ea4d61113b87403dec",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "009cf747e4a18e6043a727e17fb7cf66e189f9c8",
+   "reason": "main had not moved"
+  }
+ ]
+}

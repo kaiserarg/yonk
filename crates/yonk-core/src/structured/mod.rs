@@ -113,11 +113,18 @@
 //!   base and both sides do is a whole-file conflict whose opening marker
 //!   names the key. `yonk setup` routes only `.env.example` of these.
 //! - **`*.proto`, `*.graphql` and `*.gql`, `*.tf`, `*.prisma`** (the private
-//!   `added_twice_*` modules): git's line merge. Each module may refuse a
-//!   clean one that repeats a name in a block, as for `.env`, but their
-//!   checks are still empty, so git's result is always kept. Where git's
-//!   line merge of a `*.prisma` file conflicts, the private `prisma_fields`
-//!   module is asked; it is still empty too.
+//!   `added_twice_*` modules): git's line merge, but each module may refuse a
+//!   clean one with a whole-file conflict, as for `.env`: where a block
+//!   repeats a field, value or method name (`*.proto`), a field or enum value
+//!   name (GraphQL) or an argument (`*.tf`) more often than base, ours and
+//!   theirs each do. The `*.prisma` check refuses such a repeat of a field or
+//!   value name, and also a name that ends up in the wrong block or is lost
+//!   from its own. Where git's line merge of a `*.prisma` file conflicts, the
+//!   private `prisma_fields` module is asked: it keeps both where the two
+//!   sides only added lines, and those added at one place are the same lines
+//!   or differently named fields of one `model` (ours first), unless the
+//!   additions could clash elsewhere in the schema; otherwise git's conflict
+//!   stays.
 //!
 //! Version bumped on both sides: Renovate, Dependabot and release branches
 //! often move the same version to two different, higher values. These
@@ -195,7 +202,7 @@ mod markdown_links;
 mod markdown_sentences;
 pub mod pnpm_lock;
 pub mod precommit;
-// Fields both sides added to a `*.prisma` block: still empty.
+// Fields both sides added to a `*.prisma` model.
 mod prisma_fields;
 pub mod toml;
 pub mod toml_lock;
@@ -795,17 +802,29 @@ fn formatless_report(
         return plain_yaml_report(path, base, ours, theirs, opts);
     }
     if let Some(flavor) = dotenv::flavor(path) {
-        return checked_line_report(path, base, ours, theirs, opts, |sides, merged| {
-            dotenv::added_twice(flavor, sides, merged)
-        });
+        return checked_line_report(
+            path,
+            base,
+            ours,
+            theirs,
+            opts,
+            key_twice_label,
+            |sides, merged| dotenv::added_twice(flavor, sides, merged),
+        );
     }
     if line_set::is_text_list_path(path) {
         return text_list_report(path, base, ours, theirs, opts);
     }
     let file = NamedFile::for_path(path)?;
-    checked_line_report(path, base, ours, theirs, opts, |sides, merged| {
-        file.added_twice(sides, merged)
-    })
+    checked_line_report(
+        path,
+        base,
+        ours,
+        theirs,
+        opts,
+        file.label(),
+        |sides, merged| file.added_twice(sides, merged),
+    )
 }
 
 /// The merge of a file whose format comes after the line merge
@@ -940,8 +959,18 @@ impl NamedFile {
         crate::Language::from_path(path).is_none().then_some(file)
     }
 
+    /// The label of the conflict kept for the name [`NamedFile::added_twice`]
+    /// returns.
+    fn label(self) -> fn(&str, &str) -> String {
+        match self {
+            Self::Prisma => prisma_label,
+            Self::Proto | Self::Graphql | Self::Terraform => key_twice_label,
+        }
+    }
+
     /// The first name `merged` repeats in a block more often than each of
-    /// `sides` (base, ours, theirs) does, from the file's own module.
+    /// `sides` (base, ours, theirs) does, from the file's own module. For
+    /// `*.prisma` it can also be one that is in the wrong block or lost.
     fn added_twice(self, sides: [&str; 3], merged: &str) -> Option<String> {
         match self {
             Self::Proto => added_twice_proto::added_twice(sides, merged),
@@ -955,13 +984,15 @@ impl NamedFile {
 /// The merge of a file that has only a check ([`dotenv`], [`NamedFile`]):
 /// git's line merge, unless it is clean and `added_twice`, given base, ours
 /// and theirs and the merged text, names a key that both sides added. Then
-/// one whole-file conflict whose opening marker names the key.
+/// one whole-file conflict whose opening marker, written by `label`, names
+/// the key.
 fn checked_line_report(
     path: &Path,
     base: &str,
     ours: &str,
     theirs: &str,
     opts: &MergeOptions,
+    label: fn(&str, &str) -> String,
     added_twice: impl FnOnce([&str; 3], &str) -> Option<String>,
 ) -> Option<MergeReport> {
     let mut labels = line::Labels::default();
@@ -973,7 +1004,7 @@ fn checked_line_report(
     let Some(key) = twice else {
         return line_kept(path, lm, None);
     };
-    labels.ours = key_twice_label(&labels.ours, &key);
+    labels.ours = label(&labels.ours, &key);
     Some(MergeReport {
         outcome: MergeOutcome::Conflict {
             merged: whole_file_conflict(base, ours, theirs, &labels, &opts.line),
@@ -1040,15 +1071,26 @@ fn yaml_twice_label(ours: &str, key: &str) -> String {
     format!("{ours} (yonk: git's line merge defines YAML key `{key}` twice)")
 }
 
-/// [`yaml_twice_label`] for a key [`checked_line_report`] names. A decoded
-/// `\n` in it must not break the marker line.
-fn key_twice_label(ours: &str, key: &str) -> String {
-    let key: String = key
-        .chars()
+/// A key [`checked_line_report`] names, cut like a clash key. A decoded `\n`
+/// in it must not break the marker line.
+fn marker_key(key: &str) -> String {
+    key.chars()
         .take(MAX_CLASH_KEY_CHARS)
         .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+        .collect()
+}
+
+/// [`yaml_twice_label`] for a key [`checked_line_report`] names.
+fn key_twice_label(ours: &str, key: &str) -> String {
+    let key = marker_key(key);
     format!("{ours} (yonk: git's line merge defines key `{key}` twice)")
+}
+
+/// The label for `*.prisma`, true of each reason its check refuses a merge
+/// for: a name twice in a block, in the wrong block or lost from its own.
+fn prisma_label(ours: &str, key: &str) -> String {
+    let key = marker_key(key);
+    format!("{ours} (yonk: git's line merge doubles, misplaces or loses key `{key}`)")
 }
 
 fn toml_moved_label(ours: &str, key: &str) -> String {
@@ -2226,11 +2268,19 @@ mod tests {
         let o = MergeOptions::default();
         let path = Path::new("a.proto");
         let [base, ours, theirs] = ADDED_TWICE;
-        let r = checked_line_report(path, base, ours, theirs, &o, |sides, merged| {
-            assert_eq!(sides, ADDED_TWICE);
-            assert!(merged.contains("  n 1\n") && merged.contains("  n 2\n"));
-            Some("T.n".to_owned())
-        })
+        let r = checked_line_report(
+            path,
+            base,
+            ours,
+            theirs,
+            &o,
+            key_twice_label,
+            |sides, merged| {
+                assert_eq!(sides, ADDED_TWICE);
+                assert!(merged.contains("  n 1\n") && merged.contains("  n 2\n"));
+                Some("T.n".to_owned())
+            },
+        )
         .unwrap();
         let first = "<<<<<<< ours (yonk: git's line merge defines key `T.n` twice)";
         let labels = line::Labels {
@@ -2249,7 +2299,7 @@ mod tests {
         let [base, ours, theirs] = CLASH;
         let git =
             line::merge_lines_with_options(base, ours, theirs, &line::Labels::default(), &o.line);
-        let r = checked_line_report(path, base, ours, theirs, &o, |_, _| {
+        let r = checked_line_report(path, base, ours, theirs, &o, key_twice_label, |_, _| {
             panic!("checked a conflicted line merge")
         })
         .unwrap();

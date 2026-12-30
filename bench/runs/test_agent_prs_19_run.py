@@ -3,12 +3,16 @@ docs/COMPARISON.md publish, every file Yonk merges was read, and
 bench/conflicts/status.json agrees (bead yonk-2f8rn). The run directory holds
 two measurements of that commit: replay.json, every conflicted file of all 19
 repos merged again with each tool, and the full bench of the repos in corpus.toml.
+The full-bench tables join that with the later full benches of the same binaries
+in agent-prs-19-full-{a,b,c}/, and the `yonk check` count adds the run in
+agent-prs-19-check-rest/ (bead yonk-dx4j1.5).
 Offline: python3 -m unittest discover -s bench/runs"""
 
 import glob
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import tomllib
@@ -20,12 +24,17 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 import agent_pairs_replay as pairs  # noqa: E402
 import aggregate  # noqa: E402
-from test_agent_pairs_run import left_out, read, run_dir, section  # noqa: E402
+from test_agent_pairs_run import read, run_dir, section  # noqa: E402
 from test_agent_prs_all_run import NAMES, base_name, plain, slug  # noqa: E402
 
 RUN = run_dir("-agent-prs-19-repos")
 OLD_RUNS = [run_dir("-agent-prs-all"), run_dir("-agent-prs-pairs-5-repos")]
 FIRST_RUN = run_dir("-agent-prs-pairs")
+# Every directory with a full bench on the build of RUN.
+FULL = [RUN] + [os.path.join(HERE, "agent-prs-19-full-" + x) for x in "abc"]
+CHECK_REST = os.path.join(HERE, "agent-prs-19-check-rest", "results.json")
+# Verdicts on the clean diffs of the later full benches, FULL[1:].
+LATER_CLEAN = os.path.join(HERE, "agent-prs-19-later-clean-diffs.json")
 BEAD = "yonk-2f8rn"
 VERDICTS = ("right", "false_clean", "unsure")
 
@@ -41,6 +50,32 @@ def repos_of(entries):
 
 def load_json(*path):
     return json.loads(read(*path))
+
+
+def combine(run, out):
+    """`bench/aggregate.py combine` of a run directory, as JSON in `out`."""
+    stdout, sys.stdout = sys.stdout, open(os.devnull, "w")
+    try:
+        aggregate.main(["combine", os.path.join(run, "corpus.toml"), run, out, out + ".md",
+                        "--tools", "git,yonk,weave,mergiraf"])
+    finally:
+        sys.stdout.close()
+        sys.stdout = stdout
+    return load_json(out)
+
+
+def join(runs, into):
+    """The full benches of `runs` as one run directory, with RUN's hand checks."""
+    with open(os.path.join(into, "corpus.toml"), "w", encoding="utf-8") as f:
+        f.write("".join(read(d, "corpus.toml") + "\n" for d in runs))
+    for d in runs:
+        for name in glob.glob(os.path.join(d, "*.bench.json")) + glob.glob(os.path.join(d, "*.meta.json")):
+            to = os.path.join(into, os.path.basename(name))
+            if os.path.exists(to):
+                raise ValueError(f"{name}: in two runs")
+            shutil.copy(name, to)
+    for name in ("tools.json", "checks.json"):
+        shutil.copy(os.path.join(RUN, name), into)
 
 
 def replay_files(replay):
@@ -63,7 +98,14 @@ class NineteenRepos(unittest.TestCase):
         cls.clean = load_json(RUN, "clean-diffs.json")
         cls.rules = load_json(RUN, "rules.json")
         cls.build = load_json(RUN, "build.json")
-        cls.combined = load_json(RUN + ".json")
+        t = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(t.cleanup)
+        cls.joined = t.name
+        join(FULL, cls.joined)
+        cls.combined = combine(cls.joined, os.path.join(cls.joined, "out.json"))
+        cls.full = pairs.load_run(cls.joined)
+        cls.full_entries = [m for d in FULL for m in corpus(d)]
+        cls.full_repos = repos_of(cls.full_entries)
         cls.doc = section(read(ROOT, "docs", "BENCHMARK.md"), BEAD)
         cls.rows = {plain(l) for l in cls.doc.split("\n") if l.startswith("|")}
         cls.comparison = read(ROOT, "docs", "COMPARISON.md")
@@ -89,15 +131,7 @@ class NineteenRepos(unittest.TestCase):
 
     def test_aggregate_reproduces_the_committed_json(self):
         with tempfile.TemporaryDirectory() as t:
-            out = os.path.join(t, "out.json")
-            stdout, sys.stdout = sys.stdout, open(os.devnull, "w")
-            try:
-                aggregate.main(["combine", os.path.join(RUN, "corpus.toml"), RUN, out, os.path.join(t, "out.md"),
-                                "--tools", "git,yonk,weave,mergiraf"])
-            finally:
-                sys.stdout.close()
-                sys.stdout = stdout
-            got, want = load_json(out), load_json(RUN + ".json")
+            got, want = combine(RUN, os.path.join(t, "out.json")), load_json(RUN + ".json")
         for d in (got, want):
             d.pop("generated_at")
             d.pop("notes", None)
@@ -135,7 +169,7 @@ class NineteenRepos(unittest.TestCase):
         """Same files left by every tool, on each repo the full bench finished.
         The one exception is published: Mergiraf's 10-second limit stopped it
         on a big lockfile in the bench, and the replay gave it longer."""
-        git = {k: x for k, x in self.bench.items() if x["git"]}
+        git = {k: x for k, x in self.full.items() if x["git"]}
         self.assertTrue(git)
         differ = {k: x["left"] ^ self.files[k]["left"] for k, x in git.items() if x["left"] != self.files[k]["left"]}
         slow = {tuple(k) for k in self.replay["mergiraf_time_limit"]}
@@ -148,27 +182,33 @@ class NineteenRepos(unittest.TestCase):
     def test_every_repo_was_benched_whole_or_is_named_with_a_reason(self):
         with tempfile.TemporaryDirectory() as t:
             whole = pairs.write_corpus(pairs.CORPUS, os.path.join(t, "corpus.toml"))
-        missing = left_out(read(RUN, "corpus.toml"))
-        self.assertEqual(missing, repos_of(whole) - self.repos)
-        for repo in missing:
-            self.assertRegex(self.doc, rf"(?m)^- {re.escape(repo)}: \w+")
-        self.assertEqual(self.entries, [m for m in whole if base_name(m["repo"]) in self.repos])
-        for repo in {m["repo"] for m in self.entries}:
-            want = {m["merge"] for m in self.entries if m["repo"] == repo}
-            for sfx in ("", "@weave", "@mergiraf"):
-                name = os.path.join(RUN, pairs.slug(repo) + sfx)
-                self.assertEqual(load_json(name + ".meta.json")["status"], "ok", name)
-                d = load_json(name + ".bench.json")
-                self.assertEqual({m["commit"] for m in d["merges"]}, want, name)
-                self.assertEqual(d["summary"]["skipped"], 0, name)
-                if repo.endswith(pairs.SUFFIX):
-                    self.assertNotIn("human", d, name)
+        missing = repos_of(whole) - self.full_repos
+        self.assertEqual(missing, set(load_json(FULL[-1], "left-out.json")))
+        listed = self.doc.split("\nNot in the full bench:\n\n")[1].split("\n\n")[0]
+        self.assertEqual(sorted(re.findall(r"(?m)^- (\S+): \w+", listed)), sorted(missing))
+        key = lambda m: (m["repo"], m["merge"])
+        self.assertEqual(sorted(self.full_entries, key=key),
+                         sorted((m for m in whole if base_name(m["repo"]) in self.full_repos), key=key))
+        for run in FULL:
+            entries = corpus(run)
+            for repo in {m["repo"] for m in entries}:
+                want = {m["merge"] for m in entries if m["repo"] == repo}
+                for sfx in ("", "@weave", "@mergiraf"):
+                    name = os.path.join(run, pairs.slug(repo) + sfx)
+                    self.assertEqual(load_json(name + ".meta.json")["status"], "ok", name)
+                    d = load_json(name + ".bench.json")
+                    self.assertEqual({m["commit"] for m in d["merges"]}, want, name)
+                    self.assertEqual(d["summary"]["skipped"], 0, name)
+                    if repo.endswith(pairs.SUFFIX):
+                        self.assertNotIn("human", d, name)
 
     def test_one_build_made_the_whole_table(self):
         commit = self.build["yonk"]["commit"]
         self.assertRegex(commit, r"^[0-9a-f]{40}$")
         self.assertRegex(self.build["yonk"]["sha256"], r"^[0-9a-f]{64}$")
         self.assertIn(commit, self.doc)
+        for run in FULL[1:]:
+            self.assertEqual(load_json(run, "build.json")["yonk"]["sha256"], self.build["yonk"]["sha256"], run)
         self.assertIn("0.7.1", self.build["weave"])
         self.assertIn("0.20.0", self.build["mergiraf"])
 
@@ -185,13 +225,77 @@ class NineteenRepos(unittest.TestCase):
             self.assertIn(f"| {name} | {len(pairs.removals(self.old, tool))} | {len(pairs.removals(now, tool))} |", self.rows)
 
     def test_the_full_bench_table_is_the_run(self):
-        self.assertIn(f"{self.combined['totals']['merges']:,} entries", " ".join(self.doc.split()))
-        rows = pairs.tool_rows(self.bench)["all"]
+        flat = " ".join(self.doc.split())
+        totals = self.combined["totals"]
+        self.assertIn(f"It finished {len(self.full_repos)} repos ({totals['merges']:,} entries, "
+                      f"{totals['skipped']} skipped)", flat)
+        self.assertIn(f"The full bench ran on {len(self.full_repos)} repos", flat)
+        for repo in self.full_repos:
+            self.assertIn(repo, flat)
+        rows = pairs.tool_rows(self.full)["all"]
         for tool, name in NAMES.items():
             t = self.combined["tools"]["totals"][tool]
             git, removed, added, caught, flagged = rows[tool]
             self.assertEqual((git, removed, added), (t["git_conflicts"], t["conflicts_removed"], t["conflicts_added"]))
             self.assertIn(f"| {name} | {git} | {removed} | {added} | {caught} | {flagged} | {t['driver_errors']} |", self.rows)
+
+    def test_the_split_and_loss_tables_are_the_full_bench(self):
+        split, _, losses = pairs.report(self.joined).split("\n\n")
+        for table in (split, losses):
+            self.assertIn(f"\n{table}\n\n", self.doc)
+
+    def test_what_the_full_bench_adds_and_catches_is_counted(self):
+        flat = " ".join(self.doc.split())
+        new = {k: x for k, x in self.full.items() if k not in self.bench}
+        added = sum(not x["git"] and "yonk" in x["left"] - x["caught"] for x in new.values())
+        caught = sum("yonk" in x["caught"] for x in new.values())
+        self.assertIn(f"In the 9 repos run later, Yonk adds {added} conflicts over git and catches {caught} breaks",
+                      flat)
+
+    def test_what_check_flags_in_the_full_bench_was_read(self):
+        grafana = os.path.join(run_dir("-agent-prs-pairs-5-repos"), "grafana", "checks.json")
+        seen = {(c["tool"], c["merge"], c["path"]) for c in self.checks + load_json(grafana)}
+        for key, x in self.full.items():
+            for t in x["flagged"] - x["left"]:
+                self.assertIn((t, *key), seen)
+
+    def test_the_later_runs_clean_diffs_were_read(self):
+        have = set()
+        for run in FULL[1:]:
+            for f in glob.glob(os.path.join(run, "*.bench.json")):
+                if "@" not in os.path.basename(f):
+                    have |= {(m["commit"], d["path"]) for m in load_json(f)["merges"]
+                             for d in m.get("clean_diffs") or []}
+        read_ = load_json(LATER_CLEAN)
+        self.assertEqual({(c["merge"], c["path"]) for c in read_}, have)
+        flat = " ".join(self.doc.split())
+        self.assertIn(f"git and Yonk merge {len(have)} files cleanly, to different bytes", flat)
+        for c in read_:
+            self.assertEqual(c["verdict"], "right", c)  # any other has to be published as a wrong merge
+            self.assertTrue(c["reason"])
+            self.assertRegex(c["result_sha256"], r"^[0-9a-f]{64}$")
+            self.assertIn(f"`{os.path.basename(c['path'])}` in `{c['merge'][:12]}`", flat)
+
+    def test_the_yonk_check_bullet_is_the_two_runs(self):
+        rest = load_json(CHECK_REST)
+        solved = {f["merge"] for f in self.replay["files"] if "yonk" not in f["left"]}
+        ran = set(self.replay["yonk_check"]["ran"])
+        done = [m for m in rest["merges"] if m["status"] == "checked"]
+        self.assertEqual({m["merge"] for m in rest["merges"]}, solved - ran)
+        found = [f for m in done for f in m["findings"]]
+        real = [f for f in found if f["verdict"] == "real"]
+        wrong = [f for f in real if f["wrong_merge"]]
+        edited = [f for f in real if f["kind"] == "both-edited" and not f["wrong_merge"]]
+        (bullet,) = [b for b in re.split(r"\n(?=- )|\n\s*\n", self.doc) if b.startswith("- **`yonk check`**")]
+        flat = " ".join(bullet.split())
+        for text in (f"ran on {len(ran) + len(done)} of the {len(solved)} merges",
+                     f"The last {len(done)} were run later", f"`{rest['yonk_commit'][:8]}`",
+                     f"{len(found)} findings", f"{len(real)} are true", f"{len(found) - len(real)} are false alarms",
+                     f"{len(edited)} of the true ones", f"{len(wrong)} point at a wrong clean merge"):
+            self.assertIn(text, flat)
+        for m in rest["merges"]:
+            if m["status"] != "checked" or any(f["wrong_merge"] for f in m["findings"]):
+                self.assertIn(f"`{m['merge'][:12]}`", flat)
 
     # Every file Yonk merges was read.
 
@@ -336,12 +440,16 @@ class NineteenRepos(unittest.TestCase):
         many = bullet("Which one should I use?", "- **Many agents working")
         self.assertIn(f"On the agent PRs of 19 repos, Yonk had {y[4]} among {y[1]} removed conflicts", many)
         self.assertIn(f"weave {w[4]} among the {w[3]} read and Mergiraf {m[4]} among the {m[3]} read", many)
-        missing = left_out(read(RUN, "corpus.toml"))
-        if missing:
-            gaps = bullet("Benchmark", "- **Agent PRs, the full bench**")
-            self.assertIn(f"covers {len(self.repos)} of the corpus's 19 repos", gaps)
-            for repo in missing:
-                self.assertIn(repo, gaps)
+        # The full bench: all four sets of runs, not only the first one's corpus.
+        gaps = bullet("Benchmark", "- **Agent PRs, the full bench**")
+        with tempfile.TemporaryDirectory() as t:
+            whole = repos_of(pairs.write_corpus(pairs.CORPUS, os.path.join(t, "corpus.toml")))
+        self.assertIn(f"covers {len(self.full_repos)} of the corpus's {len(whole)} repos", gaps)
+        listed = re.search(r"The missing ones are (.*?), all for lack of time", gaps).group(1)
+        self.assertEqual(set(re.findall(r"[\w.-]+/[\w.-]+", listed)), whole - self.full_repos)
+        full = {t: r[2] for t, r in pairs.tool_rows(self.full)["all"].items()}
+        self.assertIn(f"On the {len(self.full_repos)}, Yonk adds {full['yonk']} conflicts over git, "
+                      f"weave {full['weave']} and Mergiraf {full['mergiraf']}", gaps)
         for c in self.checks:
             if c["tool"] == "yonk" and c["verdict"] == "false_clean":
                 for title in ("Benchmark", "Which one should I use?"):

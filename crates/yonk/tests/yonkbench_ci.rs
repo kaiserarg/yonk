@@ -1,7 +1,7 @@
 //! yonk-gsw: the YonkBench harness self-tests (bench/yonkbench) must run in
-//! swarm/verify.sh and in CI. Guards `.github/workflows/yonkbench.yml` so it
+//! scripts/verify.sh and in CI. Guards `.github/workflows/yonkbench.yml` so it
 //! keeps building yonk, installing the task toolchains, running the tests,
-//! failing on skips and triggering on main, and guards that swarm/verify.sh runs them.
+//! failing on skips and triggering on main, and guards that scripts/verify.sh runs them.
 
 #[path = "../src/test_support.rs"]
 mod test_support;
@@ -45,10 +45,7 @@ fn verify_sh_runs_the_yonkbench_self_tests_inside_cargo_test() {
             .contains(r#""unittest", "discover", "-s", "bench/yonkbench""#),
         "yonkbench_mock.rs must run the bench/yonkbench suite"
     );
-    if !test_support::manifest_dir().join("../../swarm").exists() {
-        return; // the public export has no swarm/ (swarm/export/exclude.txt)
-    }
-    let v = read("swarm/verify.sh");
+    let v = read("scripts/verify.sh");
     let test = v
         .find("cargo test --workspace")
         .expect("verify.sh runs cargo test on every crate");
@@ -60,28 +57,12 @@ fn verify_sh_runs_the_yonkbench_self_tests_inside_cargo_test() {
 
 #[test]
 fn verify_sh_runs_the_bench_smoke_self_tests() {
-    if !test_support::manifest_dir().join("../../swarm").exists() {
-        return; // the public export has no swarm/ (swarm/export/exclude.txt)
-    }
-    let v = read("swarm/verify.sh");
+    let v = read("scripts/verify.sh");
     let smoke = v
         .find("python3 -m unittest discover -s bench/smoke")
         .expect("verify.sh must run the bench/smoke self-tests");
     assert!(
         smoke < v.find("verify: OK").expect("verify: OK line"),
         "bench/smoke must run before `verify: OK`"
-    );
-}
-
-#[test]
-fn verify_runs_the_swarm_self_tests() {
-    if !test_support::manifest_dir().join("../../swarm").exists() {
-        return; // the public export has no swarm/ (swarm/export/exclude.txt)
-    }
-    // swarm/verify.sh is the only gate for swarm/.
-    let verify = read("swarm/verify.sh");
-    assert!(
-        verify.contains("unittest discover -s swarm/tests"),
-        "swarm/verify.sh must run swarm/tests"
     );
 }

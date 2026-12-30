@@ -29,6 +29,11 @@
 //! legacy octal (`'\1'`, `017`), a string with a lone surrogate, a bigint, and
 //! a number above 2^53 - 1 or, except for 0, below 1e-6.
 //!
+//! `[KEY]` also stands for a name when the same text has one top-level
+//! `const KEY` holding a string or a number, and binds `KEY` nowhere else
+//! (bead yonk-cw5k9.84). This reading only adds refusals: the check runs
+//! without it first.
+//!
 //! It can only refuse a clean result, never make one. Text that doesn't parse
 //! is not judged.
 
@@ -76,6 +81,9 @@ enum Reading {
 /// A member: how its name was read, whether it is static, and its name.
 type Key<'a> = (Reading, bool, Sort, Cow<'a, str>);
 
+/// The names that constants of a text stand for, by the constant's name.
+type Constants<'a> = HashMap<&'a str, (Sort, Cow<'a, str>)>;
+
 /// How many lists repeat each member.
 type Repeats = HashMap<Key<'static>, usize>;
 
@@ -106,11 +114,18 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     {
         return false;
     }
+    more_repeats(lang, texts, merged, false)
+        || (merged.contains("const") && more_repeats(lang, texts, merged, true))
+}
+
+/// [`doubled`], with or without reading `[KEY]` as what a constant holds.
+fn more_repeats(lang: Language, texts: [&str; 3], merged: &str, constants: bool) -> bool {
+    let repeats = |text| repeats(lang, text, constants);
     // The inputs are parsed only when there is a repeat to explain.
-    let Some(found) = repeats(lang, merged).filter(|f| !f.is_empty()) else {
+    let Some(found) = repeats(merged).filter(|f| !f.is_empty()) else {
         return false;
     };
-    let [Some(base), Some(ours), Some(theirs)] = texts.map(|t| repeats(lang, t)) else {
+    let [Some(base), Some(ours), Some(theirs)] = texts.map(repeats) else {
         return false;
     };
     let count = |m: &Repeats, key| m.get(key).copied().unwrap_or(0);
@@ -152,21 +167,27 @@ fn opens_type(rest: &str) -> bool {
 
 /// For each member that a list of `text` repeats, how many lists do. `None`
 /// if `text` parses in none of the wraps.
-fn repeats(lang: Language, text: &str) -> Option<Repeats> {
+fn repeats(lang: Language, text: &str, constants: bool) -> Option<Repeats> {
     // A unit can start with the end of the block above it.
     let text = text.trim_start_matches(|c: char| c.is_whitespace() || "})];,".contains(c));
     WRAPS.iter().find_map(|(before, after)| {
         let wrapped = [before, text, after].concat();
         let parsed = parse_with_tree(lang, &wrapped).ok()?;
         let mut out = HashMap::new();
-        let mut work = vec![parsed.tree.root_node()];
+        let root = parsed.tree.root_node();
+        let constants = if constants {
+            constants_of(root, &wrapped)
+        } else {
+            HashMap::new()
+        };
+        let mut work = vec![root];
         while let Some(node) = work.pop() {
             let children = named_children(node);
             if matches!(
                 node.kind(),
                 "interface_body" | "object_type" | "enum_body" | "class_body"
             ) {
-                for (reading, is_static, sort, name) in repeated(&children, &wrapped) {
+                for (reading, is_static, sort, name) in repeated(&children, &wrapped, &constants) {
                     let name = Cow::Owned(name.into_owned());
                     *out.entry((reading, is_static, sort, name)).or_insert(0) += 1;
                 }
@@ -205,10 +226,10 @@ impl Defined<'_> {
 
 /// The names that `members`, those of one list, define more than once, in
 /// either reading. A nested list is one of its own.
-fn repeated<'a>(members: &[Node], src: &'a str) -> Vec<Key<'a>> {
+fn repeated<'a>(members: &[Node], src: &'a str, constants: &Constants<'a>) -> Vec<Key<'a>> {
     let mut by_key: HashMap<Key, Defined> = HashMap::new();
     for &node in members {
-        let Some((source, value, role)) = member(node, src) else {
+        let Some((source, value, role)) = member(node, src, constants) else {
             continue;
         };
         for key in [Some(source), value].into_iter().flatten() {
@@ -232,7 +253,11 @@ fn repeated<'a>(members: &[Node], src: &'a str) -> Vec<Key<'a>> {
 /// The name a member defines, as source and by value if that is known, and what
 /// for. `None` for a node that has no name: a comment, a decorator, a static
 /// block, an index signature.
-fn member<'a>(node: Node, src: &'a str) -> Option<(Key<'a>, Option<Key<'a>>, Role)> {
+fn member<'a>(
+    node: Node,
+    src: &'a str,
+    constants: &Constants<'a>,
+) -> Option<(Key<'a>, Option<Key<'a>>, Role)> {
     let (name, mut role) = match node.kind() {
         "property_signature" | "public_field_definition" | "enum_assignment" => {
             (node.child_by_field_name("name")?, Role::Value)
@@ -269,8 +294,152 @@ fn member<'a>(node: Node, src: &'a str) -> Option<(Key<'a>, Option<Key<'a>>, Rol
     let key = |reading, sort, name| (reading, is_static && sort != Sort::Private, sort, name);
     let (sort, text) = member_name(name, src)?;
     let source = key(Reading::Source, sort, Cow::Borrowed(text));
-    let value = value_name(name, src).map(|(sort, name)| key(Reading::Value, sort, name));
+    let value = value_name(name, src)
+        .or_else(|| constant_name(name, src, constants))
+        .map(|(sort, name)| key(Reading::Value, sort, name));
     Some((source, value, role))
+}
+
+/// The name `[KEY]` stands for, if `KEY` is one of `constants`.
+fn constant_name<'a>(
+    name: Node,
+    src: &'a str,
+    constants: &Constants<'a>,
+) -> Option<(Sort, Cow<'a, str>)> {
+    if name.kind() != "computed_property_name" {
+        return None;
+    }
+    match named_children(name).as_slice() {
+        [key] if key.kind() == "identifier" => constants.get(src.get(key.byte_range())?).cloned(),
+        _ => None,
+    }
+}
+
+/// The top-level `const`s that hold a string or a number (`as const` or not)
+/// and whose name `root` binds nowhere else: not in another declaration, an
+/// import, a parameter or a pattern.
+fn constants_of<'a>(root: Node, src: &'a str) -> Constants<'a> {
+    let mut out = HashMap::new();
+    // Where each of them is declared.
+    let mut declared = HashSet::new();
+    for statement in named_children(root) {
+        let statement = match statement.kind() {
+            "export_statement" => statement.child_by_field_name("declaration"),
+            _ => Some(statement),
+        };
+        let Some(statement) = statement.filter(|s| {
+            s.kind() == "lexical_declaration" && s.child(0).is_some_and(|c| c.kind() == "const")
+        }) else {
+            continue;
+        };
+        for declarator in named_children(statement) {
+            // With a type, the constant may not be the literal's.
+            if declarator.child_by_field_name("type").is_some() {
+                continue;
+            }
+            let (Some(name), Some(mut value)) = (
+                declarator.child_by_field_name("name"),
+                declarator.child_by_field_name("value"),
+            ) else {
+                continue;
+            };
+            let as_const = value.kind() == "as_expression"
+                && value
+                    .child(value.child_count().saturating_sub(1) as _)
+                    .is_some_and(|c| c.kind() == "const");
+            if as_const {
+                value = value.named_child(0).unwrap_or(value);
+            }
+            if name.kind() != "identifier" || !matches!(value.kind(), "string" | "number") {
+                continue;
+            }
+            if let (Some(text), Some(holds)) = (src.get(name.byte_range()), value_name(value, src))
+            {
+                out.insert(text, holds);
+                declared.insert(name.id());
+            }
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    let mut work = vec![root];
+    while let Some(node) = work.pop() {
+        work.extend(named_children(node));
+        if declared.contains(&node.id()) || !may_bind(node) {
+            continue;
+        }
+        if let Some(name) = src.get(node.byte_range()).and_then(unescape) {
+            out.remove(name.as_ref());
+        }
+    }
+    out
+}
+
+/// Whether `node` is a name that may be bound where it stands: any but one in
+/// a place known to only use it. A type of the same name is no binding.
+fn may_bind(node: Node) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let is = |field| parent.child_by_field_name(field) == Some(node);
+    match node.kind() {
+        "shorthand_property_identifier_pattern" => true,
+        // The name of a class is one of these.
+        "type_identifier" => matches!(
+            parent.kind(),
+            "class_declaration" | "abstract_class_declaration" | "class"
+        ),
+        "identifier" => match parent.kind() {
+            "computed_property_name"
+            | "arguments"
+            | "array"
+            | "spread_element"
+            | "binary_expression"
+            | "unary_expression"
+            | "ternary_expression"
+            | "parenthesized_expression"
+            | "template_substitution"
+            | "subscript_expression"
+            | "member_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
+            | "return_statement"
+            | "expression_statement"
+            | "type_query"
+            | "type_assertion"
+            | "throw_statement"
+            | "yield_expression"
+            | "await_expression"
+            | "sequence_expression"
+            // Its parts read: a declaration there is a node of its own.
+            | "for_statement"
+            | "export_specifier"
+            | "export_statement"
+            | "jsx_expression" => false,
+            // The default value of a parameter, or what a field or an enum
+            // member holds. The name each of them has is bound.
+            "variable_declarator"
+            | "pair"
+            | "switch_case"
+            | "required_parameter"
+            | "optional_parameter"
+            | "public_field_definition"
+            | "field_definition"
+            | "enum_assignment" => !is("value"),
+            // `right` is the default value of a pattern, or what a `for` loops
+            // over.
+            "assignment_expression"
+            | "augmented_assignment_expression"
+            | "assignment_pattern"
+            | "object_assignment_pattern"
+            | "for_in_statement" => !is("right"),
+            "arrow_function" => !is("body"),
+            _ => true,
+        },
+        _ => false,
+    }
 }
 
 /// The name in [`Reading::Source`].
@@ -556,6 +725,53 @@ mod tests {
             for lang in [TS, Language::Tsx, JS] {
                 assert_eq!(alone(lang, &text), want, "{lang:?} {members}");
             }
+        }
+    }
+
+    #[test]
+    fn keys_that_constants_hold() {
+        for (text, want) in [
+            ("const K = 'n'; interface S { [K]: 1; n: 2 }", true),
+            (
+                "interface S { [K]: 1; n: 2 }\nexport const K = 'n' as const;",
+                true,
+            ),
+            ("const J = 1, K = 'n'; class S { [K] = 1; n = 2 }", true),
+            ("const K = 'n'; interface S { [K]: 1; m: 2 }", false),
+            // A unit that doesn't hold the constant.
+            ("interface S { [K]: 1; n: 2 }", false),
+            // Compared as source.
+            (
+                "const A = { n: 'n' }; interface S { [A.n]: 1; n: 2 }",
+                false,
+            ),
+            ("interface S { [Symbol.iterator]: 1; iterator: 2 }", false),
+            (
+                "const K = 'n'; namespace N { const K = 'm'; interface S { [K]: 1; n: 2 } }",
+                false,
+            ),
+            (
+                "const K = 'n'; function f({ a: K }) { interface S { [K]: 1; n: 2 } }",
+                false,
+            ),
+            (
+                "const K = 'n'; const [K] = a; interface S { [K]: 1; n: 2 }",
+                false,
+            ),
+            (
+                "const K = 'n'; enum K {} interface S { [K]: 1; n: 2 }",
+                false,
+            ),
+            (
+                r"const K = 'n'; function f(\u004b) {} interface S { [K]: 1; n: 2 }",
+                false,
+            ),
+            (
+                "const K = 'n' satisfies string; interface S { [K]: 1; n: 2 }",
+                false,
+            ),
+        ] {
+            assert_eq!(alone(TS, text), want, "{text}");
         }
     }
 

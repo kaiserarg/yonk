@@ -1,0 +1,192 @@
+# The fourth sample. Frozen before any repository was cloned or scanned (see the
+# commit that adds this file). Every data file stores this file's sha256: a change
+# here makes all saved results stale. Never swap a repo after seeing its result.
+# [rules], [groups] and [stop] are those of ../third/repos.toml, except `seed` and
+# `sample_per_repo`: with twice the repos, 10 of each keeps the 200 ordinary merges.
+
+[rules]
+since = 2024-12-01T00:00:00Z   # committer date on the first-parent chain
+until = 2026-12-01T00:00:00Z
+window_hours = 48              # the second change merged at most this long before the repair
+seed = "yonk-1lp83.421"
+sample_per_repo = 10           # ordinary merges per repo, 200 in all
+causes = ["two_changes", "flaky_test", "single_bad_change", "config", "generated_file",
+          "numeric_threshold", "external_dependency", "not_a_break", "unclear"]
+
+# A candidate is a first-parent commit in [since, until) whose title matches a
+# group below, or whose whole message matches `repair_anywhere`. The title of a
+# "Merge pull request #N from ..." commit is the first line of its body. A commit
+# that matches both groups is a revert. It must also share a changed file with a
+# first-parent commit merged in the window before it (the thing it repairs).
+# A revert that names its target is dropped when the target is older than the
+# window, and kept when it is inside it, shared file or not.
+[groups]
+revert_title = ['^\s*(\[[^\]]*\]\s*)*(re-?)?revert(s|ed|ing)?\b']
+repair_title = [
+  '\b(fix(es|ed|ing)?|repair(s|ed|ing)?|unbreak(s|ing)?)(\([^)]*\))?!?:?\s+(\S+\s+){0,3}(main|master|trunk|build|builds|ci|compile|compilation|compiling|typecheck|typechecks|typechecking|type-check|type\s+check|mypy|tsc|lint|linter)\b',
+  '\b(broken|failing|red)\s+(\S+\s+){0,2}(main|master|trunk|build|ci|compile|compilation|typecheck|type-check|lint)\b',
+  '\b(main|master|trunk|build|ci)\s+(is\s+)?(break|breaks|breakage|broken|failure|failures)\b',
+  '\bfix(es|ed|ing)?(\([^)]*\))?!?:?\s+(\S+\s+){0,2}(compile|compilation|build|type|typing|import)\s+errors?\b',
+]
+repair_anywhere = [
+  '\b(semantic|logical)\s+(merge\s+)?conflicts?\b',
+  '\bmerge\s+(skew|race)\b',
+  '\b(landed|merged)\s+(\S+\s+){0,3}(at|around|about)\s+the\s+same\s+time\b',
+  '\b(broke|broken\s+on|breaking)\s+(main|master|trunk)\b',
+]
+
+# Reading order: sha256("<seed>:<repo>:<sha>"), ascending, per repo and group.
+# A round reads the next `repairs` and `reverts` of every repo. Stop after the
+# round in which the kept breaks reach `target`, or after `max_rounds`.
+[stop]
+repairs = 15
+reverts = 5
+target = 30
+max_rounds = 6
+
+# How the repos were chosen. The pool lists busy public repos, mainly in that language,
+# that land GitHub pull requests as squash or merge commits and appear in no file under
+# bench/. Nothing else was looked at. Each language is sorted by
+# sha256("<seed>:pool:<owner/name>"), ascending; the first `take` are the sample:
+# twenty, in the third sample's share of 4, 3 and 3 in ten.
+# Fallback, fixed now: a repo is replaced by the next in its order only if it can't be
+# cloned or `sample` finds fewer than 10 merges, decided before any candidate is read.
+# Never for a low yield of breaks. `replaced` lists such repos.
+[choice]
+take = { ts = 8, python = 6, go = 6 }
+replaced = []
+
+[choice.pool]
+ts = ["excalidraw/excalidraw", "sveltejs/svelte", "prisma/prisma", "remix-run/react-router",
+      "TanStack/query", "vitejs/vite", "nocodb/nocodb", "refinedev/refine", "immich-app/immich",
+      "outline/outline", "medusajs/medusa", "triggerdotdev/trigger.dev", "makeplane/plane",
+      "toeverything/AFFiNE", "lobehub/lobe-chat", "ant-design/ant-design", "nrwl/nx",
+      "hoppscotch/hoppscotch", "formbricks/formbricks", "documenso/documenso", "mastra-ai/mastra",
+      "vercel/ai"]
+python = ["django/django", "scikit-learn/scikit-learn", "sympy/sympy", "saleor/saleor",
+      "ansible/ansible", "ibis-project/ibis", "dagster-io/dagster", "open-webui/open-webui",
+      "crewAIInc/crewAI", "agno-agi/agno", "huggingface/diffusers", "celery/celery", "wandb/wandb",
+      "spyder-ide/spyder"]
+go = ["cilium/cilium", "traefik/traefik", "minio/minio", "influxdata/telegraf", "hashicorp/consul",
+      "cli/cli", "tailscale/tailscale", "rancher/rancher", "goharbor/harbor", "ollama/ollama",
+      "dagger/dagger", "open-policy-agent/opa", "thanos-io/thanos"]
+
+[[repo]]
+name = "lobehub/lobe-chat"
+lang = "ts"
+licence = "LobeHub Community License (Apache-2.0 with conditions)"
+head = "3bc9bd2608d9a52e6442690998c5b26d182ae910"
+
+[[repo]]
+name = "triggerdotdev/trigger.dev"
+lang = "ts"
+licence = "Apache-2.0"
+head = "33ff850594f22d5bb0303c45cc9a5be500c6e039"
+
+[[repo]]
+name = "hoppscotch/hoppscotch"
+lang = "ts"
+licence = "MIT"
+head = "f690151d3f262c97305f87ddf141c6c39699b21e"
+
+[[repo]]
+name = "makeplane/plane"
+lang = "ts"
+licence = "AGPL-3.0"
+head = "e20ae6edc0ac7a925b38b6b40b585499a7d8d7f4"
+
+[[repo]]
+name = "outline/outline"
+lang = "ts"
+licence = "BUSL-1.1"
+head = "797cab9c9d9536d06c08d2c34d103e1150c535ee"
+
+[[repo]]
+name = "mastra-ai/mastra"
+lang = "ts"
+licence = "Apache-2.0, but ee/ directories apart"
+head = "d4e5ca952191556bccd25aa3b96796ac4e9b4cc0"
+
+[[repo]]
+name = "vercel/ai"
+lang = "ts"
+licence = "Apache-2.0"
+head = "930d69bf34516356d00a940c6203a3f6b0a9f4b9"
+
+[[repo]]
+name = "formbricks/formbricks"
+lang = "ts"
+licence = "AGPL-3.0, but ee directories apart"
+head = "55dc188a11c220ae7c99dbba8da8f89db674bbe8"
+
+[[repo]]
+name = "huggingface/diffusers"
+lang = "python"
+licence = "Apache-2.0"
+head = "c15a6b0ebf732d8e2aa43784943769f1b8b14670"
+
+[[repo]]
+name = "ibis-project/ibis"
+lang = "python"
+licence = "Apache-2.0"
+head = "e10e0701d85915d6eea419b0309a7e1f8235f5f4"
+
+[[repo]]
+name = "celery/celery"
+lang = "python"
+licence = "BSD-3-Clause"
+head = "a81ddb86eb84ee395cc776ee18caa4b226ffcfc5"
+
+[[repo]]
+name = "crewAIInc/crewAI"
+lang = "python"
+licence = "MIT"
+head = "7122963e4f05905a6c9581f8669830f362b4c5a6"
+
+[[repo]]
+name = "sympy/sympy"
+lang = "python"
+licence = "BSD-3-Clause"
+head = "c20700694e9c2ecaddfb89b93f6a3e66e2608263"
+
+[[repo]]
+name = "spyder-ide/spyder"
+lang = "python"
+licence = "MIT"
+head = "3b4af79887071c33d317f0b22fe58b56e3d37985"
+
+[[repo]]
+name = "dagger/dagger"
+lang = "go"
+licence = "Apache-2.0"
+head = "a877e4d4edea8b1315181ce53aaa4c03e17bf735"
+
+[[repo]]
+name = "rancher/rancher"
+lang = "go"
+licence = "Apache-2.0"
+head = "3cd44411c21f9a75e9d99e579d4e910a246db7b7"
+
+[[repo]]
+name = "thanos-io/thanos"
+lang = "go"
+licence = "Apache-2.0"
+head = "2c2b49a5196d3e24c321acca47dd8d0826b8920c"
+
+[[repo]]
+name = "open-policy-agent/opa"
+lang = "go"
+licence = "Apache-2.0"
+head = "229de47370d1f7b118a06d6cf7108cccdaef9edf"
+
+[[repo]]
+name = "tailscale/tailscale"
+lang = "go"
+licence = "BSD-3-Clause"
+head = "b3c6c81757947c70eb17104a2c5403dfbf3580a5"
+
+[[repo]]
+name = "influxdata/telegraf"
+lang = "go"
+licence = "MIT"
+head = "d90e59ab2b900efaecc496a803a6428366130238"

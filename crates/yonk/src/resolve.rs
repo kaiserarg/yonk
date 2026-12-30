@@ -49,6 +49,13 @@
 //! It works on any text file, with or without a conflict packet. The merge
 //! driver never does this: it sees three files and no history.
 //!
+//! When the whole files don't match like that, one commit may still have held
+//! the other side's lines of every conflict in the file, with the same lines
+//! around them ([`later_conflicts`], bead yonk-cw5k9.75). Then, if that side's
+//! own file no longer has them anywhere and the other side never took them out
+//! and put them back, only the conflicts are taken from the later side, and the
+//! rest of the file stays as the merge wrote it (`"guard": "conflicts"`).
+//!
 //! # No fix: a deletion
 //!
 //! When one side deleted a Markdown file and the other only changed its blank
@@ -122,7 +129,7 @@ use yonk_core::packet::{self, EntityConflict, Packet};
 use yonk_core::parse::{parse_entities, parse_entities_many};
 use yonk_core::{Entity, EntityKind, Language};
 
-use crate::absorbed::{later_side, Guard, Kept};
+use crate::absorbed::{later_conflicts, later_side, Guard, Kept, SideText};
 
 #[path = "format_only.rs"]
 mod format_only;
@@ -446,7 +453,8 @@ pub fn run(args: ResolveArgs) -> Result<ExitCode> {
 
 /// `yonk resolve <path>` with no fix: keep a deletion the other side only
 /// reformatted against, or the side that branch history shows to be the later
-/// one, or say why the file stays a conflict.
+/// one (of the file, else of its conflicts), or say why the file stays a
+/// conflict.
 fn take_later_side(path_arg: &str, dry_run: bool) -> Result<ExitCode> {
     let repo = Repo::open()?;
     let rel = repo.rel(path_arg)?;
@@ -456,11 +464,15 @@ fn take_later_side(path_arg: &str, dry_run: bool) -> Result<ExitCode> {
         return Ok(code);
     }
     let later = match later_side(&repo.top, &rel) {
-        Ok(Ok(later)) => check_later_side(&repo, &rel, &packet_path, later.kept).map(|()| later),
-        Ok(Err(why)) => Err(why),
+        Ok(Ok(later)) => check_later_side(&repo, &rel, &packet_path, later.kept)
+            .map(|()| (later.kept, later.held_at, Some(later.guard), None)),
+        Ok(Err(why)) => match check_later_conflicts(&repo, &rel, &packet_path) {
+            Ok((kept, held_at, text)) => Ok((kept, held_at, None, Some(text))),
+            Err(too) => Err(format!("{why}; nor do its conflicts alone: {too}")),
+        },
         Err(e) => Err(format!("{e:#}")),
     };
-    let later = match later {
+    let (side, held_at, guard, text) = match later {
         Ok(later) => later,
         Err(why) => bail!(
             "{rel} stays a conflict; branch history does not settle it: {why}\n\
@@ -468,11 +480,17 @@ fn take_later_side(path_arg: &str, dry_run: bool) -> Result<ExitCode> {
              yonk resolve <path> c1=ours c2=@fix.py (only --resolver takes a whole file)"
         ),
     };
-    let (kept, other) = (later.kept.label(), later.kept.other().label());
+    let (kept, other) = (side.label(), side.other().label());
     let mut stage_error = None;
     if !dry_run {
-        repo.git(&["checkout", &format!("--{kept}"), "--", &rel])
-            .map_err(|e| anyhow::anyhow!("taking {kept} of {rel}: {e}"))?;
+        match &text {
+            Some(text) => write_atomic(&repo.top.join(&rel), text.as_bytes())
+                .with_context(|| format!("writing {rel}"))?,
+            None => {
+                repo.git(&["checkout", &format!("--{kept}"), "--", &rel])
+                    .map_err(|e| anyhow::anyhow!("taking {kept} of {rel}: {e}"))?;
+            }
+        }
         if let Err(e) = repo.stage(&rel) {
             eprintln!(
                 "yonk: {rel} is resolved but `git add` failed: {e}\n\
@@ -487,27 +505,45 @@ fn take_later_side(path_arg: &str, dry_run: bool) -> Result<ExitCode> {
             _ => {}
         }
     }
-    let (guard, proof) = match later.guard {
-        Guard::NewFile => ("new-file", "the file is not in the merge base"),
-        Guard::AllConflicts => (
-            "all-conflicts",
-            "every file git leaves in conflict in this merge matches the same way",
+    let short = held_at.get(..12).unwrap_or(&held_at);
+    let (guard, reason) = match guard {
+        Some(guard) => {
+            let (guard, proof) = match guard {
+                Guard::NewFile => ("new-file", "the file is not in the merge base"),
+                Guard::AllConflicts => (
+                    "all-conflicts",
+                    "every file git leaves in conflict in this merge matches the same way",
+                ),
+                Guard::NewFileToo => (
+                    "new-file-same-commit",
+                    "a new file, also in conflict, matches the same way at that commit",
+                ),
+            };
+            let reason = format!(
+                "kept {kept}: its commit {short} held {other}' exact file and later commits \
+                 changed it; {proof}"
+            );
+            (guard, reason)
+        }
+        None => (
+            "conflicts",
+            format!(
+                "kept {kept} in each conflict: its commit {short} held {other}' exact lines of \
+                 every conflict at the same place, and {kept} has them nowhere now; {other} never \
+                 took them out and put them back; the rest is as the merge wrote it"
+            ),
         ),
     };
-    let short = later.held_at.get(..12).unwrap_or(&later.held_at);
     let mut report = json!({
         "path": rel,
         "status": if dry_run { "would-resolve" } else { "resolved" },
         "kept": kept,
-        "held_at": later.held_at,
+        "held_at": held_at,
         "guard": guard,
         "remaining": [],
         "clean": true,
         "staged": !dry_run && stage_error.is_none(),
-        "reason": format!(
-            "kept {kept}: its commit {short} held {other}' exact file and later commits \
-             changed it; {proof}"
-        ),
+        "reason": reason,
     });
     let failed = stage_error.is_some();
     if let Some(e) = stage_error {
@@ -703,6 +739,78 @@ fn check_later_side(repo: &Repo, rel: &str, packet_path: &Path, kept: Kept) -> R
         })?;
     }
     Ok(())
+}
+
+/// The conflicts of `rel` settled by history ([`later_conflicts`]): the side
+/// kept, its commit, and the checked file; or why there is no answer.
+fn check_later_conflicts(
+    repo: &Repo,
+    rel: &str,
+    packet_path: &Path,
+) -> Result<(Kept, String, String), String> {
+    let text = std::fs::read_to_string(repo.top.join(rel))
+        .map_err(|e| format!("the file cannot be read as text: {e}"))?;
+    let size = marker_len(
+        std::fs::read_to_string(packet_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Packet>(&t).ok())
+            .map_or(0, |p| p.marker_size),
+    );
+    // Only the file exactly as the merge wrote it: its blocks are then the
+    // merge's own, and no work on it is lost.
+    let merged = repo
+        .git(&["rev-parse", "-q", "--verify", &format!("AUTO_MERGE:{rel}")])
+        .map_err(|_| "git kept no copy of what the merge wrote (`AUTO_MERGE`)".to_owned())?;
+    if repo.git(&["hash-object", "--", rel])? != merged {
+        return Err("it was edited since the merge, and that work would be lost".into());
+    }
+    let Some([base, ours, theirs]) = repo.stages(rel) else {
+        return Err("a side of it is not UTF-8 text".into());
+    };
+    if [&base, &ours, &theirs]
+        .iter()
+        .any(|v| v.split_inclusive('\n').any(|l| is_any_marker(l, size)))
+    {
+        return Err("a version of it has lines that look like conflict markers".into());
+    }
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let found = blocks(&lines, size);
+    let sides = [Side::Ours, Side::Theirs].map(|side| {
+        let (text, map) = side_view(&lines, &found, side);
+        let conflicts = found
+            .iter()
+            .map(|b| {
+                let inside = if side == Side::Ours {
+                    b.ours()
+                } else {
+                    b.theirs()
+                };
+                let start = map.partition_point(|&l| l < inside.start);
+                start..map.partition_point(|&l| l < inside.end)
+            })
+            .collect();
+        SideText { text, conflicts }
+    });
+    let (kept, held_at) =
+        later_conflicts(&repo.top, rel, &sides).map_err(|e| format!("{e:#}"))??;
+    let [ours_view, theirs_view] = sides;
+    let result = match kept {
+        Kept::Ours => ours_view.text,
+        Kept::Theirs => theirs_view.text,
+    };
+    if result.split_inclusive('\n').any(|l| is_any_marker(l, size)) {
+        return Err("conflict markers are left that it cannot place".into());
+    }
+    if let Some(lang) = Language::from_path(Path::new(rel)) {
+        validate(lang, &base, &ours, &theirs, &result).map_err(|rej| {
+            format!(
+                "{} is the later side, but the checks refuse the result ({})",
+                kept.label(),
+                rej.label()
+            )
+        })?;
+    }
+    Ok((kept, held_at, result))
 }
 
 /// Write an accepted fix: `new` to `file` and, while conflicts remain,

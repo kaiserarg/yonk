@@ -1,0 +1,101 @@
+# One entry per finding on the sample merges, judged by hand from the code. For both-edited:
+# right means the two edits affect each other enough to be worth a look.
+
+[[finding]]
+repo = "hoppscotch/hoppscotch"
+merge = "9861ee84ad593372885ebfc7cb1c487f3b9dd290"
+index = 0
+kind = "both-edited"
+symbol = "'vue'"
+verdict = "wrong"
+reason = "each side added another component to one generated list of types"
+
+[[finding]]
+repo = "huggingface/diffusers"
+merge = "5efb81fa711863fdece9136ad10788440e658b40"
+index = 0
+kind = "both-edited"
+symbol = "if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT"
+verdict = "wrong"
+reason = "each side added other exports to one list"
+
+[[finding]]
+repo = "huggingface/diffusers"
+merge = "5efb81fa711863fdece9136ad10788440e658b40"
+index = 1
+kind = "both-edited"
+symbol = "if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT"
+verdict = "wrong"
+reason = "each side added another pipeline to one list"
+
+[[finding]]
+repo = "influxdata/telegraf"
+merge = "b7c0e7591e3a3033938d83aa89e17f1591406fff"
+index = 0
+kind = "broken-reference"
+symbol = "New"
+verdict = "wrong"
+reason = "the new use is errors.New of Go's own library; the deleted New belongs to another package"
+
+[[finding]]
+repo = "rancher/rancher"
+merge = "feb4e163516dcf344415e742d275f4b39ff4a062"
+index = 0
+kind = "both-edited"
+symbol = "run"
+verdict = "wrong"
+reason = "one side renamed a key, the other removed a log line elsewhere in the function"
+
+[[finding]]
+repo = "tailscale/tailscale"
+merge = "ac74d28190e73af85fe181b81173ef686331f51c"
+index = 0
+kind = "both-edited"
+symbol = "serveEnv.runServeCombined"
+verdict = "wrong"
+reason = "one side added a warning, the other removed a check of the settings; neither changes what the other does"
+
+[[finding]]
+repo = "tailscale/tailscale"
+merge = "ac74d28190e73af85fe181b81173ef686331f51c"
+index = 1
+kind = "both-edited"
+symbol = "TestServeDevConfigMutations"
+verdict = "wrong"
+reason = "one side added cases to the tests, the other removed others"
+
+[[finding]]
+repo = "tailscale/tailscale"
+merge = "99aaa6e92cda572896503538e1716851358e42d6"
+index = 0
+kind = "both-edited"
+symbol = "LocalBackend.UpdateNetmapDelta"
+verdict = "wrong"
+reason = "one side removed an early call to the connection layer, the other looks a node up another way further down"
+
+[[finding]]
+repo = "tailscale/tailscale"
+merge = "99aaa6e92cda572896503538e1716851358e42d6"
+index = 1
+kind = "both-edited"
+symbol = "TestUpdateNetmapDelta"
+verdict = "wrong"
+reason = "one side gave the test's nodes keys, the other looks them up another way"
+
+[[finding]]
+repo = "thanos-io/thanos"
+merge = "200c4753ab7f2f22c694efdd7d2684abd826ac79"
+index = 0
+kind = "both-edited"
+symbol = "NewRedisClientWithConfig"
+verdict = "wrong"
+reason = "each side added another setting to the client"
+
+[[finding]]
+repo = "vercel/ai"
+merge = "f70bd8af37eb984fe1b30a9b4bb984cb71ffeb8b"
+index = 0
+kind = "both-edited"
+symbol = "DeepSeekChatLanguageModel.getArgs"
+verdict = "wrong"
+reason = "each side added another option to one request"

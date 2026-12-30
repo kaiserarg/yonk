@@ -1,0 +1,157 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "triggerdotdev/trigger.dev",
+ "pool": 2245,
+ "merges": [
+  {
+   "merge": "cc562c58faf659e17010b16b3f78e193090b836b",
+   "pr": 2085,
+   "kind": "squash",
+   "base": "0334df70ad845a39920a6f3e451d54bb757bafb3",
+   "head": "d43314a23494ea719b43779812b19294aceae7fb",
+   "merge_base": "e08e493b3cf2b6073b7620185f0074d179b2670b",
+   "title": "Remove unused publish job from the release github workflow to fix permissions error (#2085)",
+   "same_tree": true
+  },
+  {
+   "merge": "db0ca9eb4083dc96072a5018908fd94bc0f371d4",
+   "pr": 4587,
+   "kind": "squash",
+   "base": "4fd7cc0f556dd68efd319a07782bc08e9810587c",
+   "head": "43e9ff6d3b8309a28688b134716a7d47a80a23cf",
+   "merge_base": "7b7d48916dd59ff01eafc31bdb12e2a4c827d971",
+   "title": "fix(webapp): drop unused OrgMember _count aggregate from org-list presenter (#4587)",
+   "same_tree": true
+  },
+  {
+   "merge": "48a0b83ec6af71bf8e504085736ade8c81b6d200",
+   "pr": 4138,
+   "kind": "squash",
+   "base": "983bd0313105f3a9cbde1a4714726a36eb94ce11",
+   "head": "48f0b7f48c959c695eccea2f6b0c0f59eb74f7d8",
+   "merge_base": "02cf9c81ad08fe551b523e3455280df8602d866d",
+   "title": "feat(webapp): promo credits — /promo signup landing, redeem at plan selection, usage display (#4138)",
+   "same_tree": true
+  },
+  {
+   "merge": "d1ac3d597d0f8577de1f93890caa95c035b7915f",
+   "pr": 4600,
+   "kind": "squash",
+   "base": "0b52af94fa18add50c3e202b4b45bd508336b9be",
+   "head": "f549a981b5310da1f7ff3468cb755a0785b45a29",
+   "merge_base": "f6f3b7554702b47ecded6d7c46c2b8365b39c362",
+   "title": "fix(webapp): org avatars blocked by img-src CSP and avatar overflow on failed load (#4600)",
+   "same_tree": true
+  },
+  {
+   "merge": "efd0ee8d74a2548e125d22ba801647a1b0f458cd",
+   "pr": 4387,
+   "kind": "squash",
+   "base": "3e53404f408083a91ba923c9fb831bd965942461",
+   "head": "2d3c0814fee1e4a053d3ccd9f08106808bacda0e",
+   "merge_base": "be45cf9e61d53d7455eaa9a549fe77deb8dd19d2",
+   "title": "feat(core,sdk): support additional environment API keys (#4387)",
+   "same_tree": true
+  },
+  {
+   "merge": "74808d7400d6dbea48e4dd718c4ff3d88d35f65c",
+   "pr": 2308,
+   "kind": "squash",
+   "base": "6791328a940d7bed72c87b4b7a037ce5185def36",
+   "head": "7293c10d17a8c675d68324098c5d298ae55f373a",
+   "merge_base": "17bb0c0ceffd2e8f074d212383c177fa8b805616",
+   "title": "Pre-merge and pre-sort run batches before sending to clickhouse (#2308)",
+   "same_tree": true
+  },
+  {
+   "merge": "7faa52597d0a9ecc1f1305b41d49f50bfda72ad6",
+   "pr": 4224,
+   "kind": "squash",
+   "base": "02cf9c81ad08fe551b523e3455280df8602d866d",
+   "head": "d321e4c47f3f1df1ea40e6619ed186e7212f00e7",
+   "merge_base": "9f76c92021334c34eb59c4c8cc04cdbaba0d7ce2",
+   "title": "chore: format prisma schemas (#4224)",
+   "same_tree": true
+  },
+  {
+   "merge": "f667d61d4c5a22a9894926ffd34aa34315282244",
+   "pr": 2077,
+   "kind": "squash",
+   "base": "325ef04c7f8a3b6f175462c00dc0bb55f556e290",
+   "head": "417233c0534f32bed16b929b9b924bbee5bda20e",
+   "merge_base": "f0809e6ad668269def92608c5c9e4e490f43b640",
+   "title": "Potential fix for code scanning alert no. 3: Workflow does not contain permissions (#2077)",
+   "same_tree": true
+  },
+  {
+   "merge": "3446be7b32e682ec52da9667ce5640e190f1be32",
+   "pr": 3439,
+   "kind": "squash",
+   "base": "ca399565bab1a0cba7634b4cd3560a7db878814f",
+   "head": "a2e06d849cd13342dd934e1d90de98243492648c",
+   "merge_base": "41434b536b00c222040b0b9155bf312729367d80",
+   "title": "ci: automate helm chart release alongside package release (#3439)",
+   "same_tree": true
+  },
+  {
+   "merge": "dd321e36162de8634dee9e32247b7f7df2875ba5",
+   "pr": 1618,
+   "kind": "squash",
+   "base": "2ad664d17d69e03d326fbbbde8b5844eb4f56add",
+   "head": "7a250369329a27cd8fd1297645cc0b63d0f0c5ed",
+   "merge_base": "719ae830572b6e49627e650ba600a557971d0640",
+   "title": "Throw an error for concurrent waits (with nice docs link) (#1618)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "c8165ccd440e4f3a746923e8bf41ba83fb423319",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "5798024a5bf1133ac8e9377b0d44f6e479caba7d",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "6afc9bfa4c293ebd9aa5c9c393c96563b667094c",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "906d5fafb6b0574f251195df6ae05fea149043c4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8d0f693186d4af3d1a771d8fe2d63278bb75fb9e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d4e4fbd7fc32cff50cde653d0af5373bc96e0451",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "31b06ba5e19a2577f57e3914832a4ffa5f90567b",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "580f94a955a7d91052d07dcc22fea663a39a0415",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b2b4c510e2af5018b6e983fe5e4c1c0613900a88",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "139eede41c9fc8a4556bcfbc9fed171c5e6f894e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0cabbdd31f1aa0d034cd2a31619e09e10f3cf148",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7445d9bf353b167cdbda6805de84342be4220eb1",
+   "reason": "main had not moved"
+  }
+ ]
+}

@@ -26,14 +26,22 @@
 //!   constructor handles it.
 //!
 //! A finding needs such a call that the other side added to a method or
-//! constructor, and that nothing around it handles in the merged text.
+//! constructor, or a call of a method to the initializer of a field, and that
+//! nothing around it handles in the merged text. Nothing can declare what a field initializer
+//! throws, so a call right in one of a `static` field, or of a constant of an
+//! interface, always counts. One of an instance field counts only when its
+//! class declares no constructor and has no Lombok annotation that may add one:
+//! the `throws` of a constructor may allow the exception. A field of an
+//! anonymous or local class does not count, nor a call in a lambda or in a
+//! class inside the initializer. Nor does a `void` method whose call is the
+//! whole value of the field: that never compiled.
 //!
 //! The finding can reject a clean entity merge, so anything unclear is left
 //! out: an exception whose parents neither the merge nor [`JDK`] shows; a name
 //! that may mean another type (declared twice, a type parameter, imported from
 //! elsewhere, or in a type with a supertype not seen, whose member types are
 //! in scope); overloads, also those a supertype or Lombok may add; a call in an
-//! initializer, in an anonymous or local class, or in a lambda other than those
+//! initializer block, in an anonymous or local class, or in a lambda other than those
 //! below; the constructor of a class with a Lombok annotation that may add
 //! others; a `finally` that may drop the exception; an annotation such as `@SneakyThrows` on the caller. Nothing
 //! is reported when the side that changed `throws` already has a call that
@@ -91,7 +99,8 @@
 //! `new p.K()`, `extends p.K`, the `super(..)` of a local or anonymous class or
 //! to a private constructor from a class nested in `K`, `var`,
 //! `(new K()).m()`, `p.K.m()`, `new p.K().m()`, and `K.m()` in a file with an
-//! `import static a.B.*`, which may bring a variable `K`. A class of the
+//! `import static a.B.*`, which may bring a variable `K`, and a `new K(..)` in
+//! the initializer of a field. A class of the
 //! package that the merge does not show and that has the name of a JDK
 //! exception is taken for the JDK's.
 //!
@@ -325,6 +334,8 @@ enum Use {
     Reference,
     /// A subclass constructor's `super(..)`, written or implicit.
     Super,
+    /// A call right in the initializer of a field. The caller is the field.
+    Field,
 }
 
 /// How many calls there are, and how many of them surely ignore an exception.
@@ -454,6 +465,9 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
                     "a `super(..)` call, written or implicit, in a constructor that does not \
                      declare {it}"
                 ),
+                (Use::Field, _) => {
+                    format!("a field initializer with a {call} that does not catch {it}")
+                }
                 _ => format!("a {call} that neither catches nor declares {it}"),
             };
             out.push(Finding {
@@ -802,6 +816,7 @@ struct Method<'a> {
     is_open: bool,
     /// It has the annotation `@Override`.
     is_override: bool,
+    is_void: bool,
     /// `None` for a form not read.
     throws: Vec<Option<TypeRef<'a>>>,
 }
@@ -898,7 +913,7 @@ struct Call<'a> {
     on: On,
     using: Use,
     /// Of the innermost lambda around it or of the reference, if known. Always
-    /// there unless `using` is [`Use::Call`] or [`Use::Super`].
+    /// there unless `using` is [`Use::Call`], [`Use::Super`] or [`Use::Field`].
     asked: Option<Asked<'a>>,
     line: usize,
     /// It has no `this`: in a static method, or in the arguments of
@@ -913,6 +928,8 @@ struct Call<'a> {
     unclear: bool,
     /// The innermost [`Try`] whose body it is in.
     guard: Option<usize>,
+    /// It is the whole value of a field.
+    is_value: bool,
 }
 
 /// A `try` without resources.
@@ -1187,6 +1204,9 @@ impl<'a, 'o> Version<'a, 'o> {
     /// and was no error before the exception.
     fn compiles(&self, call: &Call, target: &Target) -> bool {
         let method = target.method;
+        if call.is_value && method.is_void {
+            return false;
+        }
         // A method may have the name of a class.
         if method.is_constructor != matches!(call.on, On::Constructor | On::Super) {
             return false;
@@ -1728,6 +1748,9 @@ fn method<'a>(node: Node, place: &Place<'a>) -> Option<Method<'a>> {
         is_static: has_modifier(node, "static"),
         is_private: has_modifier(node, "private"),
         is_open: has_modifier(node, "public") || has_modifier(node, "protected"),
+        is_void: node
+            .child_by_field_name("type")
+            .is_some_and(|t| t.kind() == "void_type"),
         is_override: children(node)
             .into_iter()
             .filter(|c| c.kind() == "modifiers")
@@ -1893,6 +1916,8 @@ fn call<'t, 'a>(
     };
     let mut static_context = false;
     let mut callable = None;
+    // The declaration and the name of the field whose initializer has it.
+    let mut field = None;
     let mut below = node;
     // Only the innermost lambda decides, and nothing around it or a reference
     // handles what is thrown in there.
@@ -1932,15 +1957,47 @@ fn call<'t, 'a>(
                     }
                 }
             }
-            // An initializer, or a compact constructor.
+            "field_declaration" | "constant_declaration" => {
+                // A lambda runs later.
+                (!in_lambda).then_some(())?;
+                // The `throws` of a constructor may allow what the initializer
+                // of an instance field throws.
+                let is_static = up.kind() == "constant_declaration" || has_modifier(up, "static");
+                let has_constructor = || {
+                    let body = parents.get(..i).and_then(<[Node]>::last);
+                    body.map_or(true, |body| {
+                        children(*body)
+                            .iter()
+                            .any(|c| c.kind() == "constructor_declaration")
+                    })
+                };
+                if !is_static && (ty.generates_constructors || has_constructor()) {
+                    return None;
+                }
+                static_context = is_static;
+                field = Some((up, below.child_by_field_name("name")?));
+                break;
+            }
+            // An initializer block, or a compact constructor.
             "compact_constructor_declaration" | "static_initializer" => return None,
             kind if is_type_body(kind) || kind == "enum_body" => return None,
             _ => {}
         }
         below = up;
     }
-    let callable = callable?;
-    static_context |= has_modifier(callable, "static");
+    let (callable, caller) = match field {
+        Some((declaration, name)) => {
+            // Only methods are followed there.
+            (on != On::Constructor).then_some(())?;
+            using = Use::Field;
+            (declaration, name)
+        }
+        None => {
+            let callable = callable?;
+            static_context |= has_modifier(callable, "static");
+            (callable, callable.child_by_field_name("name")?)
+        }
+    };
     for part in children(callable) {
         match part.kind() {
             "throws" if !in_lambda => take(place.types(part, false), &mut unclear),
@@ -1970,7 +2027,7 @@ fn call<'t, 'a>(
     Some(Call {
         file: place.file,
         ty: t,
-        caller: text(callable.child_by_field_name("name")?, src)?,
+        caller: text(caller, src)?,
         name,
         argc,
         on,
@@ -1982,6 +2039,11 @@ fn call<'t, 'a>(
         handled,
         unclear,
         guard: None,
+        is_value: field.is_some_and(|(declaration, _)| {
+            children(declaration)
+                .iter()
+                .any(|d| d.child_by_field_name("value") == Some(node))
+        }),
     })
 }
 
@@ -2051,6 +2113,7 @@ fn super_call<'a>(
         handled,
         unclear,
         guard: None,
+        is_value: false,
     })
 }
 

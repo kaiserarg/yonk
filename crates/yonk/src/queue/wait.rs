@@ -35,6 +35,13 @@ pub struct WaitArgs {
     /// Stop waiting after this many seconds [default: no limit].
     #[arg(long, value_name = "SECS", value_parser = clap::value_parser!(u64).range(1..))]
     pub timeout: Option<u64>,
+    /// If the PR isn't queued yet, wait up to this many seconds for it to
+    /// join, then for its outcome. The two are told apart by the queue's
+    /// history: only a stay in the queue at or after the first read of this
+    /// wait counts, so an earlier result is ignored, also one that came just
+    /// before the wait started. `--timeout` still limits the whole wait.
+    #[arg(long, value_name = "SECS", value_parser = clap::value_parser!(u64).range(1..))]
+    pub join_timeout: Option<u64>,
     /// Print JSON.
     #[arg(long)]
     pub json: bool,
@@ -55,6 +62,8 @@ enum Poll {
     Left(Outcome),
     /// Not queued, and nothing says it ever was.
     Unknown,
+    /// With `--join-timeout`: not queued at any time since the first read.
+    NotJoined,
 }
 
 pub fn run(git: &Git, remote: Option<&str>, args: &WaitArgs) -> Result<ExitCode> {
@@ -73,26 +82,61 @@ pub fn run(git: &Git, remote: Option<&str>, args: &WaitArgs) -> Result<ExitCode>
 
 fn wait(git: &Git, remote: Option<&str>, args: &WaitArgs) -> Result<Outcome> {
     let pr = args.pr;
+    let start = Instant::now();
     // `None` when there is no limit, or one too far away to represent.
-    let deadline = args
-        .timeout
-        .and_then(|secs| Instant::now().checked_add(Duration::from_secs(secs)));
+    let after = |secs: u64| start.checked_add(Duration::from_secs(secs));
+    let deadline = args.timeout.and_then(after);
+    // The seconds a PR has to join: `--timeout` limits this part too.
+    let join_secs = args
+        .join_timeout
+        .map(|join| args.timeout.map_or(join, |timeout| join.min(timeout)));
+    let join_deadline = join_secs.and_then(after);
+    // The queue commit up to which a joining PR was not queued. The outer
+    // `None`: the queue has not been read yet.
+    let mut not_queued_at: Option<Option<String>> = None;
     let mut pause = FIRST_PAUSE;
     let mut seen = false;
+    let mut told_joining = false;
+    let mut read = false;
     let mut failures = 0;
+    // What ends the current part of the wait: joining, then the outcome.
+    let limit = |seen: bool| match seen {
+        true => deadline,
+        false => join_deadline.or(deadline),
+    };
     loop {
         // Taken before the poll, so the queue is always read once more at or
         // after the deadline.
-        let expired = deadline.is_some_and(|d| Instant::now() >= d);
-        match poll(git, remote, pr, seen) {
+        let now = Instant::now();
+        let expired = limit(seen).is_some_and(|d| now >= d);
+        let joining = join_secs.map(|_| &mut not_queued_at);
+        let polled = poll(git, remote, pr, seen, joining);
+        if polled.is_ok() {
+            read = true;
+            failures = 0;
+        }
+        match polled {
             Ok(Poll::Left(outcome)) => return Ok(outcome),
             Ok(Poll::Unknown) => bail!(
                 "#{pr} is not queued, and no recent queue event names it; \
                  run `yonk queue enqueue --pr {pr}` first"
             ),
-            Ok(Poll::Queued(_)) if expired => return Ok(Outcome::TimedOut),
+            Ok(Poll::NotJoined) => {
+                if let Some(secs) = join_secs.filter(|_| expired) {
+                    bail!(
+                        "#{pr} wasn't queued within {secs} seconds; a result from \
+                         before this wait is in `yonk queue status --pr {pr}`"
+                    );
+                }
+                if !told_joining {
+                    told_joining = true;
+                    eprintln!("waiting for #{pr} to join the queue");
+                }
+            }
+            Ok(Poll::Queued(_)) if deadline.is_some_and(|d| now >= d) => {
+                return Ok(Outcome::TimedOut)
+            }
             Ok(Poll::Queued(queued)) => {
-                failures = 0;
                 if !seen {
                     seen = true;
                     eprintln!("waiting for #{pr} ({queued} queued)");
@@ -100,13 +144,13 @@ fn wait(git: &Git, remote: Option<&str>, args: &WaitArgs) -> Result<Outcome> {
             }
             Err(e) => {
                 failures += 1;
-                if !seen || expired || failures >= MAX_FAILURES {
+                if !read || expired || failures >= MAX_FAILURES {
                     return Err(e);
                 }
                 eprintln!("yonk: warning: reading the queue failed, trying again: {e:#}");
             }
         }
-        let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+        let left = limit(seen).map(|d| d.saturating_duration_since(Instant::now()));
         std::thread::sleep(left.map_or(pause, |left| pause.min(left)));
         pause = next_pause(pause);
     }
@@ -117,20 +161,54 @@ fn next_pause(pause: Duration) -> Duration {
 }
 
 /// Read the queue once. `seen`: an earlier poll found the PR queued.
-fn poll(git: &Git, remote: Option<&str>, pr: u64, seen: bool) -> Result<Poll> {
+/// `joining`: with `--join-timeout`, the last queue commit read without the PR.
+fn poll(
+    git: &Git,
+    remote: Option<&str>,
+    pr: u64,
+    seen: bool,
+    joining: Option<&mut Option<Option<String>>>,
+) -> Result<Poll> {
     let stored = state::load(git, remote)?;
     // Queued wins over the log: a landing of the PR's old head may be logged
     // while its new head waits.
     if is_queued(&stored.state, pr) {
         return Ok(Poll::Queued(stored.state.entries.len()));
     }
-    if !seen && last_event(&stored.state, pr).is_none() {
-        return Ok(Poll::Unknown);
+    if !seen {
+        match joining {
+            // What the first read finds is from before this wait. Later, the
+            // PR may have joined and left again between two reads.
+            Some(not_queued_at) => {
+                let joined = match (&*not_queued_at, &stored.commit) {
+                    (Some(old), Some(new)) => queued_since(git, old.as_deref(), new, pr)?,
+                    _ => false,
+                };
+                if !joined {
+                    *not_queued_at = Some(stored.commit);
+                    return Ok(Poll::NotJoined);
+                }
+            }
+            None if last_event(&stored.state, pr).is_none() => return Ok(Poll::Unknown),
+            None => {}
+        }
     }
     Ok(Poll::Left(match stored.commit {
         Some(commit) => how_it_left(git, &commit, stored.state, pr)?,
         None => Outcome::Dequeued,
     }))
+}
+
+/// Whether a state saved after `old` (`None`: ever), up to `new`, has `pr`.
+fn queued_since(git: &Git, old: Option<&str>, new: &str, pr: u64) -> Result<bool> {
+    let range = old.map_or_else(|| new.to_string(), |old| format!("{old}..{new}"));
+    for commit in git.run(&["rev-list", &range, "--"])?.lines() {
+        let text = git.run(&["cat-file", "blob", &format!("{commit}:queue.json")])?;
+        if is_queued(&state::from_json(&text)?, pr) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// How `pr`, absent from `newer` (the state in commit `at`), last left the

@@ -1,0 +1,312 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "formbricks/formbricks",
+ "head": "55dc188a11c220ae7c99dbba8da8f89db674bbe8",
+ "first_parent_commits": 2951,
+ "matched": {
+  "repair": 17,
+  "revert": 3
+ },
+ "dropped": {
+  "old_target": 1,
+  "nothing_in_window": 8
+ },
+ "repair": [
+  {
+   "sha": "3ee8485ef0b8957d1984229355a3116959d43d3b",
+   "group": "repair",
+   "pr": 5016,
+   "time": 1742400691,
+   "title": "fix: Android build changes + close survey window on js exception (#5016)",
+   "files": 13,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "07dba906798f0d5d79da553e0484544e693aa4dc",
+     "pr": 4984,
+     "hours_before": 28.0,
+     "title": "fix: Android build fixes (#4984)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "731e1b3eefc5ae4e25dc7c9a78d352d4005ec58c",
+   "group": "repair",
+   "pr": 10099,
+   "time": 1795071130,
+   "title": "docs(standards): say how a lifted .tsx fix shows red on main (#10099)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2acc4a82079c3abc3fd015539418812609bfb743",
+     "pr": 10015,
+     "hours_before": 21.5,
+     "title": "docs(agents): UI design consistency, the real Lingo flow and after-merge lint (#10015)"
+    },
+    {
+     "sha": "50f5096e6d63bd061e919bb3e8d3b7c9d1e9216c",
+     "pr": 10077,
+     "hours_before": 21.9,
+     "title": "chore(lint): promote typescript/no-explicit-any to error in apps/web (#10077)"
+    },
+    {
+     "sha": "ddc95b07d55c11d32bfe2cd1b3ccdf15bd0f9d21",
+     "pr": 10062,
+     "hours_before": 25.0,
+     "title": "chore(lint): close the agent-workflow gaps from the oxlint migration retro (#10062)"
+    },
+    {
+     "sha": "1837bc37dfabf0ebec661e4052bf4e02607ac8a1",
+     "pr": 10056,
+     "hours_before": 42.1,
+     "title": "chore: replace ESLint with oxlint (#10056)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "a9983e1fe0b945516df3d5b078cb18daf90d7e9b",
+   "group": "repair",
+   "pr": 4407,
+   "time": 1733461845,
+   "title": "fix: build warnings (#4407)",
+   "files": 18,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4d7cc2698352866d5316dc03048be94eb3250268",
+     "pr": 4392,
+     "hours_before": 34.3,
+     "title": "chore: added shadcn button (#4392)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ebc8f0c9177d80be7c5631c42e975c64f72d786e",
+   "group": "repair",
+   "pr": 5396,
+   "time": 1744806758,
+   "title": "fix: docker build test (#5396)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a171f9cb00bfd725e9b93d3bd9a1013b2223a5dd",
+     "pr": 5314,
+     "hours_before": 25.3,
+     "title": "fix: security hotspots in Dockerfile (#5314)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "07dba906798f0d5d79da553e0484544e693aa4dc",
+   "group": "repair",
+   "pr": 4984,
+   "time": 1742300065,
+   "title": "fix: Android build fixes (#4984)",
+   "files": 18,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e5ce6532f5bfdf3d8589009c5f28a8e1c167dfc4",
+     "pr": 4967,
+     "hours_before": 24.0,
+     "title": "fix: Fix Android build setting (#4967)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cd65850308ecefa00dc43e3d77a54b2484a4d326",
+   "group": "repair",
+   "pr": 4755,
+   "time": 1739952023,
+   "title": "fix: build (#4755)",
+   "files": 18,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a18c2aadf6583cdb4de195198f5f93d85da28495",
+     "pr": 4746,
+     "hours_before": 18.8,
+     "title": "chore: prepare v3.2 release (#4746)"
+    },
+    {
+     "sha": "c7b653f073c8bc7bdbdea155dea340ffd0a14a95",
+     "pr": 4748,
+     "hours_before": 18.8,
+     "title": "chore(deps-dev): bump the npm_and_yarn group across 4 directories with 2 updates (#4748)"
+    },
+    {
+     "sha": "ef78c68ac1131e4c17231dd4d9058d983b3b458b",
+     "pr": 4696,
+     "hours_before": 45.1,
+     "title": "chore: refactor survey module (#4696)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "44c430e4302974110cb4df4eaf5592ab13b4d448",
+   "group": "repair",
+   "pr": 8485,
+   "time": 1783681841,
+   "title": "fix(i18n): keep main-nav category names in English across all locales (#8485)",
+   "files": 18,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b536c9bde29cbc656fb8b7b0a3c52a571f9e6064",
+     "pr": 8442,
+     "hours_before": 21.1,
+     "title": "fix(link-surveys): make footer links & suggested colors WCAG AA compliant (#8442)"
+    },
+    {
+     "sha": "aee2d1494888c5dfe3b74f248e11f341e62e011c",
+     "pr": 8467,
+     "hours_before": 21.9,
+     "title": "chore: move Next.js docs index from AGENTS.md into nextjs-docs agent skill (#8467)"
+    },
+    {
+     "sha": "4c10ca262219d12f62c241d6f683ae08b3ad7ed5",
+     "pr": 8443,
+     "hours_before": 22.1,
+     "title": "fix(surveys): standalone Conditional Logic section + unified jump-to dropdown (ENG-1328) (#8443)"
+    },
+    {
+     "sha": "23220b55f70de4bcb0f77e847be12f36d4a7b024",
+     "pr": 8468,
+     "hours_before": 22.8,
+     "title": "fix: enforce workspace scoping when generating personal survey links [ENG-1635] (#8468)"
+    },
+    {
+     "sha": "b583dcd5a01a413c245d27b9ee102696661a2aa6",
+     "pr": 8441,
+     "hours_before": 23.9,
+     "title": "fix: multi-language responses split select options into per-language categories (ENG-1566) (#8441)"
+    },
+    {
+     "sha": "f80c75d6b54917795fc61bb107b856af52c3ce06",
+     "pr": 8436,
+     "hours_before": 25.6,
+     "title": "feat(charts): add sentiment and emotion fields to charts (ENG-1632) (#8436)"
+    },
+    {
+     "sha": "ebea9a50645dfd1ac7262bd048da17fa00b0c6ca",
+     "pr": 8432,
+     "hours_before": 25.7,
+     "title": "chore(billing): Contact Sales card + A/B experiments (subscription/usage redesign & plan comparison table) (#8432)"
+    },
+    {
+     "sha": "3f520da4bfbbbad63815bc791f6833d686d601e0",
+     "pr": 8434,
+     "hours_before": 26.1,
+     "title": "feat(unify-feedback): anchor FeedbackSource to directory-workspace assignment via composite FK (#8434)"
+    },
+    {
+     "sha": "1655da4ba36105e0e96666f32304d390fe62f781",
+     "pr": 8372,
+     "hours_before": 44.6,
+     "title": "chore: integrate playwright axe for a11y e2e tests (#8372)"
+    },
+    {
+     "sha": "3d2df22dc653f66f9d87b85d49572b498834037d",
+     "pr": 8347,
+     "hours_before": 47.6,
+     "title": "refactor(navigation): dedupe org/workspace switcher into useSwitcherData (#8347)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "fa7d33351f7bcaa30d64d4df51a2c6f67429f0d5",
+   "group": "repair",
+   "pr": 4758,
+   "time": 1740740003,
+   "title": "fix: local docker image build (#4758)",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1373863af5deb479deeb487f3ab0ceb344517a29",
+     "pr": 4823,
+     "hours_before": 45.2,
+     "title": "fix: current branch name (#4823)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d5fdacadd7cf9472121ac1d7e32a4011c40aedc4",
+   "group": "repair",
+   "pr": 7403,
+   "time": 1772557383,
+   "title": "chore: update dependencies and fix build/lint/test regressions (#7403)",
+   "files": 28,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7eb94f0bd5c06935d42d5fbaa478da90afa46b9d",
+     "pr": 7387,
+     "hours_before": 34.8,
+     "title": "fix: theme styling preview, option border color, and enable custom styling behavior (#7387)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b5eaa4c7fd59740c8f50426e12d472e64457f9f5",
+   "group": "repair",
+   "pr": 7666,
+   "time": 1775211171,
+   "title": "fix: merge epic/improve-telemetry into main (#7666)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "735a9f84ec8659e91c9407c4a46beba2bf676808",
+     "pr": 7633,
+     "hours_before": 22.1,
+     "title": "fix: harden api error reporting for v2/v1 Sentry observability (#7633)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "2186a1c60df04f9af1adb5fef354ae0800028942",
+   "group": "revert",
+   "pr": 6703,
+   "time": 1760680037,
+   "title": "revert: revert accidental merges (#6701) (#6703)",
+   "files": 102,
+   "target": "4f5180ea8f96eceb764864fc09d67187247827ca",
+   "same_files": [
+    {
+     "sha": "4f5180ea8f96eceb764864fc09d67187247827ca",
+     "pr": 6701,
+     "hours_before": 17.1,
+     "title": "fix: revert accidental merges (#6701)"
+    },
+    {
+     "sha": "093013e1d2bf75f06b09afda6b6f5aeb65f2436c",
+     "pr": null,
+     "hours_before": 17.2,
+     "title": "Merge branch 'main' of https://github.com/formbricks/formbricks"
+    },
+    {
+     "sha": "8b5b4b41720609a3beae7414197dd57d34ed2e94",
+     "pr": null,
+     "hours_before": 17.2,
+     "title": "Merge branch 'main' of https://github.com/formbricks/formbricks"
+    }
+   ],
+   "same_files_total": 3
+  }
+ ]
+}

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{DESCRIPTION}}">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0f1112">
+<meta property="og:title" content="{{TITLE}}">
+<meta property="og:description" content="{{DESCRIPTION}}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{SITE}}{{PATH}}">
+<meta property="og:image" content="{{SITE}}social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="{{SITE}}{{PATH}}">
+<link rel="icon" href="{{ROOT}}favicon.svg" type="image/svg+xml">
+<link rel="preload" href="{{ROOT}}fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<script src="{{ROOT}}theme.js"></script>
+<link rel="stylesheet" href="{{ROOT}}style.css">
+<link rel="alternate" type="text/plain" href="{{ROOT}}llms.txt" title="llms.txt">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg class="sprite" width="0" height="0" aria-hidden="true"><symbol id="mark" viewBox="0 0 16 16"><path fill="currentColor" d="M10 0h3v1h-3zM9 1h5v1h-5zM9 2h2v1h-2zM12 2h1v1h-1zM9 3h5v1h-5zM9 4h3v1h-3zM9 5h3v1h-3zM9 6h3v1h-3zM0 7h1v1h-1zM9 7h3v1h-3zM0 8h2v1h-2zM7 8h5v1h-5zM0 9h12v1h-12zM0 10h13v1h-13zM0 11h4v1h-4zM9 11h4v1h-4zM1 12h4v1h-4zM8 12h4v1h-4zM2 13h9v1h-9z"/><path fill="#ff7a3d" d="M13 2h2v1h-2zM14 3h2v1h-2zM5 14h1v1h-1zM8 14h1v1h-1zM5 15h2v1h-2zM8 15h2v1h-2z"/></symbol></svg>
+<header class="dark"><div class="band top">
+  <a class="brand" href="{{ROOT}}" aria-label="Yonk home"><svg class="mark" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><use href="#mark"/></svg><span>yonk</span></a>
+  <nav aria-label="Main">{{NAV}}</nav>
+  <div class="actions"><button class="theme" type="button" hidden aria-label="Use light theme"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.200" fill="none" stroke="currentColor" stroke-width="1.600"/><path d="M10 2.800a7.200 7.200 0 0 1 0 14.400Z" fill="currentColor"/></svg></button><a href="{{REPO}}">GitHub</a><a class="button" href="{{ROOT}}#install">Install</a></div>
+</div></header>
+
+<main id="main">
+{{MAIN}}
+</main>
+
+<footer class="dark">
+  <div class="band foot">
+    <div class="closing">
+      <h2>Fly in formation.</h2>
+      <a class="button" href="{{ROOT}}#install">Install Yonk</a>
+    </div>
+    <div class="links">
+      <a class="brand" href="#main" aria-label="Back to top"><svg class="mark" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><use href="#mark"/></svg><span>yonk</span></a>
+      <nav aria-label="Footer">{{FOOT}}</nav>
+    </div>
+  </div>
+</footer>
+<script src="{{ROOT}}site.js" defer></script>
+</body>
+</html>

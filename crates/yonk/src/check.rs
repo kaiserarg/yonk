@@ -73,10 +73,11 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
+use crate::gitread::TreeFiles;
 use anyhow::{bail, Context, Result};
 use clap::{Args, ValueEnum};
 use yonk_core::checks::crossfile_conflicts::{self, RunLog};
-use yonk_core::checks::{check_merge_in, FileVersions, Finding, FindingKind, MergeSide};
+use yonk_core::checks::{check_merge_in, FileVersions, Finding, FindingKind, MergeSide, RepoFiles};
 
 /// Exit code when the check found a break.
 const EXIT_FOUND: u8 = 2;
@@ -90,7 +91,8 @@ pub struct CheckArgs {
     /// Print the report as JSON.
     #[arg(long)]
     pub json: bool,
-    /// Exit 2 on any finding, including functions both sides edited.
+    /// Exit 2 on any finding, including functions both sides edited, and in PR
+    /// mode on a conflict in a file that git merges cleanly.
     #[arg(long)]
     pub strict: bool,
     /// PR mode (`--base`, `--head`): see `check_cmd`.
@@ -508,7 +510,7 @@ fn scan_pick(top: &Path, picked: &str, merged: Merged) -> Result<Option<Report>>
         })
     };
     let ours = match &merged {
-        Merged::Commit(new) => parent(new)?,
+        Merged::MergeCommit(new) | Merged::Commit(new) => parent(new)?,
         Merged::Index | Merged::WorkTree => {
             Some(git_text(top, &["rev-parse", "--verify", "HEAD^{commit}"])?)
         }
@@ -615,7 +617,10 @@ fn write_hook_report(out: &mut dyn Write, report: &Report, shown: Shown) -> std:
 
 /// Where the merged version of each file comes from.
 enum Merged {
-    /// A commit's tree.
+    /// The merge commit checked: its tree also says which files the merge
+    /// kept ([`CheckedFiles`]).
+    MergeCommit(String),
+    /// Another commit's tree (a pick, a rebase, a restack).
     Commit(String),
     /// The working tree (a merge in progress).
     WorkTree,
@@ -627,7 +632,7 @@ impl Merged {
     /// The `cat-file` name of `path`'s merged blob, when it comes from git.
     fn spec(&self, path: &str) -> Option<String> {
         match self {
-            Merged::Commit(m) => Some(format!("{m}:{path}")),
+            Merged::MergeCommit(m) | Merged::Commit(m) => Some(format!("{m}:{path}")),
             Merged::Index => Some(format!(":{path}")),
             Merged::WorkTree => None,
         }
@@ -1039,7 +1044,7 @@ fn scan_three(
         let mut next = || blobs.next().unwrap_or_default();
         let (b, o, t) = (next(), next(), next());
         let m = match &merged {
-            Merged::Commit(_) | Merged::Index => next(),
+            Merged::MergeCommit(_) | Merged::Commit(_) | Merged::Index => next(),
             // A file missing from the working tree was deleted by the merge.
             Merged::WorkTree => std::fs::read(top.join(p))
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
@@ -1059,10 +1064,16 @@ fn scan_three(
         })
         .collect();
     // Files neither side changed (a `go.mod`) come from ours' tree.
-    let repo = crate::gitread::TreeFiles {
-        repo: &top,
-        rev: &ours,
-        skip: &|_| false,
+    let repo = CheckedFiles {
+        ours: TreeFiles {
+            repo: &top,
+            rev: &ours,
+            skip: &|_| false,
+        },
+        merge_commit: match &merged {
+            Merged::MergeCommit(m) => Some(m),
+            Merged::Commit(_) | Merged::Index | Merged::WorkTree => None,
+        },
     };
     let mut findings = check_merge_in(&files, &repo);
     if let Some(log) = merge_run_log(&top, &ours, &theirs) {
@@ -1079,7 +1090,7 @@ fn scan_three(
     }
     Ok(Report {
         merge: match merged {
-            Merged::Commit(m) => Some(m),
+            Merged::MergeCommit(m) | Merged::Commit(m) => Some(m),
             Merged::WorkTree | Merged::Index => None,
         },
         ours,
@@ -1088,6 +1099,69 @@ fn scan_three(
         files: paths.len(),
         findings,
     })
+}
+
+/// The files the checks may consult: ours' tree, and the merge commit's, when
+/// there is one, for which files the merge kept.
+struct CheckedFiles<'a> {
+    ours: TreeFiles<'a>,
+    merge_commit: Option<&'a str>,
+}
+
+impl RepoFiles for CheckedFiles<'_> {
+    fn package_manifests(&self) -> Vec<String> {
+        self.ours.package_manifests()
+    }
+
+    fn files_named(&self, names: &[String]) -> Option<Vec<String>> {
+        self.ours.files_named(names)
+    }
+
+    fn files_in(&self, dir: &str) -> Option<Vec<String>> {
+        self.ours.files_in(dir)
+    }
+
+    fn files_under(&self, dir: &str) -> Option<Vec<String>> {
+        self.ours.files_under(dir)
+    }
+
+    fn in_merged_tree(&self, paths: &[String]) -> Option<Vec<String>> {
+        files_of_commit(self.ours.repo, self.merge_commit?, paths)
+    }
+
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        self.ours.read(paths)
+    }
+}
+
+/// Those of `paths` that are files in `commit`'s tree. `None` if that is
+/// unknown: git fails, a path is a submodule or lies in one, or a path holds
+/// U+FFFD, as [`changed_paths`] spells a name that is not UTF-8.
+fn files_of_commit(top: &Path, commit: &str, paths: &[String]) -> Option<Vec<String>> {
+    if paths
+        .iter()
+        .any(|p| p.contains(char::REPLACEMENT_CHARACTER))
+    {
+        return None;
+    }
+    // The whole tree: asked for a path in a submodule, `ls-tree` says nothing.
+    let tree = git_bytes(top, &["ls-tree", "-r", "-z", "--full-tree", commit]).ok()?;
+    let tree = String::from_utf8_lossy(&tree);
+    let mut files = HashSet::new();
+    for entry in tree.split_terminator('\0') {
+        // `<mode> <type> <oid>\t<path>`
+        let (meta, path) = entry.split_once('\t')?;
+        if meta.split(' ').nth(1)? == "blob" {
+            files.insert(path);
+        } else if paths.iter().any(|p| {
+            p.strip_prefix(path)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        }) {
+            return None;
+        }
+    }
+    let kept = paths.iter().filter(|p| files.contains(p.as_str()));
+    Some(kept.cloned().collect())
 }
 
 /// The cross-file conflict record the merge driver kept for the merge of
@@ -1199,7 +1273,11 @@ fn merge_commit(top: &Path, rev: &str) -> Result<(String, String, Merged)> {
     let line = git_text(top, &["rev-list", "--parents", "-n", "1", &commit])?;
     let parents: Vec<&str> = line.split_whitespace().skip(1).collect();
     match parents.as_slice() {
-        [ours, theirs] => Ok((ours.to_string(), theirs.to_string(), Merged::Commit(commit))),
+        [ours, theirs] => Ok((
+            ours.to_string(),
+            theirs.to_string(),
+            Merged::MergeCommit(commit),
+        )),
         [_, _, ..] => bail!("`{rev}` is an octopus merge; only two-parent merges are checked"),
         _ => {
             bail!("`{rev}` is not a merge commit; pass a merge commit, or run this during a merge")
@@ -1599,5 +1677,121 @@ mod tests {
         let mut empty = sample_report(FindingKind::BothEdited);
         empty.findings.clear();
         assert_eq!(json_doc(&empty, true)["clear"], serde_json::json!(true));
+    }
+
+    /// A temp git repo, removed on drop.
+    struct Repo(PathBuf);
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Repo {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("yonk-check-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let r = Repo(dir);
+            r.git(&["init", "-q", "-b", "main"]);
+            r
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            let user = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+            git_text(&self.0, &[&user[..], args].concat()).unwrap()
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            let path = self.0.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        fn commit(&self, message: &str) {
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "-m", message]);
+        }
+    }
+
+    /// Ours embeds `a/page.txt`, theirs empties or deletes it, and git merges
+    /// the two. Only the merge commit's tree tells the two apart.
+    #[test]
+    fn a_merge_commit_says_which_files_the_merge_kept() {
+        let embed = "package a\n\nimport _ \"embed\"\n\n//go:embed page.txt\nvar Page string\n";
+        for delete in [false, true] {
+            let r = Repo::new(&format!("merge-kept-{delete}"));
+            r.write("go.mod", "module example.com/m\n\ngo 1.22\n");
+            r.write("a/a.go", "package a\n");
+            r.write("a/page.txt", "page\n");
+            r.commit("base");
+            r.git(&["checkout", "-q", "-b", "theirs"]);
+            if delete {
+                std::fs::remove_file(r.0.join("a/page.txt")).unwrap();
+            } else {
+                r.write("a/page.txt", "");
+            }
+            r.commit("theirs");
+            r.git(&["checkout", "-q", "main"]);
+            r.write("a/embed.go", embed);
+            r.commit("ours");
+            r.git(&["merge", "-q", "--no-ff", "-m", "merge", "theirs"]);
+
+            let report = scan_at(&r.0, Some("HEAD"), None).unwrap();
+            let found: Vec<&str> = report.findings.iter().map(|f| f.symbol.as_str()).collect();
+            let want: &[&str] = if delete { &["a/page.txt"] } else { &[] };
+            assert_eq!(found, want, "delete: {delete}");
+
+            let ours = r.git(&["rev-parse", "HEAD^1"]);
+            let merge = r.git(&["rev-parse", "HEAD"]);
+            let paths = ["a/page.txt", "a/a.go", "a", "nope"].map(str::to_string);
+            let kept = |merge_commit| {
+                let files = CheckedFiles {
+                    ours: TreeFiles {
+                        repo: &r.0,
+                        rev: &ours,
+                        skip: &|_| false,
+                    },
+                    merge_commit,
+                };
+                files.in_merged_tree(&paths)
+            };
+            let in_merge: &[&str] = if delete {
+                &["a/a.go"]
+            } else {
+                &["a/page.txt", "a/a.go"]
+            };
+            let in_merge: Vec<String> = in_merge.iter().map(|p| p.to_string()).collect();
+            assert_eq!(
+                kept(Some(merge.as_str())),
+                Some(in_merge),
+                "delete: {delete}"
+            );
+            // Without a merge commit, and on an error, nothing is known.
+            assert_eq!(kept(None), None);
+            assert_eq!(kept(Some("no-such-commit")), None);
+        }
+    }
+
+    #[test]
+    fn files_of_a_commit_are_unknown_in_a_submodule_or_by_a_lossy_name() {
+        let r = Repo::new("files-of-commit");
+        r.write("d/a", "a\n");
+        r.commit("files");
+        let head = r.git(&["rev-parse", "HEAD"]);
+        let info = format!("160000,{head},d/sub");
+        r.git(&["update-index", "--add", "--cacheinfo", &info]);
+        r.git(&["commit", "-q", "-m", "submodule"]);
+        let kept = |paths: &[&str]| {
+            let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+            files_of_commit(&r.0, "HEAD", &paths)
+        };
+        let listed = vec!["d/a".to_string()];
+        assert_eq!(kept(&["d/a", "d/sub-x", "d/su"]), Some(listed));
+        for path in ["d/sub", "d/sub/x/y", "d/\u{fffd}"] {
+            assert_eq!(kept(&["d/a", path]), None, "{path}");
+        }
     }
 }

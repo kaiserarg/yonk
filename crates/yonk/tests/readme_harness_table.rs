@@ -80,9 +80,21 @@ fn readme() -> String {
     std::fs::read_to_string(test_support::manifest_dir().join("../../README.md")).unwrap()
 }
 
+/// `PATH` with the built `yonk` first: `yonk setup` and `yonk init` refuse
+/// without one.
+fn path_with_built_yonk() -> std::ffi::OsString {
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_yonk"))
+        .parent()
+        .unwrap();
+    let system = std::env::var_os("PATH").unwrap_or_default();
+    std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&system)))
+        .unwrap()
+}
+
 fn command(program: &str, dir: &Path, home: &Path) -> Command {
     let mut cmd = Command::new(program);
     cmd.current_dir(dir)
+        .env("PATH", path_with_built_yonk())
         .env("HOME", home)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
@@ -244,7 +256,10 @@ fn check_item(item: &str, install: &Install) -> Result<BTreeSet<Kind>, String> {
         "Skill" => need(files.keys().any(|p| p.ends_with("/SKILL.md")), Kind::Skill),
         "Pre-edit hook" | "pre-edit hook" | "radar pre-edit hook" => need(
             files.keys().any(|p| p.ends_with("/yonk-radar.py"))
-                && runs_on(files, "PreToolUse", "yonk-radar.py"),
+                // Gemini CLI calls its pre-edit event `BeforeTool`.
+                && ["PreToolUse", "BeforeTool"]
+                    .iter()
+                    .any(|event| runs_on(files, event, "yonk-radar.py")),
             Kind::Hook,
         ),
         "MCP server" | "MCP config" => need(has(files, Kind::Mcp), Kind::Mcp),
@@ -392,7 +407,7 @@ fn a_wrong_table_fails_and_names_the_row() {
 | Cursor | Project rule, MCP config, pre-edit hook |
 | OpenCode | Instructions file and `opencode.json` |
 | Grok Build | Pre-edit hook |
-| Gemini CLI | `GEMINI.md` snippet, MCP server, session-start brief (opt-in: `--orient-hook`) |
+| Gemini CLI | `GEMINI.md` snippet, radar pre-edit hook, MCP server, session-start brief (opt-in: `--orient-hook`) |
 | Any agent that reads `AGENTS.md` | Generic snippet |
 | Conductor, Vibe Kanban, OpenHands, Claude Squad | Worktree setup hook |
 

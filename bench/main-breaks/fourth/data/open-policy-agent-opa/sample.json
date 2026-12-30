@@ -1,0 +1,221 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "open-policy-agent/opa",
+ "pool": 1243,
+ "merges": [
+  {
+   "merge": "8186bd17e08e87cf8658971541f3b1e56c33ef7e",
+   "pr": 8905,
+   "kind": "squash",
+   "base": "fa9cce7d6fd44c9cf809057aaf80dbe2cd2d1f86",
+   "head": "07f4ac316066fb28743c5a917ba19c2115f05b8e",
+   "merge_base": "4cefcaff216b864a9b416eb45d037309fff56c92",
+   "title": "docs: document the compile metadata annotation (#8905)",
+   "same_tree": true
+  },
+  {
+   "merge": "3bb5178a49640c0dc89a389d0b5f2d0706f0d0a1",
+   "pr": 9186,
+   "kind": "squash",
+   "base": "eabfedfb5f66a16f43ecb33ba7b698f51a3a3971",
+   "head": "3236692fb988224c2e1e00db80fc0861d5e635f2",
+   "merge_base": "ddb7546e8adadf9dc28fdfe33f6dec88a20d8bea",
+   "title": "plugins/logs: Report upload failures when retrying requeued chunks (#9186)",
+   "same_tree": true
+  },
+  {
+   "merge": "343ddf583f594160e40c21ada23115a1275ffbad",
+   "pr": 8578,
+   "kind": "squash",
+   "base": "6b558d30460fab29ca6292b4bc4074565cdc0253",
+   "head": "e234f58adf5cf966b77909998812b66803bbe873",
+   "merge_base": "686c66d717c8c9a5d132c13ac624c5762f50c4ab",
+   "title": "builtins: Add uri.parse and uri.is_valid built in functions (#8578)",
+   "same_tree": true
+  },
+  {
+   "merge": "2a1bd4f14e88d9c425cc8c368f24f8e03f33ce52",
+   "pr": 8887,
+   "kind": "squash",
+   "base": "3bf93d9796ea4aae0c1870f7263229b4ac65df6a",
+   "head": "72c9961e1fd941bfefb845d5fc769dc1d308bae1",
+   "merge_base": "4f4608576d6cd9a202588790ac0766863254d726",
+   "title": "topdown: fix precision loss for integers larger than 64 bits in arithmetic and aggregates (#8887)",
+   "same_tree": true
+  },
+  {
+   "merge": "11c2ed2cc30d2bc1f3c301c6114e0d05dbdece9b",
+   "pr": 9496,
+   "kind": "squash",
+   "base": "2119641d47d5432aa0e63ec9ecabcd3844768266",
+   "head": "660f2187cb70e9de0240ab386b53766235e0707b",
+   "merge_base": "1eba61100bc42a567fe827c8599f023a9da786d6",
+   "title": "cmd: replace --v2-compatible with --compatible=<version> (#9496)",
+   "same_tree": true
+  },
+  {
+   "merge": "78f31260f6e7426d1d3d9d0c9b95941eaa31fd93",
+   "pr": 8879,
+   "kind": "squash",
+   "base": "afb57c7e1346b9f51bef6792101b96e5f3b5d8c4",
+   "head": "e123c978c8aa63af964b2fb3a819f7949cfaac80",
+   "merge_base": "65c39790fc9dc307fc8c10c586a4abdc0da1f895",
+   "title": "sdk: fix deadlock between OPA.Plugin and manager onCommit (#8879)",
+   "same_tree": true
+  },
+  {
+   "merge": "c7231bdd0b371328fc0a69857cc5c19df5586fe3",
+   "pr": 8901,
+   "kind": "squash",
+   "base": "2a1bd4f14e88d9c425cc8c368f24f8e03f33ce52",
+   "head": "4efb040ec34571318191c778164684652d238886",
+   "merge_base": "d9ba5b4891c88951ae13ab0def85df64cbd3ba52",
+   "title": "docs: Update regal and blog links (#8901)",
+   "same_tree": true
+  },
+  {
+   "merge": "d11307a829f5667b21ed6e37f74e0f361d44b71a",
+   "pr": 9471,
+   "kind": "squash",
+   "base": "375b8726f297a817b2c581ab1dbd3971ab7ceb2a",
+   "head": "6bf54e5a6807af9cdff9e504c364025f29e48d44",
+   "merge_base": "e99d693b285364edf0ad73716ac58f3a6409df34",
+   "title": "build(deps): bump follow-redirects from 1.16.1 to 1.16.2 in /docs (#9471)",
+   "same_tree": true
+  },
+  {
+   "merge": "f75131f0e5932d24a76e638021ec66a8f07630fc",
+   "pr": 8801,
+   "kind": "squash",
+   "base": "f4121fb38f03fe446a01f917d493b2ab412802ee",
+   "head": "222596d2e57d03b15318285ad72156b581f2fcaf",
+   "merge_base": "93d69844665935752d4c2dcfef20e74a837dd94a",
+   "title": "topdown: skip strconv.ParseInt in format_int base-10 fast path (#8801)",
+   "same_tree": true
+  },
+  {
+   "merge": "37ef8a3448b318d13347e871ef1edee660184c9c",
+   "pr": 9279,
+   "kind": "squash",
+   "base": "98780d0fc4b8828a747800f443bc323be413a4f9",
+   "head": "513df83955c31e659aa391dd706fc77f30a9f725",
+   "merge_base": "bd9e302ab9199b34ff111dc4542beb25c79fdfcd",
+   "title": "ast: reject trailing minus in package declaration (#9279)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "d18736a3d17440da75e3239c92ce0596a980865d",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "98f7752943cec13fff8d90c22836aa09e43ed1e1",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1a545f7cb757e1e0f0c63bf67650b25f21e326e7",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "e48e7f51c5938d15bdd5233cba1dab40a7e4120b",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "227c63ede94b9446fb9873c769d98df8e97dbf6e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3fa54728d15d6ebab8c75612fd5ed2ea57329930",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "eb1d5b834f57f861d2fb4a6906726e389981c900",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "acdf16291c32d356b18eb0e723aed1fd91c9a396",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "cf6b6faf1dec65b3c54e88664c6760ff9b67cf22",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f573164572da3102b25fbb524595b2cc5ad0b07f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "40bd9e2e5c2ad7272e55d06f88d3760b3089bd68",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "593559b7684db972115c817e7736a0232583d4e8",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "88f9e232ba34c879f9f95fdee0871b64759fef4e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "6f56689172fb43b7c1172c915019c6e674dafe57",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "141fc51bd6fa179163d9a55487bc374e9ee2f38d",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "768a95c031130ba37e11b0bbee74e010e8c13683",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "bf3769c64f8fa7ae0bdef7303a9c19ffd0d560f3",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a505c63ab1e5ebfc82ceaa9670f2a19095ebf58b",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "30d3346fb415415a9a3bade1cfbfa6394ea79037",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1f7c2803044bccc8ea1fb8bf3098b4a1e1b12d38",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b16fdc6137cbcdb4219eee62b64f33b193fe5c50",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "c850487e065920704621c54e586144ca4ed533f8",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "fc03d9c7f801ffc1c6498b10bd0d68af1c180913",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8a6000dd8c7057f86a6b6670bf57aa1ad6f61588",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "47e2b74ddaa2e15937758e78375f37f4b1ccb04a",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "fcb377212e61ef5ed82e9c9a7c3471b08a8b9056",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "b942136a4ad049262fd72026421dac6bdd705059",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f226d07b1cf4b25081b3157c267ad7ca3001f238",
+   "reason": "main had not moved"
+  }
+ ]
+}

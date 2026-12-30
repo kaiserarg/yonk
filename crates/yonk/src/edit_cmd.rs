@@ -468,7 +468,7 @@ fn claim(
             symbol: Some(after.to_string()),
         });
     }
-    let agent = crate::autoclaim::agent_id(args.agent.clone(), &repo.top);
+    let agent = crate::autoclaim::agent_id(args.agent.clone(), &repo);
     let branch = git_branch(&repo.top);
     let now = claims::now_secs();
     let report = repo.board().claim_with_intent(

@@ -91,11 +91,14 @@ fn state() -> impl Strategy<Value = State> {
         prop_oneof![5 => vec(entry.clone(), 0..=10), 1 => vec(entry, 10)],
         vec(vec(pr(), 0..4), 0..4),
         vec(event, 0..5),
+        prop_oneof![2 => Just(Vec::new()), 1 => vec(pr(), 1..4)],
     )
-        .prop_map(|(entries, splits, log)| State {
+        .prop_map(|(entries, splits, log, urgent)| State {
             entries,
             splits,
             log,
+            urgent,
+            titles: Default::default(),
         })
 }
 
@@ -302,7 +305,7 @@ fn damaged_text_is_refused_or_read_exactly() {
     counts.check(256, 256);
     let every = [
         "base", "commit", "entity", "entries", "event", "head", "log", "path", "pr", "prs",
-        "reason", "splits", "touches", "version",
+        "reason", "splits", "touches", "urgent", "version",
     ];
     assert!(removed.borrow().iter().eq(every.iter()), "{removed:?}");
 }

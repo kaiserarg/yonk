@@ -1,0 +1,174 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "open-policy-agent/opa",
+ "head": "229de47370d1f7b118a06d6cf7108cccdaef9edf",
+ "first_parent_commits": 1862,
+ "matched": {
+  "repair": 7,
+  "revert": 6
+ },
+ "dropped": {
+  "old_target": 3,
+  "nothing_in_window": 2
+ },
+ "repair": [
+  {
+   "sha": "fa9bb233f8f541fd8f95e713e9e80fb2ca814cc6",
+   "group": "repair",
+   "pr": null,
+   "time": 1789717833,
+   "title": "topdown: fix linter issues",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "09d57e063b3e6bc5f957aeefb9eb56eadf9fdba7",
+     "pr": null,
+     "hours_before": 16.3,
+     "title": "bench-nightly: curate the remaining shards"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b4d15e0c251b40490d042bc2086b54490ad9f73f",
+   "group": "repair",
+   "pr": 8880,
+   "time": 1783952960,
+   "title": "ast: Fix non-deterministic type errors when shadowing a built-in (#8880)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4f4608576d6cd9a202588790ac0766863254d726",
+     "pr": 8885,
+     "hours_before": 6.4,
+     "title": "ast: restore location on unsafe var errors for rewritten head vars (#8885)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4aa4554f8e469aa57f794ede063e07d525310d3d",
+   "group": "repair",
+   "pr": 7999,
+   "time": 1761751263,
+   "title": "website: Fix build issues (#7999)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "882b28738c583b24e457dcf65de9382becbdcff2",
+     "pr": 7988,
+     "hours_before": 4.0,
+     "title": "website: Show latest release rather than edge (#7988)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "09397a342157fe9bc836ca0a6274675f9838a411",
+   "group": "repair",
+   "pr": 9217,
+   "time": 1789741838,
+   "title": "ast: Fix type errors from allowed undefined function calls (#9217)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "87dd72706c7f070ce5bc2bbbfd0b4a26e914ab51",
+     "pr": null,
+     "hours_before": 4.3,
+     "title": "ast: number the rules an index holds"
+    },
+    {
+     "sha": "7d39820f61119c44520f66c8d3836d75dcb99886",
+     "pr": 9228,
+     "hours_before": 5.3,
+     "title": "More niceties, less allocs, less code (#9228)"
+    },
+    {
+     "sha": "6e81a194e0e1c9436fe112dc93a53276ff09421a",
+     "pr": 9223,
+     "hours_before": 25.9,
+     "title": "Enable unparam linter (#9223)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "532cf8c880dcda38206e9399ecb262663d32cf43",
+   "group": "repair",
+   "pr": 8764,
+   "time": 1781098775,
+   "title": "website: Fix build from missing dateAdded (#8764)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e161170dd970c583c09f01225255273e807a1c88",
+     "pr": 8685,
+     "hours_before": 4.5,
+     "title": "Add depkeep to enterprise support (#8685)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "93321b220efd4b5a54079d57ccb4d2af1d4bbfec",
+   "group": "revert",
+   "pr": 7428,
+   "time": 1741280236,
+   "title": "Revert \"docs: Update terraform examples\" (#7428)",
+   "files": 1,
+   "target": "d506db305c8bd26d9357ddf7fb7d0c423ad677a4",
+   "same_files": [
+    {
+     "sha": "d506db305c8bd26d9357ddf7fb7d0c423ad677a4",
+     "pr": null,
+     "hours_before": 0.5,
+     "title": "docs: Update terraform examples"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "deee848e521b81cfa7c125792e98e962f5025b59",
+   "group": "revert",
+   "pr": 8617,
+   "time": 1778169099,
+   "title": "Revert website redirects (#8617)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f645d9109748b3b1220a764bc4dc8259074bfce8",
+     "pr": 8615,
+     "hours_before": 2.1,
+     "title": "Remove edge releases (#8615)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1a09699402656429c27d24dc2420447df8fc84b0",
+   "group": "revert",
+   "pr": null,
+   "time": 1749651055,
+   "title": "Revert \"build: Reorder PR jobs\"",
+   "files": 1,
+   "target": "7631f06a9f9ed1fe53e97ee87710c0b9fdb7d369",
+   "same_files": [
+    {
+     "sha": "7631f06a9f9ed1fe53e97ee87710c0b9fdb7d369",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "build: Reorder PR jobs"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

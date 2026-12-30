@@ -1,0 +1,169 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "hoppscotch/hoppscotch",
+ "pool": 509,
+ "merges": [
+  {
+   "merge": "9861ee84ad593372885ebfc7cb1c487f3b9dd290",
+   "pr": 6172,
+   "kind": "squash",
+   "base": "15d12f8ce5b685fe69fdade6164577bd81bbe6f8",
+   "head": "d8028d946e3572731e9f8d92a19a084667993907",
+   "merge_base": "84f774265b36180477622b627c561fbf65db0b1e",
+   "title": "feat(desktop): settings phase 0 - infra and update check (#6172)",
+   "same_tree": true
+  },
+  {
+   "merge": "c0276e076ce295d16cf3eb40963bd13b544977d4",
+   "pr": 6447,
+   "kind": "squash",
+   "base": "00da4c33a74c3791b5986ad0a3078629cb6fb396",
+   "head": "6625895a368af1297a2f28b5217b4a5bc2dca046",
+   "merge_base": "e067ee0b3224c675ba4b9bcd98366d0f1b6be3ee",
+   "title": "fix(common): resolve environment variables in inherited collection headers (#6447)",
+   "same_tree": true
+  },
+  {
+   "merge": "8a1996126d330644aa55678cb43d075d54125c42",
+   "pr": 4967,
+   "kind": "squash",
+   "base": "ae5b745f5c81062e57b3736904e4972b68ae476d",
+   "head": "3e8e28990296032919703b28b0d520ce953a2293",
+   "merge_base": "a263113147d7d0a812dfee6a0210766c5f6f81e4",
+   "title": "feat: add support to export http postman graphql request (#4967)",
+   "same_tree": true
+  },
+  {
+   "merge": "7952dbf34d9bce149f7fb81a7e570d5ce4c5c59d",
+   "pr": 5195,
+   "kind": "squash",
+   "base": "08e5fa974cf8be1fdcb645519b1b422726772c0f",
+   "head": "43c3b5a46ab9d5f233a4c636cbcefd8258806a7b",
+   "merge_base": "427a1811a5680f82be7fb19156fae5fe2f259813",
+   "title": "feat: ability to copy initial and current env value to eachother (#5195)",
+   "same_tree": true
+  },
+  {
+   "merge": "029aa9246c97cbeed758cf61e3e25c2954dabdad",
+   "pr": 6344,
+   "kind": "squash",
+   "base": "feaf990af6500362201b467babc608612d1578fb",
+   "head": "6d9b72ad53a627ca4b5a288c37c6b5cd88dc8b9d",
+   "merge_base": "e3853bb76411f1fb8aed96ab78560eb869ee6567",
+   "title": "feat: add Mongolian translation (#6344)",
+   "same_tree": true
+  },
+  {
+   "merge": "562d2919ca7d4996f065eb5755bf80fb9acd9fe3",
+   "pr": 5878,
+   "kind": "squash",
+   "base": "c687473889ed39bca2badbc78822a66c790970be",
+   "head": "eceee7443f4aef6dbfa55663a935cb648fc0adb1",
+   "merge_base": "ff906b7c969c84dd42f913fed594fbd96d16463d",
+   "title": "fix(common): constrain variable tooltip to viewport for long values (#5878)",
+   "same_tree": true
+  },
+  {
+   "merge": "114a0f0e24e3466ddd1ad04d79dc9da1326241d2",
+   "pr": 5315,
+   "kind": "squash",
+   "base": "137e95e873f8114702fe5ff8123d532400cbc926",
+   "head": "8c99f111c41921ed965f678954ead2d9f91c5c6d",
+   "merge_base": "2ac8a158496d6025e7a87738174ca0b8055af3a9",
+   "title": "chore(i18n): update action block translations in `tw.json` (#5315)",
+   "same_tree": true
+  },
+  {
+   "merge": "08def33801365a40821099fe3d908efafc8939d8",
+   "pr": 5397,
+   "kind": "squash",
+   "base": "3be91a4a510d644826235a401d32013fce26d034",
+   "head": "fa0390e93cf1268f7df79dfb3ae5d0d9337a09cb",
+   "merge_base": "75ec41207667ab9365b81fc8440826252d154008",
+   "title": "fix: ensure npm is installed for Node.js base image (#5397)",
+   "same_tree": true
+  },
+  {
+   "merge": "f234e66078e1cdf8c3ff60f9c337c5bc28a79ed7",
+   "pr": 5341,
+   "kind": "squash",
+   "base": "9504369ce1bae914d7bb8d66e9538bd419658dac",
+   "head": "77061f26077112ed71e9690638932ed72ff6fa2b",
+   "merge_base": "a0c2635000e0af402496a3fc9dad9d857d1d74ab",
+   "title": "feat(desktop): portable phase-2 app loader infra (#5341)",
+   "same_tree": true
+  },
+  {
+   "merge": "72ff950d910f7983c6b309850ef6fc5d88c5b126",
+   "pr": 4931,
+   "kind": "squash",
+   "base": "f5beabed1eddb6fc6a8a1adc3fc116991b05bb31",
+   "head": "d8f4f6320b8f42c891847e1f379278ac0486467e",
+   "merge_base": "1a2b9516c932a3205f68ba38b79c6c0e68024b43",
+   "title": "fix(relay): avoid override with header passthrough (#4931)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "6597ade3f7432bf32e456818ee9607726d2d1ba4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0a83894e6a69bc60ee61618dd0f0f11e5531b283",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "fc87526fbc62d8e62662bb218d5a6c78b88f5c4f",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1f158a19ff7f1eec818a75ec462c719eeda98839",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8c6ec87f90f6236eaa3b26964ebc2c09de72d333",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "d86e59f6e9574c69f01b300691b9f4396eeb38d2",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "973572d060d59ce2c8bced9e72ebdb0b6560dd0a",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a3912d3ed26f8e44860573702e185894173eb5d9",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "0ae21e2c2e8c2fb6f684e8a279f40a102d1b81cd",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "656a15a983d39ea35775b51de926a462a9b84531",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "7f84c52c8311b42a03471fd83fb2f23e0c0ac251",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a8bf6c0611a3186cd7130a7feb153975c73d0319",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "8f5eed5151e5228b250c951b49d97899edecfe81",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2ecc60ad1a18b713f58cc21557e54e6a2bb42871",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "2e522e67a9473e456ce71145d3d802722ab437f5",
+   "reason": "main had not moved"
+  }
+ ]
+}

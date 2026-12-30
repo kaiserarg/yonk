@@ -18,6 +18,13 @@
 //! a PR already in the batch, or an earlier PR that was skipped, so PRs that
 //! touch the same entity serialize in arrival order and never share a batch.
 //!
+//! # Urgent PRs
+//!
+//! [`State::enqueue_front`] puts a PR ahead of every PR that is not urgent and
+//! of the halves of a split batch, behind the urgent PRs that arrived before
+//! it. A step that is running is not interrupted. The rules above stay: a PR
+//! that overlaps an urgent one waits for it.
+//!
 //! # Bisection
 //!
 //! When a batch fails (tests fail, or the PRs don't merge cleanly together),
@@ -63,6 +70,7 @@
 //! failure is judged by the command that failed. [`MainWatch`] remembers which
 //! heads passed alone on the current main, so they aren't checked again.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use super::error::bail;
@@ -142,12 +150,17 @@ pub enum Event {
 /// The whole queue, as stored in the queue ref.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
-    /// Queued PRs, in arrival order.
+    /// Queued PRs, in queue order: the urgent ones first, each group in
+    /// arrival order.
     pub entries: Vec<Entry>,
     /// Halves of failed batches still to try, first one next.
     pub splits: Vec<Vec<u64>>,
     /// Recent events, at most [`LOG_LIMIT`].
     pub log: Vec<Event>,
+    /// The queued PRs that are urgent (see [`State::enqueue_front`]).
+    pub urgent: Vec<u64>,
+    /// The titles of queued PRs, where one was given when it was queued.
+    pub titles: BTreeMap<u64, String>,
 }
 
 impl State {
@@ -158,10 +171,25 @@ impl State {
         self.entries.push(entry);
     }
 
+    /// Queue `entry` as urgent, replacing an earlier entry for the same PR:
+    /// behind the urgent PRs, ahead of all others.
+    pub fn enqueue_front(&mut self, entry: Entry) {
+        self.remove(entry.pr);
+        let at = self
+            .entries
+            .iter()
+            .take_while(|e| self.urgent.contains(&e.pr))
+            .count();
+        self.urgent.push(entry.pr);
+        self.entries.insert(at, entry);
+    }
+
     /// Take PR `pr` out of the queue. Returns whether it was queued.
     pub fn remove(&mut self, pr: u64) -> bool {
         let before = self.entries.len();
         self.entries.retain(|e| e.pr != pr);
+        self.urgent.retain(|&p| p != pr);
+        self.titles.remove(&pr);
         for split in &mut self.splits {
             split.retain(|&p| p != pr);
         }
@@ -182,11 +210,36 @@ impl State {
     }
 
     /// The PRs the next step will build: those of the first split with a PR
-    /// that may run now, else a fresh [`batch`]. A PR of a split waits while
+    /// that may run now, else a fresh [`batch`]. Urgent PRs go first: the
+    /// splits that hold one, then a batch of the urgent PRs in no split, then
+    /// the other splits. A PR of a split waits while
     /// an earlier entry overlaps it: it may have been enqueued again, behind
     /// that entry, while its batch was running.
     pub fn next_batch(&self, max_batch: usize) -> Vec<u64> {
-        for split in &self.splits {
+        let urgent = |split: &&Vec<u64>| split.iter().any(|p| self.urgent.contains(p));
+        if let Some(live) = self.first_live(self.splits.iter().filter(urgent)) {
+            return live;
+        }
+        // Without splits, the batch below takes the urgent PRs first anyway.
+        if !self.splits.is_empty() {
+            let fresh: Vec<Entry> = self
+                .entries
+                .iter()
+                .filter(|e| self.urgent.contains(&e.pr) && self.may_run(e.pr))
+                .filter(|e| !self.splits.iter().any(|s| s.contains(&e.pr)))
+                .cloned()
+                .collect();
+            if !fresh.is_empty() {
+                return batch(&fresh, max_batch);
+            }
+        }
+        self.first_live(self.splits.iter())
+            .unwrap_or_else(|| batch(&self.entries, max_batch))
+    }
+
+    /// The PRs that may run now of the first split that has any.
+    fn first_live<'a>(&self, splits: impl Iterator<Item = &'a Vec<u64>>) -> Option<Vec<u64>> {
+        for split in splits {
             let mut live: Vec<u64> = Vec::with_capacity(split.len());
             for &pr in split {
                 if !live.contains(&pr) && self.may_run(pr) {
@@ -194,10 +247,10 @@ impl State {
                 }
             }
             if !live.is_empty() {
-                return live;
+                return Some(live);
             }
         }
-        batch(&self.entries, max_batch)
+        None
     }
 
     /// Whether `pr` is queued and overlaps no entry ahead of it.
@@ -757,35 +810,63 @@ fn run_quick(
     Ok(result)
 }
 
-/// Build and test `prs` on `tip`, and land them if green. The report is there
-/// only if the outcome ejects a PR and the backend can say why; [`Failed`]
-/// names a command only if it ejects a lone PR for failing that command.
-/// `quick` holds what is known on `tip`, and gains the heads that pass.
-fn attempt(
-    state: &State,
+/// A step with what goes along with it. The report is there only if the step
+/// ejects a PR and the backend can say why; [`Failed`] names a command only if
+/// it ejects a lone PR for failing that command.
+type Judged = (Outcome, Option<Report>, Failed);
+
+/// Why a batch failed.
+struct Failure {
+    reason: String,
+    report: Option<Report>,
+    /// The command that failed, if one ran.
+    failed: Failed,
+}
+
+/// What [`build_batch`] made of a batch.
+enum Built<'a> {
+    /// `commit` holds these PRs and is ready for the full tests.
+    Candidate {
+        entries: Vec<&'a Entry>,
+        commit: String,
+    },
+    /// These PRs failed together before the full tests; [`judge`] them.
+    Failed {
+        entries: Vec<&'a Entry>,
+        failure: Failure,
+    },
+    /// One PR is to be ejected, whatever the rest of the batch does.
+    Eject(Judged),
+}
+
+/// The report about `entry`, built on `base`.
+fn about(report: Option<Report>, base: &str, entry: &Entry) -> Option<Report> {
+    report.map(|mut report| {
+        report.set_main(base);
+        report.set_head(&entry.head);
+        report
+    })
+}
+
+/// Build `prs` on `base`, with the quick checks around it. `quick` holds what
+/// is known on `base`, and gains the heads that pass.
+fn build_batch<'a>(
+    state: &'a State,
     backend: &mut dyn Backend,
     prs: &[u64],
-    tip: String,
+    base: &str,
     options: &Options,
     quick: &mut Quick,
-) -> Result<(Outcome, Option<Report>, Failed)> {
+) -> Result<Built<'a>> {
     let mut entries: Vec<&Entry> = prs.iter().filter_map(|&p| state.entry(p)).collect();
-    let mut failed = Failed::No;
     let quick_enabled = backend.quick_enabled();
-    let about = |report: Option<Report>, entry: &Entry| {
-        report.map(|mut report| {
-            report.set_main(&tip);
-            report.set_head(&entry.head);
-            report
-        })
-    };
     // A lone PR is checked below, as the candidate it is.
     if quick_enabled && entries.len() > 1 {
         for &one in &entries {
             if quick.has_passed(&one.head) {
                 continue;
             }
-            let (build, built) = backend.build_prefix(&tip, &[one])?;
+            let (build, built) = backend.build_prefix(base, &[one])?;
             // If it can't be built, the build of the batch decides.
             let Build::Merged(candidate) = build else {
                 continue;
@@ -793,7 +874,7 @@ fn attempt(
             if built != 1 {
                 bail!("the queue backend built {built} PRs of a batch of 1");
             }
-            match run_quick(backend, &tip, &candidate, &[one], options)? {
+            match run_quick(backend, base, &candidate, &[one], options)? {
                 (Verdict::Pass, _) => quick.pass(&one.head),
                 (Verdict::Fail(reason), report) => {
                     let step = Step::Ejected {
@@ -801,31 +882,37 @@ fn attempt(
                         head: one.head.clone(),
                         reason,
                     };
-                    return Ok((step.into(), about(report, one), Failed::Quick));
+                    let report = about(report, base, one);
+                    return Ok(Built::Eject((step.into(), report, Failed::Quick)));
                 }
             }
         }
     }
-    let (build, built) = backend.build_prefix(&tip, &entries)?;
-    let (failure, report) = match build {
+    let (build, built) = backend.build_prefix(base, &entries)?;
+    match build {
         Build::Reject { pr, ref reason } => {
             let entry = state.entry(pr);
-            let report = entry.and_then(|e| about(backend.explain_build(&tip, e, &build), e));
+            let report = entry.and_then(|e| about(backend.explain_build(base, e, &build), base, e));
             let step = Step::Ejected {
                 pr,
                 head: entry.map(|e| e.head.clone()).unwrap_or_default(),
                 reason: reason.clone(),
             };
-            return Ok((step.into(), report, Failed::No));
+            Ok(Built::Eject((step.into(), report, Failed::No)))
         }
         Build::Conflict(ref reason) => {
             let report = match entries[..] {
-                [one] => backend.explain_build(&tip, one, &build),
+                [one] => backend.explain_build(base, one, &build),
                 _ => None,
             };
-            (reason.clone(), report)
+            let failure = Failure {
+                reason: reason.clone(),
+                report,
+                failed: Failed::No,
+            };
+            Ok(Built::Failed { entries, failure })
         }
-        Build::Merged(candidate) => {
+        Build::Merged(commit) => {
             if built == 0 || built > entries.len() {
                 bail!(
                     "the queue backend built {built} PRs of a batch of {}",
@@ -835,68 +922,110 @@ fn attempt(
             // From here on, only the PRs in the candidate count.
             entries.truncate(built);
             let known = matches!(entries[..], [one] if quick.has_passed(&one.head));
-            let checked = match quick_enabled && !known {
-                true => run_quick(backend, &tip, &candidate, &entries, options)?,
-                false => (Verdict::Pass, None),
-            };
-            if let (Verdict::Fail(reason), report) = checked {
-                failed = Failed::Quick;
-                (reason, report)
-            } else {
-                if let (true, [one]) = (quick_enabled, &entries[..]) {
-                    quick.pass(&one.head);
-                }
-                let mut test =
-                    || backend.test_report(&tip, &candidate, &entries, options.test_timeout);
-                let (mut verdict, mut report) = test()?;
-                let mut flaky = None;
-                // Only a PR about to be ejected is worth another run: a larger
-                // batch is split, and its halves are tested again anyway.
-                if let [one] = entries[..] {
-                    for _ in 0..options.retries {
-                        let Verdict::Fail(reason) = verdict else {
-                            break;
-                        };
-                        flaky.get_or_insert(Flaky { pr: one.pr, reason });
-                        (verdict, report) = test()?;
-                    }
-                }
-                match verdict {
-                    Verdict::Fail(reason) => {
-                        failed = Failed::Tests;
-                        (reason, report)
-                    }
-                    Verdict::Pass => {
-                        if !backend.land(&tip, &candidate)? {
-                            return Ok((Step::MainMoved.into(), None, Failed::No));
-                        }
-                        let step = Step::Landed {
-                            prs: entries.iter().map(|e| (e.pr, e.head.clone())).collect(),
-                            commit: candidate,
-                            base: tip,
-                        };
-                        return Ok((Outcome { step, flaky }, None, Failed::No));
-                    }
+            if quick_enabled && !known {
+                let checked = run_quick(backend, base, &commit, &entries, options)?;
+                if let (Verdict::Fail(reason), report) = checked {
+                    let failure = Failure {
+                        reason,
+                        report,
+                        failed: Failed::Quick,
+                    };
+                    return Ok(Built::Failed { entries, failure });
                 }
             }
+            if let (true, [one]) = (quick_enabled, &entries[..]) {
+                quick.pass(&one.head);
+            }
+            Ok(Built::Candidate { entries, commit })
         }
+    }
+}
+
+/// Turn the results of `entries`, built on `base`, into a step: land the
+/// candidate that passed (with the retry it took, if any), or eject or split
+/// the batch that failed.
+fn judge(
+    backend: &mut dyn Backend,
+    base: String,
+    entries: &[&Entry],
+    result: std::result::Result<(String, Option<Flaky>), Failure>,
+) -> Result<Judged> {
+    let Failure {
+        reason,
+        report,
+        failed,
+    } = match result {
+        Ok((commit, flaky)) => {
+            if !backend.land(&base, &commit)? {
+                return Ok((Step::MainMoved.into(), None, Failed::No));
+            }
+            let step = Step::Landed {
+                prs: entries.iter().map(|e| (e.pr, e.head.clone())).collect(),
+                commit,
+                base,
+            };
+            return Ok((Outcome { step, flaky }, None, Failed::No));
+        }
+        Err(failure) => failure,
     };
     if let [one] = entries[..] {
         let step = Step::Ejected {
             pr: one.pr,
             head: one.head.clone(),
-            reason: failure,
+            reason,
         };
-        return Ok((step.into(), about(report, one), failed));
+        return Ok((step.into(), about(report, &base, one), failed));
     }
     let prs: Vec<u64> = entries.iter().map(|e| e.pr).collect();
     let (left, right) = prs.split_at(prs.len() / 2);
     let step = Step::Split {
         left: left.to_vec(),
         right: right.to_vec(),
-        reason: failure,
+        reason,
     };
     Ok((step.into(), None, Failed::No))
+}
+
+/// Build and test `prs` on `tip`, and land them if green. `quick` holds what
+/// is known on `tip`, and gains the heads that pass.
+fn attempt(
+    state: &State,
+    backend: &mut dyn Backend,
+    prs: &[u64],
+    tip: String,
+    options: &Options,
+    quick: &mut Quick,
+) -> Result<Judged> {
+    let (entries, candidate) = match build_batch(state, backend, prs, &tip, options, quick)? {
+        Built::Candidate { entries, commit } => (entries, commit),
+        Built::Failed { entries, failure } => {
+            return judge(backend, tip, &entries, Err(failure));
+        }
+        Built::Eject(judged) => return Ok(judged),
+    };
+    let mut test = || backend.test_report(&tip, &candidate, &entries, options.test_timeout);
+    let (mut verdict, mut report) = test()?;
+    let mut flaky = None;
+    // Only a PR about to be ejected is worth another run: a larger batch is
+    // split, and its halves are tested again anyway.
+    if let [one] = entries[..] {
+        for _ in 0..options.retries {
+            let Verdict::Fail(reason) = verdict else {
+                break;
+            };
+            flaky.get_or_insert(Flaky { pr: one.pr, reason });
+            (verdict, report) = test()?;
+        }
+    }
+    let result = match verdict {
+        Verdict::Pass => Ok((candidate, flaky)),
+        Verdict::Fail(reason) => Err(Failure {
+            reason,
+            report,
+            failed: Failed::Tests,
+        }),
+    };
+    judge(backend, tip, &entries, result)
 }
 
 /// Record `outcome` in `state`. Works on a state reloaded after another
@@ -1023,6 +1152,74 @@ mod tests {
         assert!(s.remove(2));
         assert!(!s.remove(2));
         assert!(s.splits.is_empty());
+    }
+
+    fn order(s: &State) -> Vec<u64> {
+        s.entries.iter().map(|e| e.pr).collect()
+    }
+
+    #[test]
+    fn an_urgent_pr_goes_ahead_of_a_plain_queue() {
+        let mut s = State::default();
+        for pr in 1..=3 {
+            s.enqueue(entry(pr, &[]));
+        }
+        s.enqueue_front(entry(9, &[]));
+        assert_eq!(order(&s), [9, 1, 2, 3]);
+        assert_eq!(s.next_batch(1), [9]);
+        assert_eq!(s.next_batch(8), [9, 1, 2, 3]);
+    }
+
+    #[test]
+    fn urgent_prs_go_ahead_of_split_halves_in_arrival_order() {
+        let mut s = State::default();
+        for pr in 1..=4 {
+            s.enqueue(entry(pr, &[]));
+        }
+        s.splits = vec![vec![1, 2], vec![3, 4]];
+        s.enqueue_front(entry(8, &[]));
+        s.enqueue_front(entry(9, &[]));
+        assert_eq!(order(&s), [8, 9, 1, 2, 3, 4]);
+        assert_eq!(s.next_batch(8), [8, 9]);
+        assert_eq!(s.next_batch(1), [8]);
+        // The urgent batch fails: its halves go before a later urgent PR.
+        apply(
+            &mut s,
+            &Step::Split {
+                left: vec![8],
+                right: vec![9],
+                reason: "x".into(),
+            },
+        );
+        s.enqueue_front(entry(10, &[]));
+        assert_eq!(s.next_batch(8), [8]);
+        s.remove(8);
+        assert_eq!(s.next_batch(8), [9]);
+        s.remove(9);
+        assert_eq!(s.next_batch(8), [10]);
+        s.remove(10);
+        assert_eq!(s.next_batch(8), [1, 2]);
+        assert!(s.urgent.is_empty());
+    }
+
+    #[test]
+    fn a_queued_pr_that_overlaps_an_urgent_one_waits_for_it() {
+        let mut s = State::default();
+        for pr in 1..=3 {
+            s.enqueue(entry(pr, &[("a", None)]));
+        }
+        s.splits = vec![vec![1], vec![2, 3]];
+        s.enqueue_front(entry(9, &[("a", None)]));
+        assert_eq!(s.next_batch(8), [9]);
+        s.splits.clear();
+        assert_eq!(s.next_batch(8), [9]);
+        // Two urgent ones that overlap keep their order.
+        s.enqueue_front(entry(7, &[("a", None)]));
+        assert_eq!(s.next_batch(8), [9]);
+        // Queued again without the flag, it is urgent no longer.
+        s.enqueue(entry(9, &[("a", None)]));
+        assert_eq!(order(&s), [7, 1, 2, 3, 9]);
+        assert_eq!(s.urgent, [7]);
     }
 
     #[test]

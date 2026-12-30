@@ -1,0 +1,117 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "dagger/dagger",
+ "pool": 2950,
+ "merges": [
+  {
+   "merge": "d6d005c55c9169164868d80107781b15cf834c51",
+   "pr": 14105,
+   "kind": "merge",
+   "base": "ee26234869fefd577f035c2824c4eb7fe7ecaf11",
+   "head": "0787d5daa731f8952bee0aab7066aceb7cfa8b45",
+   "merge_base": "51e22d2b85fec2d4bc5178aee62622f14344c8ba",
+   "title": "Preserve schema field order and add semantic SDL diff tool",
+   "same_tree": true
+  },
+  {
+   "merge": "7c41c975fc9ee293510f3871fd9cfb8ae3c45a4e",
+   "pr": 11130,
+   "kind": "squash",
+   "base": "53034efc75cdca1ad9f5fc7b045482c4f827871e",
+   "head": "52d25377b7ba46a18eabe7b24610fd3350c130a4",
+   "merge_base": "31a84b7ff46f14be1dee88ea0b900b6a5debd1d5",
+   "title": "LLM: fix declaring outputs, add eval (#11130)",
+   "same_tree": true
+  },
+  {
+   "merge": "500a3f24fca506fd817dfe8900261cc3fa303f3c",
+   "pr": 13356,
+   "kind": "squash",
+   "base": "00ec63e8ad3a24e85a79ee4f83a11f5e468d8257",
+   "head": "cd1424627df3c4582e5b784450176f2d9bc6645e",
+   "merge_base": "712ae43d2831ec36d3904f4f361901ec00a0cfce",
+   "title": "feat: add granular Container export functions (#13356)",
+   "same_tree": true
+  },
+  {
+   "merge": "3991a28b9dbcfb6e9badbf35fa3b54e9419d07f2",
+   "pr": 15144,
+   "kind": "squash",
+   "base": "835b0ef806b277fb216735a180d1a542c2937024",
+   "head": "22df2b186154b6df5fa5f5945894cce354eff01f",
+   "merge_base": "ca60691bf322debe77575cfdb1024c141b2e8744",
+   "title": "docs: fix dang sdk reference (#15144)",
+   "same_tree": true
+  },
+  {
+   "merge": "a146ff7c02fa58dc6f968a05097ebe5c38042dea",
+   "pr": 10821,
+   "kind": "squash",
+   "base": "fd8f7cb12167e151c3b56f20bffc5d67d6b1bc14",
+   "head": "bdc8e4ff8316a53fffb73933d461a59d9fb66692",
+   "merge_base": "9fcf939b7b9b719d718916d14b3d4b29544360d0",
+   "title": "fix: go client generator now works on empty dir (#10821)",
+   "same_tree": true
+  },
+  {
+   "merge": "33f23ebacfcf7d00e1499c54bcd13ae3bcc0ff2f",
+   "pr": 14154,
+   "kind": "merge",
+   "base": "c030520f3cc958d5a7e5005e5ca0eb503cf63d85",
+   "head": "d360b399e85100f469d21e905ed5e598cd312a2c",
+   "merge_base": "82cc7d32d7a499a95c5b600d5bb6851d57613d96",
+   "title": "feat(workspace): add withoutMount",
+   "same_tree": true
+  },
+  {
+   "merge": "fac14591b118b40c78fed4a89d413c87cbd18eed",
+   "pr": 11439,
+   "kind": "squash",
+   "base": "29598792966339994bf9067b2af3c2d902e99905",
+   "head": "bcfcb71483784b1bd023b3f272c24220e1b16646",
+   "merge_base": "3807ba08e53f9506a02bbfc564225ff16a571b63",
+   "title": "sqlite: don't use transactions (#11439)",
+   "same_tree": true
+  },
+  {
+   "merge": "b1854acf625372030e7ca68d834fab7acea58564",
+   "pr": 14059,
+   "kind": "squash",
+   "base": "3371bb2793681eca489c9cfccf3210fdb830c398",
+   "head": "791fc730311c6047f011038395936719c27034e4",
+   "merge_base": "96bbd9da8e3651ae0d133a3c50321a8522b4d210",
+   "title": "core: entrypoint module refs in workspace wiring, short and long form (#14059)",
+   "same_tree": true
+  },
+  {
+   "merge": "de468c9624ba68eee78ac392e7f2154fb7ece03f",
+   "pr": 13160,
+   "kind": "squash",
+   "base": "5039c4824dc11549948bf243108132a919a95d42",
+   "head": "4082d8291a6663881fd3473fd7cb0a457c831d5a",
+   "merge_base": "8b648c0062b89d7f6aa86da5847d952d16c6ca73",
+   "title": "fixes issue where user defaults are incorrectly expanded (#13160)",
+   "same_tree": true
+  },
+  {
+   "merge": "cd883fb3a11a99d00fd19fb243aa4ecb2b765e69",
+   "pr": 14407,
+   "kind": "merge",
+   "base": "187c98ffe9c7e04d3e3519688cc43327a6216649",
+   "head": "5a835b9ef818786f4390688a1e41bf49100cc66e",
+   "merge_base": "febb965cbbaa83a6b669b7b10f0dde7568c993f8",
+   "title": "Lift tool args by blocklist; resolve dag:// on bound tools",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "7b7e52dc4356b910843d16c6fc8c1e929d87acbb",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3521b2bf6460f5834e955988721425a0005c38aa",
+   "reason": "main had not moved"
+  }
+ ]
+}

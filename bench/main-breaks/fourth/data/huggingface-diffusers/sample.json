@@ -1,0 +1,173 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "huggingface/diffusers",
+ "pool": 2335,
+ "merges": [
+  {
+   "merge": "940833174b27eb8db65790ab68d50bf05b930a39",
+   "pr": 13957,
+   "kind": "squash",
+   "base": "4757c7c465157ce843294424a5dd9fcd24f52cb2",
+   "head": "303f003db208307ec185179494ee4f941600b647",
+   "merge_base": "9b249df46dd1eb2bdabf6124c3ebeccfb41201e6",
+   "title": "fix(flux): enable true CFG with precomputed negative embeds (#13957)",
+   "same_tree": true
+  },
+  {
+   "merge": "6549b04ec6e20b2a4afd92872a1a06a1fa2893d4",
+   "pr": 12160,
+   "kind": "squash",
+   "base": "130fd8df54f24ffb006d84787b598d8adc899f23",
+   "head": "8b8bfedc3ffb5b0a45589df992b7fbd309a45404",
+   "merge_base": "58bf2682612bc29b7cdb8a10ba6eee28a024d6d3",
+   "title": "[docs] AutoPipeline (#12160)",
+   "same_tree": true
+  },
+  {
+   "merge": "a6d9f6a1a9a9ede2c64972d83ccee192b801c4a0",
+   "pr": 12004,
+   "kind": "squash",
+   "base": "284150449d805ab01aeed18fc3bae930e14fa70f",
+   "head": "4fd0333b17b35d37b96d88320bca36db23685283",
+   "merge_base": "f36ba9f094cb906d0e580b729777f0f20b01da74",
+   "title": "[WIP] Wan2.2 (#12004)",
+   "same_tree": true
+  },
+  {
+   "merge": "4b27c4a494bb07849f8a9a509b2d268bf314f7a7",
+   "pr": 11081,
+   "kind": "squash",
+   "base": "5d49b3e83b97b45d8745ed6fc9f06c32d5ef9286",
+   "head": "622aba7a63cd6d8a77f364ff81333971a1e378c9",
+   "merge_base": "71f34fc5a4d5611ba26bc1e848d5afd050ffdbcc",
+   "title": "[feat] implement `record_stream` when using CUDA streams during group offloading (#11081)",
+   "same_tree": true
+  },
+  {
+   "merge": "d36564f06ae46f5e7b32c242e7e0d24f712de67f",
+   "pr": 12931,
+   "kind": "squash",
+   "base": "441b69eabfaa520023264cc85bffe5728b2affab",
+   "head": "745d8b01e5fece47c40abdb6a0f0ba11d9564790",
+   "merge_base": "08f8b7af9a239deb8e889d9270b0ed3fa2f11bbe",
+   "title": "Improve docstrings and type hints in scheduling_consistency_models.py (#12931)",
+   "same_tree": true
+  },
+  {
+   "merge": "04f215933ec6610ebc7989f7285eaec06b669fa0",
+   "pr": 15241,
+   "kind": "squash",
+   "base": "2e3fb9db48418383bfabdb2c4c0d241ee50cfc79",
+   "head": "6367a97f70a267cf3575a623a608b10775b38d32",
+   "merge_base": "2cf719d21753c2b265fd5d6229d30d771219ace9",
+   "title": "[docs] move pipelines to appropriate sections. (#15241)",
+   "same_tree": true
+  },
+  {
+   "merge": "5efb81fa711863fdece9136ad10788440e658b40",
+   "pr": 12848,
+   "kind": "squash",
+   "base": "b351be2379ed14f8599301a69739d7e59e220de1",
+   "head": "4962d2646cc7cdf21fd98838672a1efd623c801c",
+   "merge_base": "dad5cb55e6ade24fb397525eb023ad4eba37019d",
+   "title": "Add `ChromaInpaintPipeline` (#12848)",
+   "same_tree": true
+  },
+  {
+   "merge": "aad69ac2f323734a083d66fa89197bf7d88e5a57",
+   "pr": 10678,
+   "kind": "squash",
+   "base": "ea76880bd73b08595ead1af5302e08e65ef12994",
+   "head": "efc9fbf42798761baed5eaaef34cb1a14931aba6",
+   "merge_base": "33f936154db0bc7080960316b4ddb291e9555bf7",
+   "title": "[FIX] check_inputs function in Auraflow Pipeline (#10678)",
+   "same_tree": true
+  },
+  {
+   "merge": "3b80bcf4ada82ecfaea6400019afdf90688a4647",
+   "pr": 13254,
+   "kind": "squash",
+   "base": "c33abfcc8d40d471a22b3b3f43cc19ec3988832d",
+   "head": "46562b4705c61b967b77af13bd00d0db06aca485",
+   "merge_base": "b3ec48148cb298412e2c9d12839860e58e26a3ce",
+   "title": "[CI] Refactor LTX Transformer Tests (#13254)",
+   "same_tree": true
+  },
+  {
+   "merge": "0ba1f76d4dde6d25b33dbdca73b6aa21bb682c56",
+   "pr": 11507,
+   "kind": "squash",
+   "base": "d6bf268a4ad71443f975923126ff1f5157b30ecb",
+   "head": "f0d81b2bad356c2a042483240eb583f51a8ab426",
+   "merge_base": "7acf8345f624a6ea1cd1ad69908997ddbbb5bfdd",
+   "title": "enable print_env on xpu (#11507)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "c944f0651f679728d4ec7b6488120ac49c2f1315",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "87f83d3dd9247affcc0912175b2eff5f4a56e75a",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "478df933c30a107c9bec31afa6706b09c75cfe69",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "daf9d0f1193567126294b7065684141c8b4039a2",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "10ec3040a2d2c018ebb6f6facaef4fbb580e44f4",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "89336867708c9b52e336c3acdc2636cf001fc250",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "58eb52c0803ea9af3abec60841c2a093bdf1f951",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "f23eedf6029aa52c6e578734afd9dc395a39c2d0",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3902145b38619d00c8b486fc13ca27f74dbb4a08",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "daf0a239584285a2e2e95a0b091a1a75d3247daf",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "a1f36ee3ef4ae1bf98bd260e539197259aa981c1",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "3335e2262d47e7d7e311a44dea7f454b5f01b643",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "759164b7ad116e091e9d3e222211c9aa27d835f6",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "bff672f47f24d4c3377ed7c6feddd1243639fc16",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "784fa62652fb2719d415830f918fc32a49ecc7a1",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "62bfa5a23efb41b9685e5946ced9aa134d2ff3fa",
+   "reason": "main had not moved"
+  }
+ ]
+}

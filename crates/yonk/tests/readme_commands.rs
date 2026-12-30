@@ -554,8 +554,7 @@ fn fenced_yonk_commands_run() {
 // Other commands
 // ---------------------------------------------------------------------------
 
-const INSTALL_SH: &str =
-    "curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh | sh";
+const INSTALL_NPM: &str = "npm install -g yonk-cli";
 
 #[test]
 fn fenced_other_commands_are_covered() {
@@ -565,12 +564,12 @@ fn fenced_other_commands_are_covered() {
         let words = shell_words(&line);
         match words.first().map(String::as_str) {
             Some("yonk") => {}
-            // The install script: the same line as the README's install
-            // table, which `install_channels.rs` checks and smoke-tests.
-            Some("curl") => {
-                if line != INSTALL_SH
-                    || !readme.contains(&INSTALL_SH.replace('|', "\\|"))
-                    || !repo_root().join("install.sh").is_file()
+            // The npm install: the same line as the README's install table,
+            // which `install_channels.rs` checks and smoke-tests.
+            Some("npm") => {
+                if line != INSTALL_NPM
+                    || !readme.contains(&format!("| `{INSTALL_NPM}` |"))
+                    || !read("npm/yonk-cli/package.json").contains("\"name\": \"yonk-cli\"")
                 {
                     errors.push(format!("{doc}: `{line}` is not the tested install line"));
                 }

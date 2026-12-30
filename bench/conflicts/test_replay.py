@@ -195,6 +195,30 @@ class ReplayTest(WithRemote):
         self.assertEqual(sh_git(repo, "ls-tree", "-r", "--name-only", "ours").split(), ["a.ts", "sub/package.json"])
         self.assertEqual(sh_git(repo, "merge-base", "ours", "theirs"), sh_git(repo, "rev-parse", "base"))
 
+    def test_the_tiny_repo_holds_what_the_cross_file_rule_reads(self):
+        call = "BASE\nTHEIRS\n  this.registry.unregister(id);\n  this.registry.close?.(id);\n"
+        registry = "class R {\n  unregister(id) {}\n  close(id) {}\n}\n"
+        base = commit(self.remote, {
+            "a.ts": "BASE\n", "registry.ts": registry, "one_side.ts": "1\n", "one_side.py": "1\n",
+            "definer.js": "export class Other {\n  close() {}\n}\n",
+            "caller.ts": "x.unregister(1); x.close(1);\n", "unrelated.ts": "unregistered();\n",
+            "definer.py": "def unregister():\n    pass\n"}, self.base)
+        ours = commit(self.remote, {"a.ts": "BASE\nOURS\n", "registry.ts": "class R {}\n"}, base)
+        sh_git(self.remote, "reset", "--quiet", "--hard", base)
+        theirs = commit(self.remote, {"a.ts": call, "one_side.ts": "2\n", "one_side.py": "2\n"}, base)
+        self.merged = commit(self.remote, {"a.ts": "MERGED\n"}, ours, theirs)
+        sh_git(self.remote, "update-ref", "HEAD", self.merged)
+        self.write_cases(parents=[ours, theirs], base=base)
+        code, text = self.run_main()
+        self.assertEqual(code, 0, text)
+        [entry] = os.listdir(os.path.join(self.cache, "merges", "o-r"))
+        repo = os.path.join(self.cache, "merges", "o-r", entry, "repo")
+        # Changed files of a.ts's language, and the unchanged one that could
+        # define a deleted method; not one that only calls it.
+        for side in ("base", "ours", "theirs"):
+            self.assertEqual(sh_git(repo, "ls-tree", "-r", "--name-only", side).split(),
+                             ["a.ts", "definer.js", "one_side.ts", "registry.ts", "sub/package.json"])
+
     def test_a_cache_inside_the_repo_is_refused(self):
         link = os.path.join(self.dir, "link")
         os.symlink(HERE, link)

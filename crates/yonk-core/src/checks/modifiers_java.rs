@@ -3,10 +3,13 @@
 //! `extends`, an override or a `new` that this forbids; or one side drops the
 //! `static` of a method and the other adds a call `K.run()`; or one side turns
 //! a class into an interface, or back, and the other adds an `extends K`, a
-//! `new K()` or an `implements K`. Git merges this cleanly, but the result does
-//! not compile (`cannot inherit from final K`, `K is abstract; cannot be
-//! instantiated`, `non-static method run() cannot be referenced from a static
-//! context`, `no interface expected here`, `interface expected here`).
+//! `new K()` or an `implements K`; or one side drops `AutoCloseable`,
+//! `Closeable` or `Iterable` from the `implements` of a class and the other
+//! adds a try-with-resources or a for-each over it. Git merges this cleanly,
+//! but the result does not compile (`cannot inherit from final K`, `K is
+//! abstract; cannot be instantiated`, `non-static method run() cannot be
+//! referenced from a static context`, `no interface expected here`, `interface
+//! expected here`, `incompatible types`, `for-each not applicable`).
 //!
 //! # What counts
 //!
@@ -23,7 +26,11 @@
 //!   fitting number of arguments, or a `K::run` that is assigned or cast;
 //! - for a class now an interface: `class U extends K` and `new K(..)` without
 //!   a body;
-//! - for an interface now a class: `implements K` of a class, enum or record.
+//! - for an interface now a class: `implements K` of a class, enum or record;
+//! - for a class without `AutoCloseable`: `try (K k = ..)`, and `try (var k =
+//!   new K(..))` or one over a local or parameter declared as `K`;
+//! - for a class without `Iterable`: `for (.. : new K(..))`, or over a local or
+//!   parameter declared as `K`.
 //!
 //! A file is reported when the other side added such a use to one of its types
 //! and the merged text has one. The restricting side must have none at all:
@@ -45,6 +52,12 @@
 //! For a class that became an interface, or back, so is a use that did not
 //! compile before either: of a package-private `K` in another package, `extends
 //! K` where `K` was `final`, and `new K()` where it was `abstract`.
+//!
+//! For a dropped interface, so is a `K` that in the merge may still get it, or
+//! the other of the two for a resource: it has a supertype that is not in the
+//! merge and is none of a few JDK types known not to. So is an interface name
+//! that may not mean the JDK's, a `new` of an abstract `K`, and a value whose
+//! type is not written, such as a `var` local or a field.
 //!
 //! For a dropped `static`, so is a call that an overload still `static` may
 //! take, or an instance overload on the side that adds the call; a `K` that is
@@ -153,7 +166,9 @@ pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding
         .enumerate()
         .filter(|(_, f)| {
             [OURS, THEIRS].iter().any(|&v| {
-                may_restrict(f.src[BASE], f.src[v]) || may_change_kind(f.src[BASE], f.src[v])
+                may_restrict(f.src[BASE], f.src[v])
+                    || may_change_kind(f.src[BASE], f.src[v])
+                    || may_drop_interface(f.src[BASE], f.src[v])
             })
         })
         .map(|(file, _)| file)
@@ -194,6 +209,11 @@ fn findings(files: &[&FileAnalysis], gated: &[usize], opaque: &[&str]) -> Option
         };
         if !side.uses(t, true).is_empty() {
             continue; // Broken before the merge.
+        }
+        if let Change::Dropped(name) = t.change {
+            if base.declares_jdk(t, name).is_none() || merged.never_gets(t, name).is_none() {
+                continue;
+            }
         }
         let (before, after) = (base.uses(t, false), other.uses(t, true));
         let mut by_file: BTreeMap<usize, Added> = BTreeMap::new();
@@ -279,6 +299,25 @@ fn may_change_kind(base: &str, side: &str) -> bool {
     }
     let old: HashSet<(bool, &str)> = kinds(base).collect();
     kinds(side).any(|(is_interface, name)| old.contains(&(!is_interface, name)))
+}
+
+/// Whether `side` may have dropped a JDK interface from an `implements` of
+/// `base`: a line of `base` that names one is gone.
+fn may_drop_interface(base: &str, side: &str) -> bool {
+    if base == side || !base.contains("implements") {
+        return false;
+    }
+    let named = |line: &&str| line.contains("Closeable") || line.contains("Iterable");
+    let mut lines: HashMap<&str, usize> = HashMap::new();
+    for line in side.lines().map(str::trim).filter(named) {
+        *lines.entry(line).or_insert(0) += 1;
+    }
+    base.lines().map(str::trim).filter(named).any(|line| {
+        let left = lines.entry(line).or_insert(0);
+        let gone = *left == 0;
+        *left = left.saturating_sub(1);
+        gone
+    })
 }
 
 /// The name after each word `class` or `interface` of `text`, and whether it is
@@ -404,6 +443,10 @@ enum Form {
     Reference,
     /// `class U implements K`
     Implements,
+    /// `try (K k = ..)`
+    Try,
+    /// `for (.. : new K())`
+    ForEach,
 }
 
 /// The added uses in one file: the form and the type each is in, and its lines
@@ -425,6 +468,30 @@ enum Change {
     },
     /// An interface became a class.
     Class,
+    /// A class no longer `implements` this JDK interface.
+    Dropped(&'static str),
+}
+
+/// The JDK interfaces that a `try` needs one of.
+const CLOSEABLE: &[&str] = &["AutoCloseable", "Closeable"];
+/// The one that a for-each needs, unless it loops over an array.
+const ITERABLE: &[&str] = &["Iterable"];
+
+/// JDK types that are neither closeable nor iterable.
+const NEITHER: &[&str] = &[
+    "Object",
+    "Runnable",
+    "Comparable",
+    "Cloneable",
+    "Serializable",
+];
+
+/// The package of the JDK type `name`, one of those above.
+fn jdk_package(name: &str) -> &'static str {
+    match name {
+        "Closeable" | "Serializable" => "java.io",
+        _ => "java.lang",
+    }
 }
 
 /// What a call of a method that lost its `static` depends on.
@@ -503,7 +570,12 @@ impl Target<'_> {
         let called = method.map_or("", |m| m.name);
         let mut uses: Vec<String> = Vec::new();
         // The forms that are reported with their lines.
-        let with_lines = if matches!(self.change, Change::Interface { .. } | Change::Class) {
+        let with_lines = if matches!(self.change, Change::Dropped(_)) {
+            vec![
+                (Form::Try, format!("a `try` over `{}`", self.name)),
+                (Form::ForEach, format!("a for-each over `{}`", self.name)),
+            ]
+        } else if matches!(self.change, Change::Interface { .. } | Change::Class) {
             vec![
                 (Form::Subclass, format!("`extends {}`", self.name)),
                 (Form::New, format!("`new {}()`", self.name)),
@@ -553,6 +625,9 @@ impl Target<'_> {
                 Change::Instance(_) => "an instance method",
                 Change::Interface { .. } => "an interface",
                 Change::Class => "a class",
+                Change::Dropped("Iterable") => "not `Iterable`",
+                Change::Dropped("Closeable") => "not `Closeable`",
+                Change::Dropped(_) => "not `AutoCloseable`",
             },
             self.side.other().name(),
             uses.join(", "),
@@ -591,6 +666,16 @@ fn restricted<'a>(file: usize, f: &FileAnalysis<'a>) -> Option<Vec<Target<'a>>> 
         for method in m.methods.iter().filter(|m| !m.is_static) {
             if let Some((side, method, dropped)) = dropped(all, method) {
                 out.push(target(side, Change::Instance(dropped), Some(method)));
+            }
+        }
+        for family in [CLOSEABLE, ITERABLE] {
+            let had = b
+                .implements
+                .iter()
+                .find_map(|written| family.iter().find(|name| last(written) == **name));
+            let lacks = |ty: &Type| !ty.implements.iter().any(|w| family.contains(&last(w)));
+            if let (Some(name), Some(side)) = (had, added_by(all.map(lacks))) {
+                out.push(target(side, Change::Dropped(name), None));
             }
         }
         if let Some(side) = added_by(all.map(|ty| ty.is_final)) {
@@ -661,6 +746,11 @@ fn restricted<'a>(file: usize, f: &FileAnalysis<'a>) -> Option<Vec<Target<'a>>> 
         });
     }
     Some(out)
+}
+
+/// The simple name of the type name `written`.
+fn last(written: &str) -> &str {
+    written.rsplit('.').next().unwrap_or(written)
 }
 
 /// The side that dropped the `static` of `method`, which is in the last of the
@@ -795,6 +885,8 @@ struct Type<'a> {
     superclass_at: usize,
     /// The types after `implements` that can be read, and where each starts.
     interfaces: Vec<(&'a str, usize)>,
+    /// The name of each type after `implements`, as written.
+    implements: Vec<&'a str>,
     /// The simple names of all its supertypes; `None` for a form not read.
     supers: Vec<Option<&'a str>>,
     methods: Vec<Method<'a>>,
@@ -832,6 +924,19 @@ struct Call<'a> {
     within: usize,
 }
 
+/// A `try` resource or a for-each over a value that is written to be a `K`.
+struct Over<'a> {
+    /// [`Form::Try`] or [`Form::ForEach`].
+    form: Form,
+    class: &'a str,
+    /// Where `class` is written.
+    class_at: usize,
+    /// The value is a `new K(..)`.
+    is_new: bool,
+    at: usize,
+    within: usize,
+}
+
 /// What one version of a file declares and uses.
 #[derive(Default)]
 struct JavaFile<'a> {
@@ -850,6 +955,7 @@ struct JavaFile<'a> {
     types: Vec<Type<'a>>,
     news: Vec<New<'a>>,
     calls: Vec<Call<'a>>,
+    overs: Vec<Over<'a>>,
 }
 
 impl<'a> JavaFile<'a> {
@@ -893,6 +999,11 @@ impl<'a> JavaFile<'a> {
 
     /// Add what `node` itself declares or uses; `None` if it can't be read.
     fn visit(&mut self, node: Node, src: &'a str, within: Option<usize>) -> Option<()> {
+        if matches!(node.kind(), "resource" | "enhanced_for_statement") {
+            if let Some(within) = within {
+                self.overs.extend(over(node, src, within));
+            }
+        }
         match node.kind() {
             "package_declaration" => self.package = Some(text(path(node)?, src)?),
             "import_declaration" => {
@@ -1043,6 +1154,143 @@ fn call<'a>(node: Node, src: &'a str, within: usize) -> Option<Call<'a>> {
     })
 }
 
+/// The `try` resource or for-each `node`, if the type of its value is written:
+/// that of the resource itself, a `new K(..)` without a body, or a local or
+/// parameter.
+fn over<'a>(node: Node, src: &'a str, within: usize) -> Option<Over<'a>> {
+    let is_try = node.kind() == "resource";
+    let value = match node.child_by_field_name("value") {
+        Some(value) => value,
+        // `try (k)`
+        None => children(node).into_iter().find(|c| c.is_named())?,
+    };
+    let mut value = value;
+    while value.kind() == "parenthesized_expression" {
+        value = children(value).into_iter().find(|c| c.is_named())?;
+    }
+    let made = (value.kind() == "object_creation_expression").then_some(value);
+    let made = made.and_then(|n| {
+        let parts = children(n);
+        let is_plain = parts.first().is_some_and(|c| c.kind() == "new")
+            && !parts.iter().any(|c| c.kind() == "class_body");
+        is_plain.then(|| n.child_by_field_name("type")).flatten()
+    });
+    let declared = node.child_by_field_name("type").filter(|_| is_try);
+    // The type a resource is declared with, unless that only says it is closed.
+    let own = match declared {
+        Some(ty) => {
+            let written = text(ty, src)?;
+            (written != "var" && !CLOSEABLE.contains(&last(written))).then_some(ty)
+        }
+        None => None,
+    };
+    let ty = match own {
+        Some(ty) if node.child_by_field_name("dimensions").is_none() => ty,
+        Some(_) => return None,
+        None => match made {
+            Some(ty) => ty,
+            None if value.kind() == "identifier" => local_type(value, text(value, src)?, src)?,
+            None => return None,
+        },
+    };
+    let class = simple_type(ty, src)?;
+    Some(Over {
+        form: if is_try { Form::Try } else { Form::ForEach },
+        class,
+        class_at: ty.start_byte(),
+        is_new: made.and_then(|n| simple_type(n, src)) == Some(class),
+        at: node.start_byte(),
+        within,
+    })
+}
+
+/// The type written for the local variable or parameter `name` that is in scope
+/// at `node`, looked for up to the method or class body around it.
+fn local_type<'t>(node: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
+    let is_name = |n: Option<Node>| n.and_then(|n| text(n, src)) == Some(name);
+    // `Some` if `decl` declares `name`, with its type if that says it all.
+    let declares = |decl: Node<'t>| -> Option<Option<Node<'t>>> {
+        let named: Vec<Node> = match decl.kind() {
+            "local_variable_declaration" => children(decl)
+                .into_iter()
+                .filter(|c| c.kind() == "variable_declarator")
+                .collect(),
+            "formal_parameter" | "resource" | "enhanced_for_statement" => vec![decl],
+            _ => return None,
+        };
+        let found = named
+            .into_iter()
+            .find(|n| is_name(n.child_by_field_name("name")))?;
+        let plain = found.child_by_field_name("dimensions").is_none();
+        Some(decl.child_by_field_name("type").filter(|_| plain))
+    };
+    let mut at = node;
+    loop {
+        let parent = at.parent()?;
+        match parent.kind() {
+            "block"
+            | "constructor_body"
+            | "switch_block_statement_group"
+            | "resource_specification" => {
+                let mut before = at.prev_named_sibling();
+                while let Some(sibling) = before {
+                    if let Some(found) = declares(sibling) {
+                        return found;
+                    }
+                    before = sibling.prev_named_sibling();
+                }
+            }
+            "for_statement" | "try_with_resources_statement" => {
+                let decls = children(parent).into_iter().flat_map(|c| match c.kind() {
+                    "resource_specification" => children(c),
+                    _ => vec![c],
+                });
+                // Not the resources after `at`, which is then one of them.
+                if at.kind() != "resource_specification" {
+                    if let Some(found) = decls.into_iter().find_map(declares) {
+                        return found;
+                    }
+                }
+            }
+            "enhanced_for_statement" if parent.child_by_field_name("body") == Some(at) => {
+                if let Some(found) = declares(parent) {
+                    return found;
+                }
+            }
+            // Its type is no single one.
+            "catch_clause" => {
+                let param = children(parent)
+                    .into_iter()
+                    .find(|c| c.kind() == "catch_formal_parameter");
+                if is_name(param.and_then(|p| p.child_by_field_name("name"))) {
+                    return None;
+                }
+            }
+            "lambda_expression" => {
+                let params = parent.child_by_field_name("parameters")?;
+                match params.kind() {
+                    "formal_parameters" => {
+                        if let Some(found) = children(params).into_iter().find_map(declares) {
+                            return found;
+                        }
+                    }
+                    "identifier" if is_name(Some(params)) => return None,
+                    _ if children(params).into_iter().any(|p| is_name(Some(p))) => return None,
+                    _ => {}
+                }
+            }
+            "method_declaration" | "constructor_declaration" => {
+                let params = parent.child_by_field_name("parameters")?;
+                return children(params).into_iter().find_map(declares)?;
+            }
+            // A field may hide a local from further out.
+            "class_body" | "enum_body_declarations" | "interface_body" | "program" => return None,
+            _ => {}
+        }
+        at = parent;
+    }
+}
+
 fn is_type(node: Node) -> bool {
     match node.kind() {
         "class_declaration"
@@ -1076,6 +1324,7 @@ fn declared<'a>(
     let mut superclass = None;
     let mut superclass_at = node.start_byte();
     let mut interfaces = Vec::new();
+    let mut implements = Vec::new();
     let mut supers = Vec::new();
     // The supertype of an enum constant's body is the enum around it.
     if parent.kind() == "object_creation_expression" {
@@ -1096,6 +1345,13 @@ fn declared<'a>(
             for ty in lists.into_iter().flat_map(children) {
                 if ty.is_named() {
                     let at = ty.start_byte();
+                    if child.kind() == "super_interfaces" {
+                        let name = match ty.kind() {
+                            "generic_type" => children(ty).into_iter().next(),
+                            _ => Some(ty),
+                        };
+                        implements.extend(name.and_then(|n| text(n, src)));
+                    }
                     let ty = simple_type(ty, src);
                     match child.kind() {
                         "superclass" => (superclass, superclass_at) = (ty, at),
@@ -1136,6 +1392,7 @@ fn declared<'a>(
         superclass,
         superclass_at,
         interfaces,
+        implements,
         supers,
         methods: Vec::new(),
     })
@@ -1414,6 +1671,32 @@ impl<'a, 'o> Version<'a, 'o> {
             }
             return out;
         }
+        if let Change::Dropped(dropped) = t.change {
+            let class = self.class(t);
+            let needed = match ITERABLE.contains(&dropped) {
+                true => Form::ForEach,
+                false => Form::Try,
+            };
+            for (file, here) in self.files.iter().enumerate() {
+                for over in &here.overs {
+                    if over.class != t.name || over.form != needed {
+                        continue;
+                    }
+                    let is_sure = || {
+                        let k = class?;
+                        self.shows_supers((file, over.within))?;
+                        let found = self.lookup(file, t.name, over.class_at)?;
+                        let is_abstract = self.get(k)?.is_abstract;
+                        (found == k && self.can_see(file, k) && !(over.is_new && is_abstract))
+                            .then_some(())
+                    };
+                    if !surely || is_sure().is_some() {
+                        add(file, over.form, over.within, over.at);
+                    }
+                }
+            }
+            return out;
+        }
         if let Change::Interface { .. } | Change::Class = t.change {
             let class = self.class(t);
             let is_sure = |file: usize, found: Option<At>| {
@@ -1491,6 +1774,69 @@ impl<'a, 'o> Version<'a, 'o> {
             }
         }
         out
+    }
+
+    /// Whether the name `written` in `file` surely means the JDK type `name`.
+    fn is_jdk(&self, file: usize, written: &str, name: &str) -> bool {
+        let package = jdk_package(name);
+        let full = format!("{package}.{name}");
+        if written != name {
+            return written == full;
+        }
+        let Some(here) = self.files.get(file) else {
+            return false;
+        };
+        if here.type_params.contains(name) || self.by_name.contains_key(name) || self.may_hide(name)
+        {
+            return false;
+        }
+        let mut imports = here.imports.iter().filter(|i| i.0 == name).peekable();
+        match imports.peek() {
+            Some(_) => imports.all(|i| i.1 == full),
+            None => package == "java.lang" || here.wildcards.contains(package),
+        }
+    }
+
+    /// `Some` if the class of `t` surely `implements` the JDK's `name`.
+    fn declares_jdk(&self, t: &Target, name: &str) -> Option<()> {
+        let class = self.class(t)?;
+        let ty = self.get(class)?;
+        if let Some(outer) = ty.outer {
+            self.shows_supers((class.0, outer))?;
+        }
+        ty.implements
+            .iter()
+            .any(|written| self.is_jdk(class.0, written, name))
+            .then_some(())
+    }
+
+    /// `Some` if the class of `t` surely gets neither `dropped` nor another
+    /// interface that does for the same statement, from any supertype.
+    fn never_gets(&self, t: &Target, dropped: &str) -> Option<()> {
+        let other = match ITERABLE.contains(&dropped) {
+            true => CLOSEABLE,
+            false => ITERABLE,
+        };
+        let class = self.class(t)?;
+        let mut todo = vec![class];
+        let mut seen = HashSet::from([class]);
+        while let Some(at) = todo.pop() {
+            for sup in &self.get(at)?.supers {
+                let name = (*sup)?;
+                if self.by_name.contains_key(name) {
+                    let next = self.supertype(at, name)?;
+                    if seen.insert(next) {
+                        todo.push(next);
+                    }
+                    continue;
+                }
+                let harmless = NEITHER.contains(&name) || other.contains(&name);
+                if !harmless || !self.is_jdk(at.0, name, name) {
+                    return None;
+                }
+            }
+        }
+        Some(())
     }
 
     /// Whether code in `file` may use the type `t`, which is not nested in one

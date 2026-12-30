@@ -1,0 +1,6570 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "mastra-ai/mastra",
+ "head": "d4e5ca952191556bccd25aa3b96796ac4e9b4cc0",
+ "first_parent_commits": 18893,
+ "matched": {
+  "repair": 184,
+  "revert": 67
+ },
+ "dropped": {
+  "old_target": 4,
+  "nothing_in_window": 57
+ },
+ "repair": [
+  {
+   "sha": "7b280637a20421d86014af0cb234dace6390e068",
+   "group": "repair",
+   "pr": 13360,
+   "time": 1771639724,
+   "title": "fix(tests): fix CI test failures across multiple packages (#13360)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4ada5f9b2b5742883abf4b965f7ec0f87dc723e4",
+     "pr": 13193,
+     "hours_before": 35.8,
+     "title": "test(core): move real-API tests to e2e files and fix failing unit tests (#13193)"
+    },
+    {
+     "sha": "bb7262b7c0ca76320d985b40510b6ffbbb936582",
+     "pr": 13243,
+     "hours_before": 46.5,
+     "title": "fix(core): pass raw Mastra chunks to onChunk and add missing calls (#13243)"
+    },
+    {
+     "sha": "aea621790bfb2291431b08da0cc5e6e150303ae7",
+     "pr": 13241,
+     "hours_before": 47.3,
+     "title": "fix(core): fix failing unit tests (#13241)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "cebc50aa5d8f1c973a6ce69e18605bde2881d164",
+   "group": "repair",
+   "pr": 4172,
+   "time": 1747065879,
+   "title": "fixed tsconfig lint rule (#4172)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d128e3e4b31e3a9c6d9a843a1373792c0a03c9d6",
+     "pr": 4198,
+     "hours_before": 2.4,
+     "title": "chore: version packages (alpha) (#4198)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "44962d9dac8f36dd6da49bf790cf8d601fa24052",
+   "group": "repair",
+   "pr": 9176,
+   "time": 1761224906,
+   "title": "fix local build (#9176)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "426cc561c85ae76a112ded2385532a91f9f9f074",
+     "pr": 8940,
+     "hours_before": 41.4,
+     "title": "fix(types): Accept provider-defined tools from external AI SDK packages (#8940)"
+    },
+    {
+     "sha": "648e2ca42da54838c6ccbdaadc6fadd808fa6b86",
+     "pr": 9058,
+     "hours_before": 45.8,
+     "title": "added tracing of LLM steps & chunks (#9058)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "244ae5212a8f2b7e853d3a11a4adb38614eda32a",
+   "group": "repair",
+   "pr": 28930,
+   "time": 1793322517,
+   "title": "test: fix unit tests failing on main (run abort ack, span model-field gate, midnight schedules) (#28930)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4d77d96cfe6a54cb5bc12939fa8d001308cdf088",
+     "pr": 28918,
+     "hours_before": 0.5,
+     "title": "fix(server): return 400 when an agent's request context fails its schema (#28918)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "bae402990f743ee22dba5e4e4d346303de45b0a2",
+   "group": "repair",
+   "pr": 1346,
+   "time": 1736775174,
+   "title": "chore: fix build (#1346)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b6dba07a372448bf12a556af393c0833d87c9acd",
+     "pr": null,
+     "hours_before": 8.6,
+     "title": "Test fixes"
+    },
+    {
+     "sha": "b359fd551b307b5c0ce8560c4ea0c81330b115ef",
+     "pr": null,
+     "hours_before": 8.8,
+     "title": "Fix yaml"
+    },
+    {
+     "sha": "378835f9fca5c7d3766e8e8107274d033fd3ec62",
+     "pr": null,
+     "hours_before": 8.8,
+     "title": "Fix yaml"
+    },
+    {
+     "sha": "f5cef17a589c6130535816862a28a1dfaeba18f3",
+     "pr": 1339,
+     "hours_before": 10.5,
+     "title": "[MASTRA-1307] Added util for Re-ranking vector query results"
+    },
+    {
+     "sha": "3e294bb2209942cb600f37bf4f983b48ab2541c2",
+     "pr": null,
+     "hours_before": 40.5,
+     "title": "Fix running example"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "aa4a5aedb80d8d6837bab8cbb2e301215d1ba3e9",
+   "group": "repair",
+   "pr": 13461,
+   "time": 1771958913,
+   "title": "fix(core): fix build error in embedding router doEmbed return type (#13461)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f03e794630f812b56e95aad54f7b1993dc003add",
+     "pr": 13369,
+     "hours_before": 0.7,
+     "title": "fix(core): ensure doEmbed returns warnings array for AI SDK v6 compatibility (#13369)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "30a4c295ca5a3075c32d88f294dcfc087018bc58",
+   "group": "repair",
+   "pr": 2661,
+   "time": 1740783857,
+   "title": "fix: mastra build due to esbuild not removing types (#2661)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bb4f4474749cb7bf37a5fa61f987023bf5963c59",
+     "pr": 1995,
+     "hours_before": 9.5,
+     "title": "Add support for commonjs (require) (#1995)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2dac591f8e6559de04e1f653af702ea57d169a3a",
+   "group": "repair",
+   "pr": 1108,
+   "time": 1734516842,
+   "title": "Fix dane build",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bc6426f88e00dce05e040d419489e5f3b1fb6d49",
+     "pr": 1103,
+     "hours_before": 15.8,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "7aedfebe506adeb7ed235e0830ea863166d9ced2",
+     "pr": 1096,
+     "hours_before": 17.1,
+     "title": "changeset"
+    },
+    {
+     "sha": "02786e7d872d7ab0aac128c52db6196b45795e9d",
+     "pr": 1089,
+     "hours_before": 19.8,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "5051c954ccef1500858be8ec2007b6adaae25f42",
+     "pr": 1086,
+     "hours_before": 20.9,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "e1600805d7139ea30fe6f8b3cf5fcb321c6c6f87",
+     "pr": 1080,
+     "hours_before": 22.1,
+     "title": "Turn dane into a CLI"
+    },
+    {
+     "sha": "2a98c879ee84882a97ad56e6fe0dd9c2cc552c8c",
+     "pr": 1047,
+     "hours_before": 27.6,
+     "title": "Dane"
+    },
+    {
+     "sha": "b017c3e4bf4d3cef8ea5258e29ba37e68adab923",
+     "pr": 1058,
+     "hours_before": 27.6,
+     "title": "chore: version packages (alpha)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "3278e857ba50b6f29c53bf80069d15b2d3accd60",
+   "group": "repair",
+   "pr": 26299,
+   "time": 1791408463,
+   "title": "fix(pg): build workflow snapshot indexes without blocking writes during init (#26299)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "26ba58b3c2306d895ac895c49160b384a52db84d",
+     "pr": 26135,
+     "hours_before": 20.3,
+     "title": "fix(pg): create schema in every database that shares a schemaName (#26135)"
+    },
+    {
+     "sha": "6bcfd4786b447b1aa2032ed97d9ed048b7cd917d",
+     "pr": 26130,
+     "hours_before": 20.9,
+     "title": "fix(pg): honor explicit ssl over sslmode= in standalone storage domains (#26130)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "cc4b83ba3387bf991de93e44c1b2dfeea42afe83",
+   "group": "repair",
+   "pr": 27739,
+   "time": 1792468622,
+   "title": "fix(deployer): mastra build fails for workspace packages only imported transitively (#27739)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "04ded0b7409b39008a1e4611c412ee80ee20993d",
+     "pr": 27708,
+     "hours_before": 1.8,
+     "title": "feat(deployer): support explicit pnpm workspace settings (#27708)"
+    },
+    {
+     "sha": "564b5cc4cc22f62640a84476cd87a480bde15172",
+     "pr": 27495,
+     "hours_before": 31.8,
+     "title": "test: fix stale assertions failing the alpha release unit suite (#27495)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "5297264f69ca9b7e9dc25e93f1b6f57a16368dd4",
+   "group": "repair",
+   "pr": 1994,
+   "time": 1740152992,
+   "title": "broken build (#1994)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b9ef5fdf269a63f216768a9653d9a0bfa667db34",
+     "pr": 1949,
+     "hours_before": 40.8,
+     "title": "Move client sdk to monorepo (#1949)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d9799808f9b060f40c5971301cdbe5f7453d0d66",
+   "group": "repair",
+   "pr": 21488,
+   "time": 1786726009,
+   "title": "fix: harden experiment artifact builds (#21488)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8873f9e2eb3dfd12ca613d1b94535afc1f1fc59e",
+     "pr": 21483,
+     "hours_before": 0.0,
+     "title": "fix(deployer): normalize externals across analysis phases (#21483)"
+    },
+    {
+     "sha": "0b4e99f44503d0c64def8ccd7498419010b79775",
+     "pr": 21478,
+     "hours_before": 17.3,
+     "title": "fix(cli): preserve build externals mode (#21478)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "bec3384ba93aae80ff4f1b0d775941a3332e2eee",
+   "group": "repair",
+   "pr": 24761,
+   "time": 1790124577,
+   "title": "test(playground): fix two playground tests failing unit CI shards (#24761)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b9e346e80927994ede61b0dd9bc7391e846fa6d2",
+     "pr": 24643,
+     "hours_before": 9.6,
+     "title": "feat(playground): consistent page layout — shell-owned spacing, PageLayout API, ActionRow, self-centering status states (#24643)"
+    },
+    {
+     "sha": "89b8005902259b7c53b4079787a4798262b83192",
+     "pr": 24567,
+     "hours_before": 31.8,
+     "title": "feat(studio): column sorting on every list page (#24567)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "0d2c9d38875517c5cfc3acc770ee2f6652e50810",
+   "group": "repair",
+   "pr": 14080,
+   "time": 1773151748,
+   "title": "fix lint (#14080)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "610c769cc12f16d542745f62657980e3b7d72709",
+     "pr": 14067,
+     "hours_before": 0.5,
+     "title": "feat: add dane-ai-mastra PR slash commands for automated CI actions (#14067)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "273face97c595d6c4a4c4e1ba730495fe53df8c9",
+   "group": "repair",
+   "pr": 5077,
+   "time": 1749712177,
+   "title": "Add error to build failure log (#5077)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b4ee34691399414910129ad161a3e47e6a01d1e8",
+     "pr": 4841,
+     "hours_before": 40.3,
+     "title": "Reintroduce --env flag for mastra dev, build (#4841)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "811b9134c89c3e34bd5a96d425144dc3e53b60f7",
+   "group": "repair",
+   "pr": null,
+   "time": 1733470366,
+   "title": "fix ci",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ec5c96b4ed0fbb67960efcf3b4482f81aebd089b",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "fix ci"
+    },
+    {
+     "sha": "db67cacb37783b7363973d4a4ca42cae3ba5e5ea",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "fix ci"
+    },
+    {
+     "sha": "024b16bbca62d202ced2655f9b95b39f892c5633",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "Test changeset"
+    },
+    {
+     "sha": "932048746bb85d36f202192da350957cc064466e",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "fix ci"
+    },
+    {
+     "sha": "0447d9e762c2516387a7aa30878f4df30234b829",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "fix ci"
+    },
+    {
+     "sha": "3cc22f82023b786a503cfed60c0db6941f6515e0",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "fix ci"
+    },
+    {
+     "sha": "895d373ca8e33eb5c27381631ee53e7b39240494",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "changesets"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "94fd1f0a5fb4a8b052cd845dcfbe3adbe74e7f31",
+   "group": "repair",
+   "pr": 30368,
+   "time": 1794611600,
+   "title": "test(core): catch bracket-form env writes and Windows paths in the isolation check (#30368)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d6f74ee48086d7fd6323f87d4da678026dea74e1",
+     "pr": 30308,
+     "hours_before": 9.4,
+     "title": "test(core): isolate tests that set env before their imports (#30308)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9dface2dbcd5cdf6f7fc298e6c79636bc9fcb3b7",
+   "group": "repair",
+   "pr": 1247,
+   "time": 1735830187,
+   "title": "fix docs build error",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e4b47f544e632324164d2daaeeec65e62b0ff50c",
+     "pr": 1246,
+     "hours_before": 1.2,
+     "title": "Kenny/futr 1172 llm cookbook examples"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "14e016760af5de847a16cfda30eb8411d09c61b2",
+   "group": "repair",
+   "pr": 6076,
+   "time": 1752871716,
+   "title": "Do not start telemetry if disabled and fix type error in DevBundler (#6076)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4f2e4baee589f9c4c871840b252b0244d715009c",
+     "pr": 5949,
+     "hours_before": 4.0,
+     "title": "Add source map option to bundler config (#5949)"
+    },
+    {
+     "sha": "24eb25cc476553de7049e29aa826133c7ca1d4f1",
+     "pr": 6068,
+     "hours_before": 5.2,
+     "title": "Provide fallback for extracted mastra options during bundling (#6068)"
+    },
+    {
+     "sha": "7983e53d7203767c87ca4125e38d400c7439a969",
+     "pr": 6033,
+     "hours_before": 33.2,
+     "title": "Revert \"Turn off installDependencies for cloudflare deployer build\" (#6033)"
+    },
+    {
+     "sha": "cbddd18c8b7f47cd3ccf6f0fcf2acd7af1dfcca0",
+     "pr": 6023,
+     "hours_before": 46.4,
+     "title": "Remove erroneous reassignment of `Mastra.prototype.#vectors` (#6023)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "85824d1d8eb6e85f16316d80edb452287093387f",
+   "group": "repair",
+   "pr": 21832,
+   "time": 1787107142,
+   "title": "fix(factory-ui): restore typecheck broken by optional buffering display-state flags (#21832)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "58c43d3f7cb2eeaeb8ac733ae71dde822348e588",
+     "pr": 21761,
+     "hours_before": 0.3,
+     "title": "refactor(agent-controller): derive the wire event types from the controller's events (#21761)"
+    },
+    {
+     "sha": "a77f8d4740d2178a74c41e4bf678b4fcd8fa0bb2",
+     "pr": 21739,
+     "hours_before": 15.4,
+     "title": "fix(agent-controller): stop dropping workspace errors and leaking session preferences over HTTP (#21739)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "fa9692afe2277b5e8cc11e52ee98375834bbc6fc",
+   "group": "repair",
+   "pr": 13760,
+   "time": 1772618204,
+   "title": "fix(mastracode): inline version at build time instead of requiring package.json (#13760)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "548da794ec1849719b9761a263b52738341727b1",
+     "pr": 13603,
+     "hours_before": 16.9,
+     "title": "feat(mastracode): auto-update prompt on session start (#13603)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d060e09cb1f457f4528dab752d6725adcf1a2c9a",
+   "group": "repair",
+   "pr": 31737,
+   "time": 1796029044,
+   "title": "fix(core): type-check a workflow .map() function's output against the next step (#31737)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c48d6c11aaf39db49716e95b3daa237e1af0a5d9",
+     "pr": 31036,
+     "hours_before": 1.2,
+     "title": "fix(core): release suspended workflow runs that are never resumed (#31036)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "def702ef5ce59f2714423180e386ff2743960f75",
+   "group": "repair",
+   "pr": 1002,
+   "time": 1733928760,
+   "title": "fix cli build server",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "24de81aba4fb21eed45d856ee782f313fd4d878b",
+     "pr": 987,
+     "hours_before": 18.5,
+     "title": "Expose memory APIs in mastra serve"
+    },
+    {
+     "sha": "10eeaad4c749325dbf5ce2dba3163c4fe1ce7f30",
+     "pr": 985,
+     "hours_before": 20.6,
+     "title": "Fix serve"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "c2f0f3c2b390577d16b76d306c7e1d6bdd73b563",
+   "group": "repair",
+   "pr": 26109,
+   "time": 1791313374,
+   "title": "fix(mastracode): stay in Build mode after a plan-started goal is done (#26109)",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "045d583852e55d0c1c518d2f5f9c33b48243cf7d",
+     "pr": 26069,
+     "hours_before": 5.1,
+     "title": "feat: switch controller model and thinking level together (#26069)"
+    },
+    {
+     "sha": "0a375986869049865023d765337db427b6e27436",
+     "pr": 25997,
+     "hours_before": 5.5,
+     "title": "feat!: make controller sessions single-model and move packs to TUI (#25997)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "71c38bf905905148ecd0e75c07c1f9825d299b76",
+   "group": "repair",
+   "pr": 13813,
+   "time": 1772667209,
+   "title": "fix(core): dynamic import execa to fix Cloudflare Workers builds (#13813)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0a8366b0a692fcdde56c4d526e4cf03c502ae4ac",
+     "pr": 13734,
+     "hours_before": 27.0,
+     "title": "fix(core): use execa for LocalProcessManager to fix spawn error handling and timeouts (#13734)"
+    },
+    {
+     "sha": "3790c7578cc6a47d854eb12d89e6b1912867fe29",
+     "pr": 13697,
+     "hours_before": 47.4,
+     "title": "fix(workspace): explicitly set stdio to pipe for detached spawn (#13697)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e20bc33c0a8153e1bc1c523bf2fd766c6c07e5ff",
+   "group": "repair",
+   "pr": null,
+   "time": 1736794234,
+   "title": "Fix build",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2d85312943f34afd55b22fe3c866f14dcfe532a6",
+     "pr": 1341,
+     "hours_before": 36.9,
+     "title": "Update Google Model Names"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ab90b7ffe34ba15bd594b075eafcfa1a3061017b",
+   "group": "repair",
+   "pr": 6244,
+   "time": 1753312903,
+   "title": "Fix lint (#6244)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3f8930753d311beaf4f4d4ffc7ba7b5bf1e48ccc",
+     "pr": 6091,
+     "hours_before": 4.4,
+     "title": "feat(server): improve registerApiRoute validation (#6091)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d95f0cde813061595e5418f0ea9ff277269ff336",
+   "group": "repair",
+   "pr": 18740,
+   "time": 1782912603,
+   "title": "fix(mesa): approve native build deps and add sidebar entry (#18740)",
+   "files": 21,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0334f708c4cb07a882412da14592b901ca6dd639",
+     "pr": 18643,
+     "hours_before": 3.8,
+     "title": "feat: add Apple container workspace sandbox (#18643)"
+    },
+    {
+     "sha": "6f578acba84930b406b2a0700b17cfdfaf5aae56",
+     "pr": 18653,
+     "hours_before": 17.6,
+     "title": "feat(memory): add observational memory extractors (#18653)"
+    },
+    {
+     "sha": "0ac14cea48e1b0a7857782153c78f7242fdf7e1a",
+     "pr": 18695,
+     "hours_before": 21.8,
+     "title": "feat(core): reusable createCodingAgent factory and buildBasePrompt (#18695)"
+    },
+    {
+     "sha": "ed3e42f86f452632bd42a01c8d0eb5c1067ee087",
+     "pr": 18690,
+     "hours_before": 24.1,
+     "title": "Auto-provision per-tenant Turso databases in deployed environments (#18690)"
+    },
+    {
+     "sha": "ee14cae244805783bde518a6142de28b744b169c",
+     "pr": 18609,
+     "hours_before": 24.9,
+     "title": "File-based agents: config, tools, skills, workspace seeding, and subagents alongside code-registered agents (#18609)"
+    },
+    {
+     "sha": "90aeb8b30d2b8cec0cdcc6cc2c3547c71452280f",
+     "pr": 18567,
+     "hours_before": 26.0,
+     "title": "feat(mastracode): WorkOS auth and GitHub App repo projects for the web UI (#18567)"
+    },
+    {
+     "sha": "f1c35e8c0c74e05b5f1697a65e22aaebb7923244",
+     "pr": 18669,
+     "hours_before": 27.7,
+     "title": "feat(mastracode): multi-provider voice STT with macOS native engine (#18669)"
+    },
+    {
+     "sha": "67518213be994a68fdb652460f91b3ea037e587c",
+     "pr": 18620,
+     "hours_before": 30.2,
+     "title": "MastraCode web chat: render via standard Mastra message parts (#18620)"
+    },
+    {
+     "sha": "58e287b1edaf978b13745a1795989cad3826e82b",
+     "pr": 17898,
+     "hours_before": 40.3,
+     "title": "feat(core): storage-backed suspended-run discovery for HITL approvals (#17898)"
+    },
+    {
+     "sha": "e62c108409dfd6a6cac0a48ec39c5cc81d24fd52",
+     "pr": 17937,
+     "hours_before": 47.4,
+     "title": "feat(mastracode): add Amazon Bedrock model provider (#17937)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "6aa61684613e33ce25bc5fec27f92a4f948d6057",
+   "group": "repair",
+   "pr": 17690,
+   "time": 1780958204,
+   "title": "fix: repair flaky CI tests (harness.tools unit + workflow stream e2e) (#17690)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e9cf1743b8438eaee6e8b6fd247628925585aad7",
+     "pr": 17534,
+     "hours_before": 11.0,
+     "title": "Refine Harness v1 session records and tools (#17534)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "040c7499f6bb145c5283980b5afbc194ceb78a39",
+   "group": "repair",
+   "pr": 18462,
+   "time": 1782391722,
+   "title": "fix(mcp): use get-port for test port allocation to fix CI flakiness (#18462)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5c0df776c40efa420f8c07a2f3ee66010296618e",
+     "pr": 17142,
+     "hours_before": 3.3,
+     "title": "refactor(auth): extract shared auth internals (#17142)"
+    },
+    {
+     "sha": "a368407010c8c1b34d349a2ad1506f5b01ed9301",
+     "pr": 18272,
+     "hours_before": 22.4,
+     "title": "feat(studio): add memory UI for threads and observational memory (#18272)"
+    },
+    {
+     "sha": "99cc14730bc11856d2a6028e9dda388ff418937a",
+     "pr": 18392,
+     "hours_before": 26.2,
+     "title": "feat(evals): add Quick Checks — composable micro-scorers (#18392)"
+    },
+    {
+     "sha": "1556acd04c6bb261778537e8ea48167e656bf250",
+     "pr": null,
+     "hours_before": 32.7,
+     "title": "chore: version - exit prerelease mode"
+    },
+    {
+     "sha": "975c59ae363ee275fc55062392e1ffd2cbccbd53",
+     "pr": 17836,
+     "hours_before": 41.1,
+     "title": "feat(core): make agentic-loop serialization-safe on the evented engine (#17836)"
+    },
+    {
+     "sha": "b92a08fc394ac577a64f46d5a847cec004a203ad",
+     "pr": 18365,
+     "hours_before": 47.0,
+     "title": "ci: add affected-tests job to run narrow test suite on PRs (#18365)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "d3e683438f16ea88629b1deebbfe8aed6dc361fa",
+   "group": "repair",
+   "pr": 6359,
+   "time": 1753738465,
+   "title": "Fix lint in core packages (#6359)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ff9c12567ea1861ca3689c9a26262b035e5179ec",
+     "pr": 5936,
+     "hours_before": 2.6,
+     "title": "feat(memory): enhance thread retrieval with sorting options in libsql and pg (#5624) (#5936)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "709aa2c7771e23308340bc66a7ceaac7f31d7d59",
+   "group": "repair",
+   "pr": 3098,
+   "time": 1742547277,
+   "title": "fix: fix rollup compiling with bundle externals (#3098)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "95c57453f07347983bac7b466b01abea1ed6ed25",
+     "pr": 3071,
+     "hours_before": 19.8,
+     "title": "Fix symlinks and externals in bundler (#3071)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "699c7d40ab295e4d0c35193eed8c78010f0dbfc1",
+   "group": "repair",
+   "pr": 3028,
+   "time": 1742317605,
+   "title": "fix(docs): remove warning at build time about svg props formats (#3028)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a0b47cbb7e465a4811cfd96bb3638c1310146048",
+     "pr": 3017,
+     "hours_before": 1.6,
+     "title": "Feat(docs): add changelog form to docs layout (#3017)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f2ab786c6743ff6df452e43000a56cfbfccf47c6",
+   "group": "repair",
+   "pr": 7019,
+   "time": 1756223301,
+   "title": "Fix packages/core lint (#7019)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f3cf399ab000ee85ebbc0875999f271599dd3431",
+     "pr": 7018,
+     "hours_before": 1.4,
+     "title": "WF type reorg (#7018)"
+    },
+    {
+     "sha": "ba82abe76e869316bb5a9c95e8ea3946f3436fae",
+     "pr": 6923,
+     "hours_before": 6.5,
+     "title": "Event based execution engine (#6923)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f041a95ae6e36336a1e88028ea002436fe14406b",
+   "group": "repair",
+   "pr": null,
+   "time": 1740161697,
+   "title": "fix tsc error",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5297264f69ca9b7e9dc25e93f1b6f57a16368dd4",
+     "pr": 1994,
+     "hours_before": 2.4,
+     "title": "broken build (#1994)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b833a8a042943ce6a3610e12c8896ae87eec296c",
+   "group": "repair",
+   "pr": 13743,
+   "time": 1772586984,
+   "title": "fix: CI test failures in memory and workflow tests (#13743)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ef839039e6fc1c659368ad45d1b76788487cb621",
+     "pr": 13735,
+     "hours_before": 3.3,
+     "title": "fix(ci): bump NODE_OPTIONS heap size to 8GB for mastra/core build (#13735)"
+    },
+    {
+     "sha": "2b42978baebdf6ddb01baccc9bf9e9b2709b0c1e",
+     "pr": 13736,
+     "hours_before": 3.3,
+     "title": "fix(ci): add internal/llm-recorder to Memory Tests build filter (#13736)"
+    },
+    {
+     "sha": "f9c150b7595ad05ad9cc9a11098e2944361e8c22",
+     "pr": 11755,
+     "hours_before": 13.4,
+     "title": "Added execution path and remove extra verbose logs (#11755)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "fab9b825414f4c66960ea45ff6ab68fce3463157",
+   "group": "repair",
+   "pr": 28577,
+   "time": 1793107435,
+   "title": "fix(docs): fail production builds when search or Ask AI credentials are missing (#28577)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fa064b8d3dca71019f238e1292529730875eb9bd",
+     "pr": 28573,
+     "hours_before": 1.4,
+     "title": "fix(docs): pass build-time env vars through turbo so search, Ask AI and analytics work (#28573)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d0b9c6e399deece2393e92d37abc95cf061a340f",
+   "group": "repair",
+   "pr": 16346,
+   "time": 1778231705,
+   "title": "fix(playground-ui): unbreak storybook build (codemirror lang-jinja missing peer deps) (#16346)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bbd28e410be911bcaaedc77d58abb897b5b54548",
+     "pr": 16245,
+     "hours_before": 10.5,
+     "title": "chore(deps): lock file maintenance (#16245)"
+    },
+    {
+     "sha": "b275631dc10541a482b2e2d4a3e3cfa843bd5fa1",
+     "pr": 16326,
+     "hours_before": 10.8,
+     "title": "Replace js-tiktoken with tokenx in mastra/core and mastracode (#16326)"
+    },
+    {
+     "sha": "c6eb39ea6dca381c6563cb240237fbe608e02f93",
+     "pr": 16207,
+     "hours_before": 17.1,
+     "title": "feat(a2a): support agent card signing and verification (#16207)"
+    },
+    {
+     "sha": "9f1741080def23d42ee50b39887a385ae316a3c6",
+     "pr": 16126,
+     "hours_before": 17.7,
+     "title": "chore(deps): update ai sdk (#16126)"
+    },
+    {
+     "sha": "d1fdbd012add5623cb7e6b7f882b605ab358bbb4",
+     "pr": 16176,
+     "hours_before": 35.5,
+     "title": "feat(core): add provider-boundary prompt processor hook (#16176)"
+    },
+    {
+     "sha": "c48076ee21d3c205902c7ab1737459d92e490744",
+     "pr": 16262,
+     "hours_before": 44.9,
+     "title": "Traces list virtualization (#16262)"
+    },
+    {
+     "sha": "8275db30afaa9ca99ab40d55041dec95b9393032",
+     "pr": 16258,
+     "hours_before": 46.2,
+     "title": "chore(playground): add opt-in react-grab dev tool (#16258)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "4809a81ba55bbf2cff994277bd9b98c74a7ccdcb",
+   "group": "repair",
+   "pr": 30500,
+   "time": 1794831366,
+   "title": "test(ui): fix main-red autosave test and flaky UI Retry/theme tests (#30500)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "12f79652cf16193febe8952b664927a70b295202",
+     "pr": 30438,
+     "hours_before": 13.7,
+     "title": "feat(playground-ui): pick every remaining interface icon from Central Icons (#30438)"
+    },
+    {
+     "sha": "1100a41fb723b3ebb96116481580ae95e0f1071a",
+     "pr": 29934,
+     "hours_before": 33.8,
+     "title": "feat(playground-ui): switch interface icons to Central Icons (#29934)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "bd1fca831d15654d3802f7d957533234e125ca9a",
+   "group": "repair",
+   "pr": 30003,
+   "time": 1794371538,
+   "title": "fix(deployer): build and serve file-based agents with CloudflareDeployer (#30003)",
+   "files": 16,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c87d691190b93ac57a7ce14d0113370855be359f",
+     "pr": 29158,
+     "hours_before": 32.2,
+     "title": "test(e2e): split the monorepo e2e suite into four files so they run in parallel (#29158)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "255fc565b1374d8cb4b771899b4ec3a6cf769e18",
+   "group": "repair",
+   "pr": 1581,
+   "time": 1738013454,
+   "title": "fix create mastra build (#1581)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "215a1c2973a40bb71e14c01c9cca81ffb22eaafd",
+     "pr": 1574,
+     "hours_before": 1.1,
+     "title": "Fix bad cli create starter files (#1574)"
+    },
+    {
+     "sha": "932d86c1a51a31a86199c2fa9dc1e9fcdeda232e",
+     "pr": 1561,
+     "hours_before": 5.3,
+     "title": "fix create mastra build (#1561)"
+    },
+    {
+     "sha": "04434b6c425f464a3b7776817e43017d9634d52f",
+     "pr": 1556,
+     "hours_before": 11.2,
+     "title": "fix create mastra (#1556)"
+    },
+    {
+     "sha": "b425845a79214d25e46c473b9db0862b61ff2664",
+     "pr": 1542,
+     "hours_before": 38.2,
+     "title": "Execa logger and bringing logger to cli (#1542)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "df54c91d0de9fe3d4ca43fff52ab65731d3f2e3e",
+   "group": "repair",
+   "pr": 23062,
+   "time": 1788525456,
+   "title": "fix(playground): fix typecheck failure in thread rail turns hook (#23062)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "74df887cc8174db7888aa29f0309eafa36463279",
+     "pr": 23006,
+     "hours_before": 0.5,
+     "title": "feat(playground): advanced thread view with side-by-side traces and span details (#23006)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "46ce164dde075f6c53b7fb96133a7ec71cc57188",
+   "group": "repair",
+   "pr": 30148,
+   "time": 1794488936,
+   "title": "fix(factory): recover stuck environment builds and rebuild on saved changes (#30148)",
+   "files": 17,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e1753c71998a5b24e220c44767a2cb1b8ff03b40",
+     "pr": 29981,
+     "hours_before": 4.4,
+     "title": "feat(factory): stop a card's sandbox as soon as its context is done (#29981)"
+    },
+    {
+     "sha": "e60ea1f681f37a28b17f9bd0ad03467e37f8c830",
+     "pr": 30135,
+     "hours_before": 11.9,
+     "title": "fix(factory): rebuild environment templates on push for Platform GitHub (#30135)"
+    },
+    {
+     "sha": "8ea9c0e552218ab79f9817b49b1b9303f02ce7f8",
+     "pr": 30101,
+     "hours_before": 13.9,
+     "title": "fix(factory): surface incomplete working-phase runs instead of marking them successful (#30101)"
+    },
+    {
+     "sha": "47dfae5d3a1d76d5b6ef66494279909c83d66eab",
+     "pr": 30093,
+     "hours_before": 16.5,
+     "title": "fix(factory): mint GitHub tokens ten repositories at a time (#30093)"
+    },
+    {
+     "sha": "e2638721effc9b3f4d02b79e383e98d9d11fc23b",
+     "pr": 30025,
+     "hours_before": 29.5,
+     "title": "fix(factory): stop holding boot for the bound-thread reconcile (#30025)"
+    },
+    {
+     "sha": "2c4f13b0e5e33f2abb3f66366e4d016797acdf64",
+     "pr": 29979,
+     "hours_before": 30.8,
+     "title": "Avoid timeouts when switching running-session models (#29979)"
+    },
+    {
+     "sha": "d41d7ac33d29fa71ae8cd37d3af5e52b31b5c277",
+     "pr": 28037,
+     "hours_before": 33.5,
+     "title": "feat(mastracode): approving a plan starts it as a goal (#28037)"
+    },
+    {
+     "sha": "2d16c84823139420e6757f9e247d5a3f5061d37b",
+     "pr": 29923,
+     "hours_before": 36.9,
+     "title": "feat(factory): Factory-wide sandbox environment variables (#29923)"
+    },
+    {
+     "sha": "8d4f090107c7076e96735592b8de35da602d2eed",
+     "pr": 29062,
+     "hours_before": 38.0,
+     "title": "Factory: replace work-item comments with a card description (#29062)"
+    },
+    {
+     "sha": "745b5705bd8e01528fc252a190009e2be8e8ab18",
+     "pr": 29901,
+     "hours_before": 38.9,
+     "title": "feat(factory): new projects' Work has no Triage; Factory adds Work only to a project with no boards (#29901)"
+    },
+    {
+     "sha": "4167950dadb423d2e98dc9126626384bb8cdc74c",
+     "pr": 29777,
+     "hours_before": 44.7,
+     "title": "feat(factory): refresh open boards from the feed stream instead of polling (#29777)"
+    }
+   ],
+   "same_files_total": 11
+  },
+  {
+   "sha": "51c677ec1600cebf3e1afcd91e73251bf0955ae5",
+   "group": "repair",
+   "pr": 12917,
+   "time": 1770768536,
+   "title": "fix(core): prevent typecheck project from running all test files (#12917)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "13084714bf34d7684c891367f6255c6835bfbadd",
+     "pr": 12662,
+     "hours_before": 38.7,
+     "title": "refactor: reorganize core tests and namespace vitest projects across monorepo (#12662)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "32d15ec5f34616d4bd4988b68dda50bd3f7eb41e",
+   "group": "repair",
+   "pr": 1696,
+   "time": 1738688275,
+   "title": "Fix cloudflare deployer package build (#1696)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e27fe696320ef947a625fc8fe03d0123c158f13c",
+     "pr": 1690,
+     "hours_before": 1.1,
+     "title": "deployer fixes and allow change dir (#1690)"
+    },
+    {
+     "sha": "38b7f667df6677034064158b86a3e7e3ff1533d7",
+     "pr": 1644,
+     "hours_before": 2.1,
+     "title": "Setup one-file bundling (#1644)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "13ff77ec11a694930056ef6a85f0ab4c096ca8a7",
+   "group": "repair",
+   "pr": 1173,
+   "time": 1735309590,
+   "title": "fix: build error",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "73eb41e34eef765c691be759dde4a8322905a99a",
+     "pr": 1106,
+     "hours_before": 2.7,
+     "title": "Travel App Example"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5e02ab789c6e5f231ac50457b41b10292293cd54",
+   "group": "repair",
+   "pr": 22059,
+   "time": 1787362898,
+   "title": "fix(e2e): unblock CI by signaling the server directly in the SIGTERM drain test (#22059)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7c60df5c7872343fbac5c3e5b1175c8076a5abfd",
+     "pr": 21996,
+     "hours_before": 26.5,
+     "title": "fix(core): stop persisting mastra__authToken in cleartext in durable state (#21996)"
+    },
+    {
+     "sha": "b6a771ef23d203ddb348efca8065eff65def8191",
+     "pr": 21990,
+     "hours_before": 28.7,
+     "title": "feat(deployer): add configurable graceful shutdown (#21990)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f5af51c52d5bffac6717643e7367ce99a9fe967d",
+   "group": "repair",
+   "pr": 27472,
+   "time": 1792340276,
+   "title": "fix(cli): build with clack/prompts 1.8.1 cancel types (#27472)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "36bc3222c1c100893eb9f9e13a72c2c8505d0fc4",
+     "pr": 27229,
+     "hours_before": 47.1,
+     "title": "feat(cli): tag platform logins with the CLI entry point (#27229)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "fe75a23f72d71e1ae4c9c8c093b719aa60f5e58b",
+   "group": "repair",
+   "pr": 27665,
+   "time": 1792421386,
+   "title": "fix(playground): resolve lint and schema type errors (#27665)",
+   "files": 20,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d95a821e903f7883b5fadfee5c7f59809d66cfb8",
+     "pr": 27321,
+     "hours_before": 0.8,
+     "title": "feat(observability): group and filter traces by root span name and type (#27321)"
+    },
+    {
+     "sha": "7433aedc1808abae755b7562533a59914d71aa06",
+     "pr": 27655,
+     "hours_before": 1.3,
+     "title": "feat(playground): polish datasets and experiments comparison UX (#27655)"
+    },
+    {
+     "sha": "3d6bafda8994d4e2d1b39436835be477d1829c08",
+     "pr": 27640,
+     "hours_before": 3.9,
+     "title": "refactor(ui): remove unnecessary type assertions and enforce lint rule (#27640)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "f1bbc941934a4806f5512b3fb1507c77420336b1",
+   "group": "repair",
+   "pr": 11237,
+   "time": 1765995332,
+   "title": "forward-port mem-leak fixes from 0.x to main (#11237)",
+   "files": 10,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8c8e694bec9fd40d3053824a92f7318df765535d",
+     "pr": null,
+     "hours_before": 43.0,
+     "title": "update observability to use internal packages"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7c4dd6ac4d6276673ccb1dc0f130cbbd1a8e997b",
+   "group": "repair",
+   "pr": 6744,
+   "time": 1755155283,
+   "title": "chore(docs): Fix build (#6744)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "029bf94f4faa0e315e7284f78c3a3afef166ed46",
+     "pr": 6708,
+     "hours_before": 15.3,
+     "title": "docs: stream vnext clarification (#6708)"
+    },
+    {
+     "sha": "1c5bba7466d05869f54978626f1ce9461c638036",
+     "pr": 6711,
+     "hours_before": 29.6,
+     "title": "paul/grwth-643-workflow-runs-references (#6711)"
+    },
+    {
+     "sha": "66dabc7e06e47f3bd2d261fc051051c7b4685cc1",
+     "pr": 6692,
+     "hours_before": 40.2,
+     "title": "paul/grwth-619-api-references (#6692)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "cbb7c05d43718a57a48e600542efdb9db809d458",
+   "group": "repair",
+   "pr": 27057,
+   "time": 1792191471,
+   "title": "fix(deployer): support mastra build for workspace packages without a version (#27057)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f035c28eac750f0823ca60b12897129ed2765051",
+     "pr": 26112,
+     "hours_before": 1.3,
+     "title": "fix(hono): require authentication for agent browser stream routes (#26112)"
+    },
+    {
+     "sha": "18c213722066a3bae851a5c807f4db0d11fe56a4",
+     "pr": 27303,
+     "hours_before": 2.3,
+     "title": "fix(deployer): support raw-TS workspace packages imported from apiRoutes in mastra dev (#27303)"
+    },
+    {
+     "sha": "12407df9e6bd2f82cd27533bd4a9aa8057b97f2e",
+     "pr": 27198,
+     "hours_before": 2.3,
+     "title": "fix(core,deployer): drop gray-matter and find-workspaces to clear npm audit findings (#27198)"
+    },
+    {
+     "sha": "8c2d5164714a27e720d898da612da6054a88ef91",
+     "pr": 26986,
+     "hours_before": 7.2,
+     "title": "feat(core): report model token usage from each server process (#26986)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "461ee61237cd83e89e120fc5ee7e98eb30e1587a",
+   "group": "repair",
+   "pr": 28139,
+   "time": 1792680509,
+   "title": "fix: repair build and test failures surfaced by the release-PR run (#28139)",
+   "files": 23,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5d403b6fb445bb41c5ce8534c021ebe27b880298",
+     "pr": 28012,
+     "hours_before": 1.9,
+     "title": "chore(deps): update google cloud (#28012)"
+    },
+    {
+     "sha": "d73dc0cef1f37afff61c47b8c24f92b2b6121a5b",
+     "pr": 28008,
+     "hours_before": 2.0,
+     "title": "chore(deps): update dependency wrangler to ^4.151.2 (#28008)"
+    },
+    {
+     "sha": "9b1ee0d4e1c0b891ef84dd3ae3b819bdb90e11cb",
+     "pr": 28129,
+     "hours_before": 2.1,
+     "title": "fix lockfile (#28129)"
+    },
+    {
+     "sha": "c512e3768944818a7be67ebbab3c4cad69be8e82",
+     "pr": 27991,
+     "hours_before": 2.1,
+     "title": "chore(deps): update dependency turbo to ^2.11.9 (#27991)"
+    },
+    {
+     "sha": "5a6a27ab1d7759ca2a16c0c7eb5d4a8073fd1a74",
+     "pr": 28035,
+     "hours_before": 2.2,
+     "title": "fix: repair test failures surfaced by the full release-PR test run (#28035)"
+    },
+    {
+     "sha": "40a522c14226d6bcd719aa91dc5ccc2bafa37198",
+     "pr": 27997,
+     "hours_before": 2.3,
+     "title": "chore(deps): update build tools (#27997)"
+    },
+    {
+     "sha": "785016940e2fa500a8c32e460f564f5780eb6708",
+     "pr": 28106,
+     "hours_before": 3.2,
+     "title": "fix(deployer): treat a root app as a workspace package when declared (#28106)"
+    },
+    {
+     "sha": "66da6af573224af3daeb8767cddbd6112ad2c5e4",
+     "pr": 25569,
+     "hours_before": 3.3,
+     "title": "feat(mcp): generate TypeScript types from MCP tool schemas (#25569)"
+    },
+    {
+     "sha": "6338514d87a00247ad0c71dabdf7303d0151ca71",
+     "pr": 28116,
+     "hours_before": 3.6,
+     "title": "fix: repair test failures surfaced by the full release-PR test run (#28116)"
+    },
+    {
+     "sha": "f3bc1caddb161453f8e2636fd0fc96d9b60e2719",
+     "pr": 28019,
+     "hours_before": 5.7,
+     "title": "feat(factory): make the Factory MCP endpoint work with Claude and ChatGPT connectors (#28019)"
+    },
+    {
+     "sha": "be5c9292ac6d4beb7f1020d0dc745edd18842f3d",
+     "pr": 28050,
+     "hours_before": 11.9,
+     "title": "fix(core): persist sub-agent suspensions after OM cold resume (#28050)"
+    },
+    {
+     "sha": "17a574679bb01c8ca5dc6074f2f673a5b90c0cfd",
+     "pr": 26928,
+     "hours_before": 17.7,
+     "title": "feat(playground): Studio Connections page + end-user connect flow (#26928)"
+    }
+   ],
+   "same_files_total": 37
+  },
+  {
+   "sha": "e07afdc8434173dd67cb85b1dcbd139fb0a3e626",
+   "group": "repair",
+   "pr": 20323,
+   "time": 1785321277,
+   "title": "fix(playground): limit Studio preview build concurrency (#20323)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "79947cc8e9de93963f4ca874d4e0b0885d6991d1",
+     "pr": 20237,
+     "hours_before": 26.7,
+     "title": "fix: make the studio preview Vercel build self-contained and move it into the playground package (#20237)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3cc22f82023b786a503cfed60c0db6941f6515e0",
+   "group": "repair",
+   "pr": null,
+   "time": 1733469646,
+   "title": "fix ci",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "895d373ca8e33eb5c27381631ee53e7b39240494",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "changesets"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "84345549e61dff1dc4263a1d411eaf7c9d7dda62",
+   "group": "repair",
+   "pr": 14226,
+   "time": 1773337096,
+   "title": "fix: resolve build type errors across core, mcp, and deployer packages (#14226)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5b7d58b8ed7ea61335289d2ed5d8f307d6b49747",
+     "pr": 13654,
+     "hours_before": 2.0,
+     "title": "feat(cli): add dev session duration, package manager, and component tracking (#13654)"
+    },
+    {
+     "sha": "cddf895532b8ee7f9fa814136ec672f53d37a9ba",
+     "pr": 13087,
+     "hours_before": 27.8,
+     "title": "Add User-Agent header for Anthropic API calls (#13087)"
+    },
+    {
+     "sha": "b9a77b951fa6422077080b492cce74460d2f8fdd",
+     "pr": 13959,
+     "hours_before": 27.8,
+     "title": "fix(mcp): forward stderr and cwd options in connectStdio() (#13959)"
+    },
+    {
+     "sha": "45c31122666a0cc56b94727099fcb1871ed1b3f6",
+     "pr": 13274,
+     "hours_before": 28.7,
+     "title": "feat: mcp tool tracing (#13274)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "eed49970137ca0e7611c6cf2616670c9c2224221",
+   "group": "repair",
+   "pr": 20303,
+   "time": 1785249091,
+   "title": "fix: resolve alpha storage and prune CI failures (#20303)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0dca9d0b1356024a53b72ea6f040db528b126caa",
+     "pr": 19991,
+     "hours_before": 22.5,
+     "title": "feat(memory): add metadata filters to message history (#19991)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "471ed07dab2485b2a01062df3d0c5e031f671a2b",
+   "group": "repair",
+   "pr": 1099,
+   "time": 1734456870,
+   "title": "fix root build",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "65fc77a1ded9ada28445c5b6f729f99847d96853",
+     "pr": 1097,
+     "hours_before": 0.3,
+     "title": "Fix dane publish"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9701b2ae0554792786a5ba57b7f037cdccc69510",
+   "group": "repair",
+   "pr": 14024,
+   "time": 1773079822,
+   "title": "fix main (#14024)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b8837ee77e2e84197609762bfabd8b3da326d30c",
+     "pr": 14020,
+     "hours_before": 0.8,
+     "title": "Add requestContext snapshot to tracing spans (#14020)"
+    },
+    {
+     "sha": "8296332de21c16e3dfc3d0b2d615720a6dc88f2f",
+     "pr": 13827,
+     "hours_before": 1.0,
+     "title": "fix: forward requestContext to processor-returned tools (#12967) (#13827)"
+    },
+    {
+     "sha": "17c4145166099354545582335b5252bdfdfd908b",
+     "pr": 12238,
+     "hours_before": 1.3,
+     "title": "feat: Add Standard Schema support with Zod v3/v4 compatibility (#12238)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "fc5bb8c79bd954ecca1b2032759ac8b07c4d763c",
+   "group": "repair",
+   "pr": 19965,
+   "time": 1784734187,
+   "title": "chore: apply prettier formatting to env.test.ts (fix main lint:format) (#19965)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "40ae860a674e7ee383a02c1f990d1e050619d5e4",
+     "pr": 19945,
+     "hours_before": 0.2,
+     "title": "feat(create-factory): provision platform project, API key, and Neon DB (#19945)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3bde04830fcf8456d9468a1a16b1b3198abc26ee",
+   "group": "repair",
+   "pr": 11539,
+   "time": 1767623379,
+   "title": "fix(ci): Add build:docs to turbo config (#11539)",
+   "files": 71,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "362d0e89a5fea95a36cca8d554bf2b4ed871d1cc",
+     "pr": 11605,
+     "hours_before": 0.0,
+     "title": "refactor(stores): replace axios with native fetch in couchbase and dynamodb (#11605)"
+    },
+    {
+     "sha": "a493986bc862fac8052a10452a4c249865063765",
+     "pr": 11593,
+     "hours_before": 0.3,
+     "title": "chore(deps): update dependency upstash/redis to ^1.36.0 (#11593)"
+    },
+    {
+     "sha": "416dd4cab0a93fdd9db961641b4ad63aa6e8afdc",
+     "pr": 11597,
+     "hours_before": 1.6,
+     "title": "chore(deps): update dependency hono to ^4.11.3 (#11597)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "69f61015c19a5b982756789125b8b2c8f0354178",
+   "group": "repair",
+   "pr": 4673,
+   "time": 1749137237,
+   "title": "fix: show tool import error on server start (#4673)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f1f1f1bd1c7c80472d30360905f47c85da2b1d8b",
+     "pr": 4706,
+     "hours_before": 0.9,
+     "title": "Taofeeq/mastra 3672 add basic filtering capabilities to logs (#4706)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3ada2dadb4a777f909720aee599a422218995267",
+   "group": "repair",
+   "pr": 13752,
+   "time": 1772621703,
+   "title": "fix: resolve memory test CI failures (fastembed race condition, mock embedder, working memory models) (#13752)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "159ff3f9afc2f82439f6c9795f933712c3c96142",
+     "pr": 13749,
+     "hours_before": 7.9,
+     "title": "fix: memory-usage mock embedder and working-memory model upgrade (#13749)"
+    },
+    {
+     "sha": "b833a8a042943ce6a3610e12c8896ae87eec296c",
+     "pr": 13743,
+     "hours_before": 9.6,
+     "title": "fix: CI test failures in memory and workflow tests (#13743)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "81d13836fe81c5f02a86e6f40416005898a405ba",
+   "group": "repair",
+   "pr": 7585,
+   "time": 1757430727,
+   "title": "fix(agent-builder,server): Adjust build output (#7585)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ca1cdb9ee15b9e493276db2b5ff9649cd99fb939",
+     "pr": 7612,
+     "hours_before": 2.1,
+     "title": "chore(deps): update dependency inngest to ^3.40.2 (#7612)"
+    },
+    {
+     "sha": "087e661b1b2fd8472dc124ff538cca2a35da0827",
+     "pr": 7500,
+     "hours_before": 20.4,
+     "title": "chore(deps): update dependency electrodb to ^3.4.5 (#7500)"
+    },
+    {
+     "sha": "8c20b38fa685c43eae35c5c8df90916b968ad420",
+     "pr": 7602,
+     "hours_before": 20.5,
+     "title": "chore(deps): update dependency babel/types to ^7.28.4 (#7602)"
+    },
+    {
+     "sha": "0f7b8c0c22d2a677a0f71c35ad1bc2d60b063d39",
+     "pr": 7527,
+     "hours_before": 23.3,
+     "title": "chore(deps): update dependency modelcontextprotocol/sdk to ^1.17.5 (#7527)"
+    },
+    {
+     "sha": "ef3fd0a215bfee513afc411291996e0ae50027b8",
+     "pr": 7493,
+     "hours_before": 25.1,
+     "title": "chore: version packages (alpha) (#7493)"
+    },
+    {
+     "sha": "fa9cb77d7a3d5844d8ddf8b641ce6836979216ec",
+     "pr": 7582,
+     "hours_before": 25.4,
+     "title": "chore(repo): Use changesets-changelog-github-local (#7582)"
+    },
+    {
+     "sha": "7cabac2dbc587f6087954877153173a517fc88df",
+     "pr": 7537,
+     "hours_before": 42.5,
+     "title": "chore(deps): update dependency storybook/addon-docs to ^9.1.4 (#7537)"
+    },
+    {
+     "sha": "6d6e5dd00edd5f4d2f310d347c615aef3ed7f609",
+     "pr": 7544,
+     "hours_before": 42.5,
+     "title": "chore(deps): update dependency fs-extra to ^11.3.1 (#7544)"
+    },
+    {
+     "sha": "694d448d0cce95d20fe652d95853a1aecc086c14",
+     "pr": 7554,
+     "hours_before": 42.6,
+     "title": "chore(deps): update dependency types/semver to ^7.7.1 (#7554)"
+    },
+    {
+     "sha": "f98a07e81995964fc0de7dbda2221fcbcc88e72c",
+     "pr": 7546,
+     "hours_before": 42.6,
+     "title": "chore(deps): update dependency types/mssql to ^9.1.8 (#7546)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "ad1a04ff193ce66ca91f5d60ea4c54db398f4bbd",
+   "group": "repair",
+   "pr": 31701,
+   "time": 1795752726,
+   "title": "test(core): fix subscribeThread tests failing on main (#31701)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d2ac0b705c184143ae9af79ffad282fbdd90fc6f",
+     "pr": 27460,
+     "hours_before": 12.2,
+     "title": "feat(core): add AgentChannels.subscribeThread for bot-initiated chat threads (#27460)"
+    },
+    {
+     "sha": "a5c02433cd7b89b7d7b807dd662d5f06f51ce400",
+     "pr": 31619,
+     "hours_before": 13.5,
+     "title": "test(core): remove 29 tests that repeat another test (#31619)"
+    },
+    {
+     "sha": "ad3d59f4a7c3557e3871b047ee48075a84731698",
+     "pr": 31573,
+     "hours_before": 25.4,
+     "title": "feat(core): channel reply mode and thread links as adapter options (#31573)"
+    },
+    {
+     "sha": "7e1eab088a61f88cd7875bf50118ff3223b5efd7",
+     "pr": 31091,
+     "hours_before": 37.7,
+     "title": "feat(channels): Continue button on Slack run error cards (#31091)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "0e7d7f47c930e5442a54d0723d3ad350ebfb9f98",
+   "group": "repair",
+   "pr": 20059,
+   "time": 1784770649,
+   "title": "chore(mastracode-web): fix prettier formatting failing lint on main (#20059)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "651f66083d3d1b66b3ab2a4e5df2274d562d60ca",
+     "pr": 20051,
+     "hours_before": 0.1,
+     "title": "feat(mastracode-web): onboarding redirects, GitHub App fallback, and per-project session scope (#20051)"
+    },
+    {
+     "sha": "bd636fa1065b219273568b6f1534962815fef295",
+     "pr": 20054,
+     "hours_before": 0.2,
+     "title": "feat(factory): GitHub PAT settings for sandbox gh CLI auth (#20054)"
+    },
+    {
+     "sha": "d0bcae9dc633d64f886acc524c8da4aa9b357a84",
+     "pr": 19972,
+     "hours_before": 3.6,
+     "title": "feat(mastracode): polish Factory kanban cards (#19972)"
+    },
+    {
+     "sha": "ac71bb0ca8eee2b5dae39a8ceaac0ff7c58696bb",
+     "pr": 20008,
+     "hours_before": 4.4,
+     "title": "Resolve factories from the server in MastraCode web (#20008)"
+    },
+    {
+     "sha": "49ad851d1ee5cf86264a1027cb5e9b5d219ec0ad",
+     "pr": 19979,
+     "hours_before": 8.2,
+     "title": "fix(factory): restore autonomous platform runtime (#19979)"
+    },
+    {
+     "sha": "731b6d586d361e2532b533900f9f796580f43f8a",
+     "pr": 19978,
+     "hours_before": 8.7,
+     "title": "refactor(mastracode): scope factory routes by id (#19978)"
+    },
+    {
+     "sha": "3d6e539272eb2ea0407034605ee1906b3be06b39",
+     "pr": 19866,
+     "hours_before": 12.2,
+     "title": "feat(factory): new mastra/factory package owning Software Factory storage domains (#19866)"
+    },
+    {
+     "sha": "fab20ff2dd09ab6563132cff696f38c6d3269afe",
+     "pr": 19941,
+     "hours_before": 13.1,
+     "title": "feat(mastracode): polish Factory web experience (#19941)"
+    },
+    {
+     "sha": "95f1e75c296976bc525aa2c84a5e19993650ac9b",
+     "pr": 19900,
+     "hours_before": 15.1,
+     "title": "feat(mastracode): refine web interface (#19900)"
+    },
+    {
+     "sha": "460e9838c81874978602e9c8bc2580dafcff7586",
+     "pr": 19924,
+     "hours_before": 15.8,
+     "title": "feat(mastracode-web): streamline factory onboarding (#19924)"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "78eb3af19f19b9b52481b160958828a39910b899",
+   "group": "repair",
+   "pr": null,
+   "time": 1735606743,
+   "title": "Fix build command",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fa29059a56fd91ce44e510143e91a0b08696e891",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "Fix active tag"
+    },
+    {
+     "sha": "4d8ded3c3d54eb70477b33df1f9c6437a6189f07",
+     "pr": null,
+     "hours_before": 0.5,
+     "title": "dane workflow for release"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "49b76bfacb80522c5360e257b77dc45f84a44067",
+   "group": "repair",
+   "pr": null,
+   "time": 1733471364,
+   "title": "fix ci",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "811b9134c89c3e34bd5a96d425144dc3e53b60f7",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "fix ci"
+    },
+    {
+     "sha": "ec5c96b4ed0fbb67960efcf3b4482f81aebd089b",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "fix ci"
+    },
+    {
+     "sha": "024b16bbca62d202ced2655f9b95b39f892c5633",
+     "pr": null,
+     "hours_before": 0.4,
+     "title": "Test changeset"
+    },
+    {
+     "sha": "895d373ca8e33eb5c27381631ee53e7b39240494",
+     "pr": null,
+     "hours_before": 0.5,
+     "title": "changesets"
+    },
+    {
+     "sha": "7419235f61ff80ad33df7c5f125e97b3eebd8996",
+     "pr": 923,
+     "hours_before": 0.8,
+     "title": "Engine part 2"
+    },
+    {
+     "sha": "9fcce0f61c3bdf45ee36ba0b7d8eb1673a20adc8",
+     "pr": 904,
+     "hours_before": 8.1,
+     "title": "vercel/cloudflare/netlify deploy"
+    },
+    {
+     "sha": "cc102ed7e5694e9eb70c9e116736a8a9652df029",
+     "pr": 915,
+     "hours_before": 9.4,
+     "title": "Kenny/futr 946 minor update to cli index and relation files"
+    },
+    {
+     "sha": "12467b28d3a2fd193fb3fd9142f96e695d5c1310",
+     "pr": 917,
+     "hours_before": 17.9,
+     "title": "ifedayo/futr-945-configurable-retry-delay-and-timeout"
+    },
+    {
+     "sha": "13878041f3653b9bd88487a2fb8e8bd053bbde80",
+     "pr": 914,
+     "hours_before": 23.3,
+     "title": "Joshua/futr 890 create tools debugging section in docs"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "bc1684a07cde01914eba557a32648518f80df73c",
+   "group": "repair",
+   "pr": 6885,
+   "time": 1755729932,
+   "title": "Fix lint (#6885)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dfb91e9d7459a77540aedccfb67aab53308c8172",
+     "pr": 6884,
+     "hours_before": 0.1,
+     "title": "Server handlers (#6884)"
+    },
+    {
+     "sha": "57f70198476e147868ad626e8da9951c9a845367",
+     "pr": 6881,
+     "hours_before": 0.8,
+     "title": "Add model version to agents handler (#6881)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "09eb0124650bd5bca00b7d25b3a2c6db4fe61d72",
+   "group": "repair",
+   "pr": 29649,
+   "time": 1794018924,
+   "title": "fix(factory-ui): fix main's Factory UI build by importing the Platform URL from its new home (#29649)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "99e0cea5c80f9419f3bcb612bb2b2e6c4af5dcb8",
+     "pr": 28756,
+     "hours_before": 4.8,
+     "title": "feat(factory): give sessions the Platform project's Mastra Connect tools and a host tools option (#28756)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7f72ef5854811e63869e35f3863be37c1ef3a64b",
+   "group": "repair",
+   "pr": 31504,
+   "time": 1795621301,
+   "title": "fix(factory-ui): fix the tests failing on main (#31504)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8684f0c40179fa2d569b402466a04c656cc88e58",
+     "pr": 31397,
+     "hours_before": 2.8,
+     "title": "feat(factory): deprecate more than one Factory project per organization (#31397)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "fd4a1d7fa49be5e2633e95caa5442599bbbe446f",
+   "group": "repair",
+   "pr": 2879,
+   "time": 1741704400,
+   "title": "fix cjs builds (#2879)",
+   "files": 100,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dbd9f2d7111ada4420ea99a3360732e13cb0229c",
+     "pr": 2868,
+     "hours_before": 4.2,
+     "title": "Taofeeq/mastra 2183 no visual distinction in conditional steps of a workflow (#2868)"
+    },
+    {
+     "sha": "89eaf9620660a7561e718f2b8768b650a3b0a606",
+     "pr": 2875,
+     "hours_before": 14.8,
+     "title": "chore: version packages (alpha) (#2875)"
+    },
+    {
+     "sha": "edaaa4343822670d238f9dcf09edf0a5e69cfbf7",
+     "pr": 2864,
+     "hours_before": 16.5,
+     "title": "chore: version packages (alpha) (#2864)"
+    },
+    {
+     "sha": "dd7a09a01df29258bb58667e82aed8426ec27ec1",
+     "pr": 2845,
+     "hours_before": 16.7,
+     "title": "feat(mastra/mcp): MCPConfiguration class (#2845)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "a4c848530728078fc21423ec1caea5a0ff79c191",
+   "group": "repair",
+   "pr": 21096,
+   "time": 1786295151,
+   "title": "Repair the lockfile so CI installs succeed again (#21096)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bdcb81d9c6e2afdb0e8631b70d93ecb915b376c8",
+     "pr": 19975,
+     "hours_before": 0.1,
+     "title": "feat(channels): add mastra/telegram channel provider (#19975)"
+    },
+    {
+     "sha": "b67a1b5cb5ba4cd89337145ca6a52fd5fce31d22",
+     "pr": 21086,
+     "hours_before": 1.4,
+     "title": "Move Code Mode transports into their own top-level folder (#21086)"
+    },
+    {
+     "sha": "0b2950b6973ca8df35cb918b6ba9e5c063286d37",
+     "pr": 19650,
+     "hours_before": 36.0,
+     "title": "feat(oracledb): add mastra/oracledb storage and vector provider (#19650)"
+    },
+    {
+     "sha": "795c64772d7aa3ed35a9c8589b0c04b00c5d1408",
+     "pr": 21000,
+     "hours_before": 36.6,
+     "title": "feat(daytona): support domain allow lists on DaytonaSandbox (#21000)"
+    },
+    {
+     "sha": "2a103e2d6b589564c66bb07ccb554b788b3d0e5d",
+     "pr": 20976,
+     "hours_before": 43.5,
+     "title": "fix(voice-google): restore speech-to-text on Node 22 and newer (#20976)"
+    },
+    {
+     "sha": "7010c5d15728bf9c5dfe4fb6b1bf80ce23bf143a",
+     "pr": 20811,
+     "hours_before": 47.1,
+     "title": "feat: add A2A Protocol v1.0 support (#20811)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "3491741e83faf50edf370ff1469b66572d90e24c",
+   "group": "repair",
+   "pr": 1691,
+   "time": 1738684643,
+   "title": "Fix cli build (#1691)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e27fe696320ef947a625fc8fe03d0123c158f13c",
+     "pr": 1690,
+     "hours_before": 0.1,
+     "title": "deployer fixes and allow change dir (#1690)"
+    },
+    {
+     "sha": "38b7f667df6677034064158b86a3e7e3ff1533d7",
+     "pr": 1644,
+     "hours_before": 1.1,
+     "title": "Setup one-file bundling (#1644)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "3d5f54227090739c8244625cedaea61aabc21c28",
+   "group": "repair",
+   "pr": 3774,
+   "time": 1745398697,
+   "title": "fix: syntax error at build time when syncing templates (#3774)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c0344e30ceefd871006bcfa4c606ce91feadfcfc",
+     "pr": 3750,
+     "hours_before": 18.8,
+     "title": "update sync-template script to properly update files (#3750)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "84a593e9b768cacb772c5dc2e3ab4a0d2bf8b4d5",
+   "group": "repair",
+   "pr": 26392,
+   "time": 1791455767,
+   "title": "fix(playground-ui): feedback comment filter values are sent to the trace query (#26392)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1511a1d65d9e2ccc08b4d6746f8e8053fc48549e",
+     "pr": 25111,
+     "hours_before": 25.1,
+     "title": "feat(observability): add text matching to advanced trace queries (#25111)"
+    },
+    {
+     "sha": "b2919dfd85141a7abbcea3d17d37a3b2fd91227e",
+     "pr": 26212,
+     "hours_before": 25.2,
+     "title": "Add tags filter to the Traces list and ignore invalid feedback comment filters (#26212)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1bc5b9533e500263fcb101f193c508f25c671633",
+   "group": "repair",
+   "pr": 3556,
+   "time": 1744286785,
+   "title": "fix: build error (#3556)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "92339650c7db10036914ac88ec6cd0f4bf85b0d6",
+     "pr": 3553,
+     "hours_before": 0.5,
+     "title": "Kenny/mastra 3015 general fixes for new docs (#3553)"
+    },
+    {
+     "sha": "8e4abe98e318498353f40f4e93d01aa312c322bc",
+     "pr": 3109,
+     "hours_before": 25.2,
+     "title": "Feat: docs redesign (#3109)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "932048746bb85d36f202192da350957cc064466e",
+   "group": "repair",
+   "pr": null,
+   "time": 1733469733,
+   "title": "fix ci",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0447d9e762c2516387a7aa30878f4df30234b829",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix ci"
+    },
+    {
+     "sha": "3cc22f82023b786a503cfed60c0db6941f6515e0",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix ci"
+    },
+    {
+     "sha": "895d373ca8e33eb5c27381631ee53e7b39240494",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "changesets"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "44e35e47491ad5fd9f771526d5d8c312644000ec",
+   "group": "repair",
+   "pr": 27634,
+   "time": 1792422092,
+   "title": "fix: unblock release CI (durable snapshot size, resumed usage, notification wakes, flaky tests) (#27634)",
+   "files": 23,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fe048f7950636f0421a76a1867738de8ffce0eb3",
+     "pr": 27642,
+     "hours_before": 1.4,
+     "title": "chore(lint): require import type for type-only imports (#27642)"
+    },
+    {
+     "sha": "2725bd73fa27f231e30bce7c6a03c651bc15b408",
+     "pr": 27578,
+     "hours_before": 9.6,
+     "title": "fix(core): return from get_process_output's wait once a background command has exited (#27578)"
+    },
+    {
+     "sha": "0eb8311f9ecf254c96179e99dc145d6df3cccd07",
+     "pr": 27570,
+     "hours_before": 15.4,
+     "title": "fix(core): run processor-added tools with approveToolCall's request context (#27570)"
+    },
+    {
+     "sha": "b77f59cc5407b1158a271d579b55514f2ba79145",
+     "pr": 27524,
+     "hours_before": 15.4,
+     "title": "fix(core): pass step content to stopWhen on durable agents (#27496) (#27524)"
+    },
+    {
+     "sha": "c111a5bfa2a7a197f30700ce238c84ee799df140",
+     "pr": 27565,
+     "hours_before": 16.1,
+     "title": "fix(core): release held output-stream parts when a model stream ends (#27565)"
+    },
+    {
+     "sha": "bde069ac2f610abd5a09bcdb511ed04f5f01437e",
+     "pr": 27490,
+     "hours_before": 16.2,
+     "title": "fix(core): cancel in-flight durable work when execution ownership is lost (#27490)"
+    },
+    {
+     "sha": "41236b4a12e4aee6141666bfe7afb9b9e28caed4",
+     "pr": 27506,
+     "hours_before": 18.4,
+     "title": "fix(code-sdk): prune aged events from the local trace store (#22056) (#27506)"
+    },
+    {
+     "sha": "2d0a3b06d0880036c0dbd4b1fcf782d1f5115a56",
+     "pr": 27493,
+     "hours_before": 19.2,
+     "title": "test(core): consolidate agent one-off tests into cross-engine aimock scenarios (#27493)"
+    },
+    {
+     "sha": "14f17b86e2b162623bb22942c7930c2113a6d8a1",
+     "pr": 27482,
+     "hours_before": 20.9,
+     "title": "fix(core): continue the agent loop when an awaited background tool returns nothing (#27482)"
+    },
+    {
+     "sha": "a3be51b1a545b45bfb04377699edecbb8a8d79d6",
+     "pr": 27426,
+     "hours_before": 21.6,
+     "title": "fix(code-sdk): run a woken thread only in the process whose project it belongs to (#27426)"
+    },
+    {
+     "sha": "7a0aea28af3bcf879a75b5bcdbfc3d471f63c565",
+     "pr": 27425,
+     "hours_before": 37.4,
+     "title": "fix(core): keep model token usage when a tool call suspends (#27425)"
+    },
+    {
+     "sha": "1980959335396f8ee72558689623abf3e205b31b",
+     "pr": 26973,
+     "hours_before": 37.8,
+     "title": "fix(core): validate tool input before asking for approval (#26973)"
+    }
+   ],
+   "same_files_total": 14
+  },
+  {
+   "sha": "4eb3d49e430b173bcba5f280c5237e62af3f2360",
+   "group": "repair",
+   "pr": null,
+   "time": 1745412947,
+   "title": "fix lint",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c2b9d919266548af4da2cc3826ffc9651986c8cc",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "chore: rename di to runtime-context"
+    },
+    {
+     "sha": "0f4eae3f01dd5cc8582077ff983acbae7981dffe",
+     "pr": 3761,
+     "hours_before": 12.3,
+     "title": "Renamte container into runtimeContext (#3761)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "6d845e9d306321f101a1167573e3008193be98cb",
+   "group": "repair",
+   "pr": 21098,
+   "time": 1786299566,
+   "title": "Unbreak the telegram package build on main (#21098)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bdcb81d9c6e2afdb0e8631b70d93ecb915b376c8",
+     "pr": 19975,
+     "hours_before": 1.4,
+     "title": "feat(channels): add mastra/telegram channel provider (#19975)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0811cda8d22476cf1393b429a63aaefa5292048c",
+   "group": "repair",
+   "pr": 28469,
+   "time": 1793051814,
+   "title": "Fix three red checks on main: inngest durable-agent suite config, abortRunStream guard, crash-recovery test filter (#28469)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7adffbb3df2f734b59648dcf8d461e7af8d1f914",
+     "pr": 27459,
+     "hours_before": 4.8,
+     "title": "fix(core): durable/evented agents ignore per-execution tool hooks (#27459)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f8da21633e7eb0e31c9ce0fc30567870d19416d3",
+   "group": "repair",
+   "pr": 20719,
+   "time": 1786077033,
+   "title": "fix(cli): harden experiment worker builds (#20719)",
+   "files": 94,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e7a5da4ef8e4dd452d2f232961b4e682a85ffe43",
+     "pr": 18683,
+     "hours_before": 1.2,
+     "title": "feat: MCP v2 (draft) (#18683)"
+    },
+    {
+     "sha": "31408492bd52493d70204bae33dbe7dfa895d37e",
+     "pr": 20872,
+     "hours_before": 1.8,
+     "title": "fix(ci): restore baseline validation and Gemini E2E stability (#20872)"
+    },
+    {
+     "sha": "180a953efb4b9c1c74de4d387839860f94045fb2",
+     "pr": 17915,
+     "hours_before": 4.7,
+     "title": "fix(deployer): preserve source dependency constraints in build output (#17915)"
+    },
+    {
+     "sha": "5018d588799898f443c303d8bbd2dbcc4562fbb3",
+     "pr": 16639,
+     "hours_before": 5.4,
+     "title": "fix(deployer): include user externals in validation stub list (#16639)"
+    },
+    {
+     "sha": "a6b2b91095da49f40385756ac46c0844db8e24cb",
+     "pr": 20865,
+     "hours_before": 6.8,
+     "title": "fix: patch gray-matter so core imports survive the js-yaml 5 security override (#20865)"
+    },
+    {
+     "sha": "4820091be2056053d78963c12052324be739d8eb",
+     "pr": 20852,
+     "hours_before": 7.0,
+     "title": "feat(ai-sdk): add optional chat route heartbeats (#20852)"
+    },
+    {
+     "sha": "772c0c897cec383258de2e6178147f8014767c7b",
+     "pr": 20645,
+     "hours_before": 7.5,
+     "title": "MASTRA-4459: feat(datasets): add experiment provenance and grouping (#20645)"
+    },
+    {
+     "sha": "84278f6f9201e48d8c5060db7ac823e314b7c42a",
+     "pr": 19392,
+     "hours_before": 7.6,
+     "title": "chore(deps): update workspace providers (#19392)"
+    },
+    {
+     "sha": "e7109ee6f731bacc79c885906f3c7dca8d8f013a",
+     "pr": 19783,
+     "hours_before": 7.6,
+     "title": "chore(deps): update observability providers (#19783)"
+    },
+    {
+     "sha": "470f286e98c9ad95f4c42087e411c0af363a4a2c",
+     "pr": 19784,
+     "hours_before": 8.0,
+     "title": "chore(deps): update opentelemetry (#19784)"
+    },
+    {
+     "sha": "d0ef474be6a34c35f5f655f9a5c33fa5b94291b7",
+     "pr": 20409,
+     "hours_before": 8.1,
+     "title": "chore(deps): update google cloud (#20409)"
+    },
+    {
+     "sha": "ae0e985e8f1186a8ecfcf0de6dd36ac12ef85324",
+     "pr": 20406,
+     "hours_before": 8.1,
+     "title": "chore(deps): update aws sdk (#20406)"
+    }
+   ],
+   "same_files_total": 27
+  },
+  {
+   "sha": "bd6ebc7e78bbb5040c8566b9b3f20c295f57ea65",
+   "group": "repair",
+   "pr": 20010,
+   "time": 1784755763,
+   "title": "chore(web): fix prettier formatting failing Lint on main (#20010)",
+   "files": 11,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ac71bb0ca8eee2b5dae39a8ceaac0ff7c58696bb",
+     "pr": 20008,
+     "hours_before": 0.2,
+     "title": "Resolve factories from the server in MastraCode web (#20008)"
+    },
+    {
+     "sha": "523e9de789a1f58c6481951da058c8c02689bf55",
+     "pr": 19983,
+     "hours_before": 3.5,
+     "title": "fix(mastracode): align composer status line (#19983)"
+    },
+    {
+     "sha": "eabaca0263ea299a70efbdbebf4e69aea999ee56",
+     "pr": 19981,
+     "hours_before": 3.9,
+     "title": "fix(web): simplify empty thread context (#19981)"
+    },
+    {
+     "sha": "2b7a1c031918e8f967915595d350cea377cb315b",
+     "pr": 19977,
+     "hours_before": 4.2,
+     "title": "feat(mastracode): split rules from audit log (#19977)"
+    },
+    {
+     "sha": "731b6d586d361e2532b533900f9f796580f43f8a",
+     "pr": 19978,
+     "hours_before": 4.6,
+     "title": "refactor(mastracode): scope factory routes by id (#19978)"
+    },
+    {
+     "sha": "b2190f88bf2dd57c498ebd2948da2798463807e9",
+     "pr": 19959,
+     "hours_before": 5.3,
+     "title": "feat(web): refine Factory navigation and metrics (#19959)"
+    },
+    {
+     "sha": "74c824f96e516f1ab9b5f4e27098605a3e8b9e17",
+     "pr": 19879,
+     "hours_before": 7.0,
+     "title": "Add platform-backed GitHub and Linear integrations with event polling (#19879)"
+    },
+    {
+     "sha": "8717e5589f470be517522193e5f96a1a74bba22a",
+     "pr": 19956,
+     "hours_before": 7.5,
+     "title": "refactor(mastracode): move web router page components into pages folder (#19956)"
+    },
+    {
+     "sha": "2fa7c184e5bfd78d22e00e0a63250ac555bee58f",
+     "pr": 19936,
+     "hours_before": 9.9,
+     "title": "feat(mastracode-web): move Create Factory to a dedicated /factories/create page (#19936)"
+    },
+    {
+     "sha": "95f1e75c296976bc525aa2c84a5e19993650ac9b",
+     "pr": 19900,
+     "hours_before": 10.9,
+     "title": "feat(mastracode): refine web interface (#19900)"
+    },
+    {
+     "sha": "fb02f26576b7f050ed08afa28e17ef88ea61825c",
+     "pr": 19908,
+     "hours_before": 11.0,
+     "title": "feat(mastracode-web): provision Factory workspaces from sessions (#19908)"
+    },
+    {
+     "sha": "460e9838c81874978602e9c8bc2580dafcff7586",
+     "pr": 19924,
+     "hours_before": 11.6,
+     "title": "feat(mastracode-web): streamline factory onboarding (#19924)"
+    }
+   ],
+   "same_files_total": 23
+  },
+  {
+   "sha": "023455e2d45ba13aef1880364985c949308ae015",
+   "group": "repair",
+   "pr": 29940,
+   "time": 1794344012,
+   "title": "fix(mastracode): default build and plan modes to gpt-5.6-sol (#29940)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e0bbdc60663f7a3b8db88c1d2bfb206d51179ff0",
+     "pr": 29623,
+     "hours_before": 22.7,
+     "title": "fix(factory): reply in-thread when an unlinked Slack user mentions the agent (#29623)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4750dc1f02df21bdeeb98731abe2ef0779a8b13b",
+   "group": "repair",
+   "pr": 25843,
+   "time": 1790968446,
+   "title": "fix: point build:speech script at voice/ packages (#25843)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "022cae93cb59936abd4fdafec66d24d1b1bf9397",
+     "pr": 25829,
+     "hours_before": 0.9,
+     "title": "fix(auth): remove node-forge (okta SDK -> fetch, firebase-admin 14) (#25829)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "548c7ce16e3095e49379af58f07e8bbefa71ffa4",
+   "group": "repair",
+   "pr": 24210,
+   "time": 1789598355,
+   "title": "fix(deployer): fail build with non-zero exit on unresolved workspace imports (#24210)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c42e2a6e47e987796513bbf2db1da19094ef5b62",
+     "pr": 24131,
+     "hours_before": 3.4,
+     "title": "fix(deployer): bundle transitive workspace subpaths (#24131)"
+    },
+    {
+     "sha": "717b1963a7657d7986dc85cdc2577338b162faf3",
+     "pr": 24137,
+     "hours_before": 7.7,
+     "title": "fix(deployer): resolve roots for packages with nested manifests (#24137)"
+    },
+    {
+     "sha": "0c4e1b087fd8e7ee45b34f304bc238bdd4e587fe",
+     "pr": 23936,
+     "hours_before": 47.8,
+     "title": "fix(studio): recover stale agents after dev-server restarts (#23936)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "82d9f647fbe4f0177320e7c05073fce88599aa95",
+   "group": "repair",
+   "pr": 6993,
+   "time": 1756199053,
+   "title": "Fix lint client-js (#6993)",
+   "files": 27,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "01be5d358fad8faa101e5c69dfa54562c02cc0af",
+     "pr": 6967,
+     "hours_before": 3.1,
+     "title": "[CLOUD-415] implement AI trace server apis and client sdk (#6967)"
+    },
+    {
+     "sha": "ca8ec2f61884b9dfec5fc0d5f4f29d281ad13c01",
+     "pr": 6942,
+     "hours_before": 9.2,
+     "title": "Update package.json to support zod as peerdeps everywhere (#6942)"
+    },
+    {
+     "sha": "2b38a60da0c1153028d8241c7748b41c5fb81121",
+     "pr": 6965,
+     "hours_before": 11.3,
+     "title": "chore(deps): update dependency rollup to ~4.47.1 (#6965)"
+    },
+    {
+     "sha": "00ef6c1d3c76708712acd3de7f39c4d6b0f3b427",
+     "pr": 6972,
+     "hours_before": 15.1,
+     "title": "feat(client-js): add credentials option for fetch requests (#6972)"
+    },
+    {
+     "sha": "fd01452688b05e9c399c03cfb1809e20d56a689b",
+     "pr": 6934,
+     "hours_before": 23.4,
+     "title": "chore: version packages (alpha) (#6934)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "8ee246917cc68a1176b8eb21e1e155debc6d6ec2",
+   "group": "repair",
+   "pr": 6103,
+   "time": 1753114173,
+   "title": "cleanup and fix lint (#6103)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "728b20317132f395cdfe932e9d873e9b1b4e5349",
+     "pr": 5059,
+     "hours_before": 2.3,
+     "title": "feat(mongodb): implement ConnectorHandler interface and MongoDBConnector (#5059)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "f7944fe4fde17242a5eecb019da7b31d83b7b156",
+   "group": "repair",
+   "pr": 28766,
+   "time": 1793228187,
+   "title": "fix(factory-ui): fix the type error in session property menu icons (#28766)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e09f669534b67feead697bc3e951bd3bb407ba0d",
+     "pr": 28597,
+     "hours_before": 30.4,
+     "title": "fix(factory-ui): align search menus and add option icons (#28597)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0cf38268cee1913d1292d7d917c76744ea2aee6c",
+   "group": "repair",
+   "pr": 19127,
+   "time": 1783521420,
+   "title": "fix: stabilize e2e ci checks (#19127)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e405085fa8ee5ea07670b8d2b62b2376c0e0e414",
+     "pr": 18986,
+     "hours_before": 1.6,
+     "title": "refactor(mastracode): split into core, TUI, and standalone web packages (#18986)"
+    },
+    {
+     "sha": "d4ff441441c2c62430ab61fe2efcca4c1d60d77f",
+     "pr": 18821,
+     "hours_before": 3.4,
+     "title": "ci: centralize E2E Verdaccio publishing (#18821)"
+    },
+    {
+     "sha": "4b4b4d6ef04c26974f265da8c39a9defcdfe8089",
+     "pr": 19037,
+     "hours_before": 26.7,
+     "title": "chore(deps): update github actions (#19037)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "5d5ea032a4c64cefe5bc217f4cc761a9364ccbf4",
+   "group": "repair",
+   "pr": 27699,
+   "time": 1792480610,
+   "title": "fix: unblock release CI (trace query error paths, stale test expectations) (#27699)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fed802d6e4e395d9ba42a1122c2468a072407b1c",
+     "pr": 27782,
+     "hours_before": 2.3,
+     "title": "fix(core): report oversized trace-query membership sets at the set path (#27782)"
+    },
+    {
+     "sha": "3012dd424b2329eda78381688f1f48244173e6a2",
+     "pr": 27473,
+     "hours_before": 2.5,
+     "title": "feat(observability): sort queries by time to first chunk (#27473)"
+    },
+    {
+     "sha": "ca2bd5e1c1cd6cade3beef865d342c87fc424950",
+     "pr": 27681,
+     "hours_before": 10.8,
+     "title": "fix(playground): keep fields missing from one version in the version diff (#27681)"
+    },
+    {
+     "sha": "fc9679466bede4ca3e014aea48a72fd950a13d2a",
+     "pr": 27652,
+     "hours_before": 14.3,
+     "title": "feat(observability): add full queryThreads() support (#27652)"
+    },
+    {
+     "sha": "d95a821e903f7883b5fadfee5c7f59809d66cfb8",
+     "pr": 27321,
+     "hours_before": 17.3,
+     "title": "feat(observability): group and filter traces by root span name and type (#27321)"
+    },
+    {
+     "sha": "fe048f7950636f0421a76a1867738de8ffce0eb3",
+     "pr": 27642,
+     "hours_before": 17.7,
+     "title": "chore(lint): require import type for type-only imports (#27642)"
+    },
+    {
+     "sha": "9b546e2b9dba91d51769a73ce1a0b34d775b144a",
+     "pr": 27277,
+     "hours_before": 21.5,
+     "title": "feat(observability): return and filter timeToFirstChunkMs in trace and span queries (#27277)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "5e63a3b59de455b3a016840a557576dc5191053f",
+   "group": "repair",
+   "pr": 29092,
+   "time": 1794264443,
+   "title": "fix(pg): build indexes on newly created tables without CONCURRENTLY (#29092)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6bc7614a8f4355d17184d29f798f13e1d70609cd",
+     "pr": 29594,
+     "hours_before": 4.0,
+     "title": "perf(factory): index run binding lookups by thread (#29594)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3aaeb30094f8ccaef56d63f5664ed257a59c5428",
+   "group": "repair",
+   "pr": 1372,
+   "time": 1736873448,
+   "title": "Fix cli starter-files build",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0f06937294e5c82b8cf970b7a1dbaf92f84c0e77",
+     "pr": 1359,
+     "hours_before": 11.4,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "759fb9596ba7d8b16494f3fe269c69cfb936c01f",
+     "pr": 1355,
+     "hours_before": 13.0,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "b7a91b105a2b80c2850ab9d2acd62ec35a57293d",
+     "pr": null,
+     "hours_before": 21.7,
+     "title": "Merge branch 'main' of github.com:mastra-ai/mastra"
+    },
+    {
+     "sha": "bae402990f743ee22dba5e4e4d346303de45b0a2",
+     "pr": 1346,
+     "hours_before": 27.3,
+     "title": "chore: fix build (#1346)"
+    },
+    {
+     "sha": "b359fd551b307b5c0ce8560c4ea0c81330b115ef",
+     "pr": null,
+     "hours_before": 36.1,
+     "title": "Fix yaml"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "a371ac534aa1bb368a1acf9d8b313378dfdc787e",
+   "group": "repair",
+   "pr": 15454,
+   "time": 1776802896,
+   "title": "fix(core): build step messages after stream completes instead of mid-stream (#15454)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1bd51048b6da93507276d6623e3fd96a9e1a8944",
+     "pr": 15503,
+     "hours_before": 37.2,
+     "title": "fix(core): re-stamp MODEL_GENERATION span when fallback model takes over (#15503)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8384e1c368ad057f5795b5f183dac3110eb51301",
+   "group": "repair",
+   "pr": null,
+   "time": 1760467268,
+   "title": "docs: fix build issues",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ae721ffa3cf36ae7a4f6b015dd6eb5d87e12d129",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "docs: Collapse examples categories by default except Getting Started"
+    },
+    {
+     "sha": "5df5a7cfe7746dcde003c77b17092135a7244fb7",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "docs: Move scorer examples to API reference"
+    },
+    {
+     "sha": "23c5db0c7b5463eadbd104a747b87a9abd5129b7",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "docs: Remove duplicate examples in Examples > Deployment"
+    },
+    {
+     "sha": "8dd019df4394346e08a12ed86811c37fbf588bc4",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "docs: Collapse examples categories by default"
+    },
+    {
+     "sha": "ded09f35db8d61dc587f787317442338e7e25e07",
+     "pr": 8780,
+     "hours_before": 27.2,
+     "title": "docs(fix): relocate processor examples (#8780)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "799f8c154c41c62fd06495128034de263804eb57",
+   "group": "repair",
+   "pr": 14213,
+   "time": 1773320173,
+   "title": "fix lint (#14213)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f0ce907884f0260f461ed5db6e252fc29324dbce",
+     "pr": 14207,
+     "hours_before": 0.5,
+     "title": "feat(renovate): optimize dependency grouping (#14207)"
+    },
+    {
+     "sha": "04da4193300c2b0802f7982d3c14bb43cd0c01ce",
+     "pr": 14129,
+     "hours_before": 28.1,
+     "title": "fix: set Renovate gitAuthor to match PAT token owner (#14129)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "db67cacb37783b7363973d4a4ca42cae3ba5e5ea",
+   "group": "repair",
+   "pr": null,
+   "time": 1733470064,
+   "title": "fix ci",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "932048746bb85d36f202192da350957cc064466e",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "fix ci"
+    },
+    {
+     "sha": "0447d9e762c2516387a7aa30878f4df30234b829",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "fix ci"
+    },
+    {
+     "sha": "3cc22f82023b786a503cfed60c0db6941f6515e0",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "fix ci"
+    },
+    {
+     "sha": "895d373ca8e33eb5c27381631ee53e7b39240494",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "changesets"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "d90a56504689ee42f48f8697e18608f0564a1ea4",
+   "group": "repair",
+   "pr": 21088,
+   "time": 1786290006,
+   "title": "Fix docs lint failure caused by the minify option's wording (#21088)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1c75e32f7fc0b9fb6f548b4407feaec8a1440212",
+     "pr": 21032,
+     "hours_before": 11.5,
+     "title": "Add a bundler.minify option so mastra build can emit minified output (#21032)"
+    },
+    {
+     "sha": "0b2950b6973ca8df35cb918b6ba9e5c063286d37",
+     "pr": 19650,
+     "hours_before": 34.6,
+     "title": "feat(oracledb): add mastra/oracledb storage and vector provider (#19650)"
+    },
+    {
+     "sha": "76e51328dbc0749c8304e6b3f21e4401f451b081",
+     "pr": 20850,
+     "hours_before": 38.2,
+     "title": "feat(deployer): emit extra process entries alongside the server bundle (#20850)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "303a9c0d7dd58795915979f06a0512359e4532fb",
+   "group": "repair",
+   "pr": 8105,
+   "time": 1758708516,
+   "title": "Fix cloudflare deployer mastra build (#8105)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4b339b8141c20d6a6d80583c7e8c5c05d8c19492",
+     "pr": 8033,
+     "hours_before": 19.7,
+     "title": "Batch trace scoring implementation and internal event based workflow support (#8033)"
+    },
+    {
+     "sha": "af3abb6f7c7585d856e22d27f4e7d2ece2186b9a",
+     "pr": 8084,
+     "hours_before": 25.5,
+     "title": "Tool hitl (#8084)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "1fca5171949b28bdd232ce7ac9dff64b6606d273",
+   "group": "repair",
+   "pr": 27540,
+   "time": 1792362337,
+   "title": "chore(core): fix formatting that breaks Lint on main (#27540)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "79b7b5497bda531a14b8e989d37ec6b43b08f3a1",
+     "pr": 27512,
+     "hours_before": 1.3,
+     "title": "test(core): merge the durable parity harness into aimock scenarios (#27408) (#27512)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0447d9e762c2516387a7aa30878f4df30234b829",
+   "group": "repair",
+   "pr": null,
+   "time": 1733469684,
+   "title": "fix ci",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3cc22f82023b786a503cfed60c0db6941f6515e0",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix ci"
+    },
+    {
+     "sha": "895d373ca8e33eb5c27381631ee53e7b39240494",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "changesets"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "05ee269b81c9ca6feead48de497dc8e0843bf700",
+   "group": "repair",
+   "pr": null,
+   "time": 1747844732,
+   "title": "fix lint",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "92c53c6385cef22845923f1012ae67e5fa28e24b",
+     "pr": 4366,
+     "hours_before": 0.1,
+     "title": "Apify (#4366)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d16458ed2954e041b62e825ef63fd95fe361e4d3",
+   "group": "repair",
+   "pr": 32017,
+   "time": 1796069640,
+   "title": "fix(factory): a template build stuck pending no longer blocks later rebuilds (#32017)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f29ff4ede4f105c1f6754ea5b6d2db084de5f58b",
+     "pr": 31585,
+     "hours_before": 1.1,
+     "title": "feat(factory): sessions boot only from a finished environment build (#31585)"
+    },
+    {
+     "sha": "e62cf98bf665d75db5d6473ab6f899bf30de2d55",
+     "pr": 31912,
+     "hours_before": 1.3,
+     "title": "feat(factory): queue-driven environment builds with host-kept schedules and history (#31912)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "f5519fc966b647c2c97c365bdec6041622c55d6f",
+   "group": "repair",
+   "pr": 17632,
+   "time": 1780691835,
+   "title": "fix(repo): repair broken pnpm-lock.yaml causing CI frozen-lockfile failures (#17632)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dd499f6112686584d7ff7953ac36f9f88cbf887f",
+     "pr": 17151,
+     "hours_before": 5.0,
+     "title": "chore(deps): update formatting & linting (#17151)"
+    },
+    {
+     "sha": "d20851056734f735fff9eddcd12763dca3e7f473",
+     "pr": 17525,
+     "hours_before": 5.9,
+     "title": "feat(sdk-agents) Support openAI agent sdk (#17525)"
+    },
+    {
+     "sha": "6dd764680510a24c3dfb73c8f936c3ddb7997f0f",
+     "pr": 17605,
+     "hours_before": 8.9,
+     "title": "chore(repo): Use tsx catalog dep (#17605)"
+    },
+    {
+     "sha": "fb9acd601a47b49f53b2d6f41de38940a767abef",
+     "pr": 17600,
+     "hours_before": 12.7,
+     "title": "chore(deps): update aws sdk (#17600)"
+    },
+    {
+     "sha": "e9be4e747ec3d8b65548bff92f9377db06105376",
+     "pr": 17577,
+     "hours_before": 24.9,
+     "title": "feat(core): add SignalProvider abstraction + mastra/github-signals package (#17577)"
+    },
+    {
+     "sha": "151f90efa07649e3dd1b4632a46a43f67363728c",
+     "pr": 17519,
+     "hours_before": 25.0,
+     "title": "chore(deps): update opentelemetry (#17519)"
+    },
+    {
+     "sha": "6c6eff0c67b7329b6c74bed6806a944ce2057d84",
+     "pr": 17384,
+     "hours_before": 25.0,
+     "title": "chore(deps): update dependency blaxel/core to ^0.2.86 (#17384)"
+    },
+    {
+     "sha": "3103d763617b795c3eb8abd3bf79188908b3855b",
+     "pr": 17552,
+     "hours_before": 25.1,
+     "title": "chore(deps): update dependency fastify/swagger-ui to ^5.2.6 (#17552)"
+    },
+    {
+     "sha": "60ff61810f0a075548515a3e6f1df922a59f1b79",
+     "pr": 17553,
+     "hours_before": 25.1,
+     "title": "chore(deps): update dependency grpc/grpc-js to ^1.14.4 (#17553)"
+    },
+    {
+     "sha": "4744696b788b6499e04950b1d3e74980c3279c11",
+     "pr": 17499,
+     "hours_before": 27.8,
+     "title": "chore(deps): update dependency anthropic-ai/claude-agent-sdk to ^0.3.159 (#17499)"
+    },
+    {
+     "sha": "e0a67ba9130101e48e10d5c830ca290a7cf6cd6c",
+     "pr": 17500,
+     "hours_before": 27.8,
+     "title": "chore(deps): update dependency cursor/sdk to ^1.0.17 (#17500)"
+    },
+    {
+     "sha": "bc34ccae8e3925c997e55e0b6996e9240b882c6c",
+     "pr": 17518,
+     "hours_before": 27.8,
+     "title": "chore(deps): update google cloud (#17518)"
+    }
+   ],
+   "same_files_total": 15
+  },
+  {
+   "sha": "1d6478482f5051b1023218436b7e70c13d1bbfb2",
+   "group": "repair",
+   "pr": 2785,
+   "time": 1741211585,
+   "title": "fix lint warnings (#2785)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0461849771b213c45bb757da980726dc4c8e2738",
+     "pr": 2783,
+     "hours_before": 0.4,
+     "title": "fix(core, deployer, storage): LibSQL database file location consistency (#2783)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "82cf86e374b99907cbd5cfe917bd2de4fe17b137",
+   "group": "repair",
+   "pr": 1978,
+   "time": 1740077309,
+   "title": "fix lockfile error in ci (#1978)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0406e275b71a645c9ce8b2055394884911770d61",
+     "pr": 1958,
+     "hours_before": 0.3,
+     "title": "chore: version packages (alpha) (#1958)"
+    },
+    {
+     "sha": "b9ef5fdf269a63f216768a9653d9a0bfa667db34",
+     "pr": 1949,
+     "hours_before": 19.8,
+     "title": "Move client sdk to monorepo (#1949)"
+    },
+    {
+     "sha": "1b164e5a04a6e161b4ff1d9aab4183271ecbdde2",
+     "pr": 1954,
+     "hours_before": 26.4,
+     "title": "update assistant ui example (#1954)"
+    },
+    {
+     "sha": "bf2e88f40f0c7c12544ea95deebcc4ceba17162c",
+     "pr": 1952,
+     "hours_before": 27.9,
+     "title": "fix instrumentation for dev (#1952)"
+    },
+    {
+     "sha": "2f0d70792576a56b05632bf691ab2884ca2cd2c6",
+     "pr": 1947,
+     "hours_before": 29.8,
+     "title": "fix bad ai peerdep in core (#1947)"
+    },
+    {
+     "sha": "aac1667dd0c57ff35a771af63cfb80225ae0a256",
+     "pr": 1946,
+     "hours_before": 29.9,
+     "title": "Improve core treeshaking (#1946)"
+    },
+    {
+     "sha": "936dc260259fea50ff42690da8a0dc1652a863c4",
+     "pr": 1948,
+     "hours_before": 31.0,
+     "title": "workflow watch/resume server endpoints + plug in dev playground (#1948)"
+    },
+    {
+     "sha": "2e608c85d714560664a4abd8d1ad95d1a54ea009",
+     "pr": 1943,
+     "hours_before": 43.8,
+     "title": "Rerank example doc update (#1943)"
+    },
+    {
+     "sha": "d59f1a81738102e42badaa28a369b8f95028068c",
+     "pr": 1932,
+     "hours_before": 46.9,
+     "title": "[MASTRA-1894] Adding examples for evals Part 2 (#1932)"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "75771526d165849f73f866d779348ddf0c385627",
+   "group": "repair",
+   "pr": 29755,
+   "time": 1794285516,
+   "title": "fix(factory-ui): fix the factory-ui type error on main (#29755)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ee911eb3e54e5dda036a2d880c432163f44a3e6e",
+     "pr": 29650,
+     "hours_before": 13.8,
+     "title": "feat(factory-ui): show where a card's work happens and why it moved (#29650)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "63c73189f7b94306e855fad5cb283078038778a7",
+   "group": "repair",
+   "pr": 16470,
+   "time": 1778622548,
+   "title": "fix(cli): Consolidate verify into lint (#16470)",
+   "files": 13,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "cc46ea82f4288859d20407af0760db1069cddbde",
+     "pr": 15728,
+     "hours_before": 3.3,
+     "title": "feat(cli): end-to-end Mastra Observability onboarding in create-mastra + deploy commands (#15728)"
+    },
+    {
+     "sha": "f1917bcc3ba96eaf3b7c91eaffdc5a1345d5e22e",
+     "pr": 16443,
+     "hours_before": 26.3,
+     "title": "feat(cli): add `mastra verify` command for pre-deploy validation (#16443)"
+    },
+    {
+     "sha": "bbeb29eb3e68d413500f24b439f10850687be3ec",
+     "pr": 16317,
+     "hours_before": 27.8,
+     "title": "feat(cli): pre-deploy validation for studio and server deploy (#16317)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "1e9310f66d49e4c3fcd8b31bc118345e0a455b64",
+   "group": "repair",
+   "pr": 1353,
+   "time": 1736810316,
+   "title": "Fix build for travel ai",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b7a91b105a2b80c2850ab9d2acd62ec35a57293d",
+     "pr": null,
+     "hours_before": 4.2,
+     "title": "Merge branch 'main' of github.com:mastra-ai/mastra"
+    },
+    {
+     "sha": "b359fd551b307b5c0ce8560c4ea0c81330b115ef",
+     "pr": null,
+     "hours_before": 18.5,
+     "title": "Fix yaml"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "4fbf720502ffd1237859addeb1e88a3f094da4db",
+   "group": "repair",
+   "pr": 8163,
+   "time": 1758834186,
+   "title": "Fix cloudflare deployer build entry, add e2e tests (#8163)",
+   "files": 19,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "12c2d4a42d47bdbc3cbc93265790a4e62c8b5d0d",
+     "pr": 8067,
+     "hours_before": 9.2,
+     "title": "feat: init react sdk (alpha, private) (#8067)"
+    },
+    {
+     "sha": "b9b0d877da2b42f45d37ec2ebbbf8e82334ee4fd",
+     "pr": 7427,
+     "hours_before": 9.7,
+     "title": "Taofeeq/cloud 418 add model fallbacks to playground (#7427)"
+    },
+    {
+     "sha": "86a2893fbc08040c5c3159c7137a429885b789a8",
+     "pr": 8160,
+     "hours_before": 10.6,
+     "title": "feat(observability): Add LangSmith observability package (#8160)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "c89077723d1f8f20334d89f3ccd68b716643a9b5",
+   "group": "repair",
+   "pr": null,
+   "time": 1761318800,
+   "title": "fix up build",
+   "files": 18,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "23e9005172f5493b8f9e93750e9fcde8b5dc6d5e",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix test"
+    },
+    {
+     "sha": "4a8cade69b4616da04d78e6f76649b52d843997e",
+     "pr": 9242,
+     "hours_before": 0.5,
+     "title": "fix(core): update deprecated call in generate system prompt (#9242)"
+    },
+    {
+     "sha": "c576fc0b100b2085afded91a37c97a0ea0ec09c7",
+     "pr": 9144,
+     "hours_before": 21.0,
+     "title": "fix: agent stream error handling (#9144)"
+    },
+    {
+     "sha": "5df9cce1a753438413f64c11eeef8f845745c2a8",
+     "pr": 8649,
+     "hours_before": 46.4,
+     "title": "feat: Hitl UI in latest message formatting (#8649)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "3d8cc6a05bb2eec5f445a17758e829cc46758109",
+   "group": "repair",
+   "pr": 28871,
+   "time": 1793299514,
+   "title": "fix: repair main's unit tests after native outcome tracing (#28703) (#28871)",
+   "files": 35,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9e36f359105f3563710fcb1ed3c0bd7ca6cc8d17",
+     "pr": 28703,
+     "hours_before": 6.0,
+     "title": "feat(observability): capture and export native execution outcomes (#28703)"
+    },
+    {
+     "sha": "81cf36f60d69a090bcd34e1eb53bad2786f193fa",
+     "pr": 28699,
+     "hours_before": 10.1,
+     "title": "feat(observability): record and query time to first token on spans, traces and threads (#28699)"
+    },
+    {
+     "sha": "c5527a38db8e91e4f6a3f01d8ad3c5183cc96606",
+     "pr": 28745,
+     "hours_before": 25.4,
+     "title": "fix(core): nest request error processor spans under their model step (#28745)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "a4613e0301452d3904dcdcbe88fec9908470bb6e",
+   "group": "repair",
+   "pr": 1116,
+   "time": 1734526590,
+   "title": "Fix dane build",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "88cd47febf2ed00b9f9c05e9835c48461f498c66",
+     "pr": 1111,
+     "hours_before": 2.1,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "c2772ad23f390642db7fdda94841262f3fcaf238",
+     "pr": 1104,
+     "hours_before": 2.6,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "da9459b90e1d4611b488a504aa861ed672fdf942",
+     "pr": 1076,
+     "hours_before": 17.5,
+     "title": "mastra dev playground: render tools, execute tools"
+    },
+    {
+     "sha": "bc6426f88e00dce05e040d419489e5f3b1fb6d49",
+     "pr": 1103,
+     "hours_before": 18.5,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "810c34a49da2844d099a33a353a8927d608b0a9b",
+     "pr": 1101,
+     "hours_before": 19.0,
+     "title": "build all integrations during publish"
+    },
+    {
+     "sha": "471ed07dab2485b2a01062df3d0c5e031f671a2b",
+     "pr": 1099,
+     "hours_before": 19.4,
+     "title": "fix root build"
+    },
+    {
+     "sha": "72b2bd761404992f08d4cdfc79319a9293da0e64",
+     "pr": 1098,
+     "hours_before": 19.6,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "65fc77a1ded9ada28445c5b6f729f99847d96853",
+     "pr": 1097,
+     "hours_before": 19.6,
+     "title": "Fix dane publish"
+    },
+    {
+     "sha": "8000a85e8f4f4aac4d76a0d2c12e19dc6c3d0036",
+     "pr": 1093,
+     "hours_before": 19.8,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "02786e7d872d7ab0aac128c52db6196b45795e9d",
+     "pr": 1089,
+     "hours_before": 22.5,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "5051c954ccef1500858be8ec2007b6adaae25f42",
+     "pr": 1086,
+     "hours_before": 23.6,
+     "title": "chore: version packages (alpha)"
+    },
+    {
+     "sha": "e1600805d7139ea30fe6f8b3cf5fcb321c6c6f87",
+     "pr": 1080,
+     "hours_before": 24.8,
+     "title": "Turn dane into a CLI"
+    }
+   ],
+   "same_files_total": 14
+  },
+  {
+   "sha": "8189ce42d4516c38ddf3e32c1f6694f8921d8901",
+   "group": "repair",
+   "pr": null,
+   "time": 1762526920,
+   "title": "fix lint",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2301cdbc7c5a6ac43bd4cdedb6e8510d6d8d411e",
+     "pr": null,
+     "hours_before": 1.1,
+     "title": "add automation label to renovate"
+    },
+    {
+     "sha": "2ed889eecb9455781c0d9c82b8319305b68b9d59",
+     "pr": 9755,
+     "hours_before": 39.7,
+     "title": "chore(ci): Update CI (#9755)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "8cfef290ee735d316f775dd19dcfc61bf1cd15e3",
+   "group": "repair",
+   "pr": 6089,
+   "time": 1753915260,
+   "title": "chore: fix go-to-definition using tsc declaration maps (#6089)",
+   "files": 236,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "76d7aa2063f8e4f8ade57e6db260340e09f35944",
+     "pr": 6397,
+     "hours_before": 7.2,
+     "title": "ci: Ensure AGUIAdapter message handling works (#6397)"
+    },
+    {
+     "sha": "706fac731ef9b3efdda2a1c504f04f5b90eff8c9",
+     "pr": 6079,
+     "hours_before": 7.8,
+     "title": "chore: agent-friendly build scripts (#6079)"
+    },
+    {
+     "sha": "07fe7a2079241a1ebecb7f8ab590df60469533e6",
+     "pr": 6410,
+     "hours_before": 8.7,
+     "title": "Fix lodash cjs imports (#6410)"
+    },
+    {
+     "sha": "dcbfcb5c12c89f0b3472981c04ccf0791844f395",
+     "pr": 6384,
+     "hours_before": 9.7,
+     "title": "chore(deps): update dependency ky to ^1.8.2 (#6384)"
+    },
+    {
+     "sha": "33dcb077c18e45e92691793870ef10f229af74c7",
+     "pr": 6290,
+     "hours_before": 9.8,
+     "title": "chore(deps): update opentelemetry (#6290)"
+    },
+    {
+     "sha": "f90797bf402fd95b0cd049227836e84a5949d037",
+     "pr": 6276,
+     "hours_before": 9.8,
+     "title": "chore(deps): update dependency apidevtools/json-schema-ref-parser to ^14.1.1 (#6276)"
+    },
+    {
+     "sha": "6690a16dbc362f69a03f9d4c408796dde0f25aa7",
+     "pr": 5885,
+     "hours_before": 9.8,
+     "title": "chore(deps): update dependency ag-ui/client to ^0.0.35 (#5885)"
+    },
+    {
+     "sha": "72579127488898c3f971e34b65ab980602ea7ffb",
+     "pr": 6366,
+     "hours_before": 10.0,
+     "title": "chore(deps): update dependency inngest to ^3.40.1 (#6366)"
+    },
+    {
+     "sha": "613eec3f2dbb870dc2321f1296028a6180910017",
+     "pr": 6399,
+     "hours_before": 10.1,
+     "title": "chore(deps): update dependency node-html-better-parser to ^1.5.2 (#6399)"
+    },
+    {
+     "sha": "df0bf510c0f5f8fd63463e60e4576bcbf5b90806",
+     "pr": 6400,
+     "hours_before": 10.1,
+     "title": "chore(deps): update dependency openai to ^5.10.2 (#6400)"
+    },
+    {
+     "sha": "ec2860ab4b2fb353f683bf69e067e2da97925fee",
+     "pr": null,
+     "hours_before": 24.2,
+     "title": "chore: version - exit prerelease mode"
+    },
+    {
+     "sha": "d6799f9d001cd23e5cca1134b115405ada0522cf",
+     "pr": 6391,
+     "hours_before": 25.8,
+     "title": "chore: version packages (alpha) (#6391)"
+    }
+   ],
+   "same_files_total": 19
+  },
+  {
+   "sha": "4de67a7a46030bec38fd56d5273f76ac0137975e",
+   "group": "repair",
+   "pr": 4330,
+   "time": 1747651106,
+   "title": "Fix lint (#4330)",
+   "files": 12,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d2d4fe451492c14cf1aa1d5384bb22dab912f5d0",
+     "pr": 4013,
+     "hours_before": 9.9,
+     "title": "feat: Add DynamoDB storage support (#4013)"
+    },
+    {
+     "sha": "d3628af0f47e6cc496ce182106a5d46fc54d1163",
+     "pr": 4305,
+     "hours_before": 10.2,
+     "title": "feat: Add realtimeContext to openai-realtime voice (#4305)"
+    },
+    {
+     "sha": "ceb47cbfbc297a462804e9d6aa9158874b4a41d0",
+     "pr": 4241,
+     "hours_before": 10.3,
+     "title": "Move AGUI to server instead of client (#4241)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "aacb7e9e57cbc1e1ae7e68ebaebd2508f00b04bd",
+   "group": "repair",
+   "pr": 11976,
+   "time": 1768490126,
+   "title": "chore(docs): Fix build warnings, add 2 server adapter pages (#11976)",
+   "files": 35,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "46736ff1f013f95a4a5caaa29cad394752b66796",
+     "pr": 11758,
+     "hours_before": 4.5,
+     "title": "docs: add link to existing Laminar section in external exporters (#11758)"
+    },
+    {
+     "sha": "49d3acb5a38c0fadbecf855ee5c99c7b8276b9c5",
+     "pr": 11923,
+     "hours_before": 26.0,
+     "title": "chore(docs): Update composite storage (#11923)"
+    },
+    {
+     "sha": "056eb7551a9da829d5d854b64760201add13ea30",
+     "pr": 11826,
+     "hours_before": 39.3,
+     "title": "chore(docs): Update outdated content (#11826)"
+    },
+    {
+     "sha": "a677604c99662c2f45a1911e86dd55cef41a7708",
+     "pr": 11547,
+     "hours_before": 44.7,
+     "title": "docs(agents): clarify tools + structured output compatibility (#11547)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "ec5c96b4ed0fbb67960efcf3b4482f81aebd089b",
+   "group": "repair",
+   "pr": null,
+   "time": 1733470148,
+   "title": "fix ci",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "024b16bbca62d202ced2655f9b95b39f892c5633",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "Test changeset"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2a58573b28552ed33bb533e3e0e71431d47c04f6",
+   "group": "repair",
+   "pr": 20408,
+   "time": 1785353015,
+   "title": "Fix oxfmt formatting on main (unblocks Lint CI) (#20408)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7457af7d309fa4ba4d975904249c0d05ec32e6b7",
+     "pr": 20393,
+     "hours_before": 0.9,
+     "title": "feat(mastracode): retry transient provider server errors (#20393)"
+    },
+    {
+     "sha": "35b929b7abc3d20d85c7985880960ac2d04a6c86",
+     "pr": 19724,
+     "hours_before": 7.7,
+     "title": "feat(mastracode): show transient connection retries (#19724)"
+    },
+    {
+     "sha": "8dadb6abfe449b7f8b129663671cc614f2cceeef",
+     "pr": 20291,
+     "hours_before": 29.5,
+     "title": "fix(mastracode): match observational memory to the provider you signed in to (#20291)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "932d86c1a51a31a86199c2fa9dc1e9fcdeda232e",
+   "group": "repair",
+   "pr": 1561,
+   "time": 1737994423,
+   "title": "fix create mastra build (#1561)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "04434b6c425f464a3b7776817e43017d9634d52f",
+     "pr": 1556,
+     "hours_before": 5.9,
+     "title": "fix create mastra (#1556)"
+    },
+    {
+     "sha": "b425845a79214d25e46c473b9db0862b61ff2664",
+     "pr": 1542,
+     "hours_before": 32.9,
+     "title": "Execa logger and bringing logger to cli (#1542)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "bf94ec68192d9f16e46ef7e5ac36370aeeddf35d",
+   "group": "repair",
+   "pr": 18275,
+   "time": 1782053942,
+   "title": "fix(core): fix CI test failures (tool concurrency, data-part schema, dir-size test) (#18275)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "35fda94f421c2cebaaf3a18f4a430844c9340cf6",
+     "pr": 17870,
+     "hours_before": 2.3,
+     "title": "test(core): add unit tests for workspace/filesystem/fs-utils helpers (#17870)"
+    },
+    {
+     "sha": "8e25a78e0597575f0b0729bae8c5e190c84869b5",
+     "pr": 18243,
+     "hours_before": 27.6,
+     "title": "fix(core): keep safe parallel tool calls concurrent (#18243)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "e790d5202d52a612ab5bf1d98a3ccf8fd8792c58",
+   "group": "repair",
+   "pr": 7982,
+   "time": 1758287976,
+   "title": "Try fix pre build for windows os (#7982)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d3bd4d482a685bbb67bfa89be91c90dca3fa71ad",
+     "pr": 7931,
+     "hours_before": 5.8,
+     "title": "refactor: remove swr one for all (#7931)"
+    },
+    {
+     "sha": "5d3b88b34842f9c932b6423a43f1357deffa25e9",
+     "pr": 7980,
+     "hours_before": 24.7,
+     "title": "chore(deps): update schema (#7980)"
+    },
+    {
+     "sha": "4a76e6b94e8c2de109db9f76719c9c67c3ab8609",
+     "pr": 8000,
+     "hours_before": 24.7,
+     "title": "chore(deps): update dependency storybook/react-vite to ^9.1.6 (#8000)"
+    },
+    {
+     "sha": "a40c59aac305537b7962e5446086c54f642f795a",
+     "pr": 7970,
+     "hours_before": 42.6,
+     "title": "chore(deps): update dependency eslint/js to ^9.35.0 (#7970)"
+    },
+    {
+     "sha": "b71a88a499c475b0fd1ad98cfbe468ce487d581b",
+     "pr": 7971,
+     "hours_before": 42.6,
+     "title": "chore(deps): update dependency axios to ^1.12.2 (#7971)"
+    },
+    {
+     "sha": "3e961f1eebb5e89c91bf39c9fd54c8ef818045ea",
+     "pr": null,
+     "hours_before": 43.1,
+     "title": "chore: version - exit prerelease mode"
+    },
+    {
+     "sha": "aee4f00e61e1a42e81a6d74ff149dbe69e32695a",
+     "pr": 7901,
+     "hours_before": 44.0,
+     "title": "fix(core): usage tokens in VNext (#7901)"
+    },
+    {
+     "sha": "52ce0407ee4fd313b66d06dbbe21633958b2bacc",
+     "pr": 7913,
+     "hours_before": 46.7,
+     "title": "chore: version packages (alpha) (#7913)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "b11b8e4c34b5595fffb2b6cae004e83262e61a2e",
+   "group": "repair",
+   "pr": 12476,
+   "time": 1769710843,
+   "title": "fix(deployer): fix lint errors (#12476)",
+   "files": 47,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dc82e6c5a05d6a9160c522af08b8c809ddbcdb66",
+     "pr": 12295,
+     "hours_before": 34.5,
+     "title": "feat: add configurable route prefix support for Mastra Studio and Client (#12295)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "1fea57dabae32acd02dab6fb4d3446d567315ed6",
+   "group": "repair",
+   "pr": null,
+   "time": 1762175972,
+   "title": "fix lint",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "04e0b21983872f79d7df58a621b9ab323fdab71a",
+     "pr": null,
+     "hours_before": 2.7,
+     "title": "automatically publish when version pr gets merged"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c0fba5ea4d19aad4acc974b101df8cd85b50d7a9",
+   "group": "repair",
+   "pr": 29249,
+   "time": 1793723882,
+   "title": "fix(deployer): install the build output with the project's pnpm overrides (#29249)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "501f010c0c3f21a2f9e6f0c243d6abed220ecfe9",
+     "pr": 29172,
+     "hours_before": 23.2,
+     "title": "fix(deployer): stop packing workspace packages already bundled into the output (#29172)"
+    },
+    {
+     "sha": "1b40564c17f019b984070fac52358ff5588c1fff",
+     "pr": 29156,
+     "hours_before": 25.1,
+     "title": "fix(deployer,cli): honor `mastra dev --root` for dev pre-bundle output (#29156)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "a83f6c8544cf079364b271b70e3b853f09740af3",
+   "group": "repair",
+   "pr": 1617,
+   "time": 1738106555,
+   "title": "Fix cloudflare deployer build (#1617)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9d611514730a575fc1ba32fa792784d6d764aae6",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Remove ragie"
+    },
+    {
+     "sha": "685108aa80b04daa63ab6ea96f701d24422ef537",
+     "pr": 1611,
+     "hours_before": 3.3,
+     "title": "Remove mastra syncs, workflows. this is the way (#1611)"
+    },
+    {
+     "sha": "7273c44ce1613da21e1eb73c9a076b22b705bd9d",
+     "pr": 1566,
+     "hours_before": 7.4,
+     "title": "upgrade vitest (#1566)"
+    },
+    {
+     "sha": "8468b7f03e229ca70b083c04929ee0559a278950",
+     "pr": 1602,
+     "hours_before": 7.5,
+     "title": "tsup bundling mcp (#1602)"
+    },
+    {
+     "sha": "cbaecb025b0597705bf6339c1515eca873460693",
+     "pr": 1603,
+     "hours_before": 8.7,
+     "title": "tsup bundling loggers (#1603)"
+    },
+    {
+     "sha": "2b75edfdb89896b5f9b86918a462fe691bed25b9",
+     "pr": 1604,
+     "hours_before": 9.0,
+     "title": "deployers tsup bundling (#1604)"
+    },
+    {
+     "sha": "ae7bf949ac5f18a76e10dcd34697900de26dc3a9",
+     "pr": 1595,
+     "hours_before": 17.6,
+     "title": "Model config fixes (#1595)"
+    },
+    {
+     "sha": "6caa4b3deece809f272fcf3492ec1d25ac9e540e",
+     "pr": 1589,
+     "hours_before": 22.3,
+     "title": "More TTS providers (#1589)"
+    },
+    {
+     "sha": "52aa73481e39158f49d8490f24270c147bbcd77b",
+     "pr": null,
+     "hours_before": 22.5,
+     "title": "Update lockfile"
+    },
+    {
+     "sha": "bbbf22c6e82159afc2185a9316a91fe7f74c7115",
+     "pr": null,
+     "hours_before": 24.8,
+     "title": "Release dane"
+    },
+    {
+     "sha": "e836681782cddcef9cf6daea6124a46595358a4d",
+     "pr": 1584,
+     "hours_before": 25.2,
+     "title": "cleanup changeset (#1584)"
+    },
+    {
+     "sha": "e4d4ede3398b0eec68d16b3bdf7fe5778f2a7cdb",
+     "pr": 1583,
+     "hours_before": 25.4,
+     "title": "better setLogger (#1583)"
+    }
+   ],
+   "same_files_total": 15
+  },
+  {
+   "sha": "cdc0498497e94a5ac0b37d54e8207bfa0c49d60b",
+   "group": "repair",
+   "pr": 3247,
+   "time": 1742911644,
+   "title": "fix mcp build win (#3247)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0c0603ae7042682fc832fb6bd884f1c70ba4fdfc",
+     "pr": 3074,
+     "hours_before": 1.6,
+     "title": "chore(deps): update mastra core to ^0.25.0 [security] (#3074)"
+    },
+    {
+     "sha": "8e8d8aadbc3aab272ec1fe42f92f0217f7d761ed",
+     "pr": 3220,
+     "hours_before": 2.0,
+     "title": "fix(deps): update dependency wrangler to v4 (#3220)"
+    },
+    {
+     "sha": "4be4cb94bb189216d24962182e6e2a601ad06308",
+     "pr": 3214,
+     "hours_before": 4.2,
+     "title": "fix(deps): update dependency netlify-cli to v19 (#3214)"
+    },
+    {
+     "sha": "51ee4bbfce8b960aaf0b64f2b58ad5f31bd5d409",
+     "pr": 3161,
+     "hours_before": 4.7,
+     "title": "update deps (#3161)"
+    },
+    {
+     "sha": "a751326349da998e52e29da09c8ee6d80abe7493",
+     "pr": 3187,
+     "hours_before": 14.0,
+     "title": "chore: version packages (alpha) (#3187)"
+    },
+    {
+     "sha": "0e0e156df42159363c3db32cc088635f70724c49",
+     "pr": 3231,
+     "hours_before": 14.1,
+     "title": "use proper workspace package (#3231)"
+    },
+    {
+     "sha": "b4fbc59f85772e86d78b4d9729630d10defe995c",
+     "pr": 3230,
+     "hours_before": 14.3,
+     "title": "fix(mastra/core): always convert to ui messages before sending to LLM (#3230)"
+    },
+    {
+     "sha": "a54d81a401ab120caeae01caf2882e2eab5efde4",
+     "pr": null,
+     "hours_before": 22.8,
+     "title": "chore: version - exit prerelease mode"
+    },
+    {
+     "sha": "e5f4592a4b93ba4238bc5207f0d18d8b2b0a47de",
+     "pr": 3170,
+     "hours_before": 22.9,
+     "title": "fix(deps): update dependency ai-sdk/openai to ^1.3.0 (#3170)"
+    },
+    {
+     "sha": "70aac56d494e136f6ade5f2193db8854cbedad39",
+     "pr": 3075,
+     "hours_before": 24.1,
+     "title": "chore(deps): replace dependency npm-run-all with npm-run-all2 ^5.0.0 (#3075)"
+    },
+    {
+     "sha": "c466bba0000c9073ce0e09d244a4c2a13836025b",
+     "pr": 3101,
+     "hours_before": 24.3,
+     "title": "chore: version packages (alpha) (#3101)"
+    },
+    {
+     "sha": "85a2461d520e4ebd121d78045d7f0bfd2b2b143d",
+     "pr": 3123,
+     "hours_before": 24.3,
+     "title": "Fix cloudflare deployer (#3123)"
+    }
+   ],
+   "same_files_total": 12
+  },
+  {
+   "sha": "2b7aede89494efaf7c28efe264a86cad8ee1cee6",
+   "group": "repair",
+   "pr": 11682,
+   "time": 1767801675,
+   "title": "fix(react): fix TypeScript errors during build declaration generation (#11682)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "4c0cf0eb9e68222d9c2d880e6bc4b697cb9db3f2",
+     "pr": 11677,
+     "hours_before": 0.8,
+     "title": "chore(playground-ui): remove unused files and dependencies (#11677)"
+    },
+    {
+     "sha": "61340e8a8b7f9b86531527ecf49bc92a3d8c8f30",
+     "pr": 11529,
+     "hours_before": 20.0,
+     "title": "Update ssri (#11529)"
+    },
+    {
+     "sha": "93ed142663bdbe2d25cdd47a406b97585661699a",
+     "pr": 11625,
+     "hours_before": 20.5,
+     "title": "fix(evals): remove unnecessary ai peer dependency (#11625)"
+    },
+    {
+     "sha": "751cbc7ccd89ee18c9283774f4af27176aff20a4",
+     "pr": 11647,
+     "hours_before": 24.0,
+     "title": "chore(deps): lock file maintenance (#11647)"
+    },
+    {
+     "sha": "daecf5e62dde1ed1a2232b286f4e2d170e74b2bb",
+     "pr": 11568,
+     "hours_before": 28.2,
+     "title": "Nodejs server research (#11568)"
+    },
+    {
+     "sha": "54882498c05dab33b9bb03c78b4d09cc322fa391",
+     "pr": 10194,
+     "hours_before": 30.9,
+     "title": "chore(deps): update dependency exit-hook to v5 (#10194)"
+    },
+    {
+     "sha": "fb8c3dafb42f3c7795db5d7eae02802c101038e9",
+     "pr": 11581,
+     "hours_before": 30.9,
+     "title": "chore(deps): update dependency changesets/cli to ^2.29.8 (#11581)"
+    },
+    {
+     "sha": "d2d3e22a419ee243f8812a84e3453dd44365ecb0",
+     "pr": 10133,
+     "hours_before": 31.0,
+     "title": "chore(deps): update dependency js-tiktoken to ^1.0.21 (#10133)"
+    },
+    {
+     "sha": "ddde722aa6b162640dca80d4070665a9e4598260",
+     "pr": 11585,
+     "hours_before": 31.0,
+     "title": "chore(deps): update dependency hono/standard-validator to ^0.2.1 (#11585)"
+    },
+    {
+     "sha": "8e5ddf0c488ccf06d13716b54cf552b2e7d36fc1",
+     "pr": 11620,
+     "hours_before": 44.3,
+     "title": "fix(playground): react version mismatch (#11620)"
+    },
+    {
+     "sha": "6badaacc76af63a28d213488a8f79858c1db9f38",
+     "pr": 11592,
+     "hours_before": 47.7,
+     "title": "chore(deps): update dependency types/pg to ^8.16.0 (#11592)"
+    },
+    {
+     "sha": "ff535ecaa385206732d42cb952d61dc34c310665",
+     "pr": 11594,
+     "hours_before": 47.9,
+     "title": "chore(deps): update dependency vitejs/plugin-react to ^5.1.2 (#11594)"
+    }
+   ],
+   "same_files_total": 12
+  }
+ ],
+ "revert": [
+  {
+   "sha": "855d243bb56219b9a68df0a46759a38d1c018ebb",
+   "group": "revert",
+   "pr": 8445,
+   "time": 1759488475,
+   "title": "Revert \"windows\" (#8445)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7cd7a0a18249be5a55b6f5980bd456735b0ab8d5",
+     "pr": 8443,
+     "hours_before": 0.8,
+     "title": "windows (#8443)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "db6e2ab0921708f9925fc497dec3119d51adde4e",
+   "group": "revert",
+   "pr": 1647,
+   "time": 1738258484,
+   "title": "Revert \"Update core bundling\" (#1647)",
+   "files": 183,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9d4eed13bf1a62a8fef14973b07eff17aad83984",
+     "pr": null,
+     "hours_before": 0.8,
+     "title": "Merge branch 'main' of github.com:mastra-ai/mastra"
+    },
+    {
+     "sha": "08d9a693f9e86b97fb6ead853b33228008983305",
+     "pr": null,
+     "hours_before": 10.4,
+     "title": "chore(deps): remove unused imports and update version"
+    },
+    {
+     "sha": "dda14d9d2b86752bd971b5924e7aaecd31ff8487",
+     "pr": null,
+     "hours_before": 10.4,
+     "title": "chore(ci): remove postgres service and simplify build process"
+    },
+    {
+     "sha": "c0c1843ee102b229db0eae0d5ef1135ba50a0d79",
+     "pr": 1645,
+     "hours_before": 10.6,
+     "title": "chore: version packages (alpha) (#1645)"
+    },
+    {
+     "sha": "9fb3039c2b0ebdafe60298c5d423eba8d2fab5c7",
+     "pr": 1643,
+     "hours_before": 10.7,
+     "title": "MastraStorage (#1643)"
+    },
+    {
+     "sha": "9072b7cc018eb8907f9e343b615546e526df958d",
+     "pr": null,
+     "hours_before": 20.4,
+     "title": "Dane fix"
+    },
+    {
+     "sha": "4dfd38fcc43d3c118fedc14163a339f8a1792aa7",
+     "pr": null,
+     "hours_before": 20.6,
+     "title": "Dane fixes"
+    },
+    {
+     "sha": "ad38e98e26111aec8f1f7f62042fd8d881a16380",
+     "pr": 1639,
+     "hours_before": 21.0,
+     "title": "Fix bad core export in example code (#1639)"
+    },
+    {
+     "sha": "9b40b321702f619be60cabb7a9d53f448028fe75",
+     "pr": 1630,
+     "hours_before": 21.8,
+     "title": "chore: version packages (alpha) (#1630)"
+    },
+    {
+     "sha": "cb2e9972a2859dc50e42f0a7df63d4a6bc95ecda",
+     "pr": 1633,
+     "hours_before": 26.8,
+     "title": "Bundle evals package with tsup (#1633)"
+    },
+    {
+     "sha": "192e9532d19e1313687b480e670354b0f7ee83a4",
+     "pr": 1632,
+     "hours_before": 29.2,
+     "title": "Fix changeset pre-release (#1632)"
+    },
+    {
+     "sha": "7f5b1b21c29739edb2f76cff65f35c8769ffc66e",
+     "pr": 1599,
+     "hours_before": 29.7,
+     "title": "memory tsup bundling (#1599)"
+    }
+   ],
+   "same_files_total": 30
+  },
+  {
+   "sha": "a7fd83943fcc0db0f4e9341bacf6ba82fd78baec",
+   "group": "revert",
+   "pr": 12953,
+   "time": 1770819609,
+   "title": "Revert \"temp revert async om docs\" (#12953)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d254e5d45d5b84c60b1cd176f319a0c8c990bf28",
+     "pr": 12926,
+     "hours_before": 9.9,
+     "title": "temp revert async om docs (#12926)"
+    },
+    {
+     "sha": "61f44a26861c89e364f367ff40825bdb7f19df55",
+     "pr": 12891,
+     "hours_before": 17.3,
+     "title": "feat(memory): async buffering for observational memory (#12891)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "703a44390c587d9c0b8ae94ec4edd8afb2a74044",
+   "group": "revert",
+   "pr": 15907,
+   "time": 1777450247,
+   "title": "revert(core): roll back ambient-span fallback in getOrCreateSpan from #15792 (#15907)",
+   "files": 3,
+   "target": "26f1f9490574b864ba1ecedf2c9632e0767a23bd",
+   "same_files": [
+    {
+     "sha": "26f1f9490574b864ba1ecedf2c9632e0767a23bd",
+     "pr": 15792,
+     "hours_before": 16.4,
+     "title": "fix(core): close dataset.startExperiment workflow gaps (#15792)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "50d22756c5346d213923920538edffe39490e5cd",
+   "group": "revert",
+   "pr": 15885,
+   "time": 1777417582,
+   "title": "Revert \"fix(memory): preserve OM response message boundaries\" (#15885)",
+   "files": 3,
+   "target": "ec4cb26919972eb2031fea510f8f013e1d5b7ee2",
+   "same_files": [
+    {
+     "sha": "ec4cb26919972eb2031fea510f8f013e1d5b7ee2",
+     "pr": 15774,
+     "hours_before": 1.2,
+     "title": "fix(memory): preserve OM response message boundaries (#15774)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "b30fd95abd9ccb1808d48901bf62b6b94f53abd6",
+   "group": "revert",
+   "pr": 29239,
+   "time": 1793664899,
+   "title": "Revert \"chore(deps): update dependency vscode-jsonrpc to v10\" (#29239)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ebe58055bd148434089f17638cd0197779303559",
+     "pr": 29236,
+     "hours_before": 1.0,
+     "title": "chore(deps): drop unused path-to-regexp from the root package (#29236)"
+    },
+    {
+     "sha": "672814ac5bdd374c577b4417c25e4f959d6a8385",
+     "pr": 29110,
+     "hours_before": 1.1,
+     "title": "chore(deps): update inngest to ^4.26.1 (#29110)"
+    },
+    {
+     "sha": "32dd5a62f91a713cc1b1ae256217389326f8245d",
+     "pr": 29117,
+     "hours_before": 1.2,
+     "title": "chore(deps): update dependency google-cloud/text-to-speech to v7 (#29117)"
+    },
+    {
+     "sha": "31501b0bd55c3aec213f2d18af58da59d67cf4fd",
+     "pr": 29129,
+     "hours_before": 1.2,
+     "title": "chore(deps): update dependency vscode-jsonrpc to v10 (#29129)"
+    },
+    {
+     "sha": "5d2cdb0bfc5e1a8794f35ec99b9c7cf2c13f85d9",
+     "pr": 29162,
+     "hours_before": 1.2,
+     "title": "chore(deps): update ai provider sdks to ^1.3.7 (#29162)"
+    },
+    {
+     "sha": "fe6eae5aef1147b46e5f2daeddbcfd50ab7fd922",
+     "pr": 28850,
+     "hours_before": 5.7,
+     "title": "feat(factory): support Vertex AI with ADC (#28850)"
+    },
+    {
+     "sha": "5f337d4423bf4a923d54ea2cd2de142d8f8b6fa6",
+     "pr": 29171,
+     "hours_before": 6.8,
+     "title": "fix(types-builder): give each bundled package version its own _types directory (#29171)"
+    },
+    {
+     "sha": "30046969ad18cb644a826fd7c44116caa04f3edd",
+     "pr": 29146,
+     "hours_before": 9.2,
+     "title": "chore: version packages (alpha) (#29146)"
+    },
+    {
+     "sha": "f80a11be5fb7445878f12db5f4c4081a34332fee",
+     "pr": 29123,
+     "hours_before": 26.1,
+     "title": "chore(deps): update dependency sentry/node to v11 (#29123)"
+    },
+    {
+     "sha": "7645fce51379e3a6356c10d1cc5b172d7d972760",
+     "pr": 29113,
+     "hours_before": 26.2,
+     "title": "chore(deps): update dependency google-cloud/pubsub to v6 (#29113)"
+    },
+    {
+     "sha": "5735a50c6ce6c66fcbc46f74b9a56d5998ae546b",
+     "pr": 27993,
+     "hours_before": 31.5,
+     "title": "chore(deps): update workspace providers to ^2.62.0 (#27993)"
+    },
+    {
+     "sha": "489d8295c83520cf9b8f74333e551e4951328a8e",
+     "pr": 29124,
+     "hours_before": 31.5,
+     "title": "chore(deps): update dependency diff to v9 (#29124)"
+    }
+   ],
+   "same_files_total": 20
+  },
+  {
+   "sha": "6aaf5970d5ba7f10902c666a25045ce3c5debd56",
+   "group": "revert",
+   "pr": 17422,
+   "time": 1780336859,
+   "title": "Revert \"fix(core): persist tool errors on history reload\" (#17422)",
+   "files": 13,
+   "target": "da5c5a00fd40e8600378f56fa0181d561db7e95a",
+   "same_files": [
+    {
+     "sha": "da5c5a00fd40e8600378f56fa0181d561db7e95a",
+     "pr": 17403,
+     "hours_before": 3.8,
+     "title": "fix(core): persist tool errors on history reload (#17403)"
+    },
+    {
+     "sha": "83b6cfafa81e667ef5fe83dbadb8f5dfdb75a634",
+     "pr": 17388,
+     "hours_before": 14.0,
+     "title": "Revert \"fix(core): persist tool errors as output-error on history reload\" (#17388)"
+    },
+    {
+     "sha": "94dfef6e2bf19a88467ea3940afcbce88a433f0f",
+     "pr": 17370,
+     "hours_before": 23.5,
+     "title": "fix(core): share processor state across step lifecycle chunks during streaming (#17370)"
+    },
+    {
+     "sha": "928397157009b4aef4d5fdf3a0a273cb371beb55",
+     "pr": 16687,
+     "hours_before": 25.0,
+     "title": "fix(core): route step lifecycle chunks through processors (#16687)"
+    },
+    {
+     "sha": "8ace89df77f762e622d3b9f7f65ad7524350d050",
+     "pr": 16976,
+     "hours_before": 25.4,
+     "title": "fix(core): persist tool errors as output-error on history reload (#16976)"
+    },
+    {
+     "sha": "cefca33ae666e69810c935fedf95a929c173d1d7",
+     "pr": 17354,
+     "hours_before": 26.3,
+     "title": "fix(core): reduce streamed tool payload lookup overhead (#17354)"
+    },
+    {
+     "sha": "8c31bcdb00e597880d5939b1b7d7566fbe5dacae",
+     "pr": 17342,
+     "hours_before": 37.5,
+     "title": "fix(core): emit final stream part when BatchPartsProcessor stops on a non-text part (#17342)"
+    },
+    {
+     "sha": "212c635203e61d036ab41db8ff86c3893dc795b3",
+     "pr": 17338,
+     "hours_before": 38.1,
+     "title": "fix(core): preserve response timestamps during OM replay filtering (#17338)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "5bae1de8868e124dccf4d4d52064c60adafac8e6",
+   "group": "revert",
+   "pr": 5068,
+   "time": 1749657206,
+   "title": "Revert \"docs/broken-links-jun-10\" (#5068)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9ed91432b7f5dcda03cca1aff39d51974fa81726",
+     "pr": 4886,
+     "hours_before": 1.1,
+     "title": "docs/broken-links-jun-10 (#4886)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cdad45c856d6c0f4903b61e1311e9b817ef1eaeb",
+   "group": "revert",
+   "pr": null,
+   "time": 1761742639,
+   "title": "Revert \"update backport\"",
+   "files": 1,
+   "target": "497639d04d6ab019d5c8f8a9cb74f3a13a97736f",
+   "same_files": [
+    {
+     "sha": "47c169fd89c0710cb4465c9faab96ef2d74ec099",
+     "pr": null,
+     "hours_before": 14.4,
+     "title": "update backport"
+    },
+    {
+     "sha": "497639d04d6ab019d5c8f8a9cb74f3a13a97736f",
+     "pr": null,
+     "hours_before": 14.5,
+     "title": "update backport"
+    },
+    {
+     "sha": "1b5cf35eea7415818b22f0f6ad2c9134ba867f40",
+     "pr": null,
+     "hours_before": 37.9,
+     "title": "fix security backport"
+    },
+    {
+     "sha": "ef090b02495db376e7fe2e7820baf779cf4be415",
+     "pr": null,
+     "hours_before": 39.4,
+     "title": "use correct token for backport"
+    },
+    {
+     "sha": "8d968dd662436752235998014eac68a8f7fd2462",
+     "pr": 9337,
+     "hours_before": 43.1,
+     "title": "feat: add automated backport workflow (#9337)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "cf2cd73b853425b28dd9e35731c3b27ac9502fcf",
+   "group": "revert",
+   "pr": 29947,
+   "time": 1794342330,
+   "title": "Revert \"fix(core): snapshot agent stream events when they are publish… (#29947)",
+   "files": 5,
+   "target": "28ddc161a441fdc3ecbdcc1168dee773f1f25243",
+   "same_files": [
+    {
+     "sha": "4cd4c46e546d44c556fce4d731cac03cad4f88c4",
+     "pr": 29794,
+     "hours_before": 15.8,
+     "title": "fix(core): release thread leases on shutdown (#29794)"
+    },
+    {
+     "sha": "28ddc161a441fdc3ecbdcc1168dee773f1f25243",
+     "pr": 29803,
+     "hours_before": 18.7,
+     "title": "fix(core): snapshot agent stream events when they are published (#29803)"
+    },
+    {
+     "sha": "ed1cecba5c26a73600640f74e9a1c9d322271b23",
+     "pr": 29635,
+     "hours_before": 38.7,
+     "title": "refactor(core): share durable and Inngest run lifecycle setup (#29635)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "583894007dcfed89c8a17757e1f8b5eb0c0b5a99",
+   "group": "revert",
+   "pr": 15655,
+   "time": 1776908973,
+   "title": "Revert \"chore(deps): update security updates [security]\" (#15655)",
+   "files": 2,
+   "target": "16ced1423558f4fb977bc669bd63a1f465812acb",
+   "same_files": [
+    {
+     "sha": "16ced1423558f4fb977bc669bd63a1f465812acb",
+     "pr": 15654,
+     "hours_before": 0.5,
+     "title": "chore(deps): update security updates [security] (#15654)"
+    },
+    {
+     "sha": "0a0aa94729592e99885af2efb90c56aaada62247",
+     "pr": 15415,
+     "hours_before": 8.4,
+     "title": "feat(browser): add mastra/browser-viewer package with Playwright-based CLI provider (#15415)"
+    },
+    {
+     "sha": "96f6fb2dc9ed0980091e66f727542394ba5b300d",
+     "pr": 15628,
+     "hours_before": 9.1,
+     "title": "fix(tavily): make tavily/core a direct dependency of mastra/tavily (#15628)"
+    },
+    {
+     "sha": "9a205bb531b4ce291bfc47b21e404e4496abc97c",
+     "pr": 15533,
+     "hours_before": 14.1,
+     "title": "chore(deps): update cloudflare (#15533)"
+    },
+    {
+     "sha": "2a2e630658112767e6a186f17a12b137bd4273b4",
+     "pr": 15536,
+     "hours_before": 14.2,
+     "title": "chore(deps): update dependency turbo to ^2.9.6 (#15536)"
+    },
+    {
+     "sha": "193b45f716cc551aa9f7a30dfbee689aaeffa84a",
+     "pr": 15604,
+     "hours_before": 22.4,
+     "title": "revert(deps): revert lockfile maintenance #15598 and remove vercel/oidc override (#15604)"
+    },
+    {
+     "sha": "bf86b3cc5b5322f097157c7e9a26af79d22e7930",
+     "pr": 15602,
+     "hours_before": 22.9,
+     "title": "fix(deps): pin vercel/oidc to 3.1.0 to unblock E2E (#15602)"
+    },
+    {
+     "sha": "b6a6c70ffba2063b30acb082bc52fed4f01e84f1",
+     "pr": 15598,
+     "hours_before": 24.3,
+     "title": "chore(deps): lock file maintenance (#15598)"
+    },
+    {
+     "sha": "2ca2d23913dec4e6cb0fa8e8eecb1184af7ccd81",
+     "pr": 15448,
+     "hours_before": 25.7,
+     "title": "feat: add Tavily integration package (#15448)"
+    },
+    {
+     "sha": "1cd619ad2de645ee8096b108c17057fa4f1137a0",
+     "pr": 11795,
+     "hours_before": 28.2,
+     "title": "feat(storage): redis package (#11795)"
+    },
+    {
+     "sha": "b100a3ded516b801992e55695847607278baba0c",
+     "pr": 15534,
+     "hours_before": 31.2,
+     "title": "chore(deps): update dependency redis to ^5.12.1 (#15534)"
+    },
+    {
+     "sha": "20f59b876cf91199efbc49a0e36b391240708f08",
+     "pr": 15538,
+     "hours_before": 34.2,
+     "title": "chore(deps): update dependency ws to ^8.20.0 (#15538)"
+    }
+   ],
+   "same_files_total": 16
+  },
+  {
+   "sha": "e82b36d90ed431301571ada0f6f05f395866efae",
+   "group": "revert",
+   "pr": 2628,
+   "time": 1740686877,
+   "title": "Revert \"ci: allow versioning via ui\" (#2628)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "458a7a20aad2eeac977ed78df242afbbed3d53e0",
+     "pr": 2626,
+     "hours_before": 0.0,
+     "title": "ci: allow versioning via ui (#2626)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "6e28fcb82933f7cd96dc60ac6b428dc122080f95",
+   "group": "revert",
+   "pr": 17389,
+   "time": 1780286506,
+   "title": "Revert \"fix(core): avoid rebuilding agent loop content\" (#17389)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "50ed00caa914a85969b33de83f26b48e328ef641",
+     "pr": 17368,
+     "hours_before": 8.8,
+     "title": "fix(core): avoid rebuilding agent loop content (#17368)"
+    },
+    {
+     "sha": "928397157009b4aef4d5fdf3a0a273cb371beb55",
+     "pr": 16687,
+     "hours_before": 11.0,
+     "title": "fix(core): route step lifecycle chunks through processors (#16687)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "ed8fd75cbff03bb5e19971ddb30ab7040fc60447",
+   "group": "revert",
+   "pr": 14170,
+   "time": 1773251125,
+   "title": "Revert \"Revert \"Fix agent loop not continuing when `onIterationComplete` returns `continue: true`\"\" (#14170)",
+   "files": 3,
+   "target": "632becbd1ac069d00588d086a0c6d2025bbec0d1",
+   "same_files": [
+    {
+     "sha": "632becbd1ac069d00588d086a0c6d2025bbec0d1",
+     "pr": 14165,
+     "hours_before": 0.6,
+     "title": "Revert \"Fix agent loop not continuing when `onIterationComplete` returns `continue: true`\" (#14165)"
+    },
+    {
+     "sha": "aede3cc2a83b54bbd9e9a54c8aedcd1708b2ef87",
+     "pr": 14155,
+     "hours_before": 1.6,
+     "title": "Fix agent loop not continuing when `onIterationComplete` returns `continue: true` (#14155)"
+    },
+    {
+     "sha": "256df3571d62beb3ad4971faa432927cc140e603",
+     "pr": 14133,
+     "hours_before": 6.6,
+     "title": "fix(core): fix provider-executed tools and providerMetadata flow (#14133)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "552de06e0fa7c0408bc0e3b07026b06c9b652db5",
+   "group": "revert",
+   "pr": 25547,
+   "time": 1790751810,
+   "title": "Revert \"fix(core): guard Claude continuation turns\" (#25547)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f56c99ad806a2ceb92200a6ab7eaf8aba8813e31",
+     "pr": 25390,
+     "hours_before": 3.0,
+     "title": "fix(core): guard Claude continuation turns (#25390)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d8a699e213ed58d13b335d07e6c4e30cf5618adf",
+   "group": "revert",
+   "pr": 1198,
+   "time": 1735574283,
+   "title": "Revert \"Kenny/futr 1159 remove guide nesting in docs while keeping header\"",
+   "files": 139,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "84e2992249326e8f3f099b16bff2e5523a34a05c",
+     "pr": 1192,
+     "hours_before": 0.4,
+     "title": "Kenny/futr 1159 remove guide nesting in docs while keeping header"
+    },
+    {
+     "sha": "3e0373718fd699707ee5b48ed79b3b302b8f4c93",
+     "pr": 1193,
+     "hours_before": 1.0,
+     "title": "fix broken edit this page links on documentation"
+    },
+    {
+     "sha": "574d135261c1b23eff0dcea820ebd5cbc6965086",
+     "pr": null,
+     "hours_before": 6.5,
+     "title": "Update 01-harry-potter.mdx"
+    },
+    {
+     "sha": "3ba918e6b6fbebdeb5beeb8251faec3002bc374b",
+     "pr": 1191,
+     "hours_before": 11.2,
+     "title": "fix chef michel"
+    },
+    {
+     "sha": "8544401b4287dc36674e7334ddba8d1c4060e528",
+     "pr": 1190,
+     "hours_before": 11.3,
+     "title": "standardize h1, h2, h3, h4"
+    },
+    {
+     "sha": "6aca7410d58f403a79aec9b5ea06414d9b101e2c",
+     "pr": null,
+     "hours_before": 30.5,
+     "title": "modify sidebar title"
+    },
+    {
+     "sha": "876532952bd07d9aff092e099ef9f1476fd42c94",
+     "pr": null,
+     "hours_before": 30.6,
+     "title": "force push broken link fixes"
+    },
+    {
+     "sha": "5e4bee3986a5283bdac5b78d1ba85bc77db13320",
+     "pr": 1189,
+     "hours_before": 30.8,
+     "title": "remove agents cli doc"
+    },
+    {
+     "sha": "ac65c0eb69767bdc47e93d38b6f3d3f6cf9a217e",
+     "pr": 1188,
+     "hours_before": 31.2,
+     "title": "merge in engine"
+    },
+    {
+     "sha": "eca974b00b31dfabe3c424beb430a2f687308fd3",
+     "pr": 1187,
+     "hours_before": 32.5,
+     "title": "combine-dev-deployment"
+    },
+    {
+     "sha": "405ebac6e8e198fab02291d1c91fc03d5bc1783c",
+     "pr": 1186,
+     "hours_before": 33.5,
+     "title": "move guides"
+    }
+   ],
+   "same_files_total": 11
+  },
+  {
+   "sha": "4dda2593b6343f9258671de5fb237aeba3ef6bb7",
+   "group": "revert",
+   "pr": 7513,
+   "time": 1757079463,
+   "title": "Revert \"feat(mcp): add createMCPTool helper for proper execute types\" (#7513)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0acbc8094c2ba518ddfab46839bbd50d11b772c8",
+     "pr": 7441,
+     "hours_before": 18.5,
+     "title": "feat(mastra/core): add InferUITools type helpers for AI SDK v5 compatibility (#7441)"
+    },
+    {
+     "sha": "da9caa7b9b18b95cb4c92322bc24c5322a8fe04d",
+     "pr": 7391,
+     "hours_before": 39.5,
+     "title": "fix(mcp): turn MCPTool into generic to get parameter typing (#7391)"
+    },
+    {
+     "sha": "3b8972bab8161d9fd96f6a41f57181443636cd43",
+     "pr": 7389,
+     "hours_before": 39.7,
+     "title": "fix(mcp): turn MCPTool into generic to get parameter typing (#7389)"
+    },
+    {
+     "sha": "6cffb99030dc46256e4c3c0e6730565a2825d7a4",
+     "pr": 7349,
+     "hours_before": 40.3,
+     "title": "fix: mcp server in WSL installation (#7349)"
+    },
+    {
+     "sha": "b42a961a5aefd19d6e938a7705fc0ecc90e8f756",
+     "pr": 7383,
+     "hours_before": 40.4,
+     "title": "feat(mcp): add createMCPTool helper for proper execute types (#7383)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "c1205b357f4dc241c3503c3932a6d7851ea933b0",
+   "group": "revert",
+   "pr": 29954,
+   "time": 1794345300,
+   "title": "revert(ui): restore the original Switch thumb (#29954)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a3c08844458bd5c1fc2148d3fb92190faa511aab",
+     "pr": 29902,
+     "hours_before": 3.7,
+     "title": "feat(ui): refresh Switch design, simplify code (#29902)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5c3677864a309b7c915b4af6afafa45541f1ba27",
+   "group": "revert",
+   "pr": 8378,
+   "time": 1759389511,
+   "title": "Revert \"fix(client-js): WritableStream locked error\" (#8378)",
+   "files": 3,
+   "target": "b607e15afa750f298e168b8f2314685e45e8ea53",
+   "same_files": [
+    {
+     "sha": "b607e15afa750f298e168b8f2314685e45e8ea53",
+     "pr": 8346,
+     "hours_before": 19.6,
+     "title": "fix(client-js): WritableStream locked error (#8346)"
+    },
+    {
+     "sha": "67b0f005b520335c71fb85cbaa25df4ce8484a81",
+     "pr": 8326,
+     "hours_before": 35.1,
+     "title": "Adjust deprecation warnings (#8326)"
+    },
+    {
+     "sha": "5c98f03ae76d9a93cd6be206b4abb7bf186b3163",
+     "pr": 7943,
+     "hours_before": 47.2,
+     "title": "fix(deployer): Workspaces on Windows (#7943)"
+    },
+    {
+     "sha": "86be6bee7e64b7d828a6b4eec283265c820dfa43",
+     "pr": 8272,
+     "hours_before": 47.3,
+     "title": "fix: resolve hanging stream for non-self executing client tools (#8272)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "f980363cd9f1bf29a04e10492611e10d4699bec2",
+   "group": "revert",
+   "pr": 17445,
+   "time": 1780372452,
+   "title": "Revert \"fix(core/adapters): convert non-user signals to role:user in UI messages\" (#17445)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "40ddc38765628b6ffa18eed41c5fe3842daa141d",
+     "pr": 17427,
+     "hours_before": 0.5,
+     "title": "fix(core/adapters): convert non-user signals to role:user in UI messages (#17427)"
+    },
+    {
+     "sha": "a659a779bdebe3a52a518c56d2260592d0240fe0",
+     "pr": 17429,
+     "hours_before": 3.8,
+     "title": "fix(core): merge signal data parts onto previous assistant message when loading from memory (#17429)"
+    },
+    {
+     "sha": "6aaf5970d5ba7f10902c666a25045ce3c5debd56",
+     "pr": 17422,
+     "hours_before": 9.9,
+     "title": "Revert \"fix(core): persist tool errors on history reload\" (#17422)"
+    },
+    {
+     "sha": "da5c5a00fd40e8600378f56fa0181d561db7e95a",
+     "pr": 17403,
+     "hours_before": 13.6,
+     "title": "fix(core): persist tool errors on history reload (#17403)"
+    },
+    {
+     "sha": "83b6cfafa81e667ef5fe83dbadb8f5dfdb75a634",
+     "pr": 17388,
+     "hours_before": 23.9,
+     "title": "Revert \"fix(core): persist tool errors as output-error on history reload\" (#17388)"
+    },
+    {
+     "sha": "8ace89df77f762e622d3b9f7f65ad7524350d050",
+     "pr": 16976,
+     "hours_before": 35.3,
+     "title": "fix(core): persist tool errors as output-error on history reload (#16976)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "41968de013c35a232e25d8cf3480f4c39c06b4df",
+   "group": "revert",
+   "pr": 1028,
+   "time": 1734077189,
+   "title": "Revert failing latest tag publishing issue",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fc41674db8451d65cf8b935266da253f2a229248",
+     "pr": 1027,
+     "hours_before": 0.2,
+     "title": "Fix latest tag publish issue"
+    },
+    {
+     "sha": "40336370ac8dda36ee0f5ef7ed16d107505524eb",
+     "pr": 1026,
+     "hours_before": 0.3,
+     "title": "Fix latest tag issue"
+    },
+    {
+     "sha": "f99d056c06150a7b078db40798bdfc86243bdb67",
+     "pr": 1025,
+     "hours_before": 5.9,
+     "title": "Add prepare script and include node_modules in CLI publish"
+    },
+    {
+     "sha": "aa185f98f4cc9a21158168686289931b65703832",
+     "pr": 1023,
+     "hours_before": 10.8,
+     "title": "Add latest tag after alpha publish"
+    },
+    {
+     "sha": "e6f7b33e3ce9ab6308a456f99e7cdc2f2befd4c5",
+     "pr": null,
+     "hours_before": 32.9,
+     "title": "Update publish-alpha.yml"
+    },
+    {
+     "sha": "a1a9c85d4e255181e08a3002df42ac96e0b4a993",
+     "pr": 1008,
+     "hours_before": 36.4,
+     "title": "Publish to latest"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "66f8bfbc4b00e108d101209be9f1999add997364",
+   "group": "revert",
+   "pr": null,
+   "time": 1763646111,
+   "title": "Revert \"move memory examples\"",
+   "files": 8,
+   "target": "323a417eb36755e7ccfa79e0955dd9bdae2fe14f",
+   "same_files": [
+    {
+     "sha": "323a417eb36755e7ccfa79e0955dd9bdae2fe14f",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": "move memory examples"
+    },
+    {
+     "sha": "1f08853c016f4b9daa85535f6bbf0ab2aa16d4d4",
+     "pr": 10209,
+     "hours_before": 0.8,
+     "title": "paul/grwth-1152-replace-ai-sdk-mastra-model-strings-1.x (#10209)"
+    },
+    {
+     "sha": "edb4011ab365298e03dd0e18c033318efdd86319",
+     "pr": 10264,
+     "hours_before": 21.6,
+     "title": "docs: remove redundant and outdated examples (1.0) (#10264)"
+    },
+    {
+     "sha": "9382bd1cbd2659e06dc77c9a41f468de2080aa5e",
+     "pr": 10167,
+     "hours_before": 25.4,
+     "title": "docs: reorganize and improve quickstart documentation (1.0) (#10167)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "a6e5ff8c113201ea16b23074c7d4252cc692660c",
+   "group": "revert",
+   "pr": 26865,
+   "time": 1791895659,
+   "title": "Revert \"chore: regenerate providers, docs and pricing\" (#26865)",
+   "files": 26,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "afbd1890782b9165732578bbef47253c97057dc6",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": "chore: regenerate providers, docs and pricing [skip ci]"
+    },
+    {
+     "sha": "03771c9fe0f3584a02abe4d961b97f2716e814ed",
+     "pr": 26842,
+     "hours_before": 5.2,
+     "title": "revert: regenerate providers, docs and pricing (5ed2c6ba3cf) (#26842)"
+    },
+    {
+     "sha": "5ed2c6ba3cf62ecc73cdcb12317350f40847ca58",
+     "pr": null,
+     "hours_before": 6.1,
+     "title": "chore: regenerate providers, docs and pricing [skip ci]"
+    },
+    {
+     "sha": "5b3a5d459ca0bf9060682ba38b5c345eaf10237e",
+     "pr": null,
+     "hours_before": 11.8,
+     "title": "chore: regenerate providers, docs and pricing [skip ci]"
+    },
+    {
+     "sha": "884a72bb04d906980072b46a0799b4db7beffb7d",
+     "pr": null,
+     "hours_before": 18.3,
+     "title": "chore: regenerate providers, docs and pricing [skip ci]"
+    },
+    {
+     "sha": "6e5f3b392e068550533031fa90474b902d0e10e0",
+     "pr": null,
+     "hours_before": 24.0,
+     "title": "chore: regenerate providers, docs and pricing [skip ci]"
+    },
+    {
+     "sha": "541ad591750910ca99f8ce71cadbf2d0d10d3a04",
+     "pr": 26518,
+     "hours_before": 25.8,
+     "title": "feat(observability): get model prices from models.dev (#26518)"
+    },
+    {
+     "sha": "ced1e49da88f6173f8add11fade152d394df974b",
+     "pr": null,
+     "hours_before": 29.9,
+     "title": "chore: regenerate providers and docs [skip ci]"
+    },
+    {
+     "sha": "806ec0cd97c327d21a62696b3fc828a83f3893c6",
+     "pr": null,
+     "hours_before": 35.7,
+     "title": "chore: regenerate providers and docs [skip ci]"
+    },
+    {
+     "sha": "eaa9d12407f4962e94e0d5cd49a643e6e317d60a",
+     "pr": null,
+     "hours_before": 42.4,
+     "title": "chore: regenerate providers and docs [skip ci]"
+    }
+   ],
+   "same_files_total": 10
+  },
+  {
+   "sha": "d588a342cc18c9e03f3587fcf4bd0bc239c1a86b",
+   "group": "revert",
+   "pr": 17542,
+   "time": 1780575626,
+   "title": "Revert \"feat(mastracode): auto-subscribe to branch PR via GitHub Signals on agent run end (#17538)\" (#17542)",
+   "files": 3,
+   "target": "3d1efdeb39c2a6cd1823df9ffeb6b3aa0195678b",
+   "same_files": [
+    {
+     "sha": "116421481151b6418a53f34bcf2d44f807464966",
+     "pr": 17545,
+     "hours_before": 1.1,
+     "title": "ci: include mastracode tests in CI test suite (#17545)"
+    },
+    {
+     "sha": "3d1efdeb39c2a6cd1823df9ffeb6b3aa0195678b",
+     "pr": 17538,
+     "hours_before": 15.9,
+     "title": "feat(mastracode): auto-subscribe to branch PR via GitHub Signals on agent run end (#17538)"
+    },
+    {
+     "sha": "77e686c264e493e99ae5024e4dfe3ea5d5a09718",
+     "pr": 17447,
+     "hours_before": 28.9,
+     "title": "07 feat(mastracode): add GitHub signal subscriptions (#17447)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "83cd5a302b1f595187c545f822115c7b363cc08c",
+   "group": "revert",
+   "pr": 12689,
+   "time": 1770240925,
+   "title": "Revert \"Revert \"fix: various stored agent fixes\"\" (#12689)",
+   "files": 30,
+   "target": "fa5b483c8c5aebac0da0ca37a2ba688b8e917bd7",
+   "same_files": [
+    {
+     "sha": "fa5b483c8c5aebac0da0ca37a2ba688b8e917bd7",
+     "pr": 12688,
+     "hours_before": 0.4,
+     "title": "Revert \"fix: various stored agent fixes\" (#12688)"
+    },
+    {
+     "sha": "1ff1bb7133ddcc14ce1822961efdd879b2ac5457",
+     "pr": 12672,
+     "hours_before": 0.9,
+     "title": "fix: various stored agent fixes (#12672)"
+    },
+    {
+     "sha": "2770921eec4d55a36b278d15c3a83f694e462ee5",
+     "pr": 12599,
+     "hours_before": 17.1,
+     "title": "feat: add observational memory (#12599)"
+    },
+    {
+     "sha": "b1695db2d7be0c329d499619c7881899649188d0",
+     "pr": 12631,
+     "hours_before": 23.5,
+     "title": "feat(editor): clean up and move stored agents to mastra/editor (#12631)"
+    },
+    {
+     "sha": "b18ec79ce6e632c62a8c13bc8ba4ce7438d9ce0c",
+     "pr": 11815,
+     "hours_before": 46.1,
+     "title": "fix(server): Studio 'Enhance prompt' fails to detect connected providers for custom gateway providers (#11815)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "c22572b8e20cb1e08d7c915aaf48903004643689",
+   "group": "revert",
+   "pr": 8562,
+   "time": 1759823067,
+   "title": "Revert \"ux: move the model dropdown into the model settings tab\" (#8562)",
+   "files": 4,
+   "target": "40f03833f905c08523f581c464607256530a762d",
+   "same_files": [
+    {
+     "sha": "40f03833f905c08523f581c464607256530a762d",
+     "pr": 8540,
+     "hours_before": 18.1,
+     "title": "ux: move the model dropdown into the model settings tab (#8540)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "83b6cfafa81e667ef5fe83dbadb8f5dfdb75a634",
+   "group": "revert",
+   "pr": 17388,
+   "time": 1780286320,
+   "title": "Revert \"fix(core): persist tool errors as output-error on history reload\" (#17388)",
+   "files": 13,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "928397157009b4aef4d5fdf3a0a273cb371beb55",
+     "pr": 16687,
+     "hours_before": 10.9,
+     "title": "fix(core): route step lifecycle chunks through processors (#16687)"
+    },
+    {
+     "sha": "8ace89df77f762e622d3b9f7f65ad7524350d050",
+     "pr": 16976,
+     "hours_before": 11.3,
+     "title": "fix(core): persist tool errors as output-error on history reload (#16976)"
+    },
+    {
+     "sha": "cefca33ae666e69810c935fedf95a929c173d1d7",
+     "pr": 17354,
+     "hours_before": 12.3,
+     "title": "fix(core): reduce streamed tool payload lookup overhead (#17354)"
+    },
+    {
+     "sha": "8c31bcdb00e597880d5939b1b7d7566fbe5dacae",
+     "pr": 17342,
+     "hours_before": 23.5,
+     "title": "fix(core): emit final stream part when BatchPartsProcessor stops on a non-text part (#17342)"
+    },
+    {
+     "sha": "212c635203e61d036ab41db8ff86c3893dc795b3",
+     "pr": 17338,
+     "hours_before": 24.1,
+     "title": "fix(core): preserve response timestamps during OM replay filtering (#17338)"
+    },
+    {
+     "sha": "95b14cdd820e86d97ac05fe568424c513a252e31",
+     "pr": 16950,
+     "hours_before": 41.5,
+     "title": "fix(core): preserve tagged system messages when processors return systemMessages (#16950)"
+    }
+   ],
+   "same_files_total": 6
+  },
+  {
+   "sha": "92c016dd882484fc8a3bdf93fcd6771ca81d98ed",
+   "group": "revert",
+   "pr": 14277,
+   "time": 1773419056,
+   "title": "Revert \"New style for list-type pages (#14173)\" (#14277)",
+   "files": 98,
+   "target": "70cd0165b51c849968dbeeb92085c94af283c63a",
+   "same_files": [
+    {
+     "sha": "70cd0165b51c849968dbeeb92085c94af283c63a",
+     "pr": 14173,
+     "hours_before": 30.7,
+     "title": "New style for list-type pages (#14173)"
+    },
+    {
+     "sha": "b075ce9bd10ec50f28c83faf7559ead4fd1cdffb",
+     "pr": 14138,
+     "hours_before": 47.8,
+     "title": "Base interaction component style updates (#14138)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "fa5b483c8c5aebac0da0ca37a2ba688b8e917bd7",
+   "group": "revert",
+   "pr": 12688,
+   "time": 1770239572,
+   "title": "Revert \"fix: various stored agent fixes\" (#12688)",
+   "files": 30,
+   "target": "1ff1bb7133ddcc14ce1822961efdd879b2ac5457",
+   "same_files": [
+    {
+     "sha": "1ff1bb7133ddcc14ce1822961efdd879b2ac5457",
+     "pr": 12672,
+     "hours_before": 0.6,
+     "title": "fix: various stored agent fixes (#12672)"
+    },
+    {
+     "sha": "2770921eec4d55a36b278d15c3a83f694e462ee5",
+     "pr": 12599,
+     "hours_before": 16.7,
+     "title": "feat: add observational memory (#12599)"
+    },
+    {
+     "sha": "b1695db2d7be0c329d499619c7881899649188d0",
+     "pr": 12631,
+     "hours_before": 23.1,
+     "title": "feat(editor): clean up and move stored agents to mastra/editor (#12631)"
+    },
+    {
+     "sha": "b18ec79ce6e632c62a8c13bc8ba4ce7438d9ce0c",
+     "pr": 11815,
+     "hours_before": 45.8,
+     "title": "fix(server): Studio 'Enhance prompt' fails to detect connected providers for custom gateway providers (#11815)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "3beb137060a880e03646416827144f552cfd0c2e",
+   "group": "revert",
+   "pr": null,
+   "time": 1762380124,
+   "title": "Revert \"test publish script auto\"",
+   "files": 1,
+   "target": "b52f2b702aaf03fac69c3280bdb66a3ffa37bdc8",
+   "same_files": [
+    {
+     "sha": "b52f2b702aaf03fac69c3280bdb66a3ffa37bdc8",
+     "pr": null,
+     "hours_before": 5.1,
+     "title": "test publish script auto"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "748f80245b705c65fd0e282adade64b6941b4094",
+   "group": "revert",
+   "pr": null,
+   "time": 1764759319,
+   "title": "Revert \"e2eTests (#10797)\"",
+   "files": 157,
+   "target": "e6c7b023f904043f1155ccd6ccce3d567b0281b1",
+   "same_files": [
+    {
+     "sha": "e6c7b023f904043f1155ccd6ccce3d567b0281b1",
+     "pr": 10797,
+     "hours_before": 4.3,
+     "title": "e2eTests (#10797)"
+    },
+    {
+     "sha": "bfdd98169b5553da647d4204c1bd4a2f16f34c66",
+     "pr": 10792,
+     "hours_before": 10.6,
+     "title": "test(e2e): block npm fallback for mastra/* packages in local registry (#10792)"
+    },
+    {
+     "sha": "90ae4bf971286398d4cb528b4678d96b461fef42",
+     "pr": 6243,
+     "hours_before": 19.0,
+     "title": "fix(deployer): improve tsconfig path resolution for monorepos (#6243)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "59eef64d4c264d4ea456d8e5d128e813a5ab14ef",
+   "group": "revert",
+   "pr": 19931,
+   "time": 1784716549,
+   "title": "Revert \"fix: prevent local libSQL WAL corruption in Mastra Code\" (#19931)",
+   "files": 35,
+   "target": "6193d6d4ae62ad68daaaf450992198e9e49493f1",
+   "same_files": [
+    {
+     "sha": "ef03fbcc556bcbc04c9b3d06fab88771ecaa043c",
+     "pr": 19702,
+     "hours_before": 2.4,
+     "title": "feat(mastracode): dispatch Factory rules and signal bound agent phase (#19702)"
+    },
+    {
+     "sha": "6193d6d4ae62ad68daaaf450992198e9e49493f1",
+     "pr": 19901,
+     "hours_before": 2.8,
+     "title": "fix: prevent local libSQL WAL corruption in Mastra Code (#19901)"
+    },
+    {
+     "sha": "6341b720fa80e65731cbbd7d88d1088f4c5b9914",
+     "pr": 19467,
+     "hours_before": 18.1,
+     "title": "feat(mastracode): browser-based OAuth authentication for HTTP MCP servers (#19467)"
+    },
+    {
+     "sha": "232fcbc14fce625dd672ba043329c0b732c62be2",
+     "pr": 19837,
+     "hours_before": 20.1,
+     "title": "fix: preserve active goal duration across waits and restarts (#19837)"
+    },
+    {
+     "sha": "3a8024ce615f8aa89479c0d71fe61d10bb0040be",
+     "pr": 19710,
+     "hours_before": 40.1,
+     "title": "fix: isolate goal judge request context (#19710)"
+    },
+    {
+     "sha": "72e437c515942c80b9def5b026e0bdee61b469d9",
+     "pr": 19681,
+     "hours_before": 42.6,
+     "title": "feat(storage): add pluggable factory storage backends (#19681)"
+    },
+    {
+     "sha": "a4620cae0421e880af53e9a4fa324a3e0f079a17",
+     "pr": 19388,
+     "hours_before": 44.4,
+     "title": "chore(deps): update formatting & linting (#19388)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "f878c6b1296092702bc1626784727ea89f4a8d69",
+   "group": "revert",
+   "pr": 19031,
+   "time": 1783419477,
+   "title": "Revert \"fix(deployer): resolve metadata for exported packages\" (#19031)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2e7b597a600941994ac6ab1269f952bfdbbcfbdc",
+     "pr": 18930,
+     "hours_before": 21.9,
+     "title": "fix(deployer): resolve metadata for exported packages (#18930)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d6feade8d2c2a97a1636bfc56550601b294aaa35",
+   "group": "revert",
+   "pr": 12086,
+   "time": 1768900922,
+   "title": "Revert \"fix(playground-ui): display processor count on agents page\" (#12086)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7462e9edb720285507f8de1a4ea13f0e11d53bb6",
+     "pr": 12075,
+     "hours_before": 3.4,
+     "title": "fix(playground-ui): display processor count on agents page (#12075)"
+    },
+    {
+     "sha": "47b1c16a01c7ffb6765fe1e499b49092f8b7eba3",
+     "pr": 12059,
+     "hours_before": 16.2,
+     "title": "feat(playground): new processors Studio UI behaviour (#12059)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "bf246b6c09c673f0a8d6d9a3ba9710f8be47d70d",
+   "group": "revert",
+   "pr": 30322,
+   "time": 1794586302,
+   "title": "Revert \"feat(factory): let one issue or pull request have a card on several boards\" (#30322)",
+   "files": 20,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "03df3095275db205fd307976fa8276ad6b84e840",
+     "pr": 30269,
+     "hours_before": 2.4,
+     "title": "feat(factory): let one issue or pull request have a card on several boards (#30269)"
+    },
+    {
+     "sha": "673c45a8616e7c6a548861b6addeb82f139809fe",
+     "pr": 30295,
+     "hours_before": 3.7,
+     "title": "feat(factory): lower the default run cap to 10 and show the run queue on the board (#30295)"
+    },
+    {
+     "sha": "5c3f70b01bc640ea05fa79e8d1f06eb5b1650586",
+     "pr": 30267,
+     "hours_before": 4.0,
+     "title": "fix(factory): let background issue sweeps skip the database while nothing changed (#30267)"
+    },
+    {
+     "sha": "c75a91d7eb07d688595b762b1cf0155023c55fa6",
+     "pr": 30289,
+     "hours_before": 7.0,
+     "title": "fix(factory): stop Vanta sync from closing cards when it can't see every vulnerability (#30289)"
+    },
+    {
+     "sha": "017cb27ecd052f29997199762e832c27b0e8994c",
+     "pr": 30257,
+     "hours_before": 7.1,
+     "title": "fix(factory): stop the platform GitHub event poll from reading the database on every tick (#30257)"
+    },
+    {
+     "sha": "71684b24b95e24824743bc35ed551e439890979d",
+     "pr": 30254,
+     "hours_before": 15.7,
+     "title": "feat(factory): add Dependabot alerts as an intake source (#30254)"
+    },
+    {
+     "sha": "ee4aa271ea7784cd1e1dd217b359675dc31adc00",
+     "pr": 30255,
+     "hours_before": 16.2,
+     "title": "feat(factory): add Vanta vulnerabilities as an intake source (#30255)"
+    },
+    {
+     "sha": "9f16f63a66455a3fe79f008249a83480a9a61971",
+     "pr": 30146,
+     "hours_before": 16.2,
+     "title": "fix(factory): run card phases as the Factory, and let the people following a card approve what it waits on (#30146)"
+    },
+    {
+     "sha": "7cefe1623e1e8a24cd981512336c057fe61bfe7d",
+     "pr": 29903,
+     "hours_before": 26.5,
+     "title": "fix(factory): let a board use the key review (#29903)"
+    },
+    {
+     "sha": "46ce164dde075f6c53b7fb96133a7ec71cc57188",
+     "pr": 30148,
+     "hours_before": 27.0,
+     "title": "fix(factory): recover stuck environment builds and rebuild on saved changes (#30148)"
+    },
+    {
+     "sha": "e1753c71998a5b24e220c44767a2cb1b8ff03b40",
+     "pr": 29981,
+     "hours_before": 31.5,
+     "title": "feat(factory): stop a card's sandbox as soon as its context is done (#29981)"
+    },
+    {
+     "sha": "b9610409abf26c839d0391e205fd8d1d99c03057",
+     "pr": 30099,
+     "hours_before": 37.7,
+     "title": "perf(factory): send an open board only the cards that changed (#30099)"
+    }
+   ],
+   "same_files_total": 15
+  },
+  {
+   "sha": "8682130427cac797b00ee93b9879620a7dd48c1d",
+   "group": "revert",
+   "pr": 31978,
+   "time": 1796053794,
+   "title": "Revert \"refactor(playground-ui): remove design system components nothing renders\" (#31978)",
+   "files": 105,
+   "target": "8a6b55f4a28655a8f3b894cb74e617aede0c15ba",
+   "same_files": [
+    {
+     "sha": "8a6b55f4a28655a8f3b894cb74e617aede0c15ba",
+     "pr": 31786,
+     "hours_before": 0.2,
+     "title": "refactor(playground-ui): remove design system components nothing renders (#31786)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "61229592dc1202265016c71105cc97d01c859c3f",
+   "group": "revert",
+   "pr": 15405,
+   "time": 1776274179,
+   "title": "revert: populate toolInvocations from content.parts on storage round-trip (#15394) (#15405)",
+   "files": 4,
+   "target": "a179a1dbb3c197cda47a936710e78d9995c45f58",
+   "same_files": [
+    {
+     "sha": "a179a1dbb3c197cda47a936710e78d9995c45f58",
+     "pr": 15394,
+     "hours_before": 0.6,
+     "title": "fix(core): populate toolInvocations from content.parts on storage round-trip (#15394)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "dc1ee07eeb5422439910b46239328cbf82ee9d92",
+   "group": "revert",
+   "pr": 2998,
+   "time": 1742225477,
+   "title": "revert type change on createTool (#2998)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dfbb13157cc92b9efba7bee48f88b0fccfb1e23d",
+     "pr": 2947,
+     "hours_before": 5.9,
+     "title": "Merge variable and resume data into `inputData` (#2947)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5b09f70054246e4000c1e84c2d37886d356fd433",
+   "group": "revert",
+   "pr": 13458,
+   "time": 1771956261,
+   "title": "Revert \"docs: fix SSR/client content mismatches for SEO\" (#13458)",
+   "files": 5,
+   "target": "60fbd5d7d237db8053daf55e179fb15a6bbc5c5d",
+   "same_files": [
+    {
+     "sha": "60fbd5d7d237db8053daf55e179fb15a6bbc5c5d",
+     "pr": 13452,
+     "hours_before": 1.6,
+     "title": "docs: fix SSR/client content mismatches for SEO (#13452)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "03771c9fe0f3584a02abe4d961b97f2716e814ed",
+   "group": "revert",
+   "pr": 26842,
+   "time": 1791876868,
+   "title": "revert: regenerate providers, docs and pricing (5ed2c6ba3cf) (#26842)",
+   "files": 23,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5ed2c6ba3cf62ecc73cdcb12317350f40847ca58",
+     "pr": null,
+     "hours_before": 0.9,
+     "title": "chore: regenerate providers, docs and pricing [skip ci]"
+    },
+    {
+     "sha": "5b3a5d459ca0bf9060682ba38b5c345eaf10237e",
+     "pr": null,
+     "hours_before": 6.6,
+     "title": "chore: regenerate providers, docs and pricing [skip ci]"
+    },
+    {
+     "sha": "884a72bb04d906980072b46a0799b4db7beffb7d",
+     "pr": null,
+     "hours_before": 13.1,
+     "title": "chore: regenerate providers, docs and pricing [skip ci]"
+    },
+    {
+     "sha": "6e5f3b392e068550533031fa90474b902d0e10e0",
+     "pr": null,
+     "hours_before": 18.8,
+     "title": "chore: regenerate providers, docs and pricing [skip ci]"
+    },
+    {
+     "sha": "541ad591750910ca99f8ce71cadbf2d0d10d3a04",
+     "pr": 26518,
+     "hours_before": 20.6,
+     "title": "feat(observability): get model prices from models.dev (#26518)"
+    },
+    {
+     "sha": "ced1e49da88f6173f8add11fade152d394df974b",
+     "pr": null,
+     "hours_before": 24.7,
+     "title": "chore: regenerate providers and docs [skip ci]"
+    },
+    {
+     "sha": "806ec0cd97c327d21a62696b3fc828a83f3893c6",
+     "pr": null,
+     "hours_before": 30.5,
+     "title": "chore: regenerate providers and docs [skip ci]"
+    },
+    {
+     "sha": "eaa9d12407f4962e94e0d5cd49a643e6e317d60a",
+     "pr": null,
+     "hours_before": 37.1,
+     "title": "chore: regenerate providers and docs [skip ci]"
+    },
+    {
+     "sha": "3014f061a74292443d5c8075de5072aa6f992592",
+     "pr": null,
+     "hours_before": 43.1,
+     "title": "chore: regenerate providers and docs [skip ci]"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "6c33d7f7242804c32e969ad3ab33ff4a6aebda8b",
+   "group": "revert",
+   "pr": 7952,
+   "time": 1758119049,
+   "title": "revert analyze entry for dev (#7952)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8a3f5e4212ec36b302957deb4bd47005ab598382",
+     "pr": 7619,
+     "hours_before": 28.1,
+     "title": "feat: Improve dev/build bundling (#7619)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "3dd954b0eb157b524d60c27385a53af3e59e9241",
+   "group": "revert",
+   "pr": 11395,
+   "time": 1766528749,
+   "title": "Revert \"fix: preserve optionality in OpenAI schema compat layer for MCP tools (#11382)\" (#11395)",
+   "files": 3,
+   "target": "4dff3388ff0c46be89fe0f388d626d8b90f86acd",
+   "same_files": [
+    {
+     "sha": "4dff3388ff0c46be89fe0f388d626d8b90f86acd",
+     "pr": 11382,
+     "hours_before": 2.9,
+     "title": "fix: preserve optionality in OpenAI schema compat layer for MCP tools (#11382)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7185e8acc08b1580c078969c7ffe040469ede447",
+   "group": "revert",
+   "pr": 11628,
+   "time": 1767657576,
+   "title": "revert(elasticsearch): downgrade docker image from v9 to v8.17.0 (#11628)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7277c687614944d26bda28b71fff0ee3b963aef8",
+     "pr": 11602,
+     "hours_before": 10.6,
+     "title": "chore(deps): update docker.elastic.co/elasticsearch/elasticsearch docker tag to v9 (#11602)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "5480e7b7caa5d8f8018d22f79e36a9a19697af4b",
+   "group": "revert",
+   "pr": 28926,
+   "time": 1793327976,
+   "title": "revert(core,inngest): stop blocking memory writes after timeout.totalMs (#28926)",
+   "files": 17,
+   "target": "b6b98f1bda2c3e228e2d7d051610c8bf975fdab1",
+   "same_files": [
+    {
+     "sha": "b6b98f1bda2c3e228e2d7d051610c8bf975fdab1",
+     "pr": 28790,
+     "hours_before": 3.8,
+     "title": "fix(inngest): refuse memory writes past the total timeout on every worker (#28790)"
+    },
+    {
+     "sha": "0b3f50016a05e324f9d0b7e3c7a1e53eae8b2f6f",
+     "pr": 28784,
+     "hours_before": 5.3,
+     "title": "fix(core): keep the user message when a durable run's total deadline fires during its input save (#28784)"
+    },
+    {
+     "sha": "52265cba91aecebdcc45b2d95ef7b18b6d738d8b",
+     "pr": 28522,
+     "hours_before": 5.5,
+     "title": "Fix run abort route answering false on a server that does not own the run (#28522)"
+    },
+    {
+     "sha": "fbd5957959481ffc030faa3ab2e3df35e085bc2d",
+     "pr": 28849,
+     "hours_before": 7.3,
+     "title": "feat(observability): fill native resume and model span fields (#28849)"
+    },
+    {
+     "sha": "5b7f85e1ab2cfe72dd5aa820e8a61d7c9ab64041",
+     "pr": 28832,
+     "hours_before": 10.8,
+     "title": "fix(core): keep resumed and recovered runs on their original trace (#28832)"
+    },
+    {
+     "sha": "9e36f359105f3563710fcb1ed3c0bd7ca6cc8d17",
+     "pr": 28703,
+     "hours_before": 13.9,
+     "title": "feat(observability): capture and export native execution outcomes (#28703)"
+    },
+    {
+     "sha": "81cf36f60d69a090bcd34e1eb53bad2786f193fa",
+     "pr": 28699,
+     "hours_before": 18.0,
+     "title": "feat(observability): record and query time to first token on spans, traces and threads (#28699)"
+    },
+    {
+     "sha": "f3e1356e60230badc2c3288b60cd2cf6a0587db5",
+     "pr": 28747,
+     "hours_before": 24.8,
+     "title": "fix(inngest): stop memory writes after the total timeout and keep the user message (#28747)"
+    },
+    {
+     "sha": "253aa55d8ef301a2ebae6ae83352d0f89c57d0bd",
+     "pr": 28674,
+     "hours_before": 25.1,
+     "title": "fix(core): restore request metadata for local durable callers (#28674)"
+    },
+    {
+     "sha": "f5136e56c468be0b9ee623983f174366edb7573e",
+     "pr": 28668,
+     "hours_before": 34.1,
+     "title": "fix(core): save the user message when a run hits timeout.totalMs (#28668)"
+    },
+    {
+     "sha": "976fde7416773c3588f6a86d220484e8af34f3fe",
+     "pr": 28601,
+     "hours_before": 39.2,
+     "title": "refactor(lint): enable no-else-return at root (#28601)"
+    }
+   ],
+   "same_files_total": 11
+  },
+  {
+   "sha": "1f9ba8c352176fbfa89e26d64eb2559e32bec1ae",
+   "group": "revert",
+   "pr": null,
+   "time": 1744909623,
+   "title": "Revert \"fix commonjs test\"",
+   "files": 3,
+   "target": "ff431fdbaa147fb2e74d8b561cd862ec9af2e90e",
+   "same_files": [
+    {
+     "sha": "ff431fdbaa147fb2e74d8b561cd862ec9af2e90e",
+     "pr": null,
+     "hours_before": 0.9,
+     "title": "fix commonjs test"
+    },
+    {
+     "sha": "3b0401e3e2bd334f0fd63832c968928171c20764",
+     "pr": 3685,
+     "hours_before": 17.1,
+     "title": "chore: version packages (alpha) (#3685)"
+    },
+    {
+     "sha": "e1312c6021bd2291b842efcb07c51cb90d7d99ee",
+     "pr": null,
+     "hours_before": 22.2,
+     "title": "add artifacts to core turbo"
+    },
+    {
+     "sha": "0cc8eeb523fe9ea384bada9a832af8128eacfb13",
+     "pr": 3670,
+     "hours_before": 23.0,
+     "title": "chore: version packages (alpha) (#3670)"
+    },
+    {
+     "sha": "9ee429304b5f92288a6799444dbad0a1892d4069",
+     "pr": 3613,
+     "hours_before": 25.6,
+     "title": "Improve commonjs support (#3613)"
+    },
+    {
+     "sha": "ef5ed75092a42e3294da7ef848abc500297bfdcc",
+     "pr": 3656,
+     "hours_before": 42.4,
+     "title": "chore: version packages (alpha) (#3656)"
+    },
+    {
+     "sha": "af8d06f5ea69d061f5fb8f122fbfae2707b0e910",
+     "pr": 3652,
+     "hours_before": 45.3,
+     "title": "chore: version packages (alpha) (#3652)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "6e3e3c3321b81c50ef317bdff0d43c6c5dceb52e",
+   "group": "revert",
+   "pr": 18167,
+   "time": 1781810738,
+   "title": "Revert \"fix(core): require approval by default for execute_command on a local sandbox\" (#18167)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "9d6aa1bae407e2afa6a089abc2a6accbbcb287b8",
+     "pr": 18129,
+     "hours_before": 6.3,
+     "title": "fix(core): require approval by default for execute_command on a local sandbox (#18129)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "193b45f716cc551aa9f7a30dfbee689aaeffa84a",
+   "group": "revert",
+   "pr": 15604,
+   "time": 1776828478,
+   "title": "revert(deps): revert lockfile maintenance #15598 and remove vercel/oidc override (#15604)",
+   "files": 2,
+   "target": "b6a6c70ffba2063b30acb082bc52fed4f01e84f1",
+   "same_files": [
+    {
+     "sha": "bf86b3cc5b5322f097157c7e9a26af79d22e7930",
+     "pr": 15602,
+     "hours_before": 0.6,
+     "title": "fix(deps): pin vercel/oidc to 3.1.0 to unblock E2E (#15602)"
+    },
+    {
+     "sha": "b6a6c70ffba2063b30acb082bc52fed4f01e84f1",
+     "pr": 15598,
+     "hours_before": 1.9,
+     "title": "chore(deps): lock file maintenance (#15598)"
+    },
+    {
+     "sha": "2ca2d23913dec4e6cb0fa8e8eecb1184af7ccd81",
+     "pr": 15448,
+     "hours_before": 3.3,
+     "title": "feat: add Tavily integration package (#15448)"
+    },
+    {
+     "sha": "1cd619ad2de645ee8096b108c17057fa4f1137a0",
+     "pr": 11795,
+     "hours_before": 5.8,
+     "title": "feat(storage): redis package (#11795)"
+    },
+    {
+     "sha": "b100a3ded516b801992e55695847607278baba0c",
+     "pr": 15534,
+     "hours_before": 8.8,
+     "title": "chore(deps): update dependency redis to ^5.12.1 (#15534)"
+    },
+    {
+     "sha": "20f59b876cf91199efbc49a0e36b391240708f08",
+     "pr": 15538,
+     "hours_before": 11.9,
+     "title": "chore(deps): update dependency ws to ^8.20.0 (#15538)"
+    },
+    {
+     "sha": "42758e0b8f44009d7de3a10433a9c31655858275",
+     "pr": 15579,
+     "hours_before": 14.0,
+     "title": "chore(docs): Add \"Copy prompt\" to Next.js quickstart (#15579)"
+    },
+    {
+     "sha": "3e86cfe45bc137947310b1db99cc8839545bf03c",
+     "pr": 15543,
+     "hours_before": 20.1,
+     "title": "chore(deps): update vitest monorepo to v4.1.4 (#15543)"
+    },
+    {
+     "sha": "02b99c49fcaebfed083c803df27d69e4ba1e3c67",
+     "pr": 15529,
+     "hours_before": 20.9,
+     "title": "chore(deps): update aws sdk to ^3.1032.0 (#15529)"
+    },
+    {
+     "sha": "30bd1ac2db77aae7524b15276c14bee2238be56e",
+     "pr": 15544,
+     "hours_before": 21.0,
+     "title": "chore(deps): update formatting & linting (major) (#15544)"
+    },
+    {
+     "sha": "710bced6ffce524c6d1b624ac55b1062c90ad238",
+     "pr": 15526,
+     "hours_before": 25.9,
+     "title": "chore(deps): update opentelemetry (#15526)"
+    },
+    {
+     "sha": "15b98a5557a9a02eb693b5eba256748996ced69e",
+     "pr": 15524,
+     "hours_before": 27.2,
+     "title": "chore(deps): update dependency types/mssql to ^9.1.11 (#15524)"
+    }
+   ],
+   "same_files_total": 17
+  },
+  {
+   "sha": "632becbd1ac069d00588d086a0c6d2025bbec0d1",
+   "group": "revert",
+   "pr": 14165,
+   "time": 1773248817,
+   "title": "Revert \"Fix agent loop not continuing when `onIterationComplete` returns `continue: true`\" (#14165)",
+   "files": 3,
+   "target": "aede3cc2a83b54bbd9e9a54c8aedcd1708b2ef87",
+   "same_files": [
+    {
+     "sha": "aede3cc2a83b54bbd9e9a54c8aedcd1708b2ef87",
+     "pr": 14155,
+     "hours_before": 1.0,
+     "title": "Fix agent loop not continuing when `onIterationComplete` returns `continue: true` (#14155)"
+    },
+    {
+     "sha": "256df3571d62beb3ad4971faa432927cc140e603",
+     "pr": 14133,
+     "hours_before": 6.0,
+     "title": "fix(core): fix provider-executed tools and providerMetadata flow (#14133)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "55bc0c4ce5fc585911ae8518fb786cc820ff2a63",
+   "group": "revert",
+   "pr": 24037,
+   "time": 1789502685,
+   "title": "revert(mcp): remove Mastra API MCP server (#24037)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e04fa32f73322b227eede7c59749843235e37274",
+     "pr": null,
+     "hours_before": 3.8,
+     "title": "chore: version packages"
+    },
+    {
+     "sha": "871bdaa5957c2b680cd043a728b1b7fec4101512",
+     "pr": null,
+     "hours_before": 11.0,
+     "title": "chore: version - exit prerelease mode"
+    },
+    {
+     "sha": "983fc87f42611369053301ae7490e19cdc799adf",
+     "pr": 23520,
+     "hours_before": 12.7,
+     "title": "chore: version packages (alpha) (#23520)"
+    },
+    {
+     "sha": "21e22d156fa61c3619a11ae1b1ddf8447b752f8e",
+     "pr": 23951,
+     "hours_before": 13.3,
+     "title": "fix(mastra/docker): kill processes in the container PID namespace and reap zombies (#23951)"
+    },
+    {
+     "sha": "2228df8a00a3479dd129b200cd1f939524922945",
+     "pr": null,
+     "hours_before": 16.0,
+     "title": "chore: version packages"
+    },
+    {
+     "sha": "ba200359a93f10d711e0fc14984d549fd59b7dfa",
+     "pr": null,
+     "hours_before": 27.9,
+     "title": "chore: version packages"
+    },
+    {
+     "sha": "d3841b96d7e6dc4ec42d9fc8a4000deb34b7f590",
+     "pr": 23077,
+     "hours_before": 28.6,
+     "title": "feat(mcp): expose Mastra server APIs as MCP tools (#23077)"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "02d080c2807a8dab03036b0ce2c41159cd31d79c",
+   "group": "revert",
+   "pr": 30586,
+   "time": 1794864959,
+   "title": "Revert: Let Factory sessions push GitHub Actions workflow changes (#30586)",
+   "files": 3,
+   "target": "7f1f8a8ec6269aa34a1de412c8594247f7dbfbfd",
+   "same_files": [
+    {
+     "sha": "7f1f8a8ec6269aa34a1de412c8594247f7dbfbfd",
+     "pr": 30584,
+     "hours_before": 0.2,
+     "title": "Let Factory sessions push GitHub Actions workflow changes (#30584)"
+    },
+    {
+     "sha": "44cece6f36f068dae73b1ba0b397ea4fa1360500",
+     "pr": 30508,
+     "hours_before": 9.3,
+     "title": "refactor(factory): stop storing sandbox_provider on project repositories (#30508)"
+    },
+    {
+     "sha": "0f360e20d1ffa563c01e866798f268a3c94ef364",
+     "pr": 30489,
+     "hours_before": 9.3,
+     "title": "chore(factory): remove provider list routes nothing calls (#30489)"
+    },
+    {
+     "sha": "6c647e6faee5a6182d99e2352808df1b57558b67",
+     "pr": 30495,
+     "hours_before": 11.2,
+     "title": "refactor(factory): stop creating columns and tables nothing reads (#30495)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "7becc05ea8cd53fd54e73fb5b81fcc680990bd0b",
+   "group": "revert",
+   "pr": 17546,
+   "time": 1780525576,
+   "title": "revert: \"feat(core): compose Harness v1 session state (#17411)\" (#17546)",
+   "files": 20,
+   "target": "23c3b74ac764f5bdd327147462ec1c7ef0682c00",
+   "same_files": [
+    {
+     "sha": "de71e4fb3e6b8b7444fc68b815b468f19604152b",
+     "pr": 17511,
+     "hours_before": 9.5,
+     "title": "fix(mastracode): fall back to legacy switchMode when no session is active (#17511)"
+    },
+    {
+     "sha": "23c3b74ac764f5bdd327147462ec1c7ef0682c00",
+     "pr": 17411,
+     "hours_before": 10.5,
+     "title": "feat(core): compose Harness v1 session state (#17411)"
+    },
+    {
+     "sha": "77e686c264e493e99ae5024e4dfe3ea5d5a09718",
+     "pr": 17447,
+     "hours_before": 15.0,
+     "title": "07 feat(mastracode): add GitHub signal subscriptions (#17447)"
+    },
+    {
+     "sha": "e751af219433fbf4c7035b2d771b4c9ec8813b05",
+     "pr": 17241,
+     "hours_before": 15.6,
+     "title": "06 feat(core): add notification inbox signals (#17241)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "827ca73e958c2b49086d085ec5cedef284724a1f",
+   "group": "revert",
+   "pr": 27856,
+   "time": 1792516776,
+   "title": "Revert \"fix(memory): keep observed messages sealed when another worker recovers an OM turn\" (#27856)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e5b6877fbdb471485b99019eb50046b44e778aae",
+     "pr": 27503,
+     "hours_before": 0.3,
+     "title": "fix(core): goal judge skips TrailingAssistantGuard's synthetic Continue turn (#27503)"
+    },
+    {
+     "sha": "5035d619e9b3369ba9bda264ac0460528012168b",
+     "pr": 27449,
+     "hours_before": 0.9,
+     "title": "fix(om): Auto memory model follows the main model on sync observations and in the /om preview (#27449)"
+    },
+    {
+     "sha": "5fb8ea65342d0a5d2541e4ec25b8d37d3b9e14ea",
+     "pr": 27800,
+     "hours_before": 7.7,
+     "title": "fix(memory): keep observed messages sealed when another worker recovers an OM turn (#27800)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "6bea86da52314a6465734d49ab58feb099955d70",
+   "group": "revert",
+   "pr": 3058,
+   "time": 1742406636,
+   "title": "Revert \"fix mcp docs server building on windows\" (#3058)",
+   "files": 3,
+   "target": "a772943b5012162810db0a951bb8b5cde0650ec4",
+   "same_files": [
+    {
+     "sha": "a772943b5012162810db0a951bb8b5cde0650ec4",
+     "pr": 3039,
+     "hours_before": 5.8,
+     "title": "fix mcp docs server building on windows (#3039)"
+    },
+    {
+     "sha": "fb68a80a3bc2385d91b6ae38fceec5bd43a724e8",
+     "pr": 3019,
+     "hours_before": 6.9,
+     "title": "Register mastra instance proxy on llm instance (#3019)"
+    },
+    {
+     "sha": "e6d04e8ab34b003251f43eaf46b83c6cf5d5fa69",
+     "pr": null,
+     "hours_before": 17.0,
+     "title": "chore: version - exit prerelease mode"
+    },
+    {
+     "sha": "c28b8e8ca2c411bab28d753be52274f4af5e92c9",
+     "pr": 3042,
+     "hours_before": 17.3,
+     "title": "chore: version packages (alpha) (#3042)"
+    },
+    {
+     "sha": "3bce73320700f0f984fe0aa2b82dfab1b2527842",
+     "pr": 3041,
+     "hours_before": 17.7,
+     "title": "fix: agent.generate only get thread if there is threadID (#3041)"
+    },
+    {
+     "sha": "3226e7b42d41a7fc97c6716f4fed58da20be9485",
+     "pr": 3035,
+     "hours_before": 18.7,
+     "title": "chore: version packages (alpha) (#3035)"
+    },
+    {
+     "sha": "4392946d0b35cafeb42c7ed494e6da146c40b533",
+     "pr": null,
+     "hours_before": 23.4,
+     "title": "chore: version - exit prerelease mode"
+    },
+    {
+     "sha": "a7725744f90abcc44f32412c99e279e5bd8bb62a",
+     "pr": 3026,
+     "hours_before": 25.3,
+     "title": "chore: version packages (alpha) (#3026)"
+    },
+    {
+     "sha": "3084e13f32547f8d762733baeef882e07147156d",
+     "pr": 3015,
+     "hours_before": 25.7,
+     "title": "Fix overly synchronous and blocking memory behaviour (#3015)"
+    },
+    {
+     "sha": "d268bcb3e4acaea1cb807744410e8de7f891b600",
+     "pr": null,
+     "hours_before": 42.6,
+     "title": "chore: version - exit prerelease mode"
+    },
+    {
+     "sha": "9ec09988fcedbe808b068c7cb11588e342d7ef7c",
+     "pr": 3006,
+     "hours_before": 43.7,
+     "title": "chore: version packages (alpha) (#3006)"
+    },
+    {
+     "sha": "ef5f3da69cd5059f13f7a9009ff0034eda1ef222",
+     "pr": 3004,
+     "hours_before": 44.7,
+     "title": "chore: version packages (alpha) (#3004)"
+    }
+   ],
+   "same_files_total": 14
+  },
+  {
+   "sha": "509e36eddef539fa739a48d09c13e18716c484ef",
+   "group": "revert",
+   "pr": 28184,
+   "time": 1792694547,
+   "title": "revert(docs): remove end-user connections docs leaked into main (#28184)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e208aa8d7e250a34a217eb027934281c81941a3f",
+     "pr": 28137,
+     "hours_before": 3.1,
+     "title": "docs: fold MCP events into the MCP connection page (#28137)"
+    },
+    {
+     "sha": "c2b38371519de27a702339080cbf014806018ae1",
+     "pr": 28022,
+     "hours_before": 4.3,
+     "title": "docs(signals): reorganize Signals docs into task-based guides (#28022)"
+    },
+    {
+     "sha": "80c6d4f7699646b60915a5c59007d716e009a6b3",
+     "pr": 28108,
+     "hours_before": 9.3,
+     "title": "chore: refresh hardcoded model router defaults to latest models (#28108)"
+    },
+    {
+     "sha": "17a574679bb01c8ca5dc6074f2f673a5b90c0cfd",
+     "pr": 26928,
+     "hours_before": 21.6,
+     "title": "feat(playground): Studio Connections page + end-user connect flow (#26928)"
+    },
+    {
+     "sha": "ca29333f8a8899ebed96d9cae96fdf30f3c04554",
+     "pr": 27331,
+     "hours_before": 41.9,
+     "title": "MCP Events: client/server interop tests, example, and guide (#27331)"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "1be23784ae3c21c99a134371929bff47a6fc6ba0",
+   "group": "revert",
+   "pr": 28778,
+   "time": 1793241551,
+   "title": "Revert Stagehand v4 bump in mastra/stagehand (#28778)",
+   "files": 3,
+   "target": "58bcad26778a70ed1bc268ec3aca1e3b68428b2f",
+   "same_files": [
+    {
+     "sha": "70245de610a7ec17c65131087b9c2b6c0aa88cad",
+     "pr": 28774,
+     "hours_before": 1.5,
+     "title": "chore(deps): update dependency ai-sdk/provider-utils>=3.0.0 <3.0.40 to v3.0.42 (#28774)"
+    },
+    {
+     "sha": "f2ad3844f38412f93d6cf99e3dc402234b5e23ca",
+     "pr": 28581,
+     "hours_before": 2.8,
+     "title": "chore(deps): update opentelemetry (#28581)"
+    },
+    {
+     "sha": "f054e9d6d605e592965d1ecb2d6b26454a8f9a8f",
+     "pr": 28000,
+     "hours_before": 2.8,
+     "title": "chore(deps): update dependency onnxruntime-node to v1.30.0 (#28000)"
+    },
+    {
+     "sha": "6deb7c0a1e613d19a979e255a906c07b11f7338d",
+     "pr": 28716,
+     "hours_before": 3.8,
+     "title": "chore(security): Vanta 2026-10-28 - qs 6.16.1, modelcontextprotocol/node 2.1.1 floors (#28716)"
+    },
+    {
+     "sha": "58bcad26778a70ed1bc268ec3aca1e3b68428b2f",
+     "pr": 28586,
+     "hours_before": 7.2,
+     "title": "chore(deps): update dependency browserbasehq/stagehand to v4 (#28586)"
+    },
+    {
+     "sha": "29747ebd1d9a0a31f6e0c9f8317c3954e34ded9f",
+     "pr": 28538,
+     "hours_before": 7.2,
+     "title": "chore(deps): update better-auth monorepo to v1.7.13 (#28538)"
+    },
+    {
+     "sha": "d91fe2386a1b40722599670faccf08b1f180fb55",
+     "pr": 28726,
+     "hours_before": 7.4,
+     "title": "build: emit declarations with TypeScript 7 in every package (#28726)"
+    },
+    {
+     "sha": "6a191d46dcfc4a0818b7feed0fbe5057a4a60d93",
+     "pr": null,
+     "hours_before": 13.4,
+     "title": "chore: version - exit prerelease mode"
+    },
+    {
+     "sha": "164b9c196afb3e477e97029c369b34a14b84544b",
+     "pr": 28580,
+     "hours_before": 28.5,
+     "title": "chore(deps): update mcp (#28580)"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "8af954950d350eb4cdf20b1bde9e06c2e9deae47",
+   "group": "revert",
+   "pr": 12475,
+   "time": 1769710568,
+   "title": "Revert \"fix(core,server): replace custom deepEqual with fast-deep-equal\" (#12475)",
+   "files": 7,
+   "target": "7b9fcbb7b7c5c2cbf924ce8eb4304b47585be948",
+   "same_files": [
+    {
+     "sha": "7acbf1e85e69352215c83c84926510dd5330e87e",
+     "pr": 12469,
+     "hours_before": 1.0,
+     "title": "feat(cli): add peer dependency version check to mastra dev and build (#12469)"
+    },
+    {
+     "sha": "7b9fcbb7b7c5c2cbf924ce8eb4304b47585be948",
+     "pr": 12467,
+     "hours_before": 2.0,
+     "title": "fix(core,server): replace custom deepEqual with fast-deep-equal (#12467)"
+    },
+    {
+     "sha": "833ae96c3e34370e58a1e979571c41f39a720592",
+     "pr": 12450,
+     "hours_before": 16.5,
+     "title": "fix: minimax/kimi in model router + together/cerebras/deepinfra providers (#12450)"
+    },
+    {
+     "sha": "a747073a003358abc95bd53dd6a10ec47570718b",
+     "pr": 12446,
+     "hours_before": 19.2,
+     "title": "Fix: inline deepEqual in server handlers instead of importing from core (#12446)"
+    },
+    {
+     "sha": "ab382510ef3986f0584fa26f3f008976f1316226",
+     "pr": 12025,
+     "hours_before": 20.5,
+     "title": "Update js-yaml to 3.14.2 (#12025)"
+    },
+    {
+     "sha": "2ec293723278097236dc90a23de83a72d1efab71",
+     "pr": 12389,
+     "hours_before": 39.2,
+     "title": "chore(examples): remove dane example from monorepo (#12389)"
+    },
+    {
+     "sha": "2b0936b0c9a43eeed9bef63e614d7e02ee803f7e",
+     "pr": 12220,
+     "hours_before": 45.0,
+     "title": "fix(core): preserve tracingOptions.tags when merging defaultOptions (#12220)"
+    },
+    {
+     "sha": "95df5c1fbab92185f4450b81a50c5f51cd34cde7",
+     "pr": 12377,
+     "hours_before": 46.0,
+     "title": "refactor(playground-ui): migrate Combobox to base-ui/react (#12377)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "417fd924715864b3c9da889dd4cf490c71f65fce",
+   "group": "revert",
+   "pr": 6177,
+   "time": 1753270261,
+   "title": "revert breaking change on mastra (#6177)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bea9dd1f3805dccddddd5e22152c3c4f1588cdf4",
+     "pr": 5965,
+     "hours_before": 19.4,
+     "title": "streaming v2 (#5965)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cf2f0f384a3a805d623544fcdf33d94b70394c69",
+   "group": "revert",
+   "pr": 7635,
+   "time": 1757431805,
+   "title": "Revert \"Update sidebar observability link\" (#7635)",
+   "files": 1,
+   "target": "3f7274e70e32de685c64358dcbc51f4a28fc64b4",
+   "same_files": [
+    {
+     "sha": "3f7274e70e32de685c64358dcbc51f4a28fc64b4",
+     "pr": 7621,
+     "hours_before": 6.3,
+     "title": "Update sidebar observability link (#7621)"
+    },
+    {
+     "sha": "1439b285d44b0f6622a8640c0ba4eb5abc685503",
+     "pr": 6752,
+     "hours_before": 20.2,
+     "title": "Observability page  (#6752)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "7ba14fabaa4e53675ee7a023f096a4f013308407",
+   "group": "revert",
+   "pr": 15650,
+   "time": 1776898508,
+   "title": "Revert \"fix(express): align handlerParams tools with fastify adapter\" (#15650)",
+   "files": 2,
+   "target": "d28298bf8c1bb4e95f6d1871ce0d4ccda256bc1d",
+   "same_files": [
+    {
+     "sha": "d28298bf8c1bb4e95f6d1871ce0d4ccda256bc1d",
+     "pr": 15632,
+     "hours_before": 0.0,
+     "title": "fix(express): align handlerParams tools with fastify adapter (#15632)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7983e53d7203767c87ca4125e38d400c7439a969",
+   "group": "revert",
+   "pr": 6033,
+   "time": 1752752352,
+   "title": "Revert \"Turn off installDependencies for cloudflare deployer build\" (#6033)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fe4bbd4306c96876ce23ff19a9c33b5649fcd01b",
+     "pr": 5903,
+     "hours_before": 44.1,
+     "title": "Turn off installDependencies for cloudflare deployer build (#5903)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "330e00d9b36342caf1b4f4c6827222101c1da7cc",
+   "group": "revert",
+   "pr": null,
+   "time": 1761311194,
+   "title": "Revert \"Update .github/scripts/validate-pkg-json.mjs\"",
+   "files": 72,
+   "target": "ede351ce3f3199cf7308f369fc077e6e2a031ccc",
+   "same_files": [
+    {
+     "sha": "ede351ce3f3199cf7308f369fc077e6e2a031ccc",
+     "pr": null,
+     "hours_before": 0.7,
+     "title": "Update .github/scripts/validate-pkg-json.mjs"
+    },
+    {
+     "sha": "15ce739b064519e63a3c7510ca754260c7fb8f0e",
+     "pr": null,
+     "hours_before": 0.7,
+     "title": "update package.json"
+    },
+    {
+     "sha": "1d397070c38114d48f6cdc407a2bf79e73879662",
+     "pr": null,
+     "hours_before": 0.7,
+     "title": "validate publish config"
+    },
+    {
+     "sha": "a4ab2ec8b07fe144f43aa9ad1850cf64e71dcaa6",
+     "pr": null,
+     "hours_before": 12.3,
+     "title": "chore(deps): update dependency babel/core to ^7.28.5"
+    },
+    {
+     "sha": "9d819d54b61481639f4008e4694791bddf187edd",
+     "pr": 9134,
+     "hours_before": 18.0,
+     "title": "break(core, mcp): add mcp property to tool type (#9134)"
+    },
+    {
+     "sha": "c576fc0b100b2085afded91a37c97a0ea0ec09c7",
+     "pr": 9144,
+     "hours_before": 18.9,
+     "title": "fix: agent stream error handling (#9144)"
+    },
+    {
+     "sha": "6c049d94063fdcbd5b81c4912a2bf82a92c9cc0b",
+     "pr": 9153,
+     "hours_before": 23.4,
+     "title": "Rename runCount to retryCount (#9153)"
+    },
+    {
+     "sha": "80b736949d78f42e21f259d01904e7be046840cc",
+     "pr": 9152,
+     "hours_before": 29.7,
+     "title": "chore: unit Tests for chunk accumulation / message conversion in react sdk (#9152)"
+    },
+    {
+     "sha": "2c4438b87817ab7eed818c7990fef010475af1a3",
+     "pr": 9105,
+     "hours_before": 31.8,
+     "title": "refactor: rename LLM span types to MODEL span types (#9105)"
+    },
+    {
+     "sha": "b5bdc7544cbce06e14076b174a1fd1f11e752d88",
+     "pr": 8693,
+     "hours_before": 40.1,
+     "title": "chore(deps): update dependency lancedb/lancedb to ^0.22.2 (#8693)"
+    },
+    {
+     "sha": "5df9cce1a753438413f64c11eeef8f845745c2a8",
+     "pr": 8649,
+     "hours_before": 44.3,
+     "title": "feat: Hitl UI in latest message formatting (#8649)"
+    },
+    {
+     "sha": "3256e936f4ee1538b8fe67a498d862c8141826c3",
+     "pr": null,
+     "hours_before": 44.9,
+     "title": "chore: version - exit prerelease mode"
+    }
+   ],
+   "same_files_total": 17
+  }
+ ]
+}

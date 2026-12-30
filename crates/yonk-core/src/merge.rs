@@ -84,6 +84,7 @@ use crate::matching::{match_entities_with, Change, EntityChange, MatchOptions, S
 #[cfg(test)]
 use crate::parse::parse_entities;
 use crate::parse::{parse_for_merge_many, parse_with_tree, ParseError, Parsed, BLOCK_SEP};
+use crate::parse::{DottedWhole, ParseThreads};
 #[cfg(test)]
 use crate::validate::blocks_kept;
 use crate::validate::loose_lines_conserved;
@@ -400,13 +401,32 @@ pub fn merge_files_traced(
         let r = git_line_report(lang, base, ours, theirs, &opts.line, reason);
         return Ok(refuse_misplaced(lang, src, &opts.line, r, trace));
     };
+    let parses = [&pb, &po, &pt];
+    // A type with a dotted member name splits only if all three versions
+    // allow it; else all are parsed again, here, with such types whole.
+    if !DottedWhole::active() && dotted_must_stay_whole(parses, src) {
+        let _whole = DottedWhole::new();
+        return crate::parse::with_parse_threads(ParseThreads::Serial, || {
+            merge_files_traced(path, base, ours, theirs, opts, trace)
+        });
+    }
     let grouped = Some([gb, go, gt]);
     let calls = Default::default();
-    let parses = [&pb, &po, &pt];
     let traced = trace.as_deref_mut();
     let r = entity_merge(lang, src, parses, grouped, calls, opts, traced)?;
     let r = whole_file_rules(lang, src, parses, &opts.line, r, trace.as_deref_mut());
+    let r = refuse_delete_against_move(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     Ok(refuse_misplaced(lang, src, &opts.line, r, trace))
+}
+
+/// [`crate::parse::dotted_must_stay_whole`], asked only when a version
+/// split a type at a dotted member name.
+fn dotted_must_stay_whole(parses: [&Parsed; 3], src: Sources) -> bool {
+    let split = parses
+        .iter()
+        .any(|p| p.entities.iter().any(|e| e.name.contains("%2E")));
+    let [b, o, t] = parses.map(|p| p.tree.root_node());
+    split && crate::parse::dotted_must_stay_whole([(b, src.base), (o, src.ours), (t, src.theirs)])
 }
 
 /// Why parsing the three versions failed: [`FallbackReason::ParseCancelled`]
@@ -521,6 +541,9 @@ fn entity_merge(
             .map(|e| e.span.clone())
             .collect::<Vec<_>>()
     });
+    // A `.ts` file that parsed only as TSX may hold JSX (see `whitespace`).
+    let ts: tree_sitter::Language = tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into();
+    let plain_ts = lang == Language::TypeScript && parses.iter().all(|p| *p.tree.language() == ts);
     // Go methods sit at top level; TS/JS and Python methods nest in a class.
     let nested = lang.nests_members();
     // Section comments are units of their own only while that is safe for
@@ -921,6 +944,7 @@ fn entity_merge(
             nested,
             layout,
             lang,
+            plain_ts,
             &opts.line,
             force,
             &joined,
@@ -1299,6 +1323,7 @@ fn entity_merge(
                 + literal_clashes(lang, &changes, [&b, &o, &t], src);
             if caught == 0 {
                 if mixed.is_empty()
+                    && !delete_against_move(&changes, &b, src, &text)
                     && !doubles(&text)
                     && !unit_doubles(&changes)
                     && !entity_caught(
@@ -2722,7 +2747,7 @@ fn whole_file_rules(
 /// wrong side of a look-alike comment ([`comments::misplaced`], bead
 /// yonk-nrtxs). Every path that can give a clean text ends here, git's line
 /// merge included: it makes the same mistake, so its agreement proves
-/// nothing. A fallback that never matched entities keeps its reason.
+/// nothing.
 fn refuse_misplaced(
     lang: Language,
     src: Sources,
@@ -2737,6 +2762,85 @@ fn refuse_misplaced(
     if !comments::misplaced([base, ours, theirs], text, openers) {
         return r;
     }
+    refused(src, opts, r, trace)
+}
+
+/// Whether one side deleted a definition that the other moved, so `merged`,
+/// a clean text, can't be right. In a swap the matcher can call either of the
+/// two the moved one, so it is enough that the other side moved anything and
+/// `merged` still has the deleted definition.
+fn delete_against_move(
+    changes: &[EntityChange],
+    base: &[Entity],
+    src: Sources,
+    merged: &str,
+) -> bool {
+    let moved =
+        |side: fn(&EntityChange) -> &Change| changes.iter().any(|c| *side(c) == Change::Moved);
+    let (ours_moved, theirs_moved) = (moved(|c| &c.ours.change), moved(|c| &c.theirs.change));
+    changes.iter().any(|c| {
+        if matches!(
+            c.kind,
+            EntityKind::Interstitial | EntityKind::Statement | EntityKind::Import
+        ) {
+            return false;
+        }
+        let (other, reordered, deleter) = match (&c.ours.change, &c.theirs.change) {
+            (Change::Deleted, other) => (other, theirs_moved, src.ours),
+            (other, Change::Deleted) => (other, ours_moved, src.theirs),
+            _ => return false,
+        };
+        let kept = || {
+            let text = c.base.and_then(|i| src.base.get(base.get(i)?.span.clone()));
+            text.map(str::trim)
+                .is_some_and(|t| merged.matches(t).count() > deleter.matches(t).count())
+        };
+        *other == Change::Moved || (*other == Change::Unchanged && reordered && kept())
+    })
+}
+
+/// `r`, or a whole-file conflict when it is clean and one side deleted a
+/// definition that the other moved ([`delete_against_move`]): git's text can
+/// keep the moved copy, losing the delete without a word (bead yonk-fae20).
+/// The line merge, git's or a fallback's, can't be trusted here either.
+fn refuse_delete_against_move(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    let MergeOutcome::Clean(text) = &r.outcome else {
+        return r;
+    };
+    let [b, o, t] = parses.map(|p| p.entities.as_slice());
+    // Most merges delete nothing: skip matching when both sides kept every name.
+    fn names(v: &[Entity]) -> HashSet<&str> {
+        v.iter().map(|e| e.name.as_str()).collect()
+    }
+    let (ours, theirs) = (names(o), names(t));
+    if b.iter()
+        .all(|e| ours.contains(e.name.as_str()) && theirs.contains(e.name.as_str()))
+    {
+        return r;
+    }
+    let changes = match_entities_with(b, o, t, src, &MatchOptions::for_language(lang));
+    if !delete_against_move(&changes, b, src, text) {
+        return r;
+    }
+    refused(src, opts, r, trace)
+}
+
+/// The clean result `r` turned into a whole-file conflict. A fallback that
+/// never matched entities keeps its reason.
+fn refused(
+    src: Sources,
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    let Sources { base, ours, theirs } = src;
     if let Some(trace) = trace {
         trace.entities.clear();
     }
@@ -4269,6 +4373,7 @@ fn merge_units(
     nested: bool,
     layout: Layout,
     lang: Language,
+    plain_ts: bool,
     opts: &line::MergeOptions,
     force: &HashSet<usize>,
     joined: &HashSet<usize>,
@@ -4580,7 +4685,8 @@ fn merge_units(
                     out.text.push_str(tb);
                 } else if import_set(&mut out, c, lang, bb, ob, tb, src) {
                 } else {
-                    let (m, side) = unit_merge([bb, ob, tb], unit_names, c.kind, opts, lang, src);
+                    let (m, side) =
+                        unit_merge([bb, ob, tb], unit_names, c.kind, opts, lang, plain_ts, src);
                     let (m, side) =
                         refuse_doubled(&mut out, [bb, ob, tb], (m, side), c.kind, opts, lang);
                     reindented = side;
@@ -4598,7 +4704,8 @@ fn merge_units(
                     out.text.push_str(code);
                 } else if import_set(&mut out, c, lang, b, o, t, src) {
                 } else {
-                    let (m, side) = unit_merge([b, o, t], unit_names, c.kind, opts, lang, src);
+                    let (m, side) =
+                        unit_merge([b, o, t], unit_names, c.kind, opts, lang, plain_ts, src);
                     let (m, side) =
                         refuse_doubled(&mut out, [b, o, t], (m, side), c.kind, opts, lang);
                     reindented = side;
@@ -4926,11 +5033,12 @@ fn unit_merge(
     kind: EntityKind,
     opts: &line::MergeOptions,
     lang: Language,
+    plain_ts: bool,
     src: Sources,
 ) -> (line::LineMerge, Option<usize>) {
-    let (mut m, mut side) = unit_merge_unchecked(texts, names, kind, opts, lang);
+    let (mut m, mut side) = unit_merge_unchecked(texts, names, kind, opts, lang, plain_ts);
     if !m.is_clean() {
-        if let Some(text) = unit_rules(texts, kind, opts, lang, src) {
+        if let Some(text) = unit_rules(texts, kind, opts, lang, plain_ts, src) {
             (m, side) = (line::LineMerge { text, conflicts: 0 }, None);
         }
     }
@@ -4960,6 +5068,7 @@ fn unit_rules(
     kind: EntityKind,
     opts: &line::MergeOptions,
     lang: Language,
+    plain_ts: bool,
     src: Sources,
 ) -> Option<String> {
     let [b, o, t] = texts;
@@ -4977,7 +5086,7 @@ fn unit_rules(
             import_edits::merge(texts, kind, opts, lang, files),
         )
     })
-    .or_else(|| offered("reflowed", reflowed::merge(texts, kind, opts, lang)))
+    .or_else(|| offered("reflowed", reflowed::merge(texts, kind, opts, lang, files)))
     .or_else(|| {
         offered(
             "beside_statement",
@@ -5048,7 +5157,7 @@ fn unit_rules(
     .or_else(|| {
         offered(
             "same_statement_reindented",
-            same_statement_reindented(texts, kind, opts, lang),
+            same_statement_reindented(texts, kind, opts, lang, plain_ts),
         )
     })
 }
@@ -5070,6 +5179,7 @@ fn same_statement_reindented(
     kind: EntityKind,
     opts: &line::MergeOptions,
     lang: Language,
+    plain_ts: bool,
 ) -> Option<String> {
     let ecma = matches!(
         lang,
@@ -5083,7 +5193,7 @@ fn same_statement_reindented(
         return None;
     }
     let [b, o, t] = texts;
-    let [new_o, new_t] = whitespace::undo_touching(texts, opts, lang)?;
+    let [new_o, new_t] = whitespace::undo_touching(texts, opts, lang, plain_ts)?;
     let merged = same_statement::merge([b, &new_o, &new_t], opts, lang)?;
     // Last, since it parses: few units get this far.
     let moved = |side: &str, new: &str| side != new && !same_shape(b, side, lang);
@@ -5208,6 +5318,7 @@ fn unit_merge_unchecked(
     kind: EntityKind,
     opts: &line::MergeOptions,
     lang: Language,
+    plain_ts: bool,
 ) -> (line::LineMerge, Option<usize>) {
     let [b, o, t] = texts;
     let m = line_merge(b, o, t, opts);
@@ -5256,7 +5367,7 @@ fn unit_merge_unchecked(
             // changed two ways (params and result) is a conflict; nor an
             // import: `import_set` already refused it name by name, and only
             // it sees new code that uses a rebound name.
-            None => match whitespace::merge(texts, opts, lang).or_else(|| {
+            None => match whitespace::merge(texts, opts, lang, plain_ts).or_else(|| {
                 (!constant && !matches!(kind, EntityKind::Type | EntityKind::Import))
                     .then(|| same_statement::merge(texts, opts, lang))
                     .flatten()
@@ -5273,7 +5384,7 @@ fn unit_merge_unchecked(
                         // The same after undoing whitespace-only changes
                         // that touch the other side, inside mixed hunks
                         // too (`whitespace::undo_touching`, bead yonk-8pj0).
-                        let [o, t] = whitespace::undo_touching(texts, opts, lang)?;
+                        let [o, t] = whitespace::undo_touching(texts, opts, lang, plain_ts)?;
                         statements::merge([b, &o, &t], lang, opts)
                     })
                 })
@@ -7868,7 +7979,7 @@ def g(y):
     }
 
     /// Bead yonk-enh0, the `passed` fallback: theirs deletes `a`, ours
-    /// swapped it with `b` (git's line merge decides). Theirs also removed
+    /// swapped it with `b` (the line merge path). Theirs also removed
     /// `import json` with its use in `load`; ours added `dump`, which uses
     /// it. Git's merge is clean and leaves `json` unbound: the file
     /// conflicts instead.
@@ -7897,11 +8008,12 @@ def g(y):
             assert_eq!(r.line_conflicts, Some(0));
             assert!(r.breaks >= 1);
         }
-        // Without the new use, git's clean merge stands.
+        // Without the new use nothing is unbound, but git's clean merge keeps
+        // the deleted `a`: still a conflict (bead yonk-fae20).
         let r = run("f.py", base, &swapped, &theirs);
         assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
-        assert_eq!(r.outcome.text(), line_only(base, &swapped, &theirs).text);
-        assert_eq!(r.outcome.conflicts(), 0);
+        assert!(r.outcome.conflicts() >= 1, "{}", r.outcome.text());
+        assert_eq!(r.breaks, 0);
     }
 
     #[test]

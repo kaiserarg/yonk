@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 
 MARKER = "<!-- yonk-conflict-forecast -->"
-INSTALL = "npx yonk-cli setup"
+INSTALL = "npm install -g yonk-cli && yonk setup"
 REPO_URL = "https://github.com/kaiserarg/yonk"
 
 

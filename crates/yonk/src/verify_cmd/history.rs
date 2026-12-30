@@ -12,10 +12,10 @@
 //!
 //! A commit whose replay can't be trusted (a missing object, a checkout that
 //! differs from the commit) is listed with the reason and left out of every
-//! average. The worktree is removed by a drop guard: after an error, a panic or
-//! Ctrl-C, but not after SIGTERM or SIGKILL, which end the process at once.
-//! What those leave behind is one `yonk-history-*` folder in the temp dir;
-//! `git worktree remove --force` takes it away.
+//! average. The worktree is removed by a drop guard: after an error, a panic,
+//! Ctrl-C, SIGTERM or SIGHUP, but not after SIGKILL, which ends the process at
+//! once. What that leaves behind is one `yonk-history-*` folder in the temp
+//! dir; `git worktree remove --force` takes it away.
 //!
 //! Durations (`--junit`) are those of the given reports, matched to the test
 //! files of each commit. Whatever can't be matched to exactly one test file

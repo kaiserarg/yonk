@@ -77,7 +77,8 @@ To turn `select` on:
 - **When in doubt, it learns.** An invalid input, a server that doesn't answer,
   or a selection that can't be computed all mean that every test runs. And
   `yonk verify` itself selects every test when it can't follow a change, such
-  as one to a lockfile.
+  as one to a lockfile. With no commit to compare with, as in a shallow clone
+  without the merge base, every test runs and there is no report.
 
 ### When not to turn `select` on
 
@@ -177,6 +178,12 @@ In `select` mode the tests left out did not run, so nothing is known about them:
 `skipped_seconds`, `unattributed_seconds`, `rerun_seconds` and `saved_seconds`
 are 0, `slower_seconds` equals `yonk_seconds`, and `missed` and `flaky` are
 empty. That is not evidence that nothing was missed; only learn runs show that.
+
+## Outside GitHub Actions
+
+`verify.sh` gives the same modes, report and upload in GitLab CI, Buildkite or a
+script of your own: see
+[the guide](../docs/guides/verify-any-ci.md).
 
 ## Run it locally
 

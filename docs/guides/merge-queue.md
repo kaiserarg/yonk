@@ -16,7 +16,7 @@ There is no server. The queue is a Git ref in your repository
 repository in a temp directory. You need `yonk` and Git 2.38 or later:
 
 ```bash
-npm i -g yonk-cli      # or: cargo install yonk
+npm i -g yonk-cli      # or: cargo install yonk --version 0.0.1-beta.1
 bash docs/guides/merge-queue.sh            # or pass a directory: ... /tmp/demo
 ```
 
@@ -98,7 +98,26 @@ jobs:
           test-command: npm ci && yonk verify --base "$YONK_QUEUE_BASE"
 ```
 
-**3. Label a pull request** `queue`, and watch the workflow run.
+**3. Try it before it lands anything.** `yonk queue run --watch-only` builds
+and tests the queue as a real run does, and prints what would land and what
+would be sent back, and why. It pushes nothing and leaves main, the queue and
+the pull requests as they are. In a fresh clone, on an up-to-date main, queue
+some pull requests locally (no `--remote`, so the queue stays in your clone):
+
+```bash
+git fetch origin pull/12/head:pr-12 pull/15/head:pr-15
+yonk queue enqueue --pr 12 --head pr-12
+yonk queue enqueue --pr 15 --head pr-15
+yonk queue run --watch-only --test-cmd 'npm ci && npm test'
+```
+
+Every line it prints about the queue starts with `trial:`, such as
+`trial: would send back #15: tests failed (exit status: 1)`, and its exit codes
+are those of `yonk queue run`. The test command does run, so leave out one that
+deploys or publishes. To see what the next run of a queue that is already on
+GitHub would do, add `--remote origin` to `run`.
+
+**4. Label a pull request** `queue`, and watch the workflow run.
 
 The test command runs in a fresh worktree of the merge, so it must install what
 the tests need. `yonk verify` runs only the tests the change affects; any other
@@ -118,6 +137,37 @@ Five more inputs of the `run` step are worth knowing:
 
 If you already have a workflow that tests your repository, the queue can run
 that instead of a command: see the next section.
+
+## One commit per pull request
+
+By default each pull request lands as a merge commit that keeps its commits.
+Give the `run` step `method: squash` (or `yonk queue run --method squash`) to
+put one commit per pull request on main instead, in queue order, so main stays
+linear. The commit has the pull request's title and number, such as
+`Add search (#12)`, its author, and `Co-authored-by` lines for everyone else who
+wrote part of it. The commits are built before the tests, the tests run on the
+last one, and main moves to exactly that commit.
+
+A pull request that builds on one that already landed this way is merged as if
+that one had landed with a merge commit, so what it changes or undoes there is
+kept. For that, the last line of each commit names the head it was made from
+(`Yonk-Queue: #12 ` and the commit). Keep it if you rewrite main.
+
+Git doesn't know this when you update such a branch yourself: `git merge main`
+there can bring back a line that a later pull request undid, as with any squash
+merge. Read the pull request's diff after you update it, or rebase its own
+commits onto main instead.
+
+With `squash`, GitHub doesn't mark a landed pull request as merged, because its
+commits are not on main. The Action comments where it landed and then closes it.
+It closes only a pull request whose head is still the commit that landed: after
+new commits it stays open, and the comment says so. If closing fails, the run
+still succeeds, with a warning; close that one yourself, as after
+`yonk queue run` from a terminal. Landing with `rebase` is not offered.
+
+The Action takes the title with the label. From a terminal, pass it as in
+`yonk queue enqueue --pr 12 --title 'Add search'`; without one the commit takes
+the subject of the first commit.
 
 ## Test with your own workflow
 
@@ -189,7 +239,7 @@ Know this before you switch:
 | Permission | Needed to |
 | --- | --- |
 | `contents: write` | push the tested merge to main, and save the queue in `refs/yonk/queue` |
-| `pull-requests: write` | write the comment, and remove the label from a pull request that is sent back, taken out or refused |
+| `pull-requests: write` | write the comment, remove the label from a pull request that is sent back, taken out or refused, and close one that landed with `squash` |
 | `actions: write` | start, and if needed cancel, the workflow in `test-workflow`; not needed without that input |
 
 **Protected main.** The workflow's own token can't push to a main that requires
@@ -332,12 +382,23 @@ gh workflow run yonk-queue.yml
 yonk queue wait --remote origin --pr 12 --timeout 3600
 ```
 
-Enqueue from the terminal rather than with the label here: `yonk queue wait`
-fails if the pull request isn't in the queue yet, and the label takes a moment
-to put it there.
+An agent can add the `queue` label instead of the first two commands. The label
+takes a moment to queue the pull request, so tell `yonk queue wait` how long to
+wait for it to join:
 
-A pull request queued this way has no label, so a push doesn't take it out: the
-queue would land the old commit. Before you push to it again, run
+```bash
+gh pr edit 12 --add-label queue
+yonk queue wait --remote origin --pr 12 --join-timeout 300 --timeout 3600
+```
+
+It exits with 2 if the pull request isn't queued within that time. With
+`--join-timeout`, only what happens from the start of the wait counts: a pull
+request that was sent back earlier and labeled again is waiting to join. So a
+result that is already there when the wait starts is not reported; `yonk queue
+status --remote origin --pr 12` shows it.
+
+A pull request queued from the terminal has no label, so a push doesn't take it
+out: the queue would land the old commit. Before you push to it again, run
 `yonk queue dequeue --remote origin --pr 12`.
 
 `yonk queue wait` blocks until there is an outcome, and its exit code says which:
@@ -346,7 +407,7 @@ queue would land the old commit. Before you push to it again, run
 | --- | --- | --- |
 | 0 | Landed. It prints the commit. | Goes on to the next task. |
 | 1 | Sent back, with the reason, or taken out of the queue. | Reads `yonk queue status --remote origin --pr 12`, fixes, pushes, and runs the three commands again. |
-| 2 | An error, such as a pull request that was never queued. | Reads the message. |
+| 2 | An error, such as a pull request that was never queued, or not queued within `--join-timeout`. | Reads the message. |
 | 3 | `--timeout` passed; it is still queued. | Waits again, or checks whether main is broken. |
 
 Add `--json` for a machine-readable answer. An agent that doesn't want to block

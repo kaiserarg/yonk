@@ -1,0 +1,125 @@
+<!-- title: Yonk: merge by function, for parallel coding agents -->
+<!-- description: Yonk is an open-source Git merge driver for parallel AI coding agents. It merges code function by function, so agents stop hitting false conflicts, and it flags the broken merges Git lets through. -->
+<section class="dark hero" aria-labelledby="hero-title">
+  <img class="flock" src="{{ROOT}}flock.svg" width="660" height="600" alt="">
+  <div class="band pitch">
+    <h1 id="hero-title"><span>Git merges lines.</span> <span>Yonk merges functions.</span></h1>
+    <p>Yonk is an open-source merge driver for teams running coding agents in parallel. It ends the conflicts that were never real, and catches the broken merges Git lets through.</p>
+    <div class="cta"><div class="cmd"><code>npm install -g yonk-cli</code><button type="button" data-copy="npm install -g yonk-cli" hidden>Copy</button></div>{{PLAYGROUND_CTA}}</div>
+    <p class="small">Public beta. Apache-2.0.</p>
+  </div>
+</section>
+
+<section class="demo" aria-labelledby="merge-title">
+  <div class="band">
+    <div class="window" data-switch>
+      <div class="bar-top">
+        <h2 id="merge-title">src/auth.ts</h2>
+        <div class="switch" hidden>
+          <button type="button" aria-pressed="false" data-show="git">Git</button>
+          <button type="button" aria-pressed="true" data-show="yonk">Yonk</button>
+        </div>
+      </div>
+      <div class="merge">
+        <figure class="a"><figcaption><strong>Agent A</strong> adds logout</figcaption><pre tabindex="0" role="region" aria-label="Agent A's file"><code>{{HERO_OURS}}</code></pre></figure>
+        <figure class="git" data-result="git"><figcaption><strong>Git</strong> <span class="badge bad">1 conflict</span></figcaption><pre tabindex="0" role="region" aria-label="Git's result"><code>{{HERO_GIT}}</code></pre></figure>
+        <figure class="yonk" data-result="yonk"><figcaption><strong>Yonk</strong> <span class="badge ok">Merged</span></figcaption><pre tabindex="0" role="region" aria-label="Yonk's result"><code>{{HERO_YONK}}</code></pre></figure>
+        <figure class="b"><figcaption><strong>Agent B</strong> adds refresh</figcaption><pre tabindex="0" role="region" aria-label="Agent B's file"><code>{{HERO_THEIRS}}</code></pre></figure>
+      </div>
+    </div>
+    <p class="small">Two agents each add a function after <code>login</code>. This is the real output of <code>git merge-file</code> and <code>yonk merge</code> on their files.</p>
+  </div>
+</section>
+
+<section class="band split" id="breaks" aria-labelledby="breaks-title">
+  <div class="lead">
+    <h2 id="breaks-title">Catch the merge that only looks clean</h2>
+    <p>One agent renames <code>formatPrice</code>. Another, on its own branch, starts calling it. Git merges both without a word and the build breaks later. Yonk reads the whole merge and names the line of trouble.</p>
+    <p>The check runs before a local merge is committed, and on pull requests through a GitHub Action.</p>
+    <p><a class="more" href="{{ROOT}}checks/">See what it catches</a></p>
+  </div>
+  <div class="panel">
+    <table class="board">
+      <caption>Eight agent branches merged into main with <code>yonk demo</code></caption>
+      <thead><tr><th scope="col">Branch</th><th scope="col">Change</th><th scope="col">Git</th><th scope="col">Yonk</th></tr></thead>
+      <tbody>
+      {{DEMO_ROWS}}
+      </tbody>
+    </table>
+    <div class="finding"><p><strong>src/receipt.ts: broken-reference:</strong> <code>formatPrice</code> was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept</p></div>
+  </div>
+</section>
+
+<section class="band" id="tools" aria-labelledby="tools-title">
+  <div class="lead wide">
+    <h2 id="tools-title">Give every agent the repo by function</h2>
+    <p>The same engine helps before the merge. Agents read less, stay out of each other&rsquo;s way and test only what they touched.</p>
+  </div>
+  <dl class="tools">
+    <div><dt>Claim the work <code>yonk claim</code></dt><dd>An agent says which function it is about to edit, and the others can see it.</dd></div>
+    <div><dt>See a collision early <code>yonk radar</code></dt><dd>Warns an agent, before it edits, that another branch already changed that function.</dd></div>
+    <div><dt>Edit by name <code>yonk edit</code></dt><dd>Replaces a function without matching its old text, and refuses an edit that would not parse.</dd></div>
+    <div><dt>Rename across branches <code>yonk refactor</code></dt><dd>Rewrites every caller, then repeats the rename on calls that other branches bring in.</dd></div>
+    <div><dt>Spot duplicates <code>yonk dupes</code></dt><dd>Finds the helper that two agents wrote twice, on two branches.</dd></div>
+    <div><dt>Run fewer tests <code>yonk verify</code></dt><dd>Picks the tests a change affects, and runs only those.</dd></div>
+  </dl>
+  <p class="after"><a class="more" href="{{ROOT}}tools/">See each one run</a></p>
+  <dl class="files">
+    <div><dt>Merged by function</dt><dd>TypeScript, JavaScript, Python, Go, Java, Rust</dd></div>
+    <div><dt>Merged by entry</dt><dd>Lockfiles, package.json, go.mod, changelogs, workflow pins</dd></div>
+    <div><dt>Merged by Git, as before</dt><dd>Everything else, and any file Yonk isn&rsquo;t sure about</dd></div>
+  </dl>
+</section>
+
+<section class="band" id="queue" aria-labelledby="queue-title">
+  <div class="split start">
+    <div class="lead">
+      <h2 id="queue-title">Land them together</h2>
+      <p>These three pull requests each passed their tests. Two of them break each other. The merge queue tests the merge before main moves, sends back the one that fails, and lands the rest.</p>
+      <p>It runs in your own GitHub Actions. There is no server.</p>
+      <p><a class="more" href="{{ROOT}}queue/">See the merge queue</a></p>
+    </div>
+    {{QUEUE_RUN}}
+  </div>
+</section>
+
+<section class="grey" id="numbers" aria-labelledby="numbers-title"><div class="band">
+  <div class="lead wide">
+    <h2 id="numbers-title">Benchmarked on real merges, misses included</h2>
+    <p>{{BENCH_HEADLINE}}</p>
+  </div>
+  <div class="charts">
+    <div>
+      <p class="figure"><strong>{{BENCH_REMOVED}}</strong> of {{BENCH_GIT}} conflicted files merged</p>
+      {{BENCH_BARS}}
+      <p class="small">Most of the win is changelogs and config, not code. These histories were written by people, whose conflicts mostly come from two sides editing the same lines.</p>
+    </div>
+    <div>
+      {{AGENT_BARS}}
+    </div>
+  </div>
+  <p class="small">Yonk is slower than Git: a median of 6.6 ms a file against 2.1 ms. It has also merged files wrongly, and every case we know of is <a href="{{REPO}}/blob/main/docs/BENCHMARK.md">written up with its status</a>. Run <code>yonk bench</code> to replay your own repo&rsquo;s merges.</p>
+  <p class="after"><a class="more" href="{{ROOT}}benchmark/">See every repository and how it was measured</a></p>
+</div></section>
+
+<section class="band" id="install" aria-labelledby="install-title">
+  <div class="lead wide">
+    <h2 id="install-title">Set up in three commands</h2>
+    <p>Yonk makes no network calls while it works and sends no telemetry.</p>
+  </div>
+  <ol class="steps">
+    <li><h3>Install it</h3><div class="cmd"><code>npm install -g yonk-cli</code><button type="button" data-copy="npm install -g yonk-cli" hidden>Copy</button></div><p>Needs Node 18 or newer. With Rust: <code>cargo install yonk --version 0.0.1-beta.1</code></p></li>
+    <li><h3>Turn it on in a repo</h3><div class="cmd"><code>yonk init --agent</code><button type="button" data-copy="yonk init --agent" hidden>Copy</button></div><p>Git now calls Yonk on every merge, rebase and cherry-pick. Add <code>--dry-run</code> to see the changes first, or <code>--undo</code> to take them back.</p></li>
+    <li><h3>Watch it work</h3><div class="cmd"><code>yonk demo</code><button type="button" data-copy="yonk demo" hidden>Copy</button></div><p>Eight agents, one repo, on your machine. To try it without installing: <code>npx yonk-cli demo</code>, or <a href="https://codespaces.new/kaiserarg/yonk?quickstart=1">a Codespace</a>.</p></li>
+  </ol>
+  <h3 class="agents-title">Works with the agents you already run</h3>
+  <ul class="agents">
+    <li><strong>Claude Code</strong> <span>Skill, pre-edit hook, MCP server</span></li>
+    <li><strong>Codex</strong> <span>Instructions, pre-edit hook, MCP server</span></li>
+    <li><strong>Cursor</strong> <span>Project rule, pre-edit hook, MCP server</span></li>
+    <li><strong>OpenCode</strong> <span>Instructions, MCP server</span></li>
+    <li><strong>Gemini CLI</strong> <span>Instructions, MCP server</span></li>
+    <li><strong>Grok Build</strong> <span>Pre-edit hook</span></li>
+  </ul>
+  <p>Using something else? Any agent that reads <code>AGENTS.md</code> can use Yonk. <a href="{{ROOT}}docs/agents/">See every integration</a>.</p>
+</section>

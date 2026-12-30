@@ -1,0 +1,462 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "ibis-project/ibis",
+ "head": "e10e0701d85915d6eea419b0309a7e1f8235f5f4",
+ "first_parent_commits": 1186,
+ "matched": {
+  "repair": 10,
+  "revert": 8
+ },
+ "dropped": {
+  "old_target": 0,
+  "nothing_in_window": 5
+ },
+ "repair": [
+  {
+   "sha": "fc9d7a0b93a86960b7b363d0b0231f396f07adcc",
+   "group": "repair",
+   "pr": 10957,
+   "time": 1741371687,
+   "title": "ci: fix incorrect cloud ci yaml spec (#10957)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "786d8f0976121c299a26319a698ca5bf68c7aa52",
+     "pr": 10949,
+     "hours_before": 0.4,
+     "title": "feat(python): support python 3.9 again (#10949)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "59029914993d352b6472fbc0afaa12b2130dce87",
+   "group": "repair",
+   "pr": null,
+   "time": 1734799506,
+   "title": "ci(docs): fix build by checking out uv.lock after building a temporary wheel",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0a713c8e915110f0fb7a1a7952408d4ccc06fef4",
+     "pr": null,
+     "hours_before": 5.6,
+     "title": "ci(setup-uv): remove default-enabled cache"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2c21f429733531010570cf3f3b678922f0402879",
+   "group": "repair",
+   "pr": null,
+   "time": 1760534039,
+   "title": "chore: fix CITATION.cff again [skip ci]",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f666135597e4f9852ff09143cf8f39ab3f10de09",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "chore: fix CITATION.cff"
+    },
+    {
+     "sha": "3ec5a582aa5c7c528b9da79fc869c08549607cdc",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "chore: limit version matching for CITATION.cff [skip ci]"
+    },
+    {
+     "sha": "49ea12176ed2ce8b3c785a97f33cc81cebcddbb7",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "chore: simplify release version update [skip ci]"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "7da40126f178a29d6211f8cfe29421585cff59fc",
+   "group": "repair",
+   "pr": 11899,
+   "time": 1770317218,
+   "title": "chore(deps): upgrade ruff, and fix lint violations (#11899)",
+   "files": 22,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "34a36be80e589e449501942bda8ec4125e89beb0",
+     "pr": 11873,
+     "hours_before": 0.1,
+     "title": "feat(deps): enable compatibility with pandas 3.0.0 (#11873)"
+    },
+    {
+     "sha": "5928f0b24cdba411de00bb225be72238456cde9d",
+     "pr": null,
+     "hours_before": 24.5,
+     "title": "ci(databricks): re-enable"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "305526a8d6df097765b2affce60b1731f2608a1b",
+   "group": "repair",
+   "pr": null,
+   "time": 1760617235,
+   "title": "fix(citation): fix CITATION.cff [skip ci]",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "dbdd13191b9cf1b6ff04a7f648cc2ed65eabc557",
+     "pr": null,
+     "hours_before": 23.1,
+     "title": "chore(release): 11.0.0"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "806a019b4ff83dadbd220c810778921700523050",
+   "group": "repair",
+   "pr": null,
+   "time": 1781218436,
+   "title": "chore: fix various items failing in CI/CD workflow",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fd52d3920213ffa777e7eccdf3d1f7442aaac4dc",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "test(impala): update snapshots for `STRIP` methods"
+    },
+    {
+     "sha": "c850ae777b245082e81bf09c1d3217a81b085a31",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "test(string): add expected value for `find_in_set`"
+    },
+    {
+     "sha": "b491e2d2368ff48b066a262c4500acabe542dd1e",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala/pyspark): handle VT/FF in strip methods"
+    },
+    {
+     "sha": "265e238dd628ecb5a774bf590d9302bce72aee4d",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "test(string): also test strings with vertical tabs"
+    },
+    {
+     "sha": "5a7e48666bf7bcebfbc478695b5886b001a4f15a",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "revert(impala): use trim operations to strip again"
+    },
+    {
+     "sha": "261e057634914868c3fba14150a06c8486e28182",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(pyspark): correctly include `\\f` in *strip ops"
+    },
+    {
+     "sha": "798797dfe3366628f360be5de9c54cc3ff7191de",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala/pyspark): use `regexp_replace` to strip"
+    },
+    {
+     "sha": "6fe247e9790c3c5756b95d775a61abfd85baf440",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala/pyspark): escape regex passed to `trim`"
+    },
+    {
+     "sha": "1c94bf87fb3b27bc2f31946fd6c9cced74360b03",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala/pyspark): try with repr of `WHITESPACE`"
+    },
+    {
+     "sha": "19c1f3f55826ab3795b5921437ad458ef382f823",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"fix(backends): use regexp_replace to strip strings\""
+    },
+    {
+     "sha": "a1bae7838a9b678643d5625eb6aabe1a06e69f4d",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"fix(impala/pyspark): use `regexp_replace` to strip\""
+    },
+    {
+     "sha": "bc32dff8e9680d4cb5592b0d1910077957806d5a",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala/pyspark): use `regexp_replace` to strip"
+    }
+   ],
+   "same_files_total": 17
+  }
+ ],
+ "revert": [
+  {
+   "sha": "470e6fd9688fe753011e8cf76dd37777c7f41de8",
+   "group": "revert",
+   "pr": 10717,
+   "time": 1737715847,
+   "title": "revert: test(fixtures): ensure that most connections are cleaned up when the session ends (#10693) (#10717)",
+   "files": 20,
+   "target": "b9bd2a8d09d1e2459404105b596aaf15da0736ff",
+   "same_files": [
+    {
+     "sha": "933549215eec6535e35ea6bf364cdb1c8c56eb59",
+     "pr": null,
+     "hours_before": 18.9,
+     "title": "test(flink): xfail timestamp subtraction test case"
+    },
+    {
+     "sha": "93779669f9eeac5f043d5e3e1fb5d21033f6dabd",
+     "pr": null,
+     "hours_before": 18.9,
+     "title": "fix(duckdb): thread udf parameters through"
+    },
+    {
+     "sha": "ffb23ec3724cc2930741092b9c8aa32c42a65d49",
+     "pr": null,
+     "hours_before": 18.9,
+     "title": "test: add test for impure function correlation behavior"
+    },
+    {
+     "sha": "b9bd2a8d09d1e2459404105b596aaf15da0736ff",
+     "pr": 10693,
+     "hours_before": 46.6,
+     "title": "test(fixtures): ensure that most connections are cleaned up when the session ends (#10693)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "a1bae7838a9b678643d5625eb6aabe1a06e69f4d",
+   "group": "revert",
+   "pr": null,
+   "time": 1781218436,
+   "title": "Revert \"fix(impala/pyspark): use `regexp_replace` to strip\"",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bc32dff8e9680d4cb5592b0d1910077957806d5a",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala/pyspark): use `regexp_replace` to strip"
+    },
+    {
+     "sha": "c64ece85a9efbd6c7aaa18a6740945540d333959",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(backends): use regexp_replace to strip strings"
+    },
+    {
+     "sha": "4742c32dbcbc51dd80b9a43710da7c13c1dc6e91",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "test: update the expected values for `find_in_set`"
+    },
+    {
+     "sha": "2ccbc0d0a0d1aef0ced2619f9a1931291520648b",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala): make sure `trim` does not remove _f_s"
+    },
+    {
+     "sha": "192c87882cc5db0e7448f5b54c5af24b12ceb72d",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(pyspark): make sure `trim` does not remove f's"
+    },
+    {
+     "sha": "7e67735bc20612356145a7ec938054559a0b8701",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "test: update the expected values for `find_in_set`"
+    },
+    {
+     "sha": "7683b757127b85613c581ea326c0fc360f65aca3",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(pyspark): make sure `trim` does not remove f's"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "19c1f3f55826ab3795b5921437ad458ef382f823",
+   "group": "revert",
+   "pr": null,
+   "time": 1781218436,
+   "title": "Revert \"fix(backends): use regexp_replace to strip strings\"",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a1bae7838a9b678643d5625eb6aabe1a06e69f4d",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"fix(impala/pyspark): use `regexp_replace` to strip\""
+    },
+    {
+     "sha": "bc32dff8e9680d4cb5592b0d1910077957806d5a",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala/pyspark): use `regexp_replace` to strip"
+    },
+    {
+     "sha": "c64ece85a9efbd6c7aaa18a6740945540d333959",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(backends): use regexp_replace to strip strings"
+    },
+    {
+     "sha": "2ccbc0d0a0d1aef0ced2619f9a1931291520648b",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala): make sure `trim` does not remove _f_s"
+    },
+    {
+     "sha": "192c87882cc5db0e7448f5b54c5af24b12ceb72d",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(pyspark): make sure `trim` does not remove f's"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "5a7e48666bf7bcebfbc478695b5886b001a4f15a",
+   "group": "revert",
+   "pr": null,
+   "time": 1781218436,
+   "title": "revert(impala): use trim operations to strip again",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "798797dfe3366628f360be5de9c54cc3ff7191de",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala/pyspark): use `regexp_replace` to strip"
+    },
+    {
+     "sha": "6fe247e9790c3c5756b95d775a61abfd85baf440",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala/pyspark): escape regex passed to `trim`"
+    },
+    {
+     "sha": "1c94bf87fb3b27bc2f31946fd6c9cced74360b03",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala/pyspark): try with repr of `WHITESPACE`"
+    },
+    {
+     "sha": "19c1f3f55826ab3795b5921437ad458ef382f823",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"fix(backends): use regexp_replace to strip strings\""
+    },
+    {
+     "sha": "a1bae7838a9b678643d5625eb6aabe1a06e69f4d",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "Revert \"fix(impala/pyspark): use `regexp_replace` to strip\""
+    },
+    {
+     "sha": "bc32dff8e9680d4cb5592b0d1910077957806d5a",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala/pyspark): use `regexp_replace` to strip"
+    },
+    {
+     "sha": "c64ece85a9efbd6c7aaa18a6740945540d333959",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(backends): use regexp_replace to strip strings"
+    },
+    {
+     "sha": "2ccbc0d0a0d1aef0ced2619f9a1931291520648b",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(impala): make sure `trim` does not remove _f_s"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "8167de3de0c2283f271ae7b8dffaf7b45f9efa5a",
+   "group": "revert",
+   "pr": 11347,
+   "time": 1749989547,
+   "title": "revert: feat(ux): improve rich rendering (#11326) (#11347)",
+   "files": 6,
+   "target": "1b8038c66e02d6758a2a8e15b2f3fea25d7a9a50",
+   "same_files": [
+    {
+     "sha": "694b9513308cbfcc30a8bd9984f343dc44a13a8d",
+     "pr": 11345,
+     "hours_before": 1.0,
+     "title": "test(repr): remove color system and control character test assertions (#11345)"
+    },
+    {
+     "sha": "1b8038c66e02d6758a2a8e15b2f3fea25d7a9a50",
+     "pr": 11326,
+     "hours_before": 23.9,
+     "title": "feat(ux): improve rich rendering (#11326)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "63276c8f0ddc2f44ba1035a9b3f2b6f5729a5c65",
+   "group": "revert",
+   "pr": null,
+   "time": 1781218436,
+   "title": "revert(polars): undo incidental changes to backend",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7683b757127b85613c581ea326c0fc360f65aca3",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(pyspark): make sure `trim` does not remove f's"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e1739fe60d3451d89f9032a119ce960f6eee924f",
+   "group": "revert",
+   "pr": null,
+   "time": 1767630516,
+   "title": "revert(datatypes): don't infer precision and scale",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ed346e6d33157d9cf6e01f91bc67ac8866e09eb3",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "fix(datatypes)!: infer decimal precision and scale"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

@@ -11,6 +11,7 @@
 // Modules are pre-declared so parallel agents don't collide on this file.
 // Each one is owned by one Beads issue (specs in `swarm/seed/`).
 pub mod audit; // bead yonk-mub.4
+pub mod check_refs; // bead yonk-2t9ra
 pub mod checks; // spec 070-semantic-checks
 pub mod ci; // bead yonk-mub.1.1
 pub mod claims; // spec 090-claim-board

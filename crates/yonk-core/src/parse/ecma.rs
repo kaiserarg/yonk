@@ -7,7 +7,7 @@ use super::{
     CALLEE_GROUP, MAX_BLOCK_DEPTH, MAX_CLASS_NESTING,
 };
 use crate::{Entity, EntityKind, Language};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 pub(super) const PACKS: &[&dyn LanguagePack] = &[&TypeScript, &Tsx, &JavaScript];
@@ -485,7 +485,9 @@ fn block(body: Node, scope: &str, src: &str, items: &mut Vec<Item>, depth: usize
 /// the type must stay one [`EntityKind::Type`] entity:
 ///
 /// - it has no members, or a member shares a line with another node;
-/// - a member name holds `.`, `/` or `#` (the key separators);
+/// - a member name holds `.`, `/` or `#` (the key separators), unless it is a
+///   dotted string ([`dotted_name`]), not alone in the type, and every other
+///   member is clear ([`is_clear`]);
 /// - an enum member has no initializer: its value is implicit, so members
 ///   added by both sides would shift each other's values. Kept whole, both
 ///   sides adding members conflicts as a line merge does.
@@ -510,6 +512,10 @@ fn push_type_members(
         return false;
     };
     let members = named_children(body);
+    // A dotted name splits the type only if every member is clear.
+    if !DottedWhole::active() && dotted_keeps_whole(&members, src) {
+        return false;
+    }
     let mut split = 0;
     for m in &members {
         if m.kind() == "comment" {
@@ -547,7 +553,9 @@ fn push_type_members(
 /// index signature with key type `K` (`[mapped]` for a mapped type clause).
 fn type_member_name(member: Node, src: &str) -> Option<String> {
     match member.kind() {
-        "property_signature" => field_text(member, "name", src).map(str::to_string),
+        "property_signature" => dotted_name(member, src)
+            .filter(|_| !DottedWhole::active())
+            .or_else(|| field_text(member, "name", src).map(str::to_string)),
         "method_signature" => member_name(member, src),
         "call_signature" => Some("()".to_string()),
         "construct_signature" => Some("new()".to_string()),
@@ -564,6 +572,155 @@ fn type_member_name(member: Node, src: &str) -> Option<String> {
         "enum_assignment" => field_text(member, "name", src).map(str::to_string),
         _ => None,
     }
+}
+
+/// The characters of a plain property name in a type with a dotted one.
+fn is_plain(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_$-.".contains(&b))
+}
+
+/// The key of a property named by a plain dotted string (`'a.b'`, `"a.b"` or
+/// `['a.b']`): one for all three spellings, with each dot, a key separator,
+/// written `%2E`. `None` for any other member.
+fn dotted_name(member: Node, src: &str) -> Option<String> {
+    if member.kind() != "property_signature" {
+        return None;
+    }
+    let mut name = member.child_by_field_name("name")?;
+    if name.kind() == "computed_property_name" {
+        name = name.named_child(0)?;
+    }
+    if name.kind() != "string" {
+        return None;
+    }
+    let quoted = text(name, src);
+    let inner = quoted.get(1..quoted.len().checked_sub(1)?)?;
+    (is_plain(inner) && inner.contains('.')).then(|| inner.replace('.', "%2E"))
+}
+
+/// Whether `member` is a property on lines of its own, named by a dotted
+/// string ([`dotted_name`]) or by a plain identifier or string. Methods,
+/// accessors, call, construct and index signatures, computed names, numbers
+/// and escapes are not clear.
+fn is_clear(member: Node, src: &str) -> bool {
+    if member.kind() != "property_signature"
+        || !owns_member_lines(src, member.start_byte(), member.end_byte())
+    {
+        return false;
+    }
+    dotted_name(member, src).is_some()
+        || member.child_by_field_name("name").is_some_and(|name| {
+            let written = text(name, src);
+            match name.kind() {
+                "property_identifier" => is_plain(written),
+                "string" => written
+                    .get(1..written.len().saturating_sub(1))
+                    .is_some_and(is_plain),
+                _ => false,
+            }
+        })
+}
+
+thread_local! {
+    static KEEP_DOTTED_WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While one lives, parses on its thread keep every type with a dotted member
+/// name whole ([`dotted_must_stay_whole`]).
+pub(crate) struct DottedWhole(bool);
+
+impl DottedWhole {
+    pub(crate) fn new() -> Self {
+        DottedWhole(KEEP_DOTTED_WHOLE.with(|k| k.replace(true)))
+    }
+
+    pub(crate) fn active() -> bool {
+        KEEP_DOTTED_WHOLE.with(std::cell::Cell::get)
+    }
+}
+
+impl Drop for DottedWhole {
+    fn drop(&mut self) {
+        KEEP_DOTTED_WHOLE.with(|k| k.set(self.0));
+    }
+}
+
+/// Whether `members` hold a dotted name that must not split their type: one
+/// of them is not clear ([`is_clear`]), or the dotted name is the only member.
+fn dotted_keeps_whole(members: &[Node], src: &str) -> bool {
+    let members = || members.iter().filter(|m| m.kind() != "comment");
+    members().any(|m| dotted_name(*m, src).is_some())
+        && (members().count() < 2 || !members().all(|m| is_clear(*m, src)))
+}
+
+/// The declarations of one type name in one version.
+#[derive(Default)]
+struct Declared {
+    count: usize,
+    dotted: bool,
+    unclear: bool,
+    keys: HashSet<String>,
+}
+
+fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
+    let mut out: HashMap<String, Declared> = HashMap::new();
+    let mut work = vec![root];
+    while let Some(node) = work.pop() {
+        work.extend(named_children(node));
+        let body = match node.kind() {
+            "interface_declaration" => node.child_by_field_name("body"),
+            "type_alias_declaration" => node
+                .child_by_field_name("value")
+                .filter(|v| v.kind() == "object_type"),
+            "enum_declaration" => None,
+            _ => continue,
+        };
+        let Some(name) = field_text(node, "name", src) else {
+            continue;
+        };
+        let entry = out.entry(name.to_string()).or_default();
+        entry.count += 1;
+        let mut members = body.map(named_children).unwrap_or_default();
+        members.retain(|m| m.kind() != "comment");
+        entry.unclear |= members.is_empty() || dotted_keeps_whole(&members, src);
+        for m in members {
+            let dotted = dotted_name(m, src);
+            entry.dotted |= dotted.is_some();
+            entry.unclear |= !is_clear(m, src);
+            let key = dotted.or_else(|| field_text(m, "name", src).map(str::to_string));
+            entry.keys.extend(key);
+        }
+    }
+    out
+}
+
+/// Whether the types with a dotted member name in `versions` (base, ours,
+/// theirs) must stay whole in all of them. A version alone splits such a
+/// type when its own members are clear; the versions together may not when,
+/// for a name that has a dotted member in one of them:
+///
+/// - a version lacks the type (renamed, or new) or declares it twice;
+/// - a version has a member that is not clear ([`is_clear`]);
+/// - both sides removed one member of base: rival renames.
+pub(crate) fn dotted_must_stay_whole(versions: [(Node, &str); 3]) -> bool {
+    let [base, ours, theirs] = versions.map(|(root, src)| declared(root, src));
+    let all = [&base, &ours, &theirs];
+    all.iter()
+        .flat_map(|v| v.iter())
+        .filter(|(_, d)| d.dotted)
+        .any(|(name, _)| {
+            let (Some(b), Some(o), Some(t)) = (base.get(name), ours.get(name), theirs.get(name))
+            else {
+                return true;
+            };
+            [b, o, t].iter().any(|d| d.count > 1 || d.unclear)
+                || b.keys
+                    .iter()
+                    .any(|k| !o.keys.contains(k) && !t.keys.contains(k))
+        })
 }
 
 /// Whether `start..end` starts its line and only whitespace, after an
@@ -748,6 +905,10 @@ fn test_call_label(text: &str) -> Option<&'static str> {
 /// the whole name unescapes. `None` for any other entity or a name with
 /// nothing escaped.
 fn display_name(label: &str, name: &str) -> Option<String> {
+    // A dotted member of a type ([`dotted_name`]).
+    if matches!(label, "field" | "member") && name.contains("%2E") {
+        return Some(name.replace("%2E", "."));
+    }
     if !matches!(label, "suite" | "case" | "stmt") || !name.contains('%') {
         return None;
     }
@@ -1030,10 +1191,10 @@ fn rival_adds(versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
     let [base, ours, theirs] = versions else {
         return Some([Vec::new(), Vec::new()]);
     };
-    let in_base: std::collections::HashSet<&str> = base.iter().map(|e| e.name.as_str()).collect();
+    let in_base: HashSet<&str> = base.iter().map(|e| e.name.as_str()).collect();
     // Per side: (suite, the base entity the case follows) -> its name words.
     type Adds<'a> = HashMap<(&'a str, &'a str), Vec<String>>;
-    fn adds<'a>(side: &'a [Entity], in_base: &std::collections::HashSet<&str>) -> Adds<'a> {
+    fn adds<'a>(side: &'a [Entity], in_base: &HashSet<&str>) -> Adds<'a> {
         let mut out = Adds::new();
         let mut anchor = "";
         for e in side {

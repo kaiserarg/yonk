@@ -16,7 +16,7 @@ version, set once per shell:
 VERSION=0.1.0
 ```
 
-## 1. One-time setup: secrets
+## 1. One-time setup: secrets and npm
 
 The release workflow reads these repository secrets. Add them under
 GitHub > `kaiserarg/yonk` > Settings > Secrets and variables > Actions >
@@ -25,7 +25,6 @@ the value, so the token never lands in your shell history):
 
 ```sh
 gh secret set CARGO_REGISTRY_TOKEN --repo kaiserarg/yonk
-gh secret set NPM_TOKEN --repo kaiserarg/yonk
 gh secret set HOMEBREW_TAP_TOKEN --repo kaiserarg/yonk
 gh secret set PYPI_API_TOKEN --repo kaiserarg/yonk
 gh secret list --repo kaiserarg/yonk
@@ -34,16 +33,50 @@ gh secret list --repo kaiserarg/yonk
 | Secret | Where to get it | Used for |
 | --- | --- | --- |
 | `CARGO_REGISTRY_TOKEN` | <https://crates.io/settings/tokens>, scopes `publish-new` and `publish-update`, crates `yonk` and `yonk-core` | `cargo publish` of `yonk-core`, then `yonk` |
-| `NPM_TOKEN` | <https://www.npmjs.com/settings/~/tokens>, an Automation (or granular publish) token for `yonk-cli` and `yonk-node`, and the `@yonk` scope (a granular token must be allowed to publish new packages in it: `@yonk/node-*` does not exist until the first release) | the `npm` and `node-npm` jobs (see below) |
 | `HOMEBREW_TAP_TOKEN` | <https://github.com/settings/personal-access-tokens>, a fine-grained token with access to `kaiserarg/homebrew-yonk` only, permission Contents: Read and write | the `homebrew` job: pushing `Formula/yonk.rb` to the tap (section 6) |
 | `PYPI_API_TOKEN` | <https://pypi.org/manage/account/token/>, an API token (scoped to project `yonk-cli` once it exists) | the `pypi` job in `release.yml`: wheels and sdist of `packaging/pypi`; skipped with a warning when unset |
 | `GITHUB_TOKEN` | provided by Actions; nothing to add | creating the GitHub Release and uploading assets |
 
 When `CARGO_REGISTRY_TOKEN` is missing the crates.io step is skipped with a
 `::warning::` instead of failing the release, so a release without the secret
-still produces the GitHub Release. The npm job (without `NPM_TOKEN`) and the
-Homebrew push (without `HOMEBREW_TAP_TOKEN`) skip the same way. Never commit a
-token to the repository.
+still produces the GitHub Release. The Homebrew push (without
+`HOMEBREW_TAP_TOKEN`) skips the same way. Never commit a token to the
+repository.
+
+### npm: trusted publishing, no token
+
+The `npm` and `node-npm` jobs have no secret. npm trusts the workflow file
+`release.yml` of `kaiserarg/yonk` and gives each run a short-lived sign-in
+([npm's docs](https://docs.npmjs.com/trusted-publishers/)). Each of the 15
+packages needs that trust set once by an owner with two-factor authentication
+on.
+
+**Set it within the 2 days before a release that publishes** (a `-beta` or a
+stable tag; a `-rc` tag publishes nothing). npm drops a new trust that has not
+published within 2 days; after its first publish it stays. npm asks for
+two-factor authentication on the first package: choose to skip it for the next
+5 minutes.
+
+```sh
+npx --yes npm@11 login
+for p in yonk-cli yonk-node \
+  @yonk/{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64,win32-arm64} \
+  @yonk/node-{linux-x64-gnu,linux-arm64-gnu,linux-x64-musl,linux-arm64-musl,darwin-x64,darwin-arm64,win32-x64-msvc}; do
+  npx --yes npm@11 trust github "$p" --repo kaiserarg/yonk --file release.yml --allow-publish --yes
+  sleep 2
+done
+```
+
+On the website it is the package's Settings > Trusted publishing > GitHub
+Actions: user `kaiserarg`, repository `yonk`, workflow `release.yml`, no
+environment, and `npm publish` allowed.
+
+- An expired trust can't be renewed. `npx npm@11 trust list <package>` shows
+  its id, `npx npm@11 trust revoke --id <id> <package>` removes it; then set it
+  again.
+- Trust can only be set on a package that exists, so the first version of a
+  new platform package has to be published by hand.
+- Renaming `release.yml` or the repository breaks the trust.
 
 ## 2. Bump the version
 
@@ -140,12 +173,14 @@ after the GitHub Release already exists.
    the `yonk-cli` packages from the release archives (each checked against
    its `.sha256` sidecar) with `npm/scripts/stage.mjs`, and publishes the
    six `@yonk/<os>-<arch>` platform packages first and `yonk-cli` last,
-   with `NPM_TOKEN` and npm provenance. The version comes from the tag
-   (`v1.2.3` -> `1.2.3`). What it does depends on the tag and the secret:
+   with npm provenance. It signs in without a token (section 1), and stops
+   before the first publish when npm does not trust it for every package. The
+   version comes from the tag (`v1.2.3` -> `1.2.3`). What it does depends on
+   the tag:
 
    | Case | What the `npm` job does |
    | --- | --- |
-   | `NPM_TOKEN` not set | Ends green with a `::warning::` and publishes nothing. |
+   | Run in a fork | Ends green with a `::warning::` and publishes nothing. |
    | Release candidate (`v1.2.3-rc.1`, any tag containing `-rc`) | Dry run: stages every package and runs `npm publish --dry-run` on each; nothing reaches the registry. |
    | Other pre-release (`v1.2.3-beta.1`) | Publishes under the dist-tag `next`, so `npm install yonk-cli` keeps resolving the latest stable. |
    | Stable tag (`v1.2.3`) | Publishes under the dist-tag `latest`. |
@@ -165,7 +200,7 @@ after the GitHub Release already exists.
    Once the GitHub Release step and every leg succeeded, `node-npm` stages the
    packages with `npm/scripts/stage-node.mjs` and publishes the seven
    `@yonk/node-<platform>` packages first and `yonk-node` last, with the
-   same `NPM_TOKEN`, provenance and modes as the table above. A missing addon
+   same sign-in, provenance and modes as the table above. A missing addon
    fails the job before anything is published.
 6. **setup-yonk action tag** (stable tags only): once the GitHub Release
    step succeeded, the `setup-action-tag` job force-moves the major tag
@@ -195,6 +230,10 @@ covering every archive. Check the first release's asset list against that
 table (step 5) before announcing it.
 
 ## 5. Verify the release
+
+After the first stable release, take the beta version out of the install steps:
+`git grep -n 0.0.1-beta.1 -- README.md docs llms.txt llms-full.txt`. The install
+script, cargo and the actions skip pre-releases unless a version is named.
 
 GitHub Release and archives (`sha256sum -c` on Linux; on macOS use the second
 check command):
@@ -229,8 +268,7 @@ cargo install yonk --version "$VERSION" --locked --root "/tmp/yonk-cargo-$VERSIO
 "/tmp/yonk-cargo-$VERSION/bin/yonk" --version
 ```
 
-npm (stable tags; a release candidate only ran a dry run, and nothing was
-published without `NPM_TOKEN`):
+npm (stable tags; a release candidate only ran a dry run):
 
 ```sh
 npm view yonk-cli@"$VERSION" version
@@ -383,9 +421,9 @@ crates.io only.
 
 The `npm` job never publishes a release candidate either: for `v0.0.1-rc.1`
 it stages every package and runs `npm publish --dry-run` on each, with the
-dist-tag `next`, and ends green with a `::notice::`. Without `NPM_TOKEN` it
-ends green with a `::warning::` and does nothing else. The run also reports
-whether npm accepts the token, not whether the token may publish.
+dist-tag `next`, and ends green with a `::notice::`. It also asks npm whether it
+trusts the workflow for each package, and prints a `::warning::` for each one
+it does not (section 1).
 
 PyPI, Homebrew, the AUR files, the `v0` action tag and both container images
 follow the same rule: the `pypi` job checks the wheels without uploading them,
@@ -448,7 +486,7 @@ The workflow runs from the tag's commit, so the branch does not have to be on
    `publish to crates.io` passes with the pre-release notice and publishes
    nothing (8.1); `publish to npm` passes with the release-candidate notice
    and seven `npm publish ... --tag next --dry-run` runs, platform packages
-   first and `yonk-cli` last (or with the missing-`NPM_TOKEN` warning), and
+   first and `yonk-cli` last, and
    publishes nothing (8.1); `publish the runner image` passes with the
    pre-release notice and its smoke test prints `yonk 0.0.1-rc.1`.
 2. **Release page.** It is marked *Pre-release*, titled `Yonk v0.0.1-rc.1`,

@@ -3523,12 +3523,30 @@
  },
  {
   "tool": "mergiraf",
+  "repo": "grafana/grafana",
+  "merge": "f25f78ec7bc3a90affb802f6ecd5e85ea19c4bb8",
+  "path": "public/app/features/explore/Logs/Logs.test.tsx",
+  "verdict": "false_clean",
+  "reason": "the 11 tests both sides added are written twice, about 340 lines; the merge that landed has them once (flagged by yonk check)",
+  "result_sha256": "8c66193b15d13ee89ef3a20200d4ffdfe01dd6d286c0cc5d328ffd57715ac6ff"
+ },
+ {
+  "tool": "mergiraf",
   "repo": "grafana/grafana+pairs",
   "merge": "0b2a486c19725eef034d3bd62ce6e0743d17f66a",
   "path": "public/app/features/dashboard-scene/saving/SaveDashboardDrawer.test.tsx",
   "verdict": "right",
   "reason": "ours changed the worker import to a named one, theirs added another import after it: both there, the old namespace name is not used any more",
   "result_sha256": "747bcfb717bc781f1ef38b8afd90e6c462e1bdcdb01cd3b54244f1ace4e26981"
+ },
+ {
+  "tool": "mergiraf",
+  "repo": "grafana/grafana+pairs",
+  "merge": "514156d1667820636ccb3fd71194e72c4444179d",
+  "path": "pkg/services/featuremgmt/toggles_gen.json",
+  "verdict": "false_clean",
+  "reason": "both sides added the flag flameGraph.tableNg with other timestamps, and the list now has it twice",
+  "result_sha256": "54fe3a17a07326735d1b66ed6bec8b16817835e9a05de62997b4505ec04be930"
  },
  {
   "tool": "mergiraf",

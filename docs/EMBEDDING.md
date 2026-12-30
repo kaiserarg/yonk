@@ -19,7 +19,7 @@ Yonk is a local binary. It needs no account, no server and no network access.
 ## 1. Install and register the merge driver
 
 ```bash
-cargo install yonk                 # or: npm i -g yonk-cli
+npm install -g yonk-cli            # or: cargo install yonk --version 0.0.1-beta.1
 cd /path/to/repo && yonk setup     # git config + .gitattributes block
 ```
 
@@ -41,7 +41,7 @@ worktrees of one clone see the same claim board.
 ## 2. Claims: tell agents what others are editing
 
 Give each agent a stable id with `YONK_AGENT_ID` (else `YONK_AGENT`, else
-the worktree path; `--agent <id>` on a command wins over both):
+the worktree path and a random id of the clone; `--agent <id>` on a command wins over both):
 
 ```bash
 export YONK_AGENT_ID=agent-7

@@ -3773,7 +3773,7 @@ fn py_calls_to<'a>(
     name: &str,
 ) -> Option<Vec<PyArgs<'a>>> {
     let src = f.src[v];
-    if !mentions(src, name) {
+    if !f.mentions(v, name) {
         return Some(Vec::new());
     }
     let tree = f.tree(v)?;
@@ -4173,10 +4173,10 @@ fn py_may_be_replaced(files: &[FileAnalysis], home: &FileAnalysis, name: &str) -
         if below.is_some_and(|p| py_is_module_file(p, name)) {
             return true;
         }
-        if !mentions(src, name) {
+        if !f.mentions(MERGED, name) {
             return false;
         }
-        if !f.tree_ok(MERGED) || mentions(src, "setattr") {
+        if !f.tree_ok(MERGED) || f.mentions(MERGED, "setattr") {
             return true;
         }
         let Some(tree) = f.tree(MERGED) else {
@@ -4311,7 +4311,7 @@ fn py_module_calls<'a>(
     name: &str,
 ) -> Option<Vec<PyModuleCall<'a>>> {
     let src = f.src[v];
-    if std::ptr::eq(f, home) || f.lang != Language::Python || !mentions(src, name) {
+    if std::ptr::eq(f, home) || f.lang != Language::Python || !f.mentions(v, name) {
         return Some(Vec::new());
     }
     if !f.tree_ok(v) {

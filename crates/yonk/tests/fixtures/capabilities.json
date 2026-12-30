@@ -1067,6 +1067,8 @@
       "flags": [
         "--pr <PR>",
         "--head <HEAD>",
+        "--front",
+        "--title <TITLE>",
         "--repo <REPO>",
         "--remote <REMOTE>",
         "--main <MAIN>",
@@ -1170,6 +1172,7 @@
       "flags": [
         "--pr <PR>",
         "--timeout <SECS>",
+        "--join-timeout <SECS>",
         "--json",
         "--repo <REPO>",
         "--remote <REMOTE>",
@@ -1188,7 +1191,7 @@
       "about": "Build, test and land batches until the queue is empty. Exits 0 when done, 2 on an error and 3 when PRs are held because main fails its own tests",
       "changes_files": true,
       "dry_run": "refused",
-      "dry_run_note": "refused: `yonk queue status` shows the next batch without landing it",
+      "dry_run_note": "refused: `yonk queue run --watch-only` says what would land without changing anything",
       "exit_codes": {
         "0": "success",
         "2": "error (a `yonk/error` document with --json)",
@@ -1202,7 +1205,9 @@
         "--max-batch <MAX_BATCH>",
         "--max-steps <MAX_STEPS>",
         "--once",
+        "--method <METHOD>",
         "--strict-check",
+        "--watch-only",
         "--repo <REPO>",
         "--remote <REMOTE>",
         "--main <MAIN>",

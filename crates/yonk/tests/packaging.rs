@@ -789,7 +789,7 @@ fn npm_publish_for_tag(
         &format!("{job_name}-mode-{tag}"),
         &step_script(job, "Decide how to publish"),
         &[],
-        &[("TAG", tag), ("NPM_TOKEN", "fake-token")],
+        &[("TAG", tag), ("GITHUB_REPOSITORY", "kaiserarg/yonk")],
         |_| {},
     );
     let get = |key: &str| {
@@ -810,7 +810,6 @@ fn npm_publish_for_tag(
     ];
     let envs = [
         ("TAG", tag),
-        ("NODE_AUTH_TOKEN", "fake-token"),
         ("VERSION", version.as_str()),
         ("DRY_RUN", dry_run.as_str()),
         ("DIST_TAG", dist_tag.as_str()),
@@ -872,8 +871,8 @@ fn npm_publish_passes_a_dist_tag_for_every_version() {
 }
 
 /// yonk-4jcj: docs/RELEASING.md describes the npm job as it is in
-/// release.yml: live, a dry run for release candidates, skipped without
-/// NPM_TOKEN, and gated on the GitHub Release. Not as disabled.
+/// release.yml: live, a dry run for release candidates, skipped in
+/// a fork, and gated on the GitHub Release. Not as disabled.
 #[test]
 fn releasing_doc_describes_the_live_npm_job() {
     let doc = read("docs/RELEASING.md");
@@ -895,7 +894,7 @@ fn releasing_doc_describes_the_live_npm_job() {
         ..doc.find("## 5. Verify the release").expect("section 5")];
     // Each mode of the job's first step, as documented in section 4.
     for (in_workflow, in_doc) in [
-        ("NPM_TOKEN is not set", "`NPM_TOKEN` not set"),
+        ("npm trusts kaiserarg/yonk only", "Run in a fork"),
         ("*-rc*) dry_run=true", "npm publish --dry-run"),
         ("dist_tag=next", "dist-tag `next`"),
         ("dist_tag=latest", "dist-tag `latest`"),

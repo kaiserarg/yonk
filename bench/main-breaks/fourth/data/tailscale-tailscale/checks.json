@@ -1,0 +1,131 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "tailscale/tailscale",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [
+  {
+   "candidate": "db07a342044973fad31ca13d6c6f5482988d1cc0",
+   "merge": "0e93fdea5a876ea57e2dc4ecf53445e58762d08e",
+   "pr": null,
+   "unresolved": "not a pull request merge",
+   "status": "error",
+   "error": "not a pull request merge"
+  }
+ ],
+ "sample": [
+  {
+   "merge": "da90e3d8f25d7ef53758688a04a354c9d38d9edc",
+   "status": "ok",
+   "exit": 0,
+   "files": 7,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "214b70cc1aeeee7205a22a25cce261de40e2c0d9",
+   "status": "ok",
+   "exit": 0,
+   "files": 4,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "d2af6a4d39adbca71792cf0f89119e513e111e1c",
+   "status": "ok",
+   "exit": 0,
+   "files": 110,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "641a90ea33b07e4550eb244ad02f6d1b4b30baeb",
+   "status": "ok",
+   "exit": 0,
+   "files": 16,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "ac74d28190e73af85fe181b81173ef686331f51c",
+   "status": "ok",
+   "exit": 0,
+   "files": 168,
+   "findings": [
+    {
+     "path": "cmd/tailscale/cli/serve_v2.go",
+     "kind": "both-edited",
+     "symbol": "serveEnv.runServeCombined",
+     "side": null,
+     "message": "both sides edited `serveEnv.runServeCombined`; the combined change was never seen by either side, review it",
+     "line": 232
+    },
+    {
+     "path": "cmd/tailscale/cli/serve_v2_test.go",
+     "kind": "both-edited",
+     "symbol": "TestServeDevConfigMutations",
+     "side": null,
+     "message": "both sides edited `TestServeDevConfigMutations`; the combined change was never seen by either side, review it",
+     "line": 29
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "99aaa6e92cda572896503538e1716851358e42d6",
+   "status": "ok",
+   "exit": 0,
+   "files": 206,
+   "findings": [
+    {
+     "path": "ipn/ipnlocal/local.go",
+     "kind": "both-edited",
+     "symbol": "LocalBackend.UpdateNetmapDelta",
+     "side": null,
+     "message": "both sides edited `LocalBackend.UpdateNetmapDelta`; the combined change was never seen by either side, review it",
+     "line": 1943
+    },
+    {
+     "path": "ipn/ipnlocal/local_test.go",
+     "kind": "both-edited",
+     "symbol": "TestUpdateNetmapDelta",
+     "side": null,
+     "message": "both sides edited `TestUpdateNetmapDelta`; the combined change was never seen by either side, review it",
+     "line": 940
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "merge": "44ec71cf94cc52e7850421d3eecee0d8a291b128",
+   "status": "ok",
+   "exit": 0,
+   "files": 2211,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "5d1bf805970649b1182d975737438ef301109c22",
+   "status": "ok",
+   "exit": 0,
+   "files": 68,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "6006bc92b5d1fd6a71f776826fc8e200ebc9b755",
+   "status": "ok",
+   "exit": 0,
+   "files": 6,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "118206ab7909f0d716b9e2067ffbd987872f979f",
+   "status": "ok",
+   "exit": 0,
+   "files": 52,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

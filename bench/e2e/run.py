@@ -641,7 +641,13 @@ def yonk_attributes(yonk: str, before: str = "") -> str:
         attrs = Path(d) / ".gitattributes"
         if before:
             attrs.write_text(before)
-        r = subprocess.run([yonk, "setup", "--no-merge-check"], cwd=d, capture_output=True, text=True, env=git_env())
+        # `yonk setup` refuses without a `yonk` on PATH: give it this one.
+        env = git_env()
+        with tempfile.TemporaryDirectory(prefix="yonk-e2e-bin-") as bin_dir:
+            if os.path.isfile(yonk):
+                shutil.copy2(yonk, os.path.join(bin_dir, "yonk" + os.path.splitext(yonk)[1]))
+                env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
+            r = subprocess.run([yonk, "setup", "--no-merge-check"], cwd=d, capture_output=True, text=True, env=env)
         if r.returncode != 0 or not attrs.is_file():
             raise BenchError(f"`yonk setup` failed: {r.stderr.strip()}", output=r.stderr)
         lines = [l.rstrip() for l in attrs.read_text().splitlines()]

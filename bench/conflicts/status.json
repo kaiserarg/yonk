@@ -1,43 +1,41 @@
 {
  "yonk": {
   "version": "yonk 0.0.1",
-  "commit": "11bca268eb822b2772e829c0313a179266779939"
+  "commit": "fc1fbef1891be845d34c0df6b39125cddc6fcf6e"
  },
  "counts": {
-  "right": 40,
-  "conflict": 60,
-  "needs a check": 2,
-  "wrong": 1
+  "right": 58,
+  "conflict": 45
  },
  "files": [
   {
    "repo": "home-assistant/core+pairs",
    "merge": "113024e4b82d662e40252e8cc402f9fc2480560b",
    "path": "tests/components/lyric/conftest.py",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "home-assistant/core+pairs",
    "merge": "57528d63d611b732476ce45655cd1b1bf3f3a082",
    "path": "tests/components/nightscout/test_sensor.py",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "home-assistant/core+pairs",
    "merge": "7e349f6867402518068c5d7f29c8e881f713ad77",
    "path": "homeassistant/components/conversation/chat_log.py",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -54,10 +52,10 @@
    "repo": "home-assistant/core+pairs",
    "merge": "c865cfd51ff9082c0e4ec5edd114951a3a807c5d",
    "path": "homeassistant/components/bluetti_modbus/coordinator.py",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -94,20 +92,20 @@
    "repo": "microsoft/vscode+pairs",
    "merge": "0394ef528bc4b0abe0d0d8c931c4dc10251b6538",
    "path": "src/vs/workbench/contrib/chat/browser/chatInputWindow/chatInputWindowService.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "microsoft/vscode+pairs",
    "merge": "613fe2ad5a6337e7868e11d916648de0654871f8",
    "path": "src/vs/platform/agentHost/node/agentService.ts",
-   "state": "wrong",
+   "state": "conflict",
    "orders": {
-    "ours<-theirs": "wrong",
-    "theirs<-ours": "wrong"
+    "ours<-theirs": "conflict",
+    "theirs<-ours": "conflict"
    }
   },
   {
@@ -134,10 +132,10 @@
    "repo": "microsoft/vscode+pairs",
    "merge": "ce9c64e46404ad0a558b65a7cc2e0da0bae41dba",
    "path": "src/vs/platform/quickinput/browser/tree/quickInputTreeController.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -314,20 +312,20 @@
    "repo": "calcom/cal.com+pairs",
    "merge": "54f1d3e95f199bb924f7bf012b644fd406f26019",
    "path": "packages/features/ee/billing/service/billingProvider/IBillingProviderService.ts",
-   "state": "needs a check",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "needs a check",
-    "theirs<-ours": "needs a check"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "calcom/cal.com+pairs",
    "merge": "54f1d3e95f199bb924f7bf012b644fd406f26019",
    "path": "packages/features/ee/billing/service/billingProvider/StripeBillingService.ts",
-   "state": "needs a check",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "needs a check",
-    "theirs<-ours": "needs a check"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -414,10 +412,10 @@
    "repo": "calcom/cal.com+pairs",
    "merge": "c9718fab687b0d8feff36a1b5bdf09128dd61743",
    "path": "packages/features/bookings/lib/payment/handleNoShowFee.test.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -504,20 +502,20 @@
    "repo": "calcom/cal.com+pairs",
    "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
    "path": "apps/web/modules/insights/views/insights-call-history-view.tsx",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "calcom/cal.com+pairs",
    "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
    "path": "apps/web/modules/shell/navigation/NavigationItem.tsx",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -614,10 +612,10 @@
    "repo": "getsentry/sentry+pairs",
    "merge": "c5f7fbb2ed24f7914f26cd87cff15e8cd48a5c59",
    "path": "src/sentry/dashboards/endpoints/organization_dashboard_details.py",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -714,30 +712,30 @@
    "repo": "microsoft/vscode-pull-request-github+pairs",
    "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
    "path": "src/github/activityBarViewProvider.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "microsoft/vscode-pull-request-github+pairs",
    "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
    "path": "src/github/pullRequestOverview.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "microsoft/vscode-pull-request-github+pairs",
    "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
    "path": "src/github/pullRequestReviewCommon.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
@@ -774,30 +772,30 @@
    "repo": "microsoft/vscode-pull-request-github+pairs",
    "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
    "path": "src/github/activityBarViewProvider.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "microsoft/vscode-pull-request-github+pairs",
    "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
    "path": "src/github/pullRequestOverview.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {
    "repo": "microsoft/vscode-pull-request-github+pairs",
    "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
    "path": "src/github/pullRequestReviewCommon.ts",
-   "state": "conflict",
+   "state": "right",
    "orders": {
-    "ours<-theirs": "conflict",
-    "theirs<-ours": "conflict"
+    "ours<-theirs": "right",
+    "theirs<-ours": "right"
    }
   },
   {

@@ -1,0 +1,28 @@
+{
+  "source": "docs/BENCHMARK.md",
+  "date": "December 14, 2026",
+  "repos": 20,
+  "merges": 1989,
+  "files": 598,
+  "code_files": 277,
+  "tools": [
+    {
+      "name": "Yonk",
+      "removed": 223,
+      "added": 0,
+      "code": 40
+    },
+    {
+      "name": "Mergiraf 0.20.0",
+      "removed": 103,
+      "added": 4,
+      "code": 70
+    },
+    {
+      "name": "weave 0.7.1",
+      "removed": 60,
+      "added": 13,
+      "code": 39
+    }
+  ]
+}

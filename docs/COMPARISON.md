@@ -126,6 +126,48 @@ Origin works with standard Git, including from Claude Code and Codex
 and rebases you run in a local clone of an Origin repository. It does not
 change merges that Origin runs on its server.
 
+## Merge queues
+
+`yonk queue` also competes with a second set of tools: merge queues, which
+test each pull request on the main it will land on. This table compares it with
+[GitHub's merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue), [Mergify](https://docs.mergify.com/merge-queue) and
+[Trunk](https://docs.trunk.io/merge-queue). The rival cells come from each product's own public pages, read
+on December 29, 2026. We have not run any of these queues against each other,
+so there are no speed or cost numbers here. "Not documented" means the pages we
+cite do not describe it.
+
+| Feature | GitHub merge queue | Mergify | Trunk | Yonk (`yonk queue`, preview) |
+| --- | --- | --- | --- | --- |
+| Where it runs | Part of GitHub; your checks run in GitHub Actions or another CI provider ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | A GitHub App with a dashboard ([setup](https://docs.mergify.com/merge-queue/setup)) | A GitHub App with a web app; your CI runs the tests ([getting started](https://docs.trunk.io/merge-queue/getting-started)) | No server: the queue is a Git ref, run by a GitHub Actions workflow or by `yonk queue run` ([guide](guides/merge-queue.md)), ([queue/mod.rs](../crates/yonk/src/queue/mod.rs)) |
+| Code hosts | GitHub ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | GitHub only ([llms.txt](https://docs.mergify.com/llms.txt)) | GitHub, and GitLab.com in beta ([GitLab setup](https://docs.trunk.io/merge-queue/getting-started/gitlab)) | The workflow, labels and comments are for GitHub ([guide](guides/merge-queue.md)); the CLI works on local refs or a Git remote ([queue/mod.rs](../crates/yonk/src/queue/mod.rs)) |
+| Testing several at once | Each entry is tested with the ones ahead of it, with 1 to 100 CI builds at a time ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | Speculative "parallel checks", each on top of the ones ahead ([performance](https://docs.mergify.com/merge-queue/performance)) | Predictive testing on top of the PRs ahead ([predictive testing](https://docs.trunk.io/merge-queue/optimizations/predictive-testing)), with a set testing concurrency ([settings](https://docs.trunk.io/merge-queue/administration/advanced-settings)) | **One batch at a time**, on the current main; no speculative runs ([engine.rs](../crates/yonk-core/src/queue/engine.rs)) |
+| Batching into one CI run | Not documented: merge limits group merges into the branch and do not combine CI builds ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | Yes, with `batch_size` ([batches](https://docs.mergify.com/merge-queue/batches)) | Yes, off by default ([batching](https://docs.trunk.io/merge-queue/optimizations/batching)) | Yes: up to 8 PRs by default whose changes don't overlap ([guide](guides/merge-queue.md)) |
+| Telling unrelated PRs apart | Not documented ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | Scopes, from file patterns you write or from your build tool ([scopes](https://docs.mergify.com/configuration/scopes)) | Parallel queues, from the impacted targets you upload for each PR (Bazel, Nx or the API) ([parallel queues](https://docs.trunk.io/merge-queue/optimizations/parallel-queues)) | Nothing to configure: it reads which functions (or whole files) each PR changes, and PRs that overlap never share a batch ([engine.rs](../crates/yonk-core/src/queue/engine.rs)), ([git.rs](../crates/yonk-core/src/queue/git.rs)) |
+| A PR conflicts with one ahead or with the base | A conflict with the base branch removes it from the queue ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | It keeps its place while the PR it conflicts with is ahead ([lifecycle](https://docs.mergify.com/merge-queue/lifecycle)). With `conflict_resolvers` set, Mergify merges lockfiles, changelogs and source files by structure (Python by imports and functions), except under a rebase merge ([conflict resolution](https://docs.mergify.com/merge-queue/conflict-resolution)) | A PR with conflicts that stop the test branch is to be rebased or merged by its author and queued again ([failed PRs](https://docs.trunk.io/merge-queue/using-the-queue/handle-failed-pull-requests)) | The batch is merged with the Yonk driver, function by function ([git.rs](../crates/yonk-core/src/queue/git.rs)); a conflict it cannot merge cuts the batch short or splits it, and a PR that fails alone is sent back ([engine.rs](../crates/yonk-core/src/queue/engine.rs)) |
+| When a test fails | The PR is removed and the ones behind it are rebuilt without it ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | A failed batch is split to find the PR at fault ([batch failures](https://docs.mergify.com/merge-queue/batches/failures)) | A failed batch is bisected ([batching](https://docs.trunk.io/merge-queue/optimizations/batching)) | A failed batch is split in halves; before a PR is sent back, main itself is tested, and PRs are held if main is broken ([guide](guides/merge-queue.md)) |
+| Flaky tests | An option lets a failed PR merge in a group whose last PR passed ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | Quarantine in Test Engine, and a later batch that passes can clear a failed one ([batch failures](https://docs.mergify.com/merge-queue/batches/failures)) | Anti-flake protection ([docs](https://docs.trunk.io/merge-queue/optimizations/anti-flake-protection)) and re-runs of failed jobs ([re-run](https://docs.trunk.io/merge-queue/using-the-queue/rerun-failed-checks)) | A PR that fails on its own is tested once more by default ([guide](guides/merge-queue.md)); no quarantine or flaky-test dashboard is documented ([guide](guides/merge-queue.md)) |
+| Urgent PRs | Jump to the top, which rebuilds the PRs in progress ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | Priority rules ([priority](https://docs.mergify.com/merge-queue/priority)) | A priority on each PR ([priority](https://docs.trunk.io/merge-queue/optimizations/priority-merging)) | `yonk queue enqueue --front`; the batch being tested is not interrupted ([CLI](CLI.md#yonk-queue-enqueue)) |
+| Reviews and required checks | A PR must pass the required branch protection checks before it can be queued ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | Works with GitHub branch protections and rulesets ([setup](https://docs.mergify.com/merge-queue/setup)) | Admits a PR only when GitHub marks it ready to merge, required reviews included ([branch protection](https://docs.trunk.io/merge-queue/getting-started/configure-branch-protection)) | **Not enforced by Yonk**: the `queue` label is the gate, and the workflow needs a token that can bypass a protected main ([guide](guides/merge-queue.md)), ([action.yml](../action/queue/action.yml)) |
+| Merge method | Merge, rebase or squash ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | Merge, squash, rebase, fast-forward or merge-batch ([merge strategies](https://docs.mergify.com/merge-queue/merge-strategies)) | Squash (default), merge commit or rebase ([settings](https://docs.trunk.io/merge-queue/administration/advanced-settings)) | A merge commit per PR only ([git.rs](../crates/yonk-core/src/queue/git.rs)) |
+| Price | Public repositories of organizations; private ones need GitHub Enterprise Cloud ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)) | Free for open source and for private teams of up to 5; Max is $21 per seat a month, or $18 billed yearly ([pricing](https://mergify.com/pricing)) | Free for up to 5 committers; Team, without that limit, is listed at $0 per committer a month, and Enterprise has a custom price ([pricing](https://trunk.io/pricing)) | Free, Apache-2.0 ([Cargo.toml](../Cargo.toml)); you pay for the CI minutes it uses ([guide](guides/merge-queue.md)) |
+
+Where the others are ahead:
+
+- **Throughput under slow CI**: all three start tests of later PRs before the
+  earlier ones finish. Yonk waits for one batch to finish before it starts the
+  next.
+- **Product around the queue**: Mergify and Trunk have web dashboards
+  ([Mergify](https://docs.mergify.com/merge-queue/monitoring), [Trunk](https://docs.trunk.io/merge-queue/administration/metrics)).
+  Yonk has `yonk queue status` and `yonk queue stats`, and one comment on each
+  pull request ([guide](guides/merge-queue.md)).
+- **Branch rules**: see "Reviews and required checks" above. If your main
+  requires approvals, Yonk's workflow does not check them for you.
+
+Where Yonk is different: it needs no extra account or service, it finds which pull
+requests are independent from the functions they change, and it builds each
+batch with the same merge driver you use locally ([guide](guides/merge-queue.md),
+[git.rs](../crates/yonk-core/src/queue/git.rs)).
+
 ## Benchmark
 
 These numbers come from two sections of BENCHMARK.md: the human merges
@@ -146,7 +188,7 @@ Aura has not been run on these merges.
 | Human merges: newest 100 merges of 20 pinned repos (1,989 merges), conflicted files removed ([BENCHMARK.md](BENCHMARK.md#2026-12-14-git-yonk-weave-and-mergiraf-head-to-head-bead-yonk-slg73)) | 598 conflicted files, the baseline ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 60 removed (10.0%), 13 added ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 103 removed (17.2%), 4 added ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 223 removed (37.3%), 0 added ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) |
 | Code files only, same run | 277 conflicted files ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 39 removed ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | **70 removed**: Mergiraf merges more code than Yonk ([BENCHMARK.md](BENCHMARK.md#where-yonk-loses)) | 40 removed ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) |
 | Config (mostly `package.json`) and changelogs, same run | 170 config and 88 changelog files conflicted ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 3 config, 2 changelogs ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 10 config, 3 changelogs ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 83 config, 82 changelogs; most of Yonk's lead, mostly in express ([BENCHMARK.md](BENCHMARK.md#where-yonk-loses)) |
-| False clean merges among the conflicts each tool removed (human merges, then agent PRs) | Not applicable: Git left these files conflicted ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 0 and 4 of the 122 agent-PR results read ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)) | 5 and 18 of the 153 agent-PR results read: mostly a name declared or imported twice, or a use of a name the other side removed ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)) | 0 and 2, with all 166 agent-PR results read and 2 unsure. The 2 are vscode `613fe2ad5a63`, where the result calls a method the other side deleted in another file, and litellm `ad95a9a7cd0a`, where one class gets the same field from both sides with different types. The merge driver should have kept both conflicts ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)). An earlier run (1,500 merges of 5 repos) found 2 among the 7 conflicts Yonk removed then; both are fixed on main ([BENCHMARK.md](BENCHMARK.md#2026-12-12-five-repos-after-never-worse-than-git-bead-yonk-9h9), [yonk check](BENCHMARK.md#2026-12-12-does-yonk-check-flag-the-two-false-clean-merges-bead-yonk-fk44)) |
+| False clean merges among the conflicts each tool removed (human merges, then agent PRs) | Not applicable: Git left these files conflicted ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 0 and 4 of the 122 agent-PR results read ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)) | 5 and 20 of the 155 agent-PR results read: mostly a name declared or imported twice, or a use of a name the other side removed ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)) | 0 and 2, with all 166 agent-PR results read and 2 unsure. The 2 are vscode `613fe2ad5a63`, where the result calls a method the other side deleted in another file, and litellm `ad95a9a7cd0a`, where one class gets the same field from both sides with different types. The merge driver should have kept both conflicts; today's main does so for vscode ([BENCHMARK.md](BENCHMARK.md#2026-12-29-vscode-613fe2ad5a63-now-conflicts-like-git-bead-yonk-5upw9)), and litellm is open ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each), [agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)). An earlier run (1,500 merges of 5 repos) found 2 among the 7 conflicts Yonk removed then; both are fixed on main ([BENCHMARK.md](BENCHMARK.md#2026-12-12-five-repos-after-never-worse-than-git-bead-yonk-9h9), [yonk check](BENCHMARK.md#2026-12-12-does-yonk-check-flag-the-two-false-clean-merges-bead-yonk-fk44)) |
 | Removed conflicts whose clean result differs from the human merge commit, same run | Baseline ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 17 ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 33 ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 88: 14 order only, 42 where the human also edited, 32 content; 72 of the 88 are express. Not hand-triaged in this run ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) |
 | Agent PRs: 1,354 entries (merges and pairs of open PRs) of 19 repos ([agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)) | 493 conflicted files ([agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)) | 131 removed (26.5%) ([agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)) | **178 removed (36.1%)** ([agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)) | 166 removed (33.6%), second of the three ([agent PRs](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)) |
 | Time for the 1,989 human merges, seconds ([BENCHMARK.md](BENCHMARK.md#2026-12-14-git-yonk-weave-and-mergiraf-head-to-head-bead-yonk-slg73)) | Every run replays Git too, so it has no separate time ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 594 ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 675 ([BENCHMARK.md](BENCHMARK.md#human-merges-20-repos-newest-100-merges-each)) | 576. A wash: the replay, not the driver, dominates ([BENCHMARK.md](BENCHMARK.md#where-yonk-loses)) |
@@ -162,23 +204,23 @@ Where Yonk loses ([BENCHMARK.md](BENCHMARK.md#where-yonk-loses)):
 - **Agent PRs**: Mergiraf removes more conflicts than Yonk. Of the 493 conflicted files, Mergiraf removes
   178, weave 131 and Yonk 166
   ([BENCHMARK.md](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)).
-  Mergiraf merges two edits inside one function more often. Mergiraf has 18 false clean
-  merges among the 153 results read, weave 4 among 122 and Yonk 2 among 166; every file
+  Mergiraf merges two edits inside one function more often. Mergiraf has 20 false clean
+  merges among the 155 results read, weave 4 among 122 and Yonk 2 among 166; every file
   Yonk removed was read, and only part of the results of weave and Mergiraf.
-- **Two known wrong merges on agent PRs**: in vscode `613fe2ad5a63`, one side deleted a
-  method and the other added a call to it in another file, `agentService.ts`; the result
-  does not compile. Mergiraf makes the same wrong merge. In litellm `ad95a9a7cd0a`, both
+- **One known wrong merge on agent PRs**: in litellm `ad95a9a7cd0a`, both
   sides gave one class in `vertex_ai.py` a `media_resolution` field with different
-  types, and a type checker rejects the result. weave makes the same wrong merge. In
-  both, Yonk should have kept the conflict
+  types, and a type checker rejects the result. weave makes the same wrong merge. Yonk
+  should have kept the conflict
   ([BENCHMARK.md](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)).
+  The other wrong merge of that run, vscode `613fe2ad5a63` (a call to a method the other
+  side deleted in another file), conflicts like git on today's main
+  ([BENCHMARK.md](BENCHMARK.md#2026-12-29-vscode-613fe2ad5a63-now-conflicts-like-git-bead-yonk-5upw9)).
 - **Agent PRs, the full bench**: the numbers above count the files git leaves
-  conflicted. The full bench, which also shows conflicts a tool adds over git, covers 7
+  conflicted. The full bench, which also shows conflicts a tool adds over git, covers 16
   of the corpus's 19 repos on this commit. The missing ones are BerriAI/litellm,
-  airbytehq/airbyte, calcom/cal.com, getsentry/sentry, grafana/grafana,
-  home-assistant/core, microsoft/typescript-go, microsoft/vscode, mlflow/mlflow,
-  supabase/supabase, temporalio/temporal, vercel/next.js, all for lack of time
-  ([BENCHMARK.md](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)).
+  getsentry/sentry and microsoft/vscode, all for lack of time. On the 16, Yonk adds 6
+  conflicts over git, weave 41 and Mergiraf 0
+  ([BENCHMARK.md](BENCHMARK.md#the-full-bench-on-the-repos-that-finished)).
   The older runs of 17 repos had Yonk add 6, weave 44 and Mergiraf 2
   ([BENCHMARK.md](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-the-agent-pr-repos-left-out-bead-yonk-rk03r)).
 - Yonk's lead in total removed files comes from `package.json` and
@@ -196,6 +238,10 @@ and we have not reproduced them.
   head-to-head run, Mergiraf also merged more conflicts than Yonk (70 to
   40), at the cost of 5 false clean merges
   ([BENCHMARK.md](BENCHMARK.md#where-yonk-loses)).
+- **A merge queue**: if your team is on GitHub and a queue it already has
+  fits, use it, and keep Yonk as the merge driver on your machines. `yonk queue`
+  is for a queue with no service that batches by function; see
+  [Merge queues](#merge-queues).
 - **Repeated rebases of the same branch**: turn on `git rerere`. It works
   alongside any merge driver, Yonk included.
 - **Many agents working in one repository at once**: Yonk and weave both target
@@ -212,8 +258,9 @@ and we have not reproduced them.
   merge and Mergiraf had 5
   ([BENCHMARK.md](BENCHMARK.md#2026-12-14-git-yonk-weave-and-mergiraf-head-to-head-bead-yonk-slg73)).
   On the agent PRs of 19 repos, Yonk had 2 among 166 removed conflicts (vscode
-  `613fe2ad5a63` and litellm `ad95a9a7cd0a`), weave 4 among the 122 read and Mergiraf 18
-  among the 153 read. Mergiraf removed the most conflicts: 178 to Yonk's 166 and weave's
+  `613fe2ad5a63` and litellm `ad95a9a7cd0a`), weave 4 among the 122 read and Mergiraf 20
+  among the 155 read (the vscode one conflicts on today's main,
+  [BENCHMARK.md](BENCHMARK.md#2026-12-29-vscode-613fe2ad5a63-now-conflicts-like-git-bead-yonk-5upw9)). Mergiraf removed the most conflicts: 178 to Yonk's 166 and weave's
   131
   ([BENCHMARK.md](BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn)).
   `yonk setup` installs git hooks that run `yonk check` on every merge

@@ -59,10 +59,10 @@ fn step(job: &str, needle: &str) -> String {
 /// Runs the `run: |` script of `step` for `tag`, with the job's variables and
 /// every token set, and returns what it wrote to `$GITHUB_OUTPUT`.
 fn outputs(step: &str, tag: &str) -> String {
-    outputs_with(step, tag, "set")
+    outputs_with(step, tag, "set", "kaiserarg/yonk")
 }
 
-fn outputs_with(step: &str, tag: &str, token: &str) -> String {
+fn outputs_with(step: &str, tag: &str, token: &str, repo: &str) -> String {
     let script: String = step
         .split("        run: |\n")
         .nth(1)
@@ -78,7 +78,7 @@ fn outputs_with(step: &str, tag: &str, token: &str) -> String {
         .env("TAG", tag)
         .env("RAW", tag)
         .env("IMAGE", "ghcr.io/example/image")
-        .env("NPM_TOKEN", token)
+        .env("GITHUB_REPOSITORY", repo)
         .env("PYPI_API_TOKEN", token)
         .env("HOMEBREW_TAP_TOKEN", token)
         .output()
@@ -123,6 +123,74 @@ fn npm_only_dry_runs_a_release_candidate() {
         assert!(publish.contains("DRY_RUN: ${{ steps.mode.outputs.dry_run }}"));
         assert!(publish.contains("flags+=(--dry-run)"), "{name}");
     }
+}
+
+/// npm signs the release in by its workflow identity (trusted publishing):
+/// no stored token, an npm that knows how, and a check of every package before
+/// the first one is published.
+#[test]
+fn npm_publishes_without_a_token() {
+    let wf = read(".github/workflows/release.yml");
+    for gone in ["NPM_TOKEN", "NODE_AUTH_TOKEN", "_authToken"] {
+        assert!(!wf.contains(gone), "release.yml still uses {gone}");
+    }
+    for name in ["npm", "node-npm"] {
+        let job = job(&wf, name);
+        assert!(job.contains("      id-token: write\n"), "{name}");
+        assert!(step(&job, "actions/setup-node@").contains("node-version: \"24\""));
+        let check = step(&job, "check-trust.mjs");
+        assert!(check.contains("if: steps.mode.outputs.run == 'true'"));
+        assert!(!check.contains("continue-on-error"), "{name}");
+        let at = |needle: &str| job.find(needle).unwrap();
+        assert!(
+            at("check-trust.mjs") < at("&& npm publish "),
+            "{name}: check first"
+        );
+        let mode = step(&job, "id: mode");
+        assert_eq!(
+            outputs_with(&mode, STABLE, "set", "someone/yonk"),
+            "run=false\n",
+            "{name}: a fork publishes nothing"
+        );
+    }
+}
+
+/// docs/RELEASING.md sets the trust for exactly the packages the two jobs
+/// publish, on this workflow file.
+#[test]
+fn releasing_doc_trusts_every_npm_package() {
+    let doc = read("docs/RELEASING.md");
+    let list = doc
+        .split("for p in ")
+        .nth(1)
+        .and_then(|s| s.split("; do").next())
+        .expect("the package loop");
+    let out = Command::new("bash")
+        .args(["-c", &format!("printf '%s\\n' {list}")])
+        .output()
+        .expect("run bash");
+    let mut got: Vec<String> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let mut want = Vec::new();
+    for main in ["yonk-cli", "yonk-node"] {
+        let json: serde_json::Value =
+            serde_json::from_str(&read(&format!("npm/{main}/package.json"))).unwrap();
+        want.push(main.to_string());
+        want.extend(
+            json["optionalDependencies"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned(),
+        );
+    }
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
+    assert!(doc.contains("--repo kaiserarg/yonk --file release.yml --allow-publish"));
 }
 
 #[test]
@@ -180,7 +248,10 @@ fn homebrew_is_off_without_the_tap_token() {
     let job = job(&read(".github/workflows/release.yml"), "homebrew-token");
     let token = step(&job, "id: token");
     assert_eq!(outputs(&token, STABLE), "present=true\n");
-    assert_eq!(outputs_with(&token, STABLE, ""), "present=false\n");
+    assert_eq!(
+        outputs_with(&token, STABLE, "", "kaiserarg/yonk"),
+        "present=false\n"
+    );
 }
 
 /// Runs the crates.io script with stand-ins for `cargo`, `rustup` and `curl`,

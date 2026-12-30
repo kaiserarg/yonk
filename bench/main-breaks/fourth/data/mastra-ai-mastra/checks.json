@@ -1,0 +1,161 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "mastra-ai/mastra",
+ "yonk": "0f5a1e48d17e32d1c0f9656dea3b132d740b1e69",
+ "breaks": [
+  {
+   "candidate": "ad1a04ff193ce66ca91f5d60ea4c54db398f4bbd",
+   "merge": "d2ac0b705c184143ae9af79ffad282fbdd90fc6f",
+   "pr": 27460,
+   "kind": "squash",
+   "base": "ca3c6a79cb6ebed1f3720dcd6735111e74a83056",
+   "head": "e93d31cc7e1eb4a0094612182d3c01b27e04768c",
+   "merge_base": "b5e6c8f61c777e7732beee48250a853267d1020a",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 14900,
+   "findings": [
+    {
+     "path": "packages/core/src/channels/agent-channels.ts",
+     "kind": "both-edited",
+     "symbol": "AgentChannels.initialize",
+     "side": null,
+     "message": "both sides edited `AgentChannels.initialize`; the combined change was never seen by either side, review it",
+     "line": 602
+    },
+    {
+     "path": "scripts/gh-issue-triage/package-lock.json",
+     "kind": "lockfile-mismatch",
+     "symbol": "@mastra/mcp",
+     "side": null,
+     "message": "packages[\"\"] records dependencies `@mastra/mcp` as `^2.9.0`, but it is `^2.10.0` in scripts/gh-issue-triage/package.json; `npm ci` rejects this lockfile: regenerate it from the merged scripts/gh-issue-triage/package.json (`yonk lock fix scripts/gh-issue-triage/package-lock.json` prints the command)",
+     "line": 13
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "candidate": "09eb0124650bd5bca00b7d25b3a2c6db4fe61d72",
+   "merge": "99e0cea5c80f9419f3bcb612bb2b2e6c4af5dcb8",
+   "pr": 28756,
+   "kind": "squash",
+   "base": "ed0c3e62e54aec49c9d5e8606964062971243e70",
+   "head": "93424de7ec924cf5a6c923cccbf7e3fbe4693a48",
+   "merge_base": "0abb6379078229da7a5d57da09845ed091c42f1c",
+   "same_tree": true,
+   "status": "ok",
+   "exit": 2,
+   "files": 327,
+   "findings": [
+    {
+     "path": "mastracode/factory-ui/src/ui/domains/settings/components/ConnectToolsSection.tsx",
+     "kind": "broken-reference",
+     "symbol": "MASTRA_PROJECTS_URL",
+     "side": "ours",
+     "message": "`MASTRA_PROJECTS_URL` was renamed or deleted by ours, but theirs added 2 uses of it that the merge kept",
+     "line": 10
+    },
+    {
+     "path": "mastracode/factory-ui/src/ui/domains/settings/components/__tests__/ConnectToolsSection.msw.test.tsx",
+     "kind": "broken-reference",
+     "symbol": "MASTRA_PROJECTS_URL",
+     "side": "ours",
+     "message": "`MASTRA_PROJECTS_URL` was renamed or deleted by ours, but theirs added 3 uses of it that the merge kept",
+     "line": 7
+    },
+    {
+     "path": "mastracode/factory/src/factory.ts",
+     "kind": "both-edited",
+     "symbol": "MastraFactory.prepare",
+     "side": null,
+     "message": "both sides edited `MastraFactory.prepare`; the combined change was never seen by either side, review it",
+     "line": 10
+    }
+   ],
+   "conflicts": []
+  }
+ ],
+ "sample": [
+  {
+   "merge": "214e7ce58a660c779397bd4b68ad4af372836a17",
+   "status": "ok",
+   "exit": 0,
+   "files": 8,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "f2a4afd7e37e809669001ed17724b341a5c1f45e",
+   "status": "ok",
+   "exit": 0,
+   "files": 71,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "e6f9a9a7f4fc3e2150ce96fa39051af308d7126f",
+   "status": "ok",
+   "exit": 0,
+   "files": 13,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "de727dbaa327477d83f1c37bd94526059656c2b4",
+   "status": "ok",
+   "exit": 0,
+   "files": 154,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "dd254926867efe0d49b9f0453ecde9b4430ac057",
+   "status": "ok",
+   "exit": 0,
+   "files": 201,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "7e801ddc62748f69883849560159e99dd077da3e",
+   "status": "ok",
+   "exit": 0,
+   "files": 18,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4493fb93f68e504c8531b90fd5b2e1866bee6381",
+   "status": "ok",
+   "exit": 0,
+   "files": 14,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "909b57140194107c1a201c99ae3f144cf0291935",
+   "status": "ok",
+   "exit": 0,
+   "files": 417,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "4a96392a93de84386a33229ef231e1852e0f273b",
+   "status": "ok",
+   "exit": 0,
+   "files": 243,
+   "findings": [],
+   "conflicts": []
+  },
+  {
+   "merge": "015c7db2acf5c0e364195831c3de2bcc376474fe",
+   "status": "ok",
+   "exit": 0,
+   "files": 566,
+   "findings": [],
+   "conflicts": []
+  }
+ ]
+}

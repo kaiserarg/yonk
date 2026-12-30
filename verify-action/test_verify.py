@@ -1,8 +1,8 @@
-"""Tests for verify.py and action.yml.
+"""Tests for verify.py, action.yml, verify.sh and its guide.
 
     python3 -m unittest discover -s verify-action
 
-They run the real script as the Action does, with a fake `yonk` and servers on
+They run the real scripts as the Action and a shell do, with a fake `yonk` and servers on
 127.0.0.1; nothing leaves the machine. With YONK_BIN set to a built `yonk`, one
 test also checks the real program's plan and report.
 """
@@ -11,6 +11,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,10 @@ SCRIPT = os.path.join(HERE, "verify.py")
 sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
 import verify  # noqa: E402
+import verify_ci  # noqa: E402
+
+SHELL = os.path.join(HERE, "verify.sh")
+GUIDE = os.path.join(HERE, "../docs/guides/verify-any-ci.md")
 
 TOKEN = "s3cret%0Atoken"
 YONK_BIN = os.environ.get("YONK_BIN", "")
@@ -42,8 +47,8 @@ printf '%s\\n' "$*" >> "$FAKE_LOG"
 env >> "$FAKE_LOG.env"
 case "$*" in
   *--learn*)
-    while [ "$1" != --report ]; do shift; done
-    printf '%s' "$FAKE_REPORT" > "$2"
+    while [ $# -gt 0 ] && [ "$1" != --report ]; do shift; done
+    [ $# -eq 0 ] || printf '%s' "$FAKE_REPORT" > "$2"
     exit "${FAKE_EXIT:-0}" ;;
   *--json*)
     printf '%s' "$FAKE_PLAN"
@@ -63,7 +68,7 @@ def clean_env(**more):
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith(("GITHUB_", "VERIFY_", "GIT_", "RUNNER_"))
+        if not k.startswith(("GITHUB_", "VERIFY_", "GIT_", "RUNNER_", "CI_", "GITLAB_", "BUILDKITE"))
         and not k.lower().endswith("_proxy")
     }
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -215,10 +220,43 @@ class Case(unittest.TestCase):
                 outputs = dict(line.rstrip("\n").split("=", 1) for line in fh)
         return p.returncode, p.stdout.decode(), outputs, scratch
 
+    def script(self, *flags, cwd=None, **env):
+        """Run verify.sh. Returns (exit code, log, scratch directory)."""
+        scratch = tempfile.mkdtemp(dir=self.tmp)
+        base = clean_env(
+            TMPDIR=scratch,
+            FAKE_LOG=os.path.join(scratch, "log"),
+            FAKE_REPORT=json.dumps(LEARN_REPORT),
+            FAKE_PLAN=plan(),
+        )
+        base.update(env)
+        p = subprocess.run(
+            ["sh", SHELL, "--yonk", self.yonk, *flags],
+            cwd=cwd or self.repo,
+            env=base,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=60,
+        )
+        return p.returncode, p.stdout.decode(), scratch
+
     def ran(self, scratch):
         """The arguments of each `yonk` call."""
-        with open(os.path.join(scratch, "log")) as fh:
+        path = os.path.join(scratch, "log")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
             return fh.read().splitlines()
+
+    def head_where(self, sampled):
+        """A copy of the repository whose HEAD is, or isn't, in the sample."""
+        repo = os.path.join(self.tmp, "sampled" if sampled else "unsampled")
+        git(self.tmp, "clone", "-q", self.repo, repo)
+        for n in itertools.count():
+            git(repo, "commit", "-q", "--amend", "-m", "two %d" % n)
+            sha = git(repo, "rev-parse", "HEAD")
+            if verify.in_sample(sha, "5") == sampled:
+                return repo, sha
 
     def assert_no_token(self, log):
         shown = [line for line in log.splitlines() if not line.startswith("::add-mask::")]
@@ -246,18 +284,38 @@ class ModeTable(Case):
         down = Server()
         down.close()
 
-        def check(row):
+        repos = {sampled: self.head_where(sampled) for sampled in (False, True)}
+
+        def github(row):
             name, given, sampled, answer = row
+            repo, sha = repos[sampled]
             env = {"VERIFY_MODE": given, "GITHUB_REPOSITORY": "acme/" + answer}
             if answer != "none":
                 url = down.url if answer == "down" else server.url
                 env.update(VERIFY_SERVER=url, VERIFY_TOKEN=TOKEN)
-            event = self.event(name, sha=sha_where(sampled))
+            event = self.event(name, sha=sha)
             start = time.monotonic()
-            code, log, out, _ = self.step("decide", event, **env)
+            code, log, out, _ = self.step("decide", event, cwd=repo, **env)
             seconds = time.monotonic() - start
-            _, _, ran, _ = self.step("run", event, VERIFY_MODE=out["mode"])
-            return row, code, log, out["mode"], ran, seconds
+            _, _, ran, scratch = self.step("run", event, cwd=repo, VERIFY_MODE=out["mode"])
+            return code, log, ran["mode"], ran["tests-skipped"], self.ran(scratch), seconds
+
+        def script(row):
+            name, given, sampled, answer = row
+            repo, sha = repos[sampled]
+            flags = ["--event", name, "--mode", given, "--sample", "5"]
+            flags += ["--base", self.first, "--head", sha, "--repo", "acme/" + answer]
+            env = {}
+            if answer != "none":
+                flags += ["--server", down.url if answer == "down" else server.url]
+                env["VERIFY_TOKEN"] = TOKEN
+            start = time.monotonic()
+            code, log, scratch = self.script(*flags, cwd=repo, **env)
+            seconds = time.monotonic() - start
+            ran = self.ran(scratch)
+            mode = "learn" if "--learn" in ran[0] else "select"
+            skipped = str(mode == "select").lower()
+            return code, log, mode, skipped, ran, seconds
 
         rows = list(
             itertools.product(
@@ -268,27 +326,38 @@ class ModeTable(Case):
             )
         )
         with ThreadPoolExecutor(min(8, (os.cpu_count() or 2) + 1)) as pool:
-            results = list(pool.map(check, rows))
+            results = list(pool.map(lambda row: (row, github(row), script(row)), rows))
         selected = set()
-        for row, code, log, mode, ran, seconds in results:
-            with self.subTest(row=row):
-                name, given, sampled, answer = row
-                asks = (name, given, sampled) == ("pull_request", "select", False)
-                want = "select" if asks and answer in ("none", "select") else "learn"
-                self.assertEqual((code, mode, ran["mode"]), (0, want, want), log)
-                self.assertEqual(ran["tests-skipped"], str(want == "select").lower())
-                bad = given not in ("learn", "select")
-                failed = asks and answer not in ("none", "select", "learn")
-                self.assertEqual("::warning" in log, bad or failed, log)
-                self.assertLess(seconds, 9)
-                self.assert_no_token(log)
-                if want == "select":
-                    selected.add(row)
-        self.assertEqual(len(selected), 2)
-        # The server is only asked when its answer matters.
-        want = {"/api/v1/ci/mode?repo=acme/" + k for k, v in answers.items() if v}
-        self.assertEqual({r[1] for r in server.requests}, want)
-        self.assertEqual(len(server.requests), len(want))
+        for row, *both in results:
+            name, given, sampled, answer = row
+            asks = (name, given, sampled) == ("pull_request", "select", False)
+            want = "select" if asks and answer in ("none", "select") else "learn"
+            for entry, (code, log, mode, skipped, ran, seconds) in zip(("github", "script"), both):
+                with self.subTest(row=row, entry=entry):
+                    self.assertEqual((code, mode), (0, want), log)
+                    self.assertEqual(skipped, str(want == "select").lower())
+                    self.assertEqual("--json" in ran[0], want == "select", ran)
+                    self.assertIn("%s mode (" % want, log + both[0][1])
+                    self.assertEqual("`mode` must be" in log, given not in ("learn", "select"), log)
+                    failed = asks and answer not in ("none", "select", "learn")
+                    self.assertEqual("could not get the mode" in log, failed, log)
+                    self.assertLess(seconds, 25)
+                    self.assert_no_token(log)
+                    if entry == "script":
+                        self.assertNotIn("::", log)
+                        self.assertNotIn(TOKEN, log)
+                    if want == "select":
+                        selected.add((row, entry))
+        self.assertEqual(len(selected), 4)
+        # The server is only asked when its answer matters, by both alike.
+        asked = [r[1] for r in server.requests if r[0] == "GET"]
+        want = ["/api/v1/ci/mode?repo=acme/" + k for k, v in answers.items() if v]
+        self.assertEqual(sorted(asked), sorted(want * 2))
+        # The script also sends each report; `tests_skipped` is what happened.
+        sent = [json.loads(r[3]) for r in server.requests if r[0] == "POST"]
+        self.assertEqual(len(sent), 4 * 4 * 2 * (len(answers) - 2))
+        skipped = [(r["repo"], r["event"]) for r in sent if r["tests_skipped"]]
+        self.assertEqual(skipped, [("acme/select", "pull_request")])
 
     def test_sample(self):
         for percent, want in (("0", "select"), ("100", "learn")):
@@ -560,9 +629,13 @@ class Run(Case):
             self.assertNotIn("VERIFY_", seen)
 
     def base(self, event, cwd=None):
-        code, log, _, scratch = self.step("run", event, cwd=cwd)
-        if code:
-            self.assertIn("::error", log)
+        code, log, out, scratch = self.step("run", event, cwd=cwd)
+        if "no commit to compare with" in log:
+            # Every test runs, and nothing is reported.
+            self.assertEqual(code, 0, log)
+            self.assertEqual((out["mode"], out["tests-skipped"]), ("learn", "false"))
+            self.assertNotIn("report", out)
+            self.assertEqual(self.ran(scratch), ["verify --learn --base HEAD"])
             return None
         return self.ran(scratch)[0].split()[3]
 
@@ -634,6 +707,269 @@ class Run(Case):
             self.assertEqual((report["selected"], report["total_tests"]), (1, 2), log)
             self.assertEqual(report["base"], base)
         self.assertEqual(keys[0], keys[1])
+        report = os.path.join(self.tmp, "report.json")
+        flags = ["--yonk", YONK_BIN, "--event", "pull_request", "--mode", "select"]
+        flags += ["--sample", "0", "--base", base, "--report", report]
+        code, log, _ = self.script(*flags, cwd=repo, PATH=path)
+        self.assertEqual(code, 0, log)
+        with open(report) as fh:
+            self.assertEqual(json.load(fh)["selected"], 1, log)
+        # Without a base, the real program still runs every test.
+        code, log, _ = self.script("--yonk", YONK_BIN, "--base", "nope", cwd=repo, PATH=path)
+        self.assertEqual(code, 0, log)
+        self.assertIn("no commit to compare with", log)
+
+
+class Script(Case):
+    """verify.sh with flags, and with GitLab's and Buildkite's variables."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.repo, "update-ref", "refs/remotes/origin/main", self.first)
+
+    def gitlab(self, **more):
+        env = {
+            "GITLAB_CI": "true",
+            "CI_PIPELINE_SOURCE": "merge_request_event",
+            "CI_MERGE_REQUEST_IID": "7",
+            "CI_MERGE_REQUEST_EVENT_TYPE": "detached",
+            "CI_MERGE_REQUEST_DIFF_BASE_SHA": self.first,
+            "CI_MERGE_REQUEST_TARGET_BRANCH_SHA": "",
+            "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+            "CI_MERGE_REQUEST_PROJECT_PATH": "acme/app",
+            "CI_MERGE_REQUEST_SOURCE_PROJECT_PATH": "acme/app",
+            "CI_PROJECT_PATH": "acme/app",
+            "CI_PROJECT_VISIBILITY": "internal",
+            "CI_DEFAULT_BRANCH": "main",
+            "CI_COMMIT_SHA": self.second,
+            "CI_COMMIT_BEFORE_SHA": "0" * 40,
+        }
+        return {**env, **more}
+
+    def buildkite(self, **more):
+        env = {
+            "BUILDKITE": "true",
+            "BUILDKITE_PULL_REQUEST": "7",
+            "BUILDKITE_PULL_REQUEST_BASE_BRANCH": "main",
+            "BUILDKITE_PULL_REQUEST_REPO": "git://github.com/acme/app.git",
+            "BUILDKITE_REPO": "git@github.com:acme/app.git",
+            "BUILDKITE_COMMIT": self.second,
+            "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "main",
+            "BUILDKITE_SOURCE": "webhook",
+        }
+        return {**env, **more}
+
+    def select(self, env, *flags):
+        """Run in select mode with a server that agrees. Returns (the mode that
+        ran, the reports sent, the number of mode requests, the base, the log)."""
+        server = self.server((200, b'{"mode":"select"}', {}))
+        flags = ["--server", server.url, "--sample", "0", *flags]
+        code, log, scratch = self.script(*flags, VERIFY_MODE="select", VERIFY_TOKEN=TOKEN, **env)
+        self.assertEqual(code, 0, log)
+        self.assertNotIn(TOKEN, log)
+        ran = self.ran(scratch)
+        sent = [json.loads(r[3]) for r in server.requests if r[0] == "POST"]
+        asked = len(server.requests) - len(sent)
+        mode = "learn" if "--learn" in ran[0] else "select"
+        return mode, sent, asked, ran[0].split()[3 if mode == "learn" else 2], log
+
+    def test_a_merge_request_and_a_pull_request(self):
+        for env, private in ((self.gitlab(), True), (self.buildkite(), None)):
+            mode, [report], asked, base, log = self.select(env)
+            self.assertEqual((mode, asked, base), ("select", 1, self.first), log)
+            want = {
+                "repo": "acme/app",
+                "pr": 7,
+                "commit": self.second,
+                "event": "pull_request",
+                "tests_skipped": True,
+            }
+            self.assertEqual({k: report[k] for k in want}, want, log)
+            self.assertEqual(report.get("private"), private)
+
+    def test_merged_results_compare_with_the_target_branch(self):
+        third = commit(self.repo, "three")
+        env = self.gitlab(
+            CI_MERGE_REQUEST_EVENT_TYPE="merged_result",
+            CI_MERGE_REQUEST_TARGET_BRANCH_SHA=self.second,
+            CI_MERGE_REQUEST_SOURCE_BRANCH_SHA=self.second,
+            CI_COMMIT_SHA=third,
+        )
+        mode, [report], _, base, log = self.select(env)
+        self.assertEqual((mode, base, report["commit"]), ("select", self.second, self.second), log)
+
+    def test_what_never_skips(self):
+        push = {"CI_PIPELINE_SOURCE": "push", "CI_MERGE_REQUEST_IID": ""}
+        push["CI_COMMIT_BEFORE_SHA"] = self.first
+        rows = [
+            (self.gitlab(CI_MERGE_REQUEST_EVENT_TYPE="merge_train"), "merge_group"),
+            (self.gitlab(CI_MERGE_REQUEST_EVENT_TYPE="something_new"), "manual"),
+            (self.gitlab(**push), "push"),
+            (self.gitlab(**{**push, "CI_PIPELINE_SOURCE": "schedule"}), "manual"),
+            (self.buildkite(BUILDKITE_MERGE_QUEUE_BASE_COMMIT=self.first), "merge_group"),
+            (self.buildkite(BUILDKITE_PULL_REQUEST="false"), "push"),
+            (self.buildkite(BUILDKITE_PULL_REQUEST="false", BUILDKITE_SOURCE="ui"), "manual"),
+        ]
+        for env, event in rows:
+            mode, [report], asked, _, log = self.select(env)
+            self.assertEqual((mode, asked, report["event"]), ("learn", 0, event), log)
+            self.assertFalse(report["tests_skipped"])
+
+    def test_a_first_push_compares_with_the_commit_before(self):
+        git(self.repo, "update-ref", "refs/remotes/origin/main", self.second)
+        env = self.gitlab(CI_PIPELINE_SOURCE="push", CI_MERGE_REQUEST_IID="")
+        self.assertEqual(self.select(env)[3], self.first)
+
+    def test_forks_make_no_request(self):
+        rows = [
+            self.gitlab(CI_MERGE_REQUEST_SOURCE_PROJECT_PATH="eve/app"),
+            self.gitlab(CI_MERGE_REQUEST_SOURCE_PROJECT_PATH=""),
+            self.buildkite(BUILDKITE_PULL_REQUEST_REPO="git://github.com/eve/app.git"),
+            self.buildkite(BUILDKITE_PULL_REQUEST_REPO="https://evil.com/acme/app.git"),
+            self.buildkite(BUILDKITE_PULL_REQUEST_REPO=""),
+            self.buildkite(BUILDKITE_REPO=""),
+        ]
+        for env in rows:
+            mode, sent, asked, _, log = self.select(env)
+            self.assertEqual((mode, sent, asked), ("learn", [], 0), log)
+
+    def test_repo_urls(self):
+        for url in (
+            "git@github.com:acme/app.git",
+            "git://github.com/acme/app.git",
+            "https://GitHub.com/acme/app",
+            "ssh://git@github.com:22/acme/app.git/",
+        ):
+            self.assertEqual(verify_ci.repo_url(url), ("github.com", "acme/app"), url)
+        for url in ("", "app", "/srv/git/app", "https://[::1"):
+            self.assertIsNone(verify_ci.repo_url(url), url)
+
+    def test_flags_win_over_variables(self):
+        env = self.gitlab(VERIFY_REPO="env/repo", VERIFY_PR="8")
+        _, [report], _, _, _ = self.select(env, "--pr", "9", "--private", "false")
+        self.assertEqual((report["repo"], report["pr"], report["private"]), ("env/repo", 9, False))
+        _, [report], _, _, _ = self.select(env, "--repo", "flag/repo", "--pr", "x")
+        self.assertEqual(report["repo"], "flag/repo")
+        self.assertNotIn("pr", report)
+        mode, [report], _, _, _ = self.select(env, "--event", "Merge Queue")
+        self.assertEqual((mode, report["event"]), ("learn", "manual"))
+
+    def missing_base(self, *flags, cwd=None, **env):
+        server = self.server((200, b'{"mode":"select"}', {}))
+        flags = [*flags, "--server", server.url, "--sample", "0"]
+        report = os.path.join(self.tmp, "report.json")
+        with open(report, "w") as fh:
+            json.dump(LEARN_REPORT, fh)  # of an earlier run
+        code, log, scratch = self.script(
+            *flags, "--report", report, cwd=cwd, VERIFY_MODE="select", VERIFY_TOKEN=TOKEN, **env
+        )
+        self.assertEqual(code, 0, log)
+        self.assertIn("warning: found no commit to compare with, so this is learn mode", log)
+        self.assertEqual(self.ran(scratch), ["verify --learn --base HEAD"], log)
+        self.assertEqual(server.requests, [], log)
+        self.assertFalse(os.path.exists(report), "a stale report is left")
+
+    def test_a_missing_base_learns_with_a_message(self):
+        unknown = "d" * 40
+        gone = {"CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "gone"}
+        self.missing_base(**self.gitlab(CI_MERGE_REQUEST_DIFF_BASE_SHA=unknown, **gone))
+        self.missing_base(**self.buildkite(BUILDKITE_PULL_REQUEST_BASE_BRANCH="gone"))
+        # A base that is named is never replaced by another.
+        for base in ("nope", "", "--help"):
+            self.missing_base("--base=" + base, **self.gitlab())
+        # On a pull request, never `HEAD^1`.
+        self.missing_base("--event", "pull_request")
+
+    def test_a_shallow_clone_without_the_merge_base_learns(self):
+        clone = os.path.join(self.tmp, "clone")
+        git(self.tmp, "clone", "-q", "--depth", "1", "file://" + self.repo, clone)
+        git(clone, "remote", "set-url", "origin", os.path.join(self.tmp, "gone"))
+        self.missing_base("--event", "pull_request", "--base", self.first, cwd=clone)
+
+    def test_a_head_that_is_not_checked_out_learns(self):
+        other = git(self.repo, "commit-tree", "HEAD^{tree}", "-p", self.first, "-m", "other")
+        for head in (other, "d" * 40, "nope", "--all"):
+            flags = ["--event", "pull_request", "--base", self.first, "--head=" + head]
+            mode, [report], asked, _, log = self.select({}, *flags, "--repo", "acme/app")
+            self.assertEqual((mode, asked, report["commit"]), ("learn", 0, self.second), log)
+            self.assertIn("not what is checked out", log)
+
+    def test_flags_only_and_no_network(self):
+        report = os.path.join(self.tmp, "out.json")
+        flags = ["--event", "pull_request", "--mode", "select", "--sample", "0"]
+        flags += ["--base", self.first, "--report", report]
+        code, log, scratch = self.script(
+            *flags, http_proxy="http://127.0.0.1:9", https_proxy="http://127.0.0.1:9"
+        )
+        self.assertEqual(code, 0, log)
+        self.assertNotIn("warning", log)
+        self.assertEqual(self.ran(scratch)[1], "verify --base " + self.first)
+        self.assertIn("report: " + report, log)
+        with open(report) as fh:
+            self.assertEqual(json.load(fh)["head"], self.second)
+        self.assertFalse([n for n in os.listdir(scratch) if n.startswith("yonk-verify-")])
+
+    def test_the_exit_status_is_that_of_the_tests(self):
+        for mode in ("learn", "select"):
+            code, log, scratch = self.script(
+                "--mode", mode, "--base", self.first, FAKE_EXIT="3", VERIFY_TOKEN=TOKEN
+            )
+            self.assertEqual(code, 3, log)
+            path = re.search(r"report: (.*)", log).group(1)
+            self.assertTrue(os.path.isfile(path) and path.startswith(scratch), log)
+            with open(os.path.join(scratch, "log.env")) as fh:
+                seen = fh.read()
+            self.assertNotIn(TOKEN, seen)
+            self.assertNotIn("VERIFY_", seen)
+        code, log, _ = self.script("--base", self.first, "--yonk", "/nonexistent")
+        self.assertEqual(code, 1)
+        self.assertIn("error: could not run", log)
+
+    def test_report_paths(self):
+        other = os.path.join(self.tmp, "keep.json")
+        with open(other, "w") as fh:
+            fh.write("not a report")
+        self.script("--base", "nope", "--report", other)
+        with open(other) as fh:
+            self.assertEqual(fh.read(), "not a report")
+        code, log, _ = self.script("--base", self.first, "--report", "/nonexistent/r.json")
+        self.assertEqual(code, 0, log)
+        self.assertIn("could not write the report", log)
+
+
+class Guide(unittest.TestCase):
+    def setUp(self):
+        with open(GUIDE) as fh:
+            self.guide = fh.read()
+        actions = verify_ci.parser()._actions
+        self.flags = [a.option_strings[0] for a in actions if a.dest != "help"]
+
+    def test_each_snippet_uses_real_flags(self):
+        blocks = re.findall(r"^```(?:bash|yaml)\n(.*?)^```", self.guide, re.M | re.S)
+        used = []
+        for block in blocks:
+            for line in block.replace("\\\n", " ").splitlines():
+                if "verify-action/verify.sh" in line:
+                    words = shlex.split(line.strip().removeprefix("- "))
+                    start = next(i for i, w in enumerate(words) if w.endswith("/verify.sh"))
+                    with self.subTest(line=line):
+                        # Exits on a flag or a value that isn't there.
+                        args = verify_ci.parser().parse_args(words[start + 1 :])
+                        self.assertIn(args.event, (None, "pull_request", "merge_group"))
+                        self.assertIn(args.mode, (None, "select"))
+                    used.append(line)
+        # GitLab, Buildkite, and two on your own machine.
+        self.assertEqual(len(used), 4, used)
+
+    def test_flags_variables_and_fields_are_all_there(self):
+        self.assertEqual(re.findall(r"^\| `(--[\w-]+)` \|", self.guide, re.M), self.flags)
+        names = {"VERIFY_" + f[2:].upper() for f in self.flags} | {"VERIFY_TOKEN"}
+        self.assertLessEqual(set(re.findall(r"VERIFY_[A-Z]+", self.guide)), names)
+        with open(os.path.join(HERE, "../schemas/files/verify-learn.schema.json")) as fh:
+            fields = json.load(fh)["required"]
+        ours = ["repo", "pr", "commit", "event", "private", "tests_skipped"]
+        table = self.guide.split("## What a report contains")[1]
+        self.assertEqual(re.findall(r"^\| `(\w+)` \|", table, re.M), ours + fields)
 
 
 class Files(unittest.TestCase):

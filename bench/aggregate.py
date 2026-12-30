@@ -513,6 +513,8 @@ TOOL_KEYS = [
     "false_clean_merges",
     "driver_errors",
 ]
+# The fields of each file kind in a run's `summary.by_kind` (bench/kinds.rs).
+KIND_KEYS = ["git_conflicts", "removed", "added"]
 # Tools that are not a row of the per-tool table: git is the baseline.
 BASELINE = "git"
 
@@ -528,11 +530,12 @@ def parse_tools(spec):
 
 
 def tool_counts(bench):
-    """The per-tool columns of one `yonk bench --json` document."""
+    """The per-tool columns of one `yonk bench --json` document, and its
+    `by_kind` split when it has one (runs from before `by_kind` do not)."""
     s = bench.get("summary") or {}
     h = human_counts(bench)
     differs = h["differs_from_human"] if h is not None else int(s.get("differs_from_human", 0) or 0)
-    return {
+    counts = {
         "merges": int(s.get("merges", 0) or 0),
         "git_conflicts": int(s.get("git_conflicts", 0) or 0),
         "conflicts_removed": int(s.get("conflicts_removed", 0) or 0),
@@ -541,6 +544,29 @@ def tool_counts(bench):
         "false_clean_merges": int(s.get("removed_flagged", 0) or 0),
         "driver_errors": int(s.get("driver_errors", 0) or 0),
     }
+    by_kind = s.get("by_kind")
+    if by_kind is not None:
+        if not isinstance(by_kind, dict) or not all(isinstance(k, dict) for k in by_kind.values()):
+            raise ValueError("summary.by_kind is not an object of objects")
+        counts["by_kind"] = {
+            kind: {f: int(c.get(f, 0) or 0) for f in KIND_KEYS} for kind, c in by_kind.items()
+        }
+    return counts
+
+
+def sum_by_kind(runs):
+    """The `by_kind` sum over the counts of one tool's runs, or None when
+    there is no run or one lacks the split: a partial sum would read as the
+    tool's whole count."""
+    if not runs or any("by_kind" not in c for c in runs):
+        return None
+    total = {}
+    for c in runs:
+        for kind, n in c["by_kind"].items():
+            t = total.setdefault(kind, {f: 0 for f in KIND_KEYS})
+            for f in KIND_KEYS:
+                t[f] += n[f]
+    return total
 
 
 def tool_files(tool):
@@ -610,10 +636,12 @@ def tools_info(workdir, names):
 
 def combine_tools(repos, workdir, names):
     """The `tools` object: tool info, every repo's run per tool, and per-tool
-    totals over the repos where that tool ran."""
+    totals over the repos where that tool ran. Each run's counts and each
+    total also carry `by_kind`, shaped like `summary.by_kind`."""
     info = tools_info(workdir, names)
     rows = [t for t in info if t["name"] != BASELINE]
     out_repos = []
+    counted = {}
     totals = {
         t["name"]: dict({k: 0 for k in TOOL_KEYS}, repos_run=0, seconds=0.0)
         for t in rows
@@ -633,7 +661,12 @@ def combine_tools(repos, workdir, names):
                 tot["seconds"] = round(tot["seconds"] + float(run["seconds"] or 0), 1)
                 for k in TOOL_KEYS:
                     tot[k] += run["counts"][k]
+                counted.setdefault(t["name"], []).append(run["counts"])
         out_repos.append({"name": r["name"], "url": r["url"], "runs": runs})
+    for name, tot in totals.items():
+        by_kind = sum_by_kind(counted.get(name, []))
+        if by_kind is not None:
+            tot["by_kind"] = by_kind
     return {"tools": info, "repos": out_repos, "totals": totals}
 
 

@@ -203,6 +203,11 @@ try {
     check(`${c.name}: clean/conflict`, (got.conflicts === 0) === want.clean, `cli clean=${want.clean}, playground conflicts=${got.conflicts}`);
   });
 
+  // The Git side of the page merges as a file of no known kind, by lines. It
+  // must leave the conflicts the engine reports for git's own merge.
+  const gits = await evaluate(`(${JSON.stringify(inputs)}).map((c) => window.yonkPlayground.gitMerge(c).conflicts)`);
+  cases.forEach((c, i) => check(`${c.name}: git's side`, gits[i] === results[i].git_conflicts, `shown ${gits[i]}, reported ${results[i].git_conflicts}`));
+
   // 2. The page shows the first example on load, as the CLI merges it.
   const first = cases.find((c) => c.name === `example ${EXAMPLES[0].id}`);
   const shown = await evaluate("document.getElementById('merged').textContent");

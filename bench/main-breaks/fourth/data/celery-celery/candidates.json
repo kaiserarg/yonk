@@ -1,0 +1,89 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "celery/celery",
+ "head": "a81ddb86eb84ee395cc776ee18caa4b226ffcfc5",
+ "first_parent_commits": 854,
+ "matched": {
+  "repair": 0,
+  "revert": 9
+ },
+ "dropped": {
+  "old_target": 3,
+  "nothing_in_window": 2
+ },
+ "repair": [],
+ "revert": [
+  {
+   "sha": "dada975e04c99266809fe304555d1ec0d111601d",
+   "group": "revert",
+   "pr": 10054,
+   "time": 1767703360,
+   "title": "Revert \"Update elasticsearch requirement from <=9.1.2 to <=9.2.1 (#10053)\" (#10054)",
+   "files": 1,
+   "target": "7c6c3bd3254e6326d718c1f12289c26c6ee9c1a5",
+   "same_files": [
+    {
+     "sha": "7c6c3bd3254e6326d718c1f12289c26c6ee9c1a5",
+     "pr": 10053,
+     "hours_before": 14.0,
+     "title": "Update elasticsearch requirement from <=9.1.2 to <=9.2.1 (#10053)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "11eb4d36accc674fed3c87975ba63543abf9d89e",
+   "group": "revert",
+   "pr": 9545,
+   "time": 1738670168,
+   "title": "Revert \"[pre-commit.ci] pre-commit autoupdate\" (#9545)",
+   "files": 1,
+   "target": "d2052c6436cca85bb619d33ba40610101ad4de43",
+   "same_files": [
+    {
+     "sha": "d2052c6436cca85bb619d33ba40610101ad4de43",
+     "pr": null,
+     "hours_before": 4.8,
+     "title": "[pre-commit.ci] pre-commit autoupdate"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "7bfa8d0c32e0af83b955a5f170c2051c3f1ec788",
+   "group": "revert",
+   "pr": 10289,
+   "time": 1777235378,
+   "title": "Revert \"fix(defaults): default to exclusive queues for RabbitMQ 4.3.0 compati…\" (#10289)",
+   "files": 3,
+   "target": "d9b39790d526085b83770ee4de15fb0da14ee2e6",
+   "same_files": [
+    {
+     "sha": "d9b39790d526085b83770ee4de15fb0da14ee2e6",
+     "pr": 10287,
+     "hours_before": 0.1,
+     "title": "fix(defaults): default to exclusive queues for RabbitMQ 4.3.0 compatibility (#10287)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4f1595434b7e705e8b9de668dff40b8456621979",
+   "group": "revert",
+   "pr": null,
+   "time": 1781189255,
+   "title": "Revert \"fix(redis): prevent _pending_messages memory leak in ResultConsumer (…\"",
+   "files": 2,
+   "target": "74a7a63bb4844f4f8e426fa1f6b6a073a89ef01d",
+   "same_files": [
+    {
+     "sha": "74a7a63bb4844f4f8e426fa1f6b6a073a89ef01d",
+     "pr": 10342,
+     "hours_before": 27.6,
+     "title": "fix(redis): prevent _pending_messages memory leak in ResultConsumer (#10342)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

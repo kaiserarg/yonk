@@ -1,0 +1,342 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "triggerdotdev/trigger.dev",
+ "head": "33ff850594f22d5bb0303c45cc9a5be500c6e039",
+ "first_parent_commits": 3388,
+ "matched": {
+  "repair": 28,
+  "revert": 3
+ },
+ "dropped": {
+  "old_target": 1,
+  "nothing_in_window": 17
+ },
+ "repair": [
+  {
+   "sha": "c2cc5a978afb37ae5a9843cda6136fd5590b0281",
+   "group": "repair",
+   "pr": null,
+   "time": 1791548233,
+   "title": "fix(webapp): build magic links from LOGIN_ORIGIN",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6f671f134b30132672ca9edfebca196dfcc629a5",
+     "pr": null,
+     "hours_before": 18.2,
+     "title": "feat(webapp): optional Cloudflare Turnstile check on magic-link sign-in"
+    },
+    {
+     "sha": "21e927ea7cd301b0b807359d4b9e78ffdee5d980",
+     "pr": null,
+     "hours_before": 25.9,
+     "title": "feat(webapp): only accept a magic link in the browser that requested it"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "89d085a4965a3190903d411b6538e8a500cad5b9",
+   "group": "repair",
+   "pr": 3685,
+   "time": 1779363678,
+   "title": "fix(references): repair ai-chat typecheck against current wire shape (#3685)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f91b96efb7223c39250b5360d807ebc22b0f38d0",
+     "pr": 3671,
+     "hours_before": 29.2,
+     "title": "feat(sdk,core): preserve chat.agent context after cancel / OOM / crash (#3671)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "20a0ac5055dabf27eb81d046fa09eebf9b200671",
+   "group": "repair",
+   "pr": 4605,
+   "time": 1786638406,
+   "title": "chore: fix lint warnings (#4605)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ee854480feddef2bb569b966080bf8d2a35ac4fb",
+     "pr": 4599,
+     "hours_before": 5.2,
+     "title": "fix(webapp): dashboard agent maintenance moves into the agent project (#4599)"
+    },
+    {
+     "sha": "0b750d00dda05533486496ad0f658d70193e7314",
+     "pr": 4525,
+     "hours_before": 32.6,
+     "title": "feat(webapp): dashboard agent — Watch (#4525)"
+    },
+    {
+     "sha": "45696579233527dade718676f6d9622d69409f9b",
+     "pr": 4418,
+     "hours_before": 47.5,
+     "title": "feat(webapp): dashboard agent — chat, reports, investigate (#4418)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "4dc956470de0904b8297cc3a40d9eaf9eea5c26b",
+   "group": "repair",
+   "pr": 2748,
+   "time": 1764864107,
+   "title": "fix(deployments): misc fixes for the native build server deployment flow (#2748)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "255a73a2fe13ede4d30d3daab3a1356fb0c3b913",
+     "pr": 2702,
+     "hours_before": 24.4,
+     "title": "feat(deployments): `--native-build-server` support for the deploy command (#2702)"
+    },
+    {
+     "sha": "af9b3e1c99015e042c76fbba17bcc2a8e57fa9c5",
+     "pr": 2728,
+     "hours_before": 46.3,
+     "title": "fix(cli): header will always print the correct profile (#2728)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "14689f312a964ebbca077bb16495c7977a9e3bfb",
+   "group": "repair",
+   "pr": null,
+   "time": 1794320393,
+   "title": "fix(run-engine): honor master-queue cooloff and dequeue-count settings",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e33c10bff6f22b72f1ba04f16d96748ad822b902",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "feat(run-engine): connect and verify native waitpoint lifecycle"
+    },
+    {
+     "sha": "02fd3912e7758cccaee0e021c69eaa76e7d89de4",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "feat(run-engine): handle waitpoint resume and lifecycle cleanup"
+    },
+    {
+     "sha": "73741699500207f649ea4590fbdda66be74f9f2a",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "perf(run-engine): skip the ready check on blocking worker-queue pop connections"
+    },
+    {
+     "sha": "068630bee61d847c47158f300b1ec9e60068886c",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "feat(run-engine): check a run's deployment finished deploying before it starts, in shadow mode"
+    },
+    {
+     "sha": "e33ace247c6478dcad0232636cb654fb5856c6d7",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "fix(run-engine,webapp): check for an attempt already executing when one starts"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "ed9934764280e3736dec507e9fba39a76b0442f1",
+   "group": "repair",
+   "pr": null,
+   "time": 1794320006,
+   "title": "fix(webapp): retry a template build the builder refused as busy or timed out",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "276f1f7b67b7bf95e48e34cc5b39da3686d40a33",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": "feat(webapp): select admin template builds by org, project and environment"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cff45664fca16d446e50dab179f1d09456003290",
+   "group": "repair",
+   "pr": 3142,
+   "time": 1772187091,
+   "title": "fix: legacy master queue drain should never re-add entries (#3142)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b1e78a6590d00210b9b18bfc3c50b6a15bdf95dd",
+     "pr": 3133,
+     "hours_before": 21.1,
+     "title": "feat(batch-queue): two-level tenant dispatch for fair queue (#3133)"
+    },
+    {
+     "sha": "bed3789c3105682823c090bac74836007c6459b3",
+     "pr": 3079,
+     "hours_before": 40.6,
+     "title": "fix(batch-queue): speed up batch queue processing by disabling cooloff and fixing retry race (#3079)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "ed37e19c9f70495ba2a067245f8a4a83aaace2c3",
+   "group": "repair",
+   "pr": null,
+   "time": 1788803834,
+   "title": "fix(sdk): build the offloaded trigger payload path from a generated id",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1133ad45e7c1edbc2ff053678e37146c155521ef",
+     "pr": null,
+     "hours_before": 6.8,
+     "title": "feat(core,sdk,webapp): version skew protection for chat.agent sessions"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "2ba77d89ddb5657718a5c848db23e1cee7ec6ff4",
+   "group": "repair",
+   "pr": 3303,
+   "time": 1774959826,
+   "title": "fix: add build step to internal/compute package (#3303)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b07567888dc9c0a56dbb1753b4983c9d70500501",
+     "pr": 3281,
+     "hours_before": 15.4,
+     "title": "fix(llm-catalog): refresh default model pricing on sync (#3281)"
+    },
+    {
+     "sha": "5447cf4843d3e9f2cbb7e8a7dc2b440568490a2f",
+     "pr": 3291,
+     "hours_before": 20.5,
+     "title": "feat(webapp): admin UI for feature flag overrides (#3291)"
+    },
+    {
+     "sha": "9cb3dcb07c59089ed0fecb57bc60967715405bc5",
+     "pr": 3114,
+     "hours_before": 39.3,
+     "title": "feat(supervisor): compute workload manager (#3114)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "b7ef51d763ee9422eb17810601236dddcfff79e9",
+   "group": "repair",
+   "pr": 3947,
+   "time": 1781521179,
+   "title": "fix(webapp): make SDK bundle-docs build step work in pruned Docker image (#3947)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e092919c3f7931a5b4abd6530a16332a7bee9ff1",
+     "pr": 3937,
+     "hours_before": 25.0,
+     "title": "feat(sdk,cli): bundle agent skills + docs in the SDK for zero-drift (#3937)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "4fdf23b38b6fd0aafda45da7db0860e36011717a",
+   "group": "repair",
+   "pr": 2258,
+   "time": 1752164892,
+   "title": "fix(deploy): fail in CI with descriptive message and instructions if no access token set (#2258)",
+   "files": 6,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f456f68f88eff7f5b3d147bb55958085ea429443",
+     "pr": 2252,
+     "hours_before": 22.8,
+     "title": "fix(docs): force latest buildx version in sample gh action (#2252)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": [
+  {
+   "sha": "d2ee232fae8180520034acc1604e53132efedd19",
+   "group": "revert",
+   "pr": null,
+   "time": 1739273587,
+   "title": "Revert \"Complete the original attempt span if retrying due to an OOM\"",
+   "files": 1,
+   "target": "5f652c6212728c170f12d95484587b425dd89df9",
+   "same_files": [
+    {
+     "sha": "5f652c6212728c170f12d95484587b425dd89df9",
+     "pr": null,
+     "hours_before": 0.5,
+     "title": "Complete the original attempt span if retrying due to an OOM"
+    },
+    {
+     "sha": "036a5061e1812129cc057db6edf583592bf6f110",
+     "pr": null,
+     "hours_before": 1.0,
+     "title": "Kubernetes OOMs appear as non-zero sigkills, adding support for treating these as OOMs"
+    },
+    {
+     "sha": "bb65b2614af3e2a7881e50c8be9523376469b83d",
+     "pr": 1691,
+     "hours_before": 17.8,
+     "title": "OOM retrying on larger machines (#1691)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "9934627c0bb4470f3bef5c55a9eb36bc966d03c3",
+   "group": "revert",
+   "pr": 2881,
+   "time": 1768387088,
+   "title": "Revert \"Set EVENT_REPOSITORY_DEFAULT_STORE default to clickhouse_v2\" (#2881)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "495a2531f0068a299f72b060e48c14fafb176e50",
+     "pr": 2879,
+     "hours_before": 16.5,
+     "title": "Set EVENT_REPOSITORY_DEFAULT_STORE default to clickhouse_v2 (#2879)"
+    },
+    {
+     "sha": "c8686b5f1c27403f472f45408bb81f3bee91fca1",
+     "pr": 2862,
+     "hours_before": 23.3,
+     "title": "feat: tri-6738 Create aggregated logs page (#2862)"
+    },
+    {
+     "sha": "9942518e494fef67ec350c4c8a1ccc5b3ffce176",
+     "pr": 2870,
+     "hours_before": 23.4,
+     "title": "TRQL/Query improvements (#2870)"
+    }
+   ],
+   "same_files_total": 3
+  }
+ ]
+}

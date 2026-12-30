@@ -538,8 +538,8 @@ jobs:
   # Stages @yonk/node-<platform> per addon and the main yonk-node package
   # with npm/scripts/stage-node.mjs, then publishes the platform packages
   # first and yonk-node last, so yonk-node never points at optional
-  # dependencies that are missing. Same modes and the same NPM_TOKEN as the
-  # yonk-cli `npm` job: no token skips with a ::warning::, a -rc tag is a
+  # dependencies that are missing. Same modes and the same keyless sign-in as
+  # the yonk-cli `npm` job: a fork skips with a ::warning::, a -rc tag is a
   # dry run, any other pre-release goes to the dist-tag `next`, a stable tag to
   # `latest`, and a version already on npm is skipped. Like every publishing
   # job it waits for the GitHub Release step.
@@ -550,20 +550,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # npm provenance: signs each package with this workflow run's identity.
+      # Signs in to npm and signs each package's provenance as this workflow run.
       id-token: write
     env:
       TAG: ${{ github.ref_name }}
     steps:
       - name: Decide how to publish
         id: mode
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           version="${TAG#v}"
-          if [ -z "${NPM_TOKEN}" ]; then
-            echo "::warning::NPM_TOKEN is not set; skipping the npm publish of yonk-node ${version}."
+          if [ "$GITHUB_REPOSITORY" != kaiserarg/yonk ]; then
+            echo "::warning::npm trusts kaiserarg/yonk only; skipping the npm publish of yonk-node ${version}."
             echo "run=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -595,6 +593,13 @@ jobs:
           path: node-addon
           merge-multiple: true
 
+      # Trusted publishing needs npm 11.5.1 or newer; Node 24 brings it.
+      # v4.4.0, pinned by commit.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: steps.mode.outputs.run == 'true'
+        with:
+          node-version: "24"
+
       - name: Stage the yonk-node packages from the addons
         if: steps.mode.outputs.run == 'true'
         env:
@@ -618,20 +623,28 @@ jobs:
           test "$(wc -l < npm-node-dirs.txt)" -eq "$want" || { echo "::error::expected $want staged packages"; exit 1; }
           test "$(tail -n1 npm-node-dirs.txt)" = "$PWD/npm-node-dist/yonk-node" || { echo "::error::yonk-node must be published last"; exit 1; }
 
+      # A package npm would refuse stops the job before the first publish; a dry
+      # run, which never signs in, only warns.
+      - name: Check that npm trusts this workflow
+        if: steps.mode.outputs.run == 'true'
+        env:
+          DRY_RUN: ${{ steps.mode.outputs.dry_run }}
+        run: |
+          set -euo pipefail
+          npm --version
+          mapfile -t dirs < npm-node-dirs.txt
+          flags=()
+          if [ "$DRY_RUN" = true ]; then flags+=(--warn); fi
+          node npm/scripts/check-trust.mjs "${flags[@]}" "${dirs[@]}"
+
       - name: Publish (platform packages first, then yonk-node)
         if: steps.mode.outputs.run == 'true'
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ steps.mode.outputs.version }}
           DRY_RUN: ${{ steps.mode.outputs.dry_run }}
           DIST_TAG: ${{ steps.mode.outputs.dist_tag }}
         run: |
           set -euo pipefail
-          # npm expands ${NODE_AUTH_TOKEN} itself; the token is never written out.
-          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
-          # shellcheck disable=SC2016 # the literal ${NODE_AUTH_TOKEN} is for npm
-          printf '%s\n' 'registry=https://registry.npmjs.org/' \
-            '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
           flags=(--access public --tag "$DIST_TAG")
           if [ "$DRY_RUN" = true ]; then
             flags+=(--dry-run)
@@ -815,8 +828,7 @@ jobs:
   # moved (docs/RELEASING.md, section 7).
   #
   # Modes, decided by the first step:
-  #   - NPM_TOKEN not set: the job ends green with a ::warning:: and publishes
-  #     nothing.
+  #   - a fork: the job ends green with a ::warning:: and publishes nothing.
   #   - tag contains -rc (v1.2.3-rc.1): dry run. Everything is staged and
   #     `npm publish --dry-run` runs per package; nothing reaches the registry.
   #   - any other pre-release (v1.2.3-beta.1): published under the dist-tag
@@ -824,6 +836,9 @@ jobs:
   #   - a stable tag: published under the dist-tag `latest`.
   # A version that is already on the registry is skipped, so a re-run of the
   # same tag finishes the packages a failed run left out.
+  #
+  # There is no npm token: npm trusts this workflow file of this repository
+  # (trusted publishing, docs/RELEASING.md, section 1), so don't rename it.
   # ---------------------------------------------------------------------------
   npm:
     name: publish to npm
@@ -831,20 +846,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # npm provenance: signs each package with this workflow run's identity.
+      # Signs in to npm and signs each package's provenance as this workflow run.
       id-token: write
     env:
       TAG: ${{ github.ref_name }}
     steps:
       - name: Decide how to publish
         id: mode
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           version="${TAG#v}"
-          if [ -z "${NPM_TOKEN}" ]; then
-            echo "::warning::NPM_TOKEN is not set; skipping the npm publish of yonk-cli ${version}."
+          if [ "$GITHUB_REPOSITORY" != kaiserarg/yonk ]; then
+            echo "::warning::npm trusts kaiserarg/yonk only; skipping the npm publish of yonk-cli ${version}."
             echo "run=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -876,6 +889,13 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # Trusted publishing needs npm 11.5.1 or newer; Node 24 brings it.
+      # v4.4.0, pinned by commit.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: steps.mode.outputs.run == 'true'
+        with:
+          node-version: "24"
+
       - name: Stage the npm packages from the archives
         if: steps.mode.outputs.run == 'true'
         env:
@@ -906,35 +926,28 @@ jobs:
           test "$(wc -l < npm-dirs.txt)" -eq 7 || { echo "::error::expected 7 staged packages"; exit 1; }
           test "$(tail -n1 npm-dirs.txt)" = "$PWD/npm-dist/yonk-cli" || { echo "::error::yonk-cli must be published last"; exit 1; }
 
-      # A dry run never signs in, so say now if npm refuses the token.
-      - name: Check the npm token
-        if: steps.mode.outputs.dry_run == 'true'
+      # A package npm would refuse stops the job before the first publish; a dry
+      # run, which never signs in, only warns.
+      - name: Check that npm trusts this workflow
+        if: steps.mode.outputs.run == 'true'
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DRY_RUN: ${{ steps.mode.outputs.dry_run }}
         run: |
-          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc-check"
-          # shellcheck disable=SC2016 # the literal ${NODE_AUTH_TOKEN} is for npm
-          printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
-          if npm whoami >/dev/null; then
-            echo "::notice::npm accepts NPM_TOKEN."
-          else
-            echo "::warning::npm refused NPM_TOKEN (npm whoami failed)."
-          fi
+          set -euo pipefail
+          npm --version
+          mapfile -t dirs < npm-dirs.txt
+          flags=()
+          if [ "$DRY_RUN" = true ]; then flags+=(--warn); fi
+          node npm/scripts/check-trust.mjs "${flags[@]}" "${dirs[@]}"
 
       - name: Publish (platform packages first, then yonk-cli)
         if: steps.mode.outputs.run == 'true'
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ steps.mode.outputs.version }}
           DRY_RUN: ${{ steps.mode.outputs.dry_run }}
           DIST_TAG: ${{ steps.mode.outputs.dist_tag }}
         run: |
           set -euo pipefail
-          # npm expands ${NODE_AUTH_TOKEN} itself; the token is never written out.
-          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
-          # shellcheck disable=SC2016 # the literal ${NODE_AUTH_TOKEN} is for npm
-          printf '%s\n' 'registry=https://registry.npmjs.org/' \
-            '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
           flags=(--access public --tag "$DIST_TAG")
           if [ "$DRY_RUN" = true ]; then
             flags+=(--dry-run)

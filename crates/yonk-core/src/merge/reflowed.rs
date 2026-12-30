@@ -60,6 +60,10 @@ use tree_sitter::{Node, Tree};
 /// What a method is wrapped in, since it does not parse on its own.
 const CLASS: [&str; 2] = ["class _ {\n", "}\n"];
 
+/// What a unit is wrapped in when it starts with the `}` of the type above it,
+/// whose members are units of their own.
+const TYPE: [&str; 2] = ["interface _ {\n", ""];
+
 /// JavaScript also ends a line at a carriage return alone.
 const LINE_BREAK: [char; 2] = ['\n', '\r'];
 
@@ -68,6 +72,7 @@ pub(super) fn merge(
     kind: EntityKind,
     _opts: &line::MergeOptions,
     lang: Language,
+    files: [&str; 3],
 ) -> Option<String> {
     if !matches!(
         lang,
@@ -79,6 +84,12 @@ pub(super) fn merge(
     }
     let wrap = if kind == EntityKind::Method {
         CLASS
+    } else if texts
+        .iter()
+        .zip(files)
+        .all(|(text, file)| closes_type(text, file, lang))
+    {
+        TYPE
     } else {
         ["", ""]
     };
@@ -127,6 +138,33 @@ pub(super) fn merge(
                 None => repunctuated(&base, sides, wrap, lang),
             }
         })
+}
+
+/// Whether `text` starts with a lone `}` that ends an interface or an object
+/// type of `file`. The unit alone does not say what the brace closes.
+fn closes_type(text: &str, file: &str, lang: Language) -> bool {
+    if !(text.starts_with("}\n") || text.starts_with("}\r\n")) {
+        return false;
+    }
+    let mut places = file.match_indices(text);
+    let (Some((at, _)), None) = (places.next(), places.next()) else {
+        return false;
+    };
+    let Some(tree) = parsed(file, lang) else {
+        return false;
+    };
+    let brace = tree.root_node().descendant_for_byte_range(at, at + 1);
+    brace.and_then(|brace| brace.parent()).is_some_and(|body| {
+        let owner = body.parent().map(|owner| owner.kind());
+        !body.has_error()
+            && matches!(
+                (body.kind(), owner),
+                (
+                    "interface_body" | "object_type",
+                    Some("interface_declaration")
+                ) | ("object_type", Some("type_alias_declaration"))
+            )
+    })
 }
 
 fn parsed(text: &str, lang: Language) -> Option<Tree> {
@@ -2155,4 +2193,45 @@ fn can_follow(member: Node, next: Node) -> bool {
         first.kind(),
         "property_identifier" | "string" | "number" | "readonly"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{closes_type, Language};
+
+    /// Whether the brace of `head` ends a type, for the unit that starts there.
+    fn closes(head: &str) -> bool {
+        let unit = "}\n\nfunction next() {}\n";
+        let file = format!("{head}{unit}");
+        closes_type(unit, &file, Language::TypeScript)
+    }
+
+    #[test]
+    fn only_the_brace_of_an_interface_or_object_type_counts() {
+        assert!(closes("interface A {\n    a: string;\n"));
+        assert!(closes("export interface A extends B {\n    a: string;\n"));
+        assert!(closes("type A = {\n    a: string;\n"));
+        for head in [
+            "class A {\n    a = 1;\n",
+            "function a() {\n    return 1;\n",
+            "const a = () => {\n    one();\n",
+            "enum A {\n    B,\n",
+            "namespace A {\n    one();\n",
+            "const a = {\n    b: 1,\n",
+            "function a(b: {\n    c: string;\n",
+            "type A = B & {\n    a: string;\n",
+            "interface A {\n    a: {\n        b: string;\n    };\n    c() {\n",
+        ] {
+            assert!(!closes(head), "{head}");
+        }
+    }
+
+    #[test]
+    fn a_unit_the_file_holds_twice_or_not_at_all_does_not_count() {
+        let unit = "}\n\nfunction next() {}\n";
+        let one = format!("interface A {{\n{unit}");
+        let language = Language::TypeScript;
+        assert!(!closes_type(unit, "interface A {\n}\n", language));
+        assert!(!closes_type(unit, &format!("{one}{one}"), language));
+    }
 }

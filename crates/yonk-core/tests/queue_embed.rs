@@ -138,6 +138,8 @@ fn state_v1_is_byte_identical() {
         }],
     };
     let want = State {
+        urgent: Vec::new(),
+        titles: Default::default(),
         entries: vec![
             entry(
                 3,

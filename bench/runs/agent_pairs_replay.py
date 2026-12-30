@@ -59,6 +59,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -265,7 +266,11 @@ def setup_attributes(yonk, orig, tmp):
     path = os.path.join(repo, ".gitattributes")
     with open(path, "wb") as f:
         f.write(orig)
-    subprocess.run([yonk, "setup"], cwd=repo, check=True, capture_output=True)
+    # `yonk setup` refuses without a `yonk` on PATH: give it this one.
+    with tempfile.TemporaryDirectory(dir=tmp) as bin_dir:
+        shutil.copy2(yonk, os.path.join(bin_dir, "yonk" + os.path.splitext(yonk)[1]))
+        env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", "")}
+        subprocess.run([yonk, "setup"], cwd=repo, check=True, capture_output=True, env=env)
     with open(path, "rb") as f:
         return f.read()
 

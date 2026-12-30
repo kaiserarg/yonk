@@ -1,5 +1,5 @@
 //! yonk-5i3c: the agent-PR benchmark corpus tooling's unit tests
-//! (bench/agent-prs/test_collect.py) must run in CI and in swarm/verify.sh.
+//! (bench/agent-prs/test_collect.py) must run in CI and in scripts/verify.sh.
 //! Guards `.github/workflows/agent-prs.yml` so it keeps running them and keeps
 //! triggering on changes there and on swarm branches (which get no
 //! pull_request run), and guards the verify.sh line.
@@ -31,10 +31,7 @@ fn agent_prs_workflow_runs_the_unit_tests() {
 
 #[test]
 fn verify_sh_runs_the_agent_prs_unit_tests() {
-    if !test_support::manifest_dir().join("../../swarm").exists() {
-        return; // the public export has no swarm/ (swarm/export/exclude.txt)
-    }
-    let v = read("swarm/verify.sh");
+    let v = read("scripts/verify.sh");
     let unit = v
         .find("python3 -m unittest discover -s bench/agent-prs")
         .expect("verify.sh must run the agent-prs unit tests");

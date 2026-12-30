@@ -77,6 +77,15 @@
 //! the module or its other name (`from b import Z`, then `Z.f = g`), unless
 //! the side that adds the unpacking changed that file.
 //!
+//! Also reported (bead yonk-1lp83.413): `for x, y in f():` after the other side
+//! changed the length of the tuples that `f` returns in a list or tuple
+//! ([`loop_header`]). `f` is a top-level function, called in one of the ways
+//! above that need no class, and not `async`. In every version each of its
+//! `return`s is a literal list or tuple, not empty, of literal tuples of one
+//! length, the same for all `return`s ([`item_size`]). The other rules for doubt
+//! above apply. Methods, comprehensions, `r = f()` and then `for x, y in r`,
+//! and a target with a star are not reported.
+//!
 //! The kind is [`FindingKind::ArityMismatch`], as for the number of results of
 //! a Go function.
 
@@ -150,10 +159,14 @@ fn check_home(
         };
         let once = |name: &str| f.defs.iter().all(|defs| defs.get(name) == Some(&1));
         let names_class = |text: &str| class.map_or(true, |class| mentions(text, class));
-        if name.contains(['.', '/', '#'])
+        // Whether the number of values, or the length of the tuples in them,
+        // may have changed.
+        let values = may_change(f, x, entity.kind, shown, return_sizes);
+        let items = class.is_none() && may_change(f, x, entity.kind, shown, item_sizes);
+        if !(values || items)
+            || name.contains(['.', '/', '#'])
             || !once(shown)
             || !class.map_or(true, once)
-            || !may_change_size(f, x, entity.kind, shown)
             || !files.iter().any(|c| {
                 c.lang == Language::Python
                     && c.src[y] != c.src[BASE]
@@ -167,38 +180,59 @@ fn check_home(
         {
             continue;
         }
-        let Some((old, new, is_async)) = size_change(f, x, y, class, name) else {
-            continue;
-        };
-        let target = Target {
-            files,
-            home,
-            class,
-            name,
-            size: old,
-            is_async,
-        };
-        if class.is_none() && target.stale(home, MERGED).is_none() {
-            continue;
-        }
-        let mut added = Vec::new();
-        for (i, caller) in files.iter().enumerate() {
-            if let Some(found) = target.added(i, x, y) {
-                added.push((caller.path, found));
+        for (looped, may) in [(false, values), (true, items)] {
+            if !may {
+                continue;
             }
-        }
-        if added.is_empty() || target.adds_overall(x) != Some(true) || !target.class_is_kept() {
-            continue;
-        }
-        for (path, found) in added {
-            out.push(finding(path, (shown, name), side, (old, new), found));
+            let size = if looped { item_size } else { plain_tuple_size };
+            let Some((old, new, is_async)) = size_change(f, x, y, class, name, size) else {
+                continue;
+            };
+            let target = Target {
+                files,
+                home,
+                class,
+                name,
+                size: old,
+                is_async,
+                looped,
+            };
+            // A loop over a coroutine is broken whatever the tuples are.
+            if (looped && is_async) || (class.is_none() && target.stale(home, MERGED).is_none()) {
+                continue;
+            }
+            let mut added = Vec::new();
+            for (i, caller) in files.iter().enumerate() {
+                if let Some(found) = target.added(i, x, y) {
+                    added.push((caller.path, found));
+                }
+            }
+            if added.is_empty() || target.adds_overall(x) != Some(true) || !target.class_is_kept() {
+                continue;
+            }
+            for (path, found) in added {
+                out.push(finding(
+                    path,
+                    (shown, name),
+                    side,
+                    (old, new),
+                    looped,
+                    found,
+                ));
+            }
         }
     }
 }
 
 /// Whether the text of the function or method `name` differs between base and version
-/// `x` in how many values its `return`s seem to have.
-fn may_change_size(f: &FileAnalysis, x: usize, kind: EntityKind, name: &str) -> bool {
+/// `x` in what `read` finds in its `return`s.
+fn may_change<T: PartialEq>(
+    f: &FileAnalysis,
+    x: usize,
+    kind: EntityKind,
+    name: &str,
+    read: fn(&str) -> Vec<T>,
+) -> bool {
     let text = |v: usize| {
         let entity = f.entities[v]
             .iter()
@@ -206,7 +240,7 @@ fn may_change_size(f: &FileAnalysis, x: usize, kind: EntityKind, name: &str) -> 
         f.src[v].get(entity.span.clone())
     };
     match (text(BASE), text(x)) {
-        (Some(old), Some(new)) => old != new && return_sizes(old) != return_sizes(new),
+        (Some(old), Some(new)) => old != new && read(old) != read(new),
         _ => false,
     }
 }
@@ -214,7 +248,61 @@ fn may_change_size(f: &FileAnalysis, x: usize, kind: EntityKind, name: &str) -> 
 /// The different numbers of values that the `return`s in `text` seem to have,
 /// sorted. Read without a parse, so only a hint.
 fn return_sizes(text: &str) -> Vec<usize> {
-    let mut sizes = Vec::new();
+    read_returns(text, |value, sizes| {
+        let (size, after) = value_size(value);
+        sizes.push(size);
+        after
+    })
+}
+
+/// The different lengths of the tuples that the `return`s in `text` seem to
+/// have inside their values, each with the number of brackets around its items,
+/// sorted. Read without a parse, so only a hint.
+fn item_sizes(text: &str) -> Vec<(usize, usize)> {
+    read_returns(text, |value, sizes| {
+        // The open brackets: whether it is a `(`, its items and commas, and
+        // whether an item has started.
+        let mut open: Vec<(bool, usize, bool, bool)> = Vec::new();
+        let mut rest = value;
+        while let Some(c) = rest.chars().next() {
+            if open.is_empty() && matches!(c, '\n' | ';') {
+                break;
+            }
+            if let Some(after) = skip_blank(rest) {
+                rest = after;
+                continue;
+            }
+            if c == ',' {
+                if let Some((_, _, comma, in_item)) = open.last_mut() {
+                    (*comma, *in_item) = (true, false);
+                }
+            } else if matches!(c, ')' | ']' | '}') {
+                if let Some((true, items, true, _)) = open.pop() {
+                    sizes.push((open.len() + 1, items));
+                }
+            } else {
+                if let Some((_, items, _, in_item)) = open.last_mut() {
+                    *items += usize::from(!*in_item);
+                    *in_item = true;
+                }
+                if matches!(c, '(' | '[' | '{') {
+                    open.push((c == '(', 0, false, false));
+                }
+            }
+            rest =
+                skip_string(rest).unwrap_or_else(|| rest.get(c.len_utf8()..).unwrap_or_default());
+        }
+        rest
+    })
+}
+
+/// What `read` finds in the values of the `return`s in `text`, sorted and
+/// without duplicates. `read` returns the text after the value it got.
+fn read_returns<T: Ord>(
+    text: &str,
+    read: impl for<'a> Fn(&'a str, &mut Vec<T>) -> &'a str,
+) -> Vec<T> {
+    let mut found = Vec::new();
     let mut rest = text;
     let mut in_word = false;
     while let Some(c) = rest.chars().next() {
@@ -227,9 +315,7 @@ fn return_sizes(text: &str) -> Vec<usize> {
         if is_word && !in_word {
             if let Some(value) = rest.strip_prefix("return") {
                 if !value.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
-                    let (size, after) = value_size(value);
-                    sizes.push(size);
-                    rest = after;
+                    rest = read(value, &mut found);
                     continue;
                 }
             }
@@ -237,9 +323,9 @@ fn return_sizes(text: &str) -> Vec<usize> {
         in_word = is_word;
         rest = rest.get(c.len_utf8()..).unwrap_or_default();
     }
-    sizes.sort_unstable();
-    sizes.dedup();
-    sizes
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 /// The number of comma-separated items of the expression that `text` starts
@@ -328,9 +414,9 @@ fn skip_string(text: &str) -> Option<&str> {
     Some(rest)
 }
 
-/// How many values the function `name`, or that method of `class`, returned in
-/// base and on side `y`, how many it returns on side `x` and in the merge, and
-/// whether it is `async`. `None` unless both numbers are certain and differ,
+/// How many values, as `returned` reads a `return`, the function `name`, or that
+/// method of `class`, returned in base and on side `y`, how many it returns on
+/// side `x` and in the merge, and whether it is `async`. `None` unless both numbers are certain and differ,
 /// and it is `async` in all four versions or in none.
 fn size_change(
     f: &FileAnalysis,
@@ -338,6 +424,7 @@ fn size_change(
     y: usize,
     class: Option<&str>,
     name: &str,
+    returned: fn(Node) -> Option<usize>,
 ) -> Option<(usize, usize, bool)> {
     let size = |v: usize| {
         let tree = f.tree(v)?;
@@ -346,7 +433,7 @@ fn size_change(
             Some(class) => method_def(root, f.src[v], class, name)?,
             None => top_level_def(root, f.src[v], name)?,
         };
-        Some((tuple_size(def)?, is_async(def)))
+        Some((tuple_size(def, returned)?, is_async(def)))
     };
     let (new, now_async) = size(x)?;
     let (old, was_async) = size(BASE)?;
@@ -357,10 +444,10 @@ fn size_change(
     kept.then_some((old, new, was_async))
 }
 
-/// The length of the tuple that every `return` of the function `def` has.
-/// `None` if they differ, one is not a plain tuple, or the function is a
+/// The number that `returned` reads from every `return` of the function `def`.
+/// `None` if they differ, it reads none from one, or the function is a
 /// generator.
-fn tuple_size(def: Node) -> Option<usize> {
+fn tuple_size(def: Node, returned: fn(Node) -> Option<usize>) -> Option<usize> {
     let mut size = None;
     let mut c = def.child_by_field_name("body")?.walk();
     loop {
@@ -369,7 +456,7 @@ fn tuple_size(def: Node) -> Option<usize> {
             "yield" => return None,
             "function_definition" | "class_definition" | "lambda" => false,
             "return_statement" => {
-                let found = plain_tuple_size(node)?;
+                let found = returned(node)?;
                 if size.replace(found).is_some_and(|other| other != found) {
                     return None;
                 }
@@ -407,6 +494,36 @@ fn plain_tuple_size(statement: Node) -> Option<usize> {
     count_unless(value, |item| {
         matches!(item, "list_splat" | "parenthesized_list_splat")
     })
+}
+
+/// The length of each tuple in the literal list or tuple that `statement`, a
+/// `return`, has as its value. `None` if it is empty, or its items are not all
+/// literal tuples of one length without `*`.
+fn item_size(statement: Node) -> Option<usize> {
+    let mut value = only_child(statement)?;
+    while value.kind() == "parenthesized_expression" {
+        value = only_child(value)?;
+    }
+    if !matches!(value.kind(), "list" | "tuple" | "expression_list") {
+        return None;
+    }
+    let mut c = value.walk();
+    let mut size = None;
+    for mut item in value.named_children(&mut c).filter(|n| !n.is_extra()) {
+        while item.kind() == "parenthesized_expression" {
+            item = only_child(item)?;
+        }
+        if item.kind() != "tuple" {
+            return None;
+        }
+        let found = count_unless(item, |part| {
+            matches!(part, "list_splat" | "parenthesized_list_splat")
+        })?;
+        if size.replace(found).is_some_and(|other| other != found) {
+            return None;
+        }
+    }
+    size
 }
 
 /// The first named child that is not a comment.
@@ -516,11 +633,15 @@ fn finding(
     (shown, name): (&str, &str),
     side: MergeSide,
     (old, new): (usize, usize),
+    looped: bool,
     (count, quote): Added,
 ) -> Finding {
     let values = |n: usize| if n == 1 { "value" } else { "values" };
+    let tuples = if looped { "tuples of " } else { "" };
     let added = match quote {
         Some(text) => format!("`{text}`"),
+        None if looped && count == 1 => format!("a loop that unpacks {old} {}", values(old)),
+        None if looped => format!("{count} loops that unpack {old} {}", values(old)),
         None if count == 1 => format!("an unpacking into {old} {}", values(old)),
         None => format!("{count} unpackings into {old} {}", values(old)),
     };
@@ -530,7 +651,7 @@ fn finding(
         symbol: name.to_string(),
         side: Some(side),
         message: format!(
-            "{} made `{shown}` return {new} {}, but {} added {added}",
+            "{} made `{shown}` return {tuples}{new} {}, but {} added {added}",
             side.name(),
             values(new),
             side.other().name(),
@@ -592,6 +713,9 @@ struct Target<'f, 'a> {
     name: &'f str,
     size: usize,
     is_async: bool,
+    /// `size` is the length of the tuples in what it returned, which `for`
+    /// loops over the call unpack.
+    looped: bool,
 }
 
 /// A variable that a call of the function is assigned to.
@@ -655,6 +779,26 @@ impl<'a> Target<'_, 'a> {
         awaited.then_some(parent)
     }
 
+    /// The statement that unpacks `result` into `self.size` values, and where
+    /// the text to quote for it ends.
+    fn unpacked_by<'t>(&self, result: Node<'t>) -> Option<(Node<'t>, usize)> {
+        if self.looped {
+            loop_header(result, self.size)
+        } else {
+            unpacking(result, self.size).map(|n| (n, n.end_byte()))
+        }
+    }
+
+    /// The variables that get `result` and may be unpacked later. None for a
+    /// loop: `for x, y in r` is not followed.
+    fn assigned<'t>(&self, result: Node<'t>) -> Vec<Variable<'t>> {
+        if self.looped {
+            Vec::new()
+        } else {
+            variables(result)
+        }
+    }
+
     /// The unpackings of a call into `self.size` values in version `v` of file
     /// `i`; `None` if the bare name may mean something else there.
     fn stale(&self, i: usize, v: usize) -> Option<Uses<'a>> {
@@ -698,8 +842,8 @@ impl<'a> Target<'_, 'a> {
                         .filter(|call| call.kind() == "call" && is_field(*call, "function", parent))
                         .and_then(|call| {
                             let result = self.result(call)?;
-                            let unpacked = unpacking(result, self.size);
-                            let assigned = variables(result);
+                            let unpacked = self.unpacked_by(result);
+                            let assigned = self.assigned(result);
                             (unpacked.is_some() || !assigned.is_empty())
                                 .then_some((call, unpacked, assigned))
                         }),
@@ -742,10 +886,11 @@ impl<'a> Target<'_, 'a> {
         let mut uses = Uses::default();
         let mut assigned = Vec::new();
         for result in calls.into_iter().filter_map(|call| self.result(call)) {
-            if let Some(n) = unpacking(result, self.size).filter(|&n| !guarded(n, src)) {
-                uses.sure.push(src.get(n.byte_range())?);
+            let unpacked = self.unpacked_by(result);
+            if let Some((n, end)) = unpacked.filter(|&(n, _)| !guarded(n, src)) {
+                uses.sure.push(src.get(n.start_byte()..end)?);
             }
-            assigned.extend(variables(result));
+            assigned.extend(self.assigned(result));
         }
         let root = tree.root_node();
         if !qualified.is_empty() {
@@ -773,8 +918,8 @@ impl<'a> Target<'_, 'a> {
                     }
                     None => dotted(object, src).is_some_and(|names| modules.contains(&names)),
                 });
-                if let Some(statement) = unpacked {
-                    let text = src.get(statement.byte_range())?;
+                if let Some((statement, end)) = unpacked {
+                    let text = src.get(statement.start_byte()..end)?;
                     if proven && !guarded(statement, src) {
                         uses.sure.push(text);
                     } else {
@@ -1334,6 +1479,27 @@ fn unpacking(call: Node, size: usize) -> Option<Node> {
     );
     let targets = count_unless(left, |item| item == "list_splat_pattern")?;
     (is_pattern && targets == size).then_some(parent)
+}
+
+/// The `for` statement over the result of `call` whose target has exactly `size`
+/// items, none of them starred, and where its header ends before the `:`.
+fn loop_header(call: Node, size: usize) -> Option<(Node, usize)> {
+    let mut node = call;
+    let mut parent = node.parent()?;
+    while parent.kind() == "parenthesized_expression" {
+        node = parent;
+        parent = node.parent()?;
+    }
+    if parent.kind() != "for_statement" || !is_field(parent, "right", node) || is_async(parent) {
+        return None;
+    }
+    let left = parent.child_by_field_name("left")?;
+    let is_pattern = matches!(
+        left.kind(),
+        "pattern_list" | "tuple_pattern" | "list_pattern"
+    );
+    let targets = count_unless(left, |item| item == "list_splat_pattern")?;
+    (is_pattern && targets == size).then_some((parent, node.end_byte()))
 }
 
 /// The variables that get the value of `result`: `r` in `r = f()`, and with

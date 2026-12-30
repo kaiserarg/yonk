@@ -1,0 +1,129 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "mastra-ai/mastra",
+ "pool": 16630,
+ "merges": [
+  {
+   "merge": "214e7ce58a660c779397bd4b68ad4af372836a17",
+   "pr": 3243,
+   "kind": "squash",
+   "base": "14f742a244b911a18a46a0f5d73f6aa4eb90bd81",
+   "head": "6840cf011ad163a1d5dc829208ac9f0e55d4db85",
+   "merge_base": "b04328a5d664494d5bb2b3764cebc3ead4b5d99a",
+   "title": "only mark required fields as required on the playground (#3243)",
+   "same_tree": true
+  },
+  {
+   "merge": "f2a4afd7e37e809669001ed17724b341a5c1f45e",
+   "pr": 21687,
+   "kind": "squash",
+   "base": "ba05fe0738f70cb686777546e968237d09269142",
+   "head": "f6c097845258039744857cecade954e7a926e67e",
+   "merge_base": "377eb81ce43b964e3a6b541df172da74a8ff3716",
+   "title": "Fix working memory storing literal null placeholders on the first write (#21687)",
+   "same_tree": true
+  },
+  {
+   "merge": "e6f9a9a7f4fc3e2150ce96fa39051af308d7126f",
+   "pr": 27342,
+   "kind": "squash",
+   "base": "9cb6843a8a39ab2e12498b0c08c9f4cdcefd9cea",
+   "head": "44782878cd507559dc692d5720f535e1a10cc62a",
+   "merge_base": "33d9a0c4185fa32a03c20002864a39e8c77254a5",
+   "title": "fix(cli): rename mastra create login source to mastra-cli-create (#27342)",
+   "same_tree": true
+  },
+  {
+   "merge": "de727dbaa327477d83f1c37bd94526059656c2b4",
+   "pr": 16789,
+   "kind": "squash",
+   "base": "c78f8cd6222a86e6c60ae5210b6929ad5221b6fb",
+   "head": "bfd8552f88bc95f6daddf0899106ac8b4a0807cd",
+   "merge_base": "7b74651a51b62261e23e1b2a5f328e1694ab99ff",
+   "title": "fix(datadog): render tool calls as blocks (#16789)",
+   "same_tree": true
+  },
+  {
+   "merge": "dd254926867efe0d49b9f0453ecde9b4430ac057",
+   "pr": 18362,
+   "kind": "squash",
+   "base": "75cd9ecb45674eb5cf82e05f077d9c10b91dbf5a",
+   "head": "0cabd5cf1bb1dabe2d3cf567324d27982b186dac",
+   "merge_base": "87a17efbd725aca6639febdc5e69e2abb3048689",
+   "title": "chore(playground): debarrel small playground-ui components (#18362)",
+   "same_tree": true
+  },
+  {
+   "merge": "7e801ddc62748f69883849560159e99dd077da3e",
+   "pr": 5474,
+   "kind": "squash",
+   "base": "0064d6f6ed3c5c161cb963921a5f50fcfea10fee",
+   "head": "8b55a4732fca5d1d414a5ab29ba9cb8a96efc1e2",
+   "merge_base": "0287cb3598e6cb3edcfb801e3adef40e7e51ea74",
+   "title": "[MASTRA-4118] AgentNetwork Message Display (#5474)",
+   "same_tree": true
+  },
+  {
+   "merge": "4493fb93f68e504c8531b90fd5b2e1866bee6381",
+   "pr": 12863,
+   "kind": "squash",
+   "base": "f5525e7729bebf4bd22170ca73bd49f99d43330d",
+   "head": "557e338e26f960d275ab9505d39814ebf86b8ffb",
+   "merge_base": "6c40593d6d2b1b68b0c45d1a3a4c6ac5ecac3937",
+   "title": "fix(playground): fix chat flashing when loading thread messages (#12863)",
+   "same_tree": true
+  },
+  {
+   "merge": "909b57140194107c1a201c99ae3f144cf0291935",
+   "pr": 24319,
+   "kind": "squash",
+   "base": "ed8f1d2b647bd3ab03e260471808dbbf47577e87",
+   "head": "72701b5b770e6de0bdb62c41a8519e868d88efdd",
+   "merge_base": "2118782558c0a3c2b0eddfc5a691dcc398e33d0d",
+   "title": "feat(factory): incident.io follow-up intake with Linear/Jira parity (#24319)",
+   "same_tree": true
+  },
+  {
+   "merge": "4a96392a93de84386a33229ef231e1852e0f273b",
+   "pr": 1706,
+   "kind": "squash",
+   "base": "7b185312754b8065f9d7977058d1be7b9a09a539",
+   "head": "5f569140246d51eb30a14318762b4256f037b08a",
+   "merge_base": "9dbea7c243f9799889bb158dbb1529a5579288d5",
+   "title": "LLM Primitive + OpenAI + MockProvider (#1706)",
+   "same_tree": true
+  },
+  {
+   "merge": "015c7db2acf5c0e364195831c3de2bcc376474fe",
+   "pr": 28144,
+   "kind": "squash",
+   "base": "7828c07c1372b3cca60bf83d836335602c22d1ac",
+   "head": "89cee35e8792ba7529ad4a2e1fed8562413a53f7",
+   "merge_base": "983237708f3a8932247eee0076070f277cd38340",
+   "title": "fix(mcp): allow hosts to own graceful shutdown (#28144)",
+   "same_tree": true
+  }
+ ],
+ "skipped": [
+  {
+   "merge": "c2952f1b813976201962fd6ae2d76c75ca1414d1",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "019247cd5f507c1bb82e0d52f767807b113a371e",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "4262af21d1a6500778329e36be5286e5dde5d3f2",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "1ebbfbfce960790f36404e17ef4a3d8baf812338",
+   "reason": "main had not moved"
+  },
+  {
+   "merge": "48f0742662414610dc9a7a99d45902d059ee123d",
+   "reason": "main had not moved"
+  }
+ ]
+}

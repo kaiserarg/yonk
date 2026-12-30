@@ -1,0 +1,209 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "influxdata/telegraf",
+ "head": "d90e59ab2b900efaecc496a803a6428366130238",
+ "first_parent_commits": 2743,
+ "matched": {
+  "repair": 36,
+  "revert": 0
+ },
+ "dropped": {
+  "old_target": 0,
+  "nothing_in_window": 29
+ },
+ "repair": [
+  {
+   "sha": "36b6ad4d5bf3f408f42990a68d87cf550167a270",
+   "group": "repair",
+   "pr": 18778,
+   "time": 1776880541,
+   "title": "fix(inputs.huebridge): Repair CI after go-hue v1.2.0 upgrade (#18778)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6127b8e48a0fb78ac0ec866c614391a4867d9f3a",
+     "pr": 18742,
+     "hours_before": 4.3,
+     "title": "chore(deps): Bump github.com/tdrn-org/go-hue from 0.3.0 to 1.2.0 (#18742)"
+    },
+    {
+     "sha": "66e9541092519adde04331259f8c4b39e5696d14",
+     "pr": 18755,
+     "hours_before": 21.7,
+     "title": "chore(deps): Bump github.com/nats-io/nats-server/v2 from 2.12.6 to 2.12.7 (#18755)"
+    },
+    {
+     "sha": "e3700a5d1fd7f2a339dc47d257567403b373671b",
+     "pr": 18753,
+     "hours_before": 23.9,
+     "title": "chore(deps): Bump github.com/moby/moby/client from 0.4.0 to 0.4.1 (#18753)"
+    },
+    {
+     "sha": "f530791857eed91beab1eaf99ada1b2bcec51d3f",
+     "pr": 18754,
+     "hours_before": 23.9,
+     "title": "chore(deps): Bump cloud.google.com/go/monitoring from 1.26.0 to 1.27.0 (#18754)"
+    },
+    {
+     "sha": "80ba1c51f2af7bbdd866374d748bc7c866fc130d",
+     "pr": 18756,
+     "hours_before": 23.9,
+     "title": "chore(deps): Bump github.com/hashicorp/consul/api from 1.34.0 to 1.34.1 (#18756)"
+    },
+    {
+     "sha": "aafb1a88c6432e8bb13055b438225b59643d3cbf",
+     "pr": 18757,
+     "hours_before": 23.9,
+     "title": "chore(deps): Bump github.com/tinylib/msgp from 1.6.3 to 1.6.4 (#18757)"
+    },
+    {
+     "sha": "b6e24ed63add6c21fd97d9c73d96552d4d09307e",
+     "pr": 18759,
+     "hours_before": 23.9,
+     "title": "chore(deps): Bump k8s.io/client-go from 0.35.3 to 0.35.4 (#18759)"
+    },
+    {
+     "sha": "524fd145aaf0429d7fe1334d656881fde4d05eec",
+     "pr": 18752,
+     "hours_before": 28.2,
+     "title": "chore(deps): Bump github.com/aws/smithy-go from 1.24.3 to 1.25.0 (#18752)"
+    },
+    {
+     "sha": "ccb5aaec1a31b2ebd5f7a645db6cd791ee68bc69",
+     "pr": 18751,
+     "hours_before": 28.2,
+     "title": "chore(deps): Bump cloud.google.com/go/storage from 1.62.0 to 1.62.1 (#18751)"
+    },
+    {
+     "sha": "b46ef7b2a1f04cd316f829b2da1aac330bfefd70",
+     "pr": 18766,
+     "hours_before": 28.2,
+     "title": "chore(deps): Bump github.com/Azure/azure-sdk-for-go/sdk/azcore from 1.21.0 to 1.21.1 (#18766)"
+    },
+    {
+     "sha": "491c85bddeabe1115db1b6d4b707e5d787cacf86",
+     "pr": 18765,
+     "hours_before": 28.2,
+     "title": "chore(deps): Bump github.com/moby/moby/api from 1.54.1 to 1.54.2 (#18765)"
+    },
+    {
+     "sha": "e0fb2c8c63a225b8651c4978c3f560552ac2097c",
+     "pr": 18764,
+     "hours_before": 28.2,
+     "title": "chore(deps): Bump software.sslmate.com/src/go-pkcs12 from 0.7.0 to 0.7.1 (#18764)"
+    }
+   ],
+   "same_files_total": 21
+  },
+  {
+   "sha": "8974563967bc7db8c10ac99422d972590b5462e6",
+   "group": "repair",
+   "pr": 16606,
+   "time": 1741622211,
+   "title": "fix(inputs.huebridge): Cleanup and fix linter issues (#16606)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "d2314420408c0083b40eb6506a02116bdfa913b0",
+     "pr": 16508,
+     "hours_before": 8.7,
+     "title": "feat(inputs.x509_cert): Add support for JKS and PKCS#12 keystores (#16508)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "c286b4cc0fb63229c6b2139c7060802a32103cb6",
+   "group": "repair",
+   "pr": null,
+   "time": 1741200521,
+   "title": "fix(inputs.nsdp): Fix linter issues",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b122159245c88dd0b7d50108c7858fb1dff7efbd",
+     "pr": 16392,
+     "hours_before": 3.3,
+     "title": "feat(inputs.nsdp): Add plugin (#16392)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "732d4665ebb0d29ad4f5004e010f3bef9e1abcbb",
+   "group": "repair",
+   "pr": 19962,
+   "time": 1792674531,
+   "title": "test(inputs.kube_inventory): Fix linter issue (#19962)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1d01b61970e24a87bdee7f64c3f2971bfa4d9bcf",
+     "pr": 19696,
+     "hours_before": 6.3,
+     "title": "feat(inputs.kube_inventory): Collect metrics for native sidecar containers (#19696)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "cc843502fdb38dda50255a804a7b401c27722b92",
+   "group": "repair",
+   "pr": 18525,
+   "time": 1773395477,
+   "title": "chore: Fix remaining linter issues (#18525)",
+   "files": 13,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3d6e1b69827b52eb23854fed1288040ddcf2ed12",
+     "pr": 18465,
+     "hours_before": 46.7,
+     "title": "feat(inputs.opcua_listener): Allow selecting the deadband mode 'None' (#18465)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "d829a5b29cbb06f53c7aa92d11d803a237d87c16",
+   "group": "repair",
+   "pr": 16325,
+   "time": 1734547667,
+   "title": "chore: Fix linter findings for `revive:unused-receiver` in `plugins/inputs/[l-r]` (#16325)",
+   "files": 44,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "e2b5a9910b9804ff517543f9a0a40e3b71a35f34",
+     "pr": 16307,
+     "hours_before": 25.6,
+     "title": "chore: Fix linter findings for `revive:exported` in `plugins/inputs/p*` (#16307)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ec0197f7d844ca23a87a8d183a0a8bc218e03049",
+   "group": "repair",
+   "pr": 17017,
+   "time": 1748428866,
+   "title": "chore: Fix linter findings for `revive:exported` in `plugins/secretstores` (#17017)",
+   "files": 15,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "c9b575be86e1e2147afe1019baa39c2f207e69c2",
+     "pr": 17018,
+     "hours_before": 43.7,
+     "title": "chore: Fix linter findings for `revive:exported` in `plugins/aggregators` (#17018)"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ],
+ "revert": []
+}

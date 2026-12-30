@@ -1,0 +1,1200 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "lobehub/lobe-chat",
+ "head": "3bc9bd2608d9a52e6442690998c5b26d182ae910",
+ "first_parent_commits": 6561,
+ "matched": {
+  "repair": 35,
+  "revert": 4
+ },
+ "dropped": {
+  "old_target": 0,
+  "nothing_in_window": 8
+ },
+ "repair": [
+  {
+   "sha": "fcea43b77c40ebac876ff9d9729b16a7936a8403",
+   "group": "repair",
+   "pr": 4941,
+   "time": 1733727474,
+   "title": "👷 build: pin `re-resizable6.10.1` to fix build (#4941)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5d1261ecd66570685a48da7af8221960552cbceb",
+     "pr": 4926,
+     "hours_before": 13.9,
+     "title": "Update dependency drizzle-kit to ^0.29.0 (#4926)"
+    },
+    {
+     "sha": "08c1f1d4eda0d00e58c468e801b205fecdb18c10",
+     "pr": 4927,
+     "hours_before": 13.9,
+     "title": "Update dependency drizzle-orm to ^0.37.0 (#4927)"
+    },
+    {
+     "sha": "bfd3e4d6e1717c24110ad886a593d06f034ac2e3",
+     "pr": null,
+     "hours_before": 14.0,
+     "title": ":bookmark: chore(release): v1.36.3 [skip ci]"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "009cf747e4a18e6043a727e17fb7cf66e189f9c8",
+   "group": "repair",
+   "pr": 5010,
+   "time": 1734103456,
+   "title": "🚨 ci: fix lint (#5010)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1b993a8c1f1f52f21ad97a24e24efb84dbfc6f2f",
+     "pr": 4123,
+     "hours_before": 0.1,
+     "title": "💄 style: support csv chunking (#4123)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "8d37811b79e10aa1901666afe104e3858a242301",
+   "group": "repair",
+   "pr": 10946,
+   "time": 1766586081,
+   "title": "🐛 fix(ci): always continue build to upload bundle analyzer report (#10946)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0276b8713f853d15b80adf2c419ffa2854250a08",
+     "pr": 10944,
+     "hours_before": 0.3,
+     "title": "🐛 fix(ci): skip backend routes in bundle analyzer build (#10944)"
+    },
+    {
+     "sha": "c470cfb1e843de1a46f56d77c214856207c474a9",
+     "pr": 10932,
+     "hours_before": 3.1,
+     "title": "✨ feat(ci): add bundle analyzer workflow (#10932)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "73bf2cc07b15c6d868a2b69b2b32111edc1275ef",
+   "group": "repair",
+   "pr": 7772,
+   "time": 1746847649,
+   "title": "👷 build: fix docker build (#7772)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "3d6f6f701afb7799fb83fcd1b5a41618f5e4857b",
+     "pr": null,
+     "hours_before": 10.2,
+     "title": ":bookmark: chore(release): v1.85.0 [skip ci]"
+    },
+    {
+     "sha": "39b790ec37ac40deb64339e655973fc2f8e8fdc9",
+     "pr": 7751,
+     "hours_before": 10.5,
+     "title": "✨ feat: support upload files direct into chat context (#7751)"
+    },
+    {
+     "sha": "31b1d66e0d7c307cd7acd142166b9dd70e6563c6",
+     "pr": null,
+     "hours_before": 26.0,
+     "title": ":bookmark: chore(release): v1.84.27 [skip ci]"
+    },
+    {
+     "sha": "31bec5324d00bc962e6a69b9c8c28d140f112edc",
+     "pr": 7568,
+     "hours_before": 26.3,
+     "title": "Update dependency anthropic-ai/sdk to ^0.41.0 (#7568)"
+    },
+    {
+     "sha": "95466ae3c1810e291ed4a690add84fba18a05afe",
+     "pr": null,
+     "hours_before": 32.7,
+     "title": ":bookmark: chore(release): v1.84.26 [skip ci]"
+    },
+    {
+     "sha": "6f42f0f26e92b06f1fb74077da1efc21ebc1e362",
+     "pr": 7757,
+     "hours_before": 32.9,
+     "title": "🔨 chore: fix tests (#7757)"
+    },
+    {
+     "sha": "f8568170b566377e98597de6d924f5e562eb17d1",
+     "pr": 7698,
+     "hours_before": 34.4,
+     "title": "Update dependency lucide-react to ^0.508.0 (#7698)"
+    },
+    {
+     "sha": "ecdf51bc82a7b1dce20dab1513c12bfcea9ddbc7",
+     "pr": null,
+     "hours_before": 35.1,
+     "title": ":bookmark: chore(release): v1.84.25 [skip ci]"
+    },
+    {
+     "sha": "e5469b6c5cf46aa0c6f5d59931154ed404b026eb",
+     "pr": null,
+     "hours_before": 36.1,
+     "title": ":bookmark: chore(release): v1.84.24 [skip ci]"
+    }
+   ],
+   "same_files_total": 9
+  },
+  {
+   "sha": "602e10facada2b56dbf6875cf70dca44696ad087",
+   "group": "repair",
+   "pr": 8141,
+   "time": 1749614071,
+   "title": "👷 build: pin `tsx4.19.x` to fix build (#8141)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "edb62cecc5cd1669aa46ece5e7cb815a8110b291",
+     "pr": null,
+     "hours_before": 0.9,
+     "title": ":bookmark: chore(release): v1.94.2 [skip ci]"
+    },
+    {
+     "sha": "61dc8475894230f77c703123955da504bab3d718",
+     "pr": null,
+     "hours_before": 10.4,
+     "title": ":bookmark: chore(release): v1.94.1 [skip ci]"
+    },
+    {
+     "sha": "f91db428ed085d8068d617fe4ea6797dda11bf0d",
+     "pr": null,
+     "hours_before": 18.8,
+     "title": ":bookmark: chore(release): v1.94.0 [skip ci]"
+    },
+    {
+     "sha": "2a56269c4dc483c298a2786b0a5d792a7eb592a8",
+     "pr": null,
+     "hours_before": 23.9,
+     "title": ":bookmark: chore(release): v1.93.3 [skip ci]"
+    },
+    {
+     "sha": "b835c84d79eb16392966cf5344f1d685583ea620",
+     "pr": null,
+     "hours_before": 38.1,
+     "title": ":bookmark: chore(release): v1.93.2 [skip ci]"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "8b9fced11123c6c68d9e85b090388a23cbe42d04",
+   "group": "repair",
+   "pr": 9070,
+   "time": 1756969707,
+   "title": "👷 build: fix docker build issue (#9070)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "612866dea1085d3d6f25dd87ceefb34849403c7d",
+     "pr": null,
+     "hours_before": 2.0,
+     "title": ":bookmark: chore(release): v1.122.0 [skip ci]"
+    },
+    {
+     "sha": "9eec81c5510b3e2f5e0e35ae25b63ad72d7078e0",
+     "pr": null,
+     "hours_before": 20.5,
+     "title": ":bookmark: chore(release): v1.121.1 [skip ci]"
+    },
+    {
+     "sha": "a76ad2344d60a7ede69049b6d66b1c561ec91bdf",
+     "pr": null,
+     "hours_before": 22.5,
+     "title": ":bookmark: chore(release): v1.121.0 [skip ci]"
+    },
+    {
+     "sha": "d1c564551749d2df39904a0204b47772c52cf9c6",
+     "pr": 8608,
+     "hours_before": 46.0,
+     "title": "🔨 chore: add docker compose to setup local services for development (#8608)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "a33c75b22a570c07090594a154d95bf90f094e3f",
+   "group": "repair",
+   "pr": 5497,
+   "time": 1737115347,
+   "title": "👷 build: fix build scripts (#5497)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "bcea92077d17be198057d7a31e7e664b579c7f79",
+     "pr": 5473,
+     "hours_before": 24.9,
+     "title": "👷 build: vercel build OOM error (#5473)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "e702064e396dd70a2eabd6b123cf6a89910a44c9",
+   "group": "repair",
+   "pr": 9576,
+   "time": 1759680598,
+   "title": "👷 build: fix docker build (#9576)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8231aea1c7062a7142e46605c37ad69384e90cc5",
+     "pr": null,
+     "hours_before": 0.2,
+     "title": ":bookmark: chore(release): v1.134.5 [skip ci]"
+    },
+    {
+     "sha": "082b6412701fa31a32b661905cf00ccaa9cb6c9c",
+     "pr": null,
+     "hours_before": 1.6,
+     "title": ":bookmark: chore(release): v1.134.4 [skip ci]"
+    },
+    {
+     "sha": "33874c20d1b3654ccdc56dc18c6c5a8e791ae949",
+     "pr": 9568,
+     "hours_before": 1.8,
+     "title": "💄 style: add promptfoo to improve prompts quality (#9568)"
+    },
+    {
+     "sha": "565e0d9a3927a5d5cb8a4b05060523fc16d9517d",
+     "pr": null,
+     "hours_before": 5.2,
+     "title": ":bookmark: chore(release): v1.134.3 [skip ci]"
+    },
+    {
+     "sha": "cdded292f4fc0c982788dd6a4f3d635d50965d53",
+     "pr": null,
+     "hours_before": 6.4,
+     "title": ":bookmark: chore(release): v1.134.2 [skip ci]"
+    },
+    {
+     "sha": "3a8229a2c6894ae2bf809e7d61dca9235675669b",
+     "pr": null,
+     "hours_before": 9.5,
+     "title": ":bookmark: chore(release): v1.134.1 [skip ci]"
+    },
+    {
+     "sha": "304e6c13d8faaa420c21a34c6aa1aad4c48fa6e0",
+     "pr": 9552,
+     "hours_before": 9.7,
+     "title": "Update pnpm to v10.18.0 (#9552)"
+    },
+    {
+     "sha": "01d66a93686b38320d072a438f22f4314b650ef7",
+     "pr": null,
+     "hours_before": 21.0,
+     "title": ":bookmark: chore(release): v1.134.0 [skip ci]"
+    },
+    {
+     "sha": "63e3b70681dd60c484fa942432a5b9ebd3bdfc41",
+     "pr": null,
+     "hours_before": 24.7,
+     "title": ":bookmark: chore(release): v1.133.6 [skip ci]"
+    },
+    {
+     "sha": "e01c72cf033b4644dc527349f44833ec85c75ef0",
+     "pr": null,
+     "hours_before": 28.5,
+     "title": ":bookmark: chore(release): v1.133.5 [skip ci]"
+    },
+    {
+     "sha": "95d4a3a4be61bc00adc72337dda09964ceda4d14",
+     "pr": 6427,
+     "hours_before": 28.7,
+     "title": "Update dependency huggingface/tasks to ^0.19.0 (#6427)"
+    }
+   ],
+   "same_files_total": 11
+  },
+  {
+   "sha": "7050c8149766f2c81171f8dc2a2c6d0d3c09f6bc",
+   "group": "repair",
+   "pr": 7480,
+   "time": 1747384921,
+   "title": "💄 style: update Spark X1 model list & fix build-in search params (#7480)",
+   "files": 9,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a3b94488f83244003f3fa64b21f0e563b85afd82",
+     "pr": 7846,
+     "hours_before": 26.5,
+     "title": "♻️ refactor: refactor agent runtime to model runtime (#7846)"
+    },
+    {
+     "sha": "c9b8e9f65593c1f501daec990a33a76f89d53f61",
+     "pr": 7649,
+     "hours_before": 29.6,
+     "title": ":sparkles: feat: add Qiniu Provider (#7649)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "67a81141df1688daaf302a113438d588e8d7768d",
+   "group": "repair",
+   "pr": 11417,
+   "time": 1768122791,
+   "title": "🐛 fix: Fix Windows desktop build error with macOS native module (#11417)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "07dc919496ba0a69f6e433d51b49aacc02d1582a",
+     "pr": 11397,
+     "hours_before": 18.0,
+     "title": "🔧 chore(desktop): exclude node_modules from electron-builder packaging (#11397)"
+    },
+    {
+     "sha": "2d5868f759967666c8d9901cbaaddfbec4f5ec0e",
+     "pr": 11380,
+     "hours_before": 40.1,
+     "title": "✨ feat(desktop): improve macOS permission requests and Full Disk Access detection (#11380)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "48ee38cf9b817c1bd4ca7e5cc644d10de5482280",
+   "group": "repair",
+   "pr": 9847,
+   "time": 1761151257,
+   "title": "👷 build: fix build (#9847)",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b59ee0aabe44603459f4e6b2726ff209b226bb4d",
+     "pr": 9828,
+     "hours_before": 1.1,
+     "title": "♻️ refactor: change discover page from RSC to SPA to improve performance (#9828)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "ddf929a9aa2a49ede1cd4aee3762c093800cccf7",
+   "group": "repair",
+   "pr": 4899,
+   "time": 1733456716,
+   "title": "👷 build: pin `type/react18.3.13` to fix build (#4899)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "f75bb3c3e97321a6b7a5ab301590b26a4fbeb58b",
+     "pr": null,
+     "hours_before": 21.8,
+     "title": ":bookmark: chore(release): v1.35.12 [skip ci]"
+    },
+    {
+     "sha": "b17f6854f6fbfad4fb964e7efd8a921d3af77cb5",
+     "pr": null,
+     "hours_before": 34.6,
+     "title": ":bookmark: chore(release): v1.35.11 [skip ci]"
+    },
+    {
+     "sha": "58bd33a79af64e31b443b0a107c633bb5a9bca92",
+     "pr": 4887,
+     "hours_before": 34.7,
+     "title": "👷 build: pin `zustand5.0.1` to fix bulid (#4887)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "3f42ee3dfef7458d9e2376c36611c1b8bd0c6fa4",
+   "group": "repair",
+   "pr": 9250,
+   "time": 1757824904,
+   "title": "👷 build: fix electron build (#9250)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "0f9755bbd7461d6ec5d82cb2557ddef157e98b33",
+     "pr": null,
+     "hours_before": 0.0,
+     "title": ":bookmark: chore(release): v1.128.6 [skip ci]"
+    },
+    {
+     "sha": "e8044e3ecabd94864ecaeb8c669725cebbe3a1f5",
+     "pr": 9247,
+     "hours_before": 0.2,
+     "title": "Update dependency vercel/functions to v3 (#9247)"
+    },
+    {
+     "sha": "e9412f146cb364e6b413db9f31884fca567346c2",
+     "pr": 9246,
+     "hours_before": 0.2,
+     "title": "Update pnpm to v10.16.1 (#9246)"
+    },
+    {
+     "sha": "6c72681b26ed2f124067d0e470a54901b78a4a50",
+     "pr": 9244,
+     "hours_before": 0.2,
+     "title": "Update dependency anthropic-ai/sdk to ^0.62.0 (#9244)"
+    },
+    {
+     "sha": "31d2cb8fd795a210db42501401a0a626ce690d5b",
+     "pr": 9245,
+     "hours_before": 0.2,
+     "title": "Update dependency lucide-react to ^0.544.0 (#9245)"
+    },
+    {
+     "sha": "ebc205a8aeb0774bd79cb14565b92b6339a99ee8",
+     "pr": null,
+     "hours_before": 12.5,
+     "title": ":bookmark: chore(release): v1.128.5 [skip ci]"
+    },
+    {
+     "sha": "d753169b695d1cd714f1ee2482d4d65b9957e7c2",
+     "pr": null,
+     "hours_before": 18.8,
+     "title": ":bookmark: chore(release): v1.128.4 [skip ci]"
+    },
+    {
+     "sha": "3a0b0d2173fe7a82ba19178276a0fca2b9528256",
+     "pr": 9149,
+     "hours_before": 18.9,
+     "title": "Update dependency formkit/auto-animate to ^0.9.0 (#9149)"
+    },
+    {
+     "sha": "c8dea6322db3a481d7b174989ba8a6490627e2e7",
+     "pr": null,
+     "hours_before": 19.5,
+     "title": ":bookmark: chore(release): v1.128.3 [skip ci]"
+    },
+    {
+     "sha": "2c677e597aafcbb2eccc39411eb3fdda8e2ff2f3",
+     "pr": 9235,
+     "hours_before": 19.6,
+     "title": "🐛 fix: fix open chat page with float link modal (#9235)"
+    },
+    {
+     "sha": "e00ee6c6d1d1273ea57260452aad9703c12d1f12",
+     "pr": null,
+     "hours_before": 24.6,
+     "title": ":bookmark: chore(release): v1.128.2 [skip ci]"
+    },
+    {
+     "sha": "fd84da415be34abfc8c18dbf813cd295ff5c4c1a",
+     "pr": null,
+     "hours_before": 36.3,
+     "title": ":bookmark: chore(release): v1.128.1 [skip ci]"
+    }
+   ],
+   "same_files_total": 17
+  },
+  {
+   "sha": "02566b1a951454ccb930c0beb05dd32fd426fe92",
+   "group": "repair",
+   "pr": 9389,
+   "time": 1758608028,
+   "title": "👷 build: pin `aws-sdk/client-s33.893.0` to fix build (#9389)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "a21472724b4d51673bffb792895fca897546324c",
+     "pr": null,
+     "hours_before": 3.1,
+     "title": ":bookmark: chore(release): v1.132.6 [skip ci]"
+    },
+    {
+     "sha": "dbec6b67765343f22901875419e5ada1835ac9eb",
+     "pr": null,
+     "hours_before": 18.7,
+     "title": ":bookmark: chore(release): v1.132.5 [skip ci]"
+    },
+    {
+     "sha": "18e4c04fb9a433be08ad11350c5671a52940c433",
+     "pr": null,
+     "hours_before": 28.5,
+     "title": ":bookmark: chore(release): v1.132.4 [skip ci]"
+    },
+    {
+     "sha": "b52183cdbff4bb6b2f8f2d683dd2a98ecafd28e4",
+     "pr": null,
+     "hours_before": 37.0,
+     "title": ":bookmark: chore(release): v1.132.3 [skip ci]"
+    },
+    {
+     "sha": "9146362c9b33a412cce91e09be8229610ca37abb",
+     "pr": null,
+     "hours_before": 37.2,
+     "title": ":bookmark: chore(release): v1.132.2 [skip ci]"
+    },
+    {
+     "sha": "69817182a0d6a9b22a44c97842d528568970aa9d",
+     "pr": null,
+     "hours_before": 37.8,
+     "title": ":bookmark: chore(release): v1.132.1 [skip ci]"
+    },
+    {
+     "sha": "9352a9c80e9138d0be16191e940041c743fa8ffc",
+     "pr": null,
+     "hours_before": 40.5,
+     "title": ":bookmark: chore(release): v1.132.0 [skip ci]"
+    },
+    {
+     "sha": "08347bbe0148b4604088fb9e47f42200731476ed",
+     "pr": null,
+     "hours_before": 40.8,
+     "title": ":bookmark: chore(release): v1.131.4 [skip ci]"
+    },
+    {
+     "sha": "af3daa402224f64c1cfa61f3a58359cdb1537480",
+     "pr": null,
+     "hours_before": 42.6,
+     "title": ":bookmark: chore(release): v1.131.3 [skip ci]"
+    },
+    {
+     "sha": "e827f286e611e02834526cb781a27032c1f8779c",
+     "pr": null,
+     "hours_before": 43.9,
+     "title": ":bookmark: chore(release): v1.131.2 [skip ci]"
+    },
+    {
+     "sha": "764fd4fa784c94388ca13ff37e7a1a0880855135",
+     "pr": null,
+     "hours_before": 44.9,
+     "title": ":bookmark: chore(release): v1.131.1 [skip ci]"
+    },
+    {
+     "sha": "f37ec1d4c2cda68216d003b3de598b1fced675cf",
+     "pr": 9348,
+     "hours_before": 45.0,
+     "title": "Update dependency ts-md5 to v2 (#9348)"
+    }
+   ],
+   "same_files_total": 17
+  },
+  {
+   "sha": "a44224132a86f803bb93346809d28d82bba66de2",
+   "group": "repair",
+   "pr": 10735,
+   "time": 1765446834,
+   "title": "🔨 chore: fix ci (#10735)",
+   "files": 39,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "542f4d97dd3da5c6c9cc9d39ad5ec79da60c063a",
+     "pr": null,
+     "hours_before": 2.2,
+     "title": "✨ feat: Add Replicate image provider"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "479556b39ab7a7ace70c96e9f174e9fed3160742",
+   "group": "repair",
+   "pr": 11092,
+   "time": 1767266318,
+   "title": "🔨 chore: fix Vercel build process (#11092)",
+   "files": 4,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b883d833d4256c388d5b29c95f274dca896de788",
+     "pr": null,
+     "hours_before": 1.4,
+     "title": ":bookmark: chore(release): v2.0.0-next.185 [skip ci]"
+    },
+    {
+     "sha": "3b870e41da6bafb7d40f6b761b971b3bcb8826b5",
+     "pr": null,
+     "hours_before": 5.6,
+     "title": ":bookmark: chore(release): v2.0.0-next.184 [skip ci]"
+    },
+    {
+     "sha": "4306ec5cb1efe06f97882f036af4c13a7d01899c",
+     "pr": null,
+     "hours_before": 17.0,
+     "title": ":bookmark: chore(release): v2.0.0-next.183 [skip ci]"
+    },
+    {
+     "sha": "bdde01d9cf956fd2516995b6a227bcb57498b94d",
+     "pr": null,
+     "hours_before": 20.2,
+     "title": ":bookmark: chore(release): v2.0.0-next.182 [skip ci]"
+    },
+    {
+     "sha": "e5d6d3d0d375b19f9d6f09c6ab565483500b217c",
+     "pr": null,
+     "hours_before": 20.6,
+     "title": "✨ feat: brand new 2.0 ui for next"
+    },
+    {
+     "sha": "8934282c2c76b70aed48cbdfd413363c78b4c48e",
+     "pr": null,
+     "hours_before": 20.8,
+     "title": ":bookmark: chore(release): v2.0.0-next.181 [skip ci]"
+    },
+    {
+     "sha": "f7d724fb87f25e00727b9b8c666ffd8daeab157e",
+     "pr": null,
+     "hours_before": 21.4,
+     "title": "✨ feat: brand new 2.0 ui for next"
+    }
+   ],
+   "same_files_total": 7
+  },
+  {
+   "sha": "d878f83ebaadf82beb1ae29c5663e5c3dd755462",
+   "group": "repair",
+   "pr": 22624,
+   "time": 1794183639,
+   "title": "🐛 fix(messages): open the main agent's direct Channel from its row (#22624)",
+   "files": 8,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "736791d7133c9e7bc551ae86b78a5461a5f854fb",
+     "pr": 22583,
+     "hours_before": 10.4,
+     "title": "✨ feat(channel): stack header avatars and add a group settings page (#22583)"
+    },
+    {
+     "sha": "b1d233f2b767bce9e8d59dfaacb357486b0a9c07",
+     "pr": 22580,
+     "hours_before": 12.9,
+     "title": "✨ feat(channel): show a direct Channel's reply activity on its list row (#22580)"
+    },
+    {
+     "sha": "cd7eb1aeb4ad4d6eaf0dab0adf77320a4f6d5678",
+     "pr": 22514,
+     "hours_before": 33.7,
+     "title": "💄 style(messages): group pinned rows, center preview-less rows, fade sending messages, red rail badge (#22514)"
+    }
+   ],
+   "same_files_total": 3
+  },
+  {
+   "sha": "755e878a441cab01365a322193b49ed957b4b3e3",
+   "group": "repair",
+   "pr": 8407,
+   "time": 1752338715,
+   "title": "🔨 chore: fix lint (#8407)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fd44b088d66244e80638844f1f24abc904f33ebf",
+     "pr": null,
+     "hours_before": 11.7,
+     "title": ":bookmark: chore(release): v1.97.13 [skip ci]"
+    },
+    {
+     "sha": "4963c599c913a9b9c6847b859853870a2ba54be7",
+     "pr": null,
+     "hours_before": 34.5,
+     "title": ":bookmark: chore(release): v1.97.12 [skip ci]"
+    },
+    {
+     "sha": "09f921d5312ab3bc0d4d497fcbdcd0f8a4d772bc",
+     "pr": 8395,
+     "hours_before": 34.7,
+     "title": "⚡️ perf: add database autovacuum sql (#8395)"
+    },
+    {
+     "sha": "1353d208e939b5cafe1b3ce9b0bca7ac63584203",
+     "pr": null,
+     "hours_before": 37.1,
+     "title": ":bookmark: chore(release): v1.97.11 [skip ci]"
+    },
+    {
+     "sha": "86ff38458768eccaaa5e0a9ff3c041400ea60620",
+     "pr": null,
+     "hours_before": 37.7,
+     "title": ":bookmark: chore(release): v1.97.10 [skip ci]"
+    }
+   ],
+   "same_files_total": 5
+  },
+  {
+   "sha": "c599fcc3aa9576698b26677fe4378a90adc317ed",
+   "group": "repair",
+   "pr": 6628,
+   "time": 1740923937,
+   "title": "👷 build: fix docker build failed (#6628)",
+   "files": 7,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "44aab4d8098cc496541c37d4ba86cf646b03c2bb",
+     "pr": null,
+     "hours_before": 10.4,
+     "title": "📝 docs(bot): Auto sync agents & plugin to readme"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "a43415bd605dee02b06cc575c0f7847d91cb37a6",
+   "group": "repair",
+   "pr": 11768,
+   "time": 1769239445,
+   "title": "👷 build: fix docker build (#11768)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "1eff8646f73eb74edba63a9d5a7f18e5bc0f0320",
+     "pr": 11732,
+     "hours_before": 15.4,
+     "title": "✨ feat: remove NextAuth (#11732)"
+    },
+    {
+     "sha": "395595a2c82c340f793b8bd40725f67c42e25af1",
+     "pr": 11711,
+     "hours_before": 24.7,
+     "title": "✨ feat: remove Clerk authentication code (#11711)"
+    }
+   ],
+   "same_files_total": 2
+  },
+  {
+   "sha": "b90436421b4469fe8bdf5bcc6a6fa93280c21c54",
+   "group": "repair",
+   "pr": 9829,
+   "time": 1761059234,
+   "title": "build: pin `posthog1.278.0` to fix build (#9829)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "ea9da27e7242310431f6f2fecd11750eee450add",
+     "pr": null,
+     "hours_before": 2.4,
+     "title": ":bookmark: chore(release): v1.141.1 [skip ci]"
+    },
+    {
+     "sha": "9881b7b303c405910713c698a8b66df61a574231",
+     "pr": null,
+     "hours_before": 6.1,
+     "title": ":bookmark: chore(release): v1.141.0 [skip ci]"
+    },
+    {
+     "sha": "69f21da3e12cdb8347807dcadf7b3a02cc63f7cb",
+     "pr": 9722,
+     "hours_before": 6.4,
+     "title": "💄 style: add knowledge base mansory layout [LOB-496] (#9722)"
+    },
+    {
+     "sha": "2b7761c36e586c953c602d2e40296471cd3e53b5",
+     "pr": 9300,
+     "hours_before": 6.6,
+     "title": "✨ feat: add PDF export functionality to share modal (#9300)"
+    },
+    {
+     "sha": "af33543cba25ea95d19ef1fde77e92316edcbe3d",
+     "pr": 9816,
+     "hours_before": 6.8,
+     "title": "💄 style: improve rich text link display (#9816)"
+    },
+    {
+     "sha": "b81d8f79a40794cb9122f2580780b913f919c86e",
+     "pr": null,
+     "hours_before": 7.4,
+     "title": ":bookmark: chore(release): v1.140.0 [skip ci]"
+    },
+    {
+     "sha": "15ffe289f5c1eee6b47eba1d98fb12ee4964b94d",
+     "pr": 9043,
+     "hours_before": 7.5,
+     "title": "✨ feat: add ComfyUI integration Phase1(RFC-128) (#9043)"
+    },
+    {
+     "sha": "c882e755801ddf2fe10f17da2596fc2268c98fab",
+     "pr": null,
+     "hours_before": 7.7,
+     "title": ":bookmark: chore(release): v1.139.5 [skip ci]"
+    },
+    {
+     "sha": "34660559681e03f469dbba4e28db09fbda5afa68",
+     "pr": null,
+     "hours_before": 10.0,
+     "title": ":bookmark: chore(release): v1.139.4 [skip ci]"
+    },
+    {
+     "sha": "a094d5c04c891bf2ee77f84ad75e6ada4377dfe4",
+     "pr": null,
+     "hours_before": 12.4,
+     "title": ":bookmark: chore(release): v1.139.3 [skip ci]"
+    },
+    {
+     "sha": "b8c59be3a7c1881c9dc9f97ea22b7a08a882b96e",
+     "pr": 5596,
+     "hours_before": 13.1,
+     "title": "Update dependency openapi-fetch to ^0.14.0 (#5596)"
+    },
+    {
+     "sha": "6c53a5f026b2cc5374724f1b28a2a642f625d7d5",
+     "pr": null,
+     "hours_before": 22.5,
+     "title": ":bookmark: chore(release): v1.139.2 [skip ci]"
+    }
+   ],
+   "same_files_total": 15
+  },
+  {
+   "sha": "7f00b530fa50df2afc45e72914b2e759f56c0152",
+   "group": "repair",
+   "pr": 8746,
+   "time": 1754841769,
+   "title": "👷 build: pin `swr2.3.4` to fix next build (#8746)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "862ab713e15b5f23966939d6fdaa354d0b480439",
+     "pr": null,
+     "hours_before": 33.7,
+     "title": ":bookmark: chore(release): v1.111.4 [skip ci]"
+    },
+    {
+     "sha": "04db9c59ffb9600ac4b9a61ba1250d0905973018",
+     "pr": null,
+     "hours_before": 34.9,
+     "title": ":bookmark: chore(release): v1.111.3 [skip ci]"
+    },
+    {
+     "sha": "4eee917d45dd39c65ad3a91ea9ee914d89b8fb77",
+     "pr": null,
+     "hours_before": 47.4,
+     "title": ":bookmark: chore(release): v1.111.2 [skip ci]"
+    },
+    {
+     "sha": "18eee1f75d340e0f6fb5bf571ecf21512b731a83",
+     "pr": null,
+     "hours_before": 47.9,
+     "title": ":bookmark: chore(release): v1.111.1 [skip ci]"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "637460bdf06f957ddcc49250ba84525dd39cb570",
+   "group": "repair",
+   "pr": 10005,
+   "time": 1762143819,
+   "title": "🔧 chore(workflow): fix desktop PR build concurrency to isolate per-PR builds (#10005)",
+   "files": 1,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "b99bb9a85620939ba2a7c3a690eb2aa4b69b0c3c",
+     "pr": 9992,
+     "hours_before": 21.9,
+     "title": "🔨 chore: fix desktop-pr workflow (#9992)"
+    },
+    {
+     "sha": "831948a305a757fa37bd8e77e2a950d665d9c510",
+     "pr": 9986,
+     "hours_before": 25.0,
+     "title": "Update GitHub Artifact Actions (major) (#9986)"
+    },
+    {
+     "sha": "08f97dcee4b59ee5824bf404c03b2aea4ada98ea",
+     "pr": 9964,
+     "hours_before": 26.1,
+     "title": "Update actions/setup-node action to v6 (#9964)"
+    },
+    {
+     "sha": "abb71ec8465858d0e7c73f89dd4952695cc4522a",
+     "pr": 9851,
+     "hours_before": 35.5,
+     "title": "✨ feat: upgrade to Next 16 (#9851)"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "dd022d54d89f71831a152e8caf3bfc1694336b0f",
+   "group": "repair",
+   "pr": 11232,
+   "time": 1767596442,
+   "title": "🐳 fix: update CI bun version to v1.2.4 (#11232)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "fbea741b04e2c9fa9fd510f7259c8d64554c2108",
+     "pr": 11165,
+     "hours_before": 2.2,
+     "title": "Update actions/checkout action to v6 (#11165)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "0410a4a148e916ac426a5f9a6f9d3e9a474f54b3",
+   "group": "repair",
+   "pr": 23366,
+   "time": 1795031180,
+   "title": "🐛 fix(channel): open a project's main agent in its project channel instead of a new direct chat (#23366)",
+   "files": 5,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "5ea57be8999a7ae9c8803f93f669219b2dc063e6",
+     "pr": 23418,
+     "hours_before": 2.2,
+     "title": "✨ feat(channel): per-person sidebar sections and hidden conversations (#23418)"
+    },
+    {
+     "sha": "5a23c8fe500db06a3bce2df3656b91308e1bb1b5",
+     "pr": 23291,
+     "hours_before": 15.7,
+     "title": "✨ feat(contact): let a workspace's external contact reach their contacts and conversations (#23291)"
+    },
+    {
+     "sha": "c026f6ca7cbaa7bd8dfb0bd759614beb5595f28e",
+     "pr": 23298,
+     "hours_before": 17.4,
+     "title": "✨ feat(channel): let a person delete their message, and an admin any message (#23298)"
+    },
+    {
+     "sha": "b5032ef10e5df059b8de597d588f357742aafee0",
+     "pr": 23293,
+     "hours_before": 17.7,
+     "title": "✨ feat(channel): search a Channel's messages, its Threads included (#23293)"
+    },
+    {
+     "sha": "59b44f24e274a4a30f5ff5f270c24b438dd70e73",
+     "pr": 23161,
+     "hours_before": 34.8,
+     "title": "✨ feat(channel): let each person pin a conversation atop their own list (#23161)"
+    },
+    {
+     "sha": "995c0f1c0898edb428169ab5d16d9cd84c198007",
+     "pr": 23107,
+     "hours_before": 36.0,
+     "title": "✨ feat(channel): one member model — project Channels open to the project, project Agents first, remove and leave (#23107)"
+    },
+    {
+     "sha": "8b8f3bae5e96880a356fbeae8fa38107790dd0fd",
+     "pr": 23145,
+     "hours_before": 38.7,
+     "title": "✨ feat(channel): shared Agents and one-on-one messages in workspaces (#23145)"
+    },
+    {
+     "sha": "50d629699bc314e0ab1afaf0470851b791d06751",
+     "pr": 23164,
+     "hours_before": 42.3,
+     "title": "✨ feat(channel): mute an Agent member so it answers only when mentioned (#23164)"
+    }
+   ],
+   "same_files_total": 8
+  },
+  {
+   "sha": "641420bcba03aa8a2bf7da4b2a84832598c9a9f0",
+   "group": "repair",
+   "pr": 5253,
+   "time": 1735718579,
+   "title": "👷 build: update i18n and fix docker build (#5253)",
+   "files": 75,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "8473011e20f48d1e0e3dfa24db3820b6271d3c25",
+     "pr": null,
+     "hours_before": 14.5,
+     "title": ":bookmark: chore(release): v1.42.2 [skip ci]"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "66118cc9cf35f9a518133bc9e838c1b260d33a5f",
+   "group": "repair",
+   "pr": 8078,
+   "time": 1749110446,
+   "title": "🔨 chore: fix lint (#8078)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "2c85a30c9d1fc86b70b21a3d5b4833335986b440",
+     "pr": null,
+     "hours_before": 14.5,
+     "title": ":bookmark: chore(release): v1.91.1 [skip ci]"
+    },
+    {
+     "sha": "65b06de485089fa1be04b4bc629602cbc6ed7162",
+     "pr": null,
+     "hours_before": 42.1,
+     "title": ":bookmark: chore(release): v1.91.0 [skip ci]"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ],
+ "revert": [
+  {
+   "sha": "876a1d40ef9563951251c942f68aa36b8a7be324",
+   "group": "revert",
+   "pr": null,
+   "time": 1767190141,
+   "title": "Revert \"✅ test: add unit tests for EdgeConfig module (#11069)\"",
+   "files": 1,
+   "target": "377b5388c342f3f3bfa79feaf7f52f02ec350ecb",
+   "same_files": [
+    {
+     "sha": "377b5388c342f3f3bfa79feaf7f52f02ec350ecb",
+     "pr": 11069,
+     "hours_before": 0.1,
+     "title": "✅ test: add unit tests for EdgeConfig module (#11069)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "34f061b51a554a6ea054a0fd40a7733eadb1e1b1",
+   "group": "revert",
+   "pr": 8384,
+   "time": 1752142975,
+   "title": "Revert \" 🔨 chore: Add Codecov Bundle Analysis (#6698)\" (#8384)",
+   "files": 4,
+   "target": "b2e6777c81adbc00a2e6abcc7491eea38496635d",
+   "same_files": [
+    {
+     "sha": "b2e6777c81adbc00a2e6abcc7491eea38496635d",
+     "pr": 6698,
+     "hours_before": 0.1,
+     "title": "🔨 chore: Add Codecov Bundle Analysis (#6698)"
+    },
+    {
+     "sha": "f3fa286f25b543aa0b3507d13b1fda0ecaf37c9c",
+     "pr": null,
+     "hours_before": 0.3,
+     "title": ":bookmark: chore(release): v1.97.6 [skip ci]"
+    },
+    {
+     "sha": "a072b5331106eaeccfa79278d3b563102e6e1789",
+     "pr": 8370,
+     "hours_before": 0.5,
+     "title": "♻️ refactor: replace `utility-types` with `type-fest` (#8370)"
+    },
+    {
+     "sha": "eaf7f1b9c12192cef18123d90e4a6dbd8ab7852e",
+     "pr": null,
+     "hours_before": 0.7,
+     "title": ":bookmark: chore(release): v1.97.5 [skip ci]"
+    },
+    {
+     "sha": "eb45ed8647ff6cc06cac32bf4a603e02fe22f243",
+     "pr": null,
+     "hours_before": 2.3,
+     "title": ":bookmark: chore(release): v1.97.4 [skip ci]"
+    },
+    {
+     "sha": "53f9c3b279b68db6e2b3e5ed77cf579db95e7f71",
+     "pr": null,
+     "hours_before": 5.7,
+     "title": ":bookmark: chore(release): v1.97.3 [skip ci]"
+    },
+    {
+     "sha": "ed716c27f2fb3468f4fad6dc2143cf7b8b0a44c3",
+     "pr": null,
+     "hours_before": 6.6,
+     "title": ":bookmark: chore(release): v1.97.2 [skip ci]"
+    },
+    {
+     "sha": "f433aca05f64e38166583f2afdf9bc714668dec5",
+     "pr": 8352,
+     "hours_before": 6.8,
+     "title": "💄 style: implement data analytics event tracking framework (#8352)"
+    },
+    {
+     "sha": "e02e74c9a46732444d5d5521c0ce5e64a8c1ece3",
+     "pr": null,
+     "hours_before": 8.4,
+     "title": ":bookmark: chore(release): v1.97.1 [skip ci]"
+    },
+    {
+     "sha": "63f482a132e37c514f3f91aa8cd55aaf913d86fd",
+     "pr": 8365,
+     "hours_before": 8.6,
+     "title": "🐛 fix: fix locale hydration error in SSR (#8365)"
+    },
+    {
+     "sha": "e1481e60fb29b63c9511c368a21fb2027c180061",
+     "pr": null,
+     "hours_before": 46.3,
+     "title": ":bookmark: chore(release): v1.97.0 [skip ci]"
+    },
+    {
+     "sha": "416a4b1212e896d83a7fad7b8907b498dd9306e2",
+     "pr": 8334,
+     "hours_before": 46.5,
+     "title": "✨ feat: Add MCP marketplace and mcp plugin one-click installation in desktop (#8334)"
+    }
+   ],
+   "same_files_total": 12
+  },
+  {
+   "sha": "a7fac87b02f5f57bc0c6bc4f75fda88f14116f81",
+   "group": "revert",
+   "pr": null,
+   "time": 1781772362,
+   "title": "Revert \"🗃️ feat(database): add workspace frozen columns\"",
+   "files": 4,
+   "target": "f46cc508b5c3ebae243335ad795cfccb8dfbe56a",
+   "same_files": [
+    {
+     "sha": "f46cc508b5c3ebae243335ad795cfccb8dfbe56a",
+     "pr": null,
+     "hours_before": 2.1,
+     "title": "🗃️ feat(database): add workspace frozen columns"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "9c28a885615d6e71e22a246c475d902db5f4fc6c",
+   "group": "revert",
+   "pr": 8661,
+   "time": 1754299789,
+   "title": "Revert \"fix: when s3 files not exist , global files should delete\" (#8661)",
+   "files": 27,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "7c1ca41c537581062a8be0e92b0b3f5d00653f77",
+     "pr": null,
+     "hours_before": 0.1,
+     "title": "🐛 fix: when s3 files not exist , global files should delete"
+    },
+    {
+     "sha": "3cc4a54d6f586bd8e0ef1c47d6789fbe5fd7bf13",
+     "pr": 8635,
+     "hours_before": 41.1,
+     "title": "♻️ refactor: move types to separate package (#8635)"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ]
+}

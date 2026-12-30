@@ -1,0 +1,114 @@
+{
+ "config": "5492fa60292064b5b9949105770092768cffbdcc9f8baeceb9c7bf782738ed32",
+ "repo": "sympy/sympy",
+ "head": "c20700694e9c2ecaddfb89b93f6a3e66e2608263",
+ "first_parent_commits": 1089,
+ "matched": {
+  "repair": 8,
+  "revert": 6
+ },
+ "dropped": {
+  "old_target": 1,
+  "nothing_in_window": 9
+ },
+ "repair": [
+  {
+   "sha": "a30c57912288c1026cd1bc15d9a9001014cde2a4",
+   "group": "repair",
+   "pr": 30602,
+   "time": 1790716736,
+   "title": "Fix Docker HTML documentation build missing logo (#30602)",
+   "files": 2,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "6aabf6ac9eddd1c5141ff9a3a35dcb53a7b02228",
+     "pr": 30596,
+     "hours_before": 29.8,
+     "title": "Handle symbol-independent relationals in solveset (#30596)"
+    }
+   ],
+   "same_files_total": 1
+  },
+  {
+   "sha": "631c7cce3a93dbd245ab76e8ac5888d8da8dc3d5",
+   "group": "repair",
+   "pr": 31041,
+   "time": 1794425193,
+   "title": "fix(ci): remove CI job that checks PRs for merge conflicts",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "eb7faab0746b0524395846cc49726ebbd28d9d2f",
+     "pr": 31019,
+     "hours_before": 16.7,
+     "title": "core: make subs faster by short-circuiting Basic.is_same (#31019)"
+    },
+    {
+     "sha": "8424f95e5fd61df195d490b8f9a22f075e450f9b",
+     "pr": 30940,
+     "hours_before": 24.4,
+     "title": "Remove setup.py and use pyproject.toml"
+    }
+   ],
+   "same_files_total": 2
+  }
+ ],
+ "revert": [
+  {
+   "sha": "fa36c8f3b149e093d45cf27ef212c178a429956f",
+   "group": "revert",
+   "pr": 27946,
+   "time": 1744635131,
+   "title": "Revert \"maint(release): bump version to 1.15.0.dev\"",
+   "files": 3,
+   "target": null,
+   "same_files": [
+    {
+     "sha": "509e87acf377757f1acb80f1ad52db044cbfbd12",
+     "pr": 27941,
+     "hours_before": 0.5,
+     "title": "maint(release): bump version to 1.15.0.dev"
+    },
+    {
+     "sha": "d451e1bcd0c41a029d78657cca4f5d3da798b1c6",
+     "pr": 27945,
+     "hours_before": 1.5,
+     "title": "maint(release): fix release workflow syntax"
+    },
+    {
+     "sha": "9b72e390ec9b8bea774b55cbd088599c0518707c",
+     "pr": 27942,
+     "hours_before": 17.9,
+     "title": "maint(release): Use --prerelease for GH releases"
+    },
+    {
+     "sha": "31ba56644bcb873f8349259f0c032805d8712e31",
+     "pr": 27943,
+     "hours_before": 21.0,
+     "title": "fix(test): disable doctests that give warnings"
+    }
+   ],
+   "same_files_total": 4
+  },
+  {
+   "sha": "ede4cebebf4a3a762a6791dc268901d7a4a617d0",
+   "group": "revert",
+   "pr": 28874,
+   "time": 1767320424,
+   "title": "Revert \"Standardize array rank deprecations to ndim\" (#28874)",
+   "files": 8,
+   "target": "44a2647cf18261e088a9ebc51ed1238cdd09e2b6",
+   "same_files": [
+    {
+     "sha": "44a2647cf18261e088a9ebc51ed1238cdd09e2b6",
+     "pr": 28861,
+     "hours_before": 35.9,
+     "title": "Standardize array rank deprecations to ndim"
+    }
+   ],
+   "same_files_total": 1
+  }
+ ]
+}

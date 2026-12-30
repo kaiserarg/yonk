@@ -47,7 +47,7 @@ already there when you subscribe or claim are the baseline and are not
 pushed; a commit after the claim is pushed even if it lands before the next
 rescan. Uncommitted edits are not pushed. The server rescans every
 `YONK_MCP_POLL_MS` milliseconds (default 2000). Your agent is
-`$YONK_AGENT_ID`, else `$YONK_AGENT`, else the worktree path; claims made through `claim` with an explicit `agent` are watched too.
+`$YONK_AGENT_ID`, else `$YONK_AGENT`, else the worktree path and a random id of the clone; claims made through `claim` with an explicit `agent` are watched too.
 
 The view tools (`yonk_outline`, `yonk_show`, `yonk_blame`) run the same code
 as the CLI commands and return the same text (or, with `json: true`, the same
@@ -94,7 +94,7 @@ Reuse or import an existing function instead of writing a copy, unless the dupli
 The server uses the claim board of the git repository it is started in
 (`.git/yonk/claims.json`, shared by all worktrees), the same board as
 `yonk claim` and `yonk who`. The agent id is `agent` if passed, else
-`$YONK_AGENT_ID`, else `$YONK_AGENT`, else the worktree path, so give each
+`$YONK_AGENT_ID`, else `$YONK_AGENT`, else the worktree path and a random id of the clone, so give each
 parallel agent its own worktree or set `YONK_AGENT_ID` (or `YONK_AGENT`).
 
 Agents on different machines share claims with `sync: true` (or `remote:

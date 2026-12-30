@@ -10,6 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 
 use super::engine::{BrokenMain, Entry, Event, State, Step, Touch};
 use super::error::{bail, Context, Result};
@@ -21,6 +22,9 @@ pub const QUEUE_REF: &str = "refs/yonk/queue";
 /// The file inside the state commit.
 const FILE: &str = "queue.json";
 const VERSION: u64 = 1;
+/// Written only while a PR is urgent, so that an older yonk, which would let
+/// split batches go first and forget the mark, stops with an error instead.
+const URGENT_VERSION: u64 = 2;
 /// The file next to it that says why PRs failed.
 const FAILURES_FILE: &str = "failures.json";
 const FAILURES_VERSION: u64 = 1;
@@ -373,6 +377,10 @@ pub fn to_text(state: &State) -> Result<String> {
         entries: Vec<FileEntry<'a>>,
         splits: &'a [Vec<u64>],
         log: Vec<FileEvent<'a>>,
+        #[serde(skip_serializing_if = "<[u64]>::is_empty")]
+        urgent: &'a [u64],
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        titles: &'a BTreeMap<u64, String>,
     }
     #[derive(Serialize)]
     struct FileEntry<'a> {
@@ -416,13 +424,22 @@ pub fn to_text(state: &State) -> Result<String> {
         Event::Ejected { pr, reason } => FileEvent::Ejected { pr: *pr, reason },
     });
     let file = File {
-        version: VERSION,
+        version: version_of(state),
         entries: entries.collect(),
         splits: &state.splits,
         log: log.collect(),
+        urgent: &state.urgent,
+        titles: &state.titles,
     };
     let text = serde_json::to_string_pretty(&file).context("writing the queue state")?;
     Ok(text + "\n")
+}
+
+fn version_of(state: &State) -> u64 {
+    match state.urgent.is_empty() {
+        true => VERSION,
+        false => URGENT_VERSION,
+    }
 }
 
 /// The state as a JSON value, to build other documents from. The state file
@@ -452,12 +469,19 @@ pub fn to_json(state: &State) -> Value {
             }
         })
         .collect();
-    json!({
-        "version": VERSION,
+    let mut value = json!({
+        "version": version_of(state),
         "entries": entries,
         "splits": state.splits,
         "log": log,
-    })
+    });
+    if !state.urgent.is_empty() {
+        value["urgent"] = json!(state.urgent);
+    }
+    if !state.titles.is_empty() {
+        value["titles"] = json!(state.titles);
+    }
+    value
 }
 
 /// Parse the text of a state file. [`to_text`] writes every field, so a
@@ -467,10 +491,26 @@ pub fn from_json(text: &str) -> Result<State> {
     let v: Value = serde_json::from_str(text).context("queue state is not JSON")?;
     let obj = v.as_object().context("queue state is not an object")?;
     let version = obj.get("version").and_then(Value::as_u64).unwrap_or(0);
-    if version != VERSION {
-        bail!("unsupported queue state version {version} (this yonk reads {VERSION})");
+    if version != VERSION && version != URGENT_VERSION {
+        bail!(
+            "unsupported queue state version {version} \
+             (this yonk reads {VERSION} and {URGENT_VERSION})"
+        );
     }
     let mut state = State::default();
+    if version == URGENT_VERSION {
+        state.urgent = array(obj, "urgent")?
+            .iter()
+            .map(|p| p.as_u64().context("urgent PR is not a number"))
+            .collect::<Result<_>>()?;
+    }
+    // Only a note for squash commits: missing or odd ones are left out.
+    if let Some(titles) = obj.get("titles").and_then(Value::as_object) {
+        state.titles = titles
+            .iter()
+            .filter_map(|(pr, t)| Some((pr.parse().ok()?, t.as_str()?.to_string())))
+            .collect();
+    }
     for e in array(obj, "entries")? {
         let e = e.as_object().context("queue entry is not an object")?;
         let mut touches = Vec::new();
@@ -736,8 +776,31 @@ mod tests {
     }
 
     #[test]
+    fn urgent_prs_are_kept_in_a_version_older_yonks_refuse() {
+        let mut state = state_with(7);
+        let plain = to_text(&state).unwrap();
+        assert!(plain.contains("\"version\": 1,"), "{plain}");
+        assert!(!plain.contains("urgent"), "{plain}");
+        assert_eq!(from_json(&plain).unwrap(), state);
+
+        state.urgent = vec![7];
+        let text = to_text(&state).unwrap();
+        assert!(text.contains("\"version\": 2,"), "{text}");
+        assert_eq!(from_json(&text).unwrap(), state);
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap(),
+            to_json(&state)
+        );
+        // The list must not get lost.
+        let lost = r#"{"version": 2, "entries": [], "splits": [], "log": []}"#;
+        assert!(from_json(lost).is_err());
+    }
+
+    #[test]
     fn json_round_trip() {
         let state = State {
+            urgent: vec![],
+            titles: BTreeMap::from([(7, "Fix \"it\"".to_string())]),
             entries: vec![
                 Entry {
                     pr: 7,

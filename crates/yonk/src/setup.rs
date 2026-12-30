@@ -22,7 +22,10 @@ pub(crate) const BLOCK_END: &str = "# <<< yonk";
 /// that [`remove_block`] can take that newline away again.
 const NO_NEWLINE_NOTE: &str = "# (yonk: this file had no final newline)\n";
 pub(crate) const DRIVER_NAME: &str = "Yonk semantic merge";
-pub(crate) const DRIVER_CMD: &str = "yonk merge --marker-size %L %O %A %B %P";
+/// `%Y` is git's label for the other side, which alone names the commit of a
+/// single cherry-pick. Git 2.44 or newer expands and quotes it; an older one
+/// passes it on as it is, which `yonk merge` reads as no label.
+pub(crate) const DRIVER_CMD: &str = "yonk merge --marker-size %L %O %A %B %P --theirs-label=%Y";
 /// Git config marker naming the command that installed the driver
 /// (`setup` or `init`), so `yonk init` can tell a driver it installed itself
 /// from one `yonk setup` installed, even on a repeat run.
@@ -62,6 +65,14 @@ pub struct SetupArgs {
 }
 
 pub fn run(args: SetupArgs) -> Result<ExitCode> {
+    if !args.uninstall {
+        if let Some(why) = crate::doctor::yonk_missing_later() {
+            if !args.dry_run {
+                bail!("{why}");
+            }
+            println!("the real run would refuse: {why}");
+        }
+    }
     if args.jj {
         let jj_args = crate::jj::JjArgs {
             global: args.global,
@@ -674,6 +685,21 @@ mod tests {
 
     fn read(path: &Path) -> String {
         std::fs::read_to_string(path).unwrap_or_default()
+    }
+
+    #[test]
+    fn rerunning_updates_the_command_an_earlier_version_wrote() {
+        let (_tmp, ctx) = sandbox();
+        run_setup(&ctx, SetupArgs::default());
+        let old = "yonk merge --marker-size %L %O %A %B %P";
+        ctx.git_ok(&["config", "--local", "merge.yonk.driver", old])
+            .unwrap();
+        run_setup(&ctx, SetupArgs::default());
+        assert_eq!(
+            ctx.git_ok(&["config", "--local", "merge.yonk.driver"])
+                .unwrap(),
+            "yonk merge --marker-size %L %O %A %B %P --theirs-label=%Y"
+        );
     }
 
     #[test]
