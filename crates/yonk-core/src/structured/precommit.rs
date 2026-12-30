@@ -31,9 +31,12 @@
 //! ordinary line merge: a file without a single block-style `repos:` key
 //! (flow style, `repos: [...]`), anchors, aliases or tags, tab indentation,
 //! several documents, a repeated URL (several `repo: local` entries), a
-//! missing final newline, reordered blocks, the same block changed on both
-//! sides in any other way (hooks, args) without a `rev:` bump on both, or a
-//! block added on both sides with different content.
+//! missing final newline, reordered blocks, a repo replaced on one side (a
+//! changed URL counts as this) next to one the other side added, removed or
+//! replaced, the same block changed on both
+//! sides in any other way (hooks, args) without a `rev:` bump on both, a
+//! block added on both sides with different content, or added blocks whose
+//! order can't be the one both sides have (hooks run in list order).
 
 use std::borrow::Cow;
 
@@ -122,6 +125,9 @@ fn merge_parsed<'a>(b: &Config<'a>, o: &Config<'a>, t: &Config<'a>) -> Structure
             }
         }
     }
+    if replaced_beside_change(&order, b, o, t) {
+        return Structured::Unsupported;
+    }
     // Their additions go after the block they followed on their side (and
     // after any blocks we added there), or first.
     let mut prev: Option<&str> = None;
@@ -144,6 +150,15 @@ fn merge_parsed<'a>(b: &Config<'a>, o: &Config<'a>, t: &Config<'a>) -> Structure
         out.insert(at, (tb.url, Cow::Borrowed(tb.text), false));
         prev = Some(tb.url);
     }
+    // `out` has our order. When theirs differs (repos both sides added, or
+    // one of theirs put before one of those), no order is right for both.
+    let their_order: Vec<usize> = out
+        .iter()
+        .filter_map(|x| t.blocks.iter().position(|tb| tb.url == x.0))
+        .collect();
+    if their_order.windows(2).any(|w| w[0] > w[1]) {
+        return Structured::Unsupported;
+    }
 
     let len = head.len() + tail.len() + out.iter().map(|x| x.1.len()).sum::<usize>();
     let mut text = String::with_capacity(len);
@@ -157,6 +172,31 @@ fn merge_parsed<'a>(b: &Config<'a>, o: &Config<'a>, t: &Config<'a>) -> Structure
         return Structured::Unsupported;
     }
     Structured::Clean(text)
+}
+
+/// Whether, between two neighbouring blocks of `common` (the URLs all three
+/// versions have), one side replaced a repo and the other side changed the
+/// list of repos too. A changed URL reads as one block removed and one added,
+/// so nothing says which base block an added one stands for, and the order of
+/// the two sides' blocks would be a guess: hooks run in list order.
+fn replaced_beside_change<'a>(
+    common: &[&str],
+    b: &Config<'a>,
+    o: &Config<'a>,
+    t: &Config<'a>,
+) -> bool {
+    let gaps = |c: &Config<'a>| -> Vec<Vec<&'a str>> {
+        c.blocks
+            .split(|x| common.contains(&x.url))
+            .map(|gap| gap.iter().map(|x| x.url).collect())
+            .collect()
+    };
+    let (b, o, t) = (gaps(b), gaps(o), gaps(t));
+    b.iter().zip(&o).zip(&t).any(|((b, o), t)| {
+        let replaced =
+            |s: &[&str]| s.iter().any(|u| !b.contains(u)) && b.iter().any(|u| !s.contains(u));
+        o != b && t != b && o != t && (replaced(o) || replaced(t))
+    })
 }
 
 /// The block for `url`.
@@ -803,6 +843,152 @@ repos:
         );
         assert!(merge(BASE, &removed, &bumped).is_conflict());
         assert!(merge(BASE, &bumped, &removed).is_conflict());
+    }
+
+    /// Both sides added repos a and c, in opposite orders: git's conflict,
+    /// not a clean merge in our order.
+    #[test]
+    fn repos_added_in_different_orders_conflict() {
+        let new_c = NEW_A.replace("com/a", "com/c").replace("id: a", "id: c");
+        let ours = format!("{BASE}{NEW_A}{new_c}");
+        let theirs = format!("{BASE}{new_c}{NEW_B}{NEW_A}");
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let got = driver(BASE, o, t);
+            assert!(got.conflicts() > 0, "{got:?}");
+            assert_eq!(got.text(), git(BASE, o, t).text);
+        }
+    }
+
+    /// Every way for each side to add some of three repos, in any order,
+    /// around two base repos: a clean merge has the order of both sides, or
+    /// is git's text.
+    #[test]
+    fn added_repos_keep_both_orders() {
+        fn grow(seq: &str, all: &mut Vec<String>) {
+            all.push(seq.to_owned());
+            let last = seq.chars().filter(|c| c.is_ascii_uppercase()).max();
+            for c in ('A'..='C').filter(|c| Some(*c) > last) {
+                for at in 0..=seq.len() {
+                    let mut next = seq.to_owned();
+                    next.insert(at, c);
+                    grow(&next, all);
+                }
+            }
+        }
+        let render = |seq: &str| {
+            let blocks = seq.chars().map(|c| {
+                format!("  - repo: https://x/{c}\n    rev: v1.0.0\n    hooks:\n      - id: {c}\n")
+            });
+            format!("repos:\n{}", blocks.collect::<String>())
+        };
+        let mut all = Vec::new();
+        grow("hk", &mut all);
+        assert_eq!(all.len(), 106);
+        let base = render("hk");
+        let (mut clean, mut refused) = (0, 0);
+        for x in &all {
+            for y in &all {
+                let (o, t) = (render(x), render(y));
+                let Structured::Clean(text) = merge(&base, &o, &t) else {
+                    assert_eq!(
+                        driver(&base, &o, &t).text(),
+                        git(&base, &o, &t).text,
+                        "{x} {y}"
+                    );
+                    refused += 1;
+                    continue;
+                };
+                let got = parse(&text).unwrap();
+                let got: String = got.blocks.iter().map(|b| &b.url[10..]).collect();
+                for side in [x, y] {
+                    let kept: String = got.chars().filter(|c| side.contains(*c)).collect();
+                    assert_eq!(&kept, side, "{x} {y}: {got}");
+                }
+                clean += 1;
+            }
+        }
+        // Neither outcome is the only one.
+        assert!(clean > 1000 && refused > 1000, "{clean} {refused}");
+    }
+
+    /// Each side changed another repo's URL: git's clean text, not one with
+    /// the first repo moved to the end.
+    #[test]
+    fn neighbouring_urls_changed() {
+        let [b, o, t] = fixture("neighbouring_urls_changed");
+        let want = fixture_file("neighbouring_urls_changed", "expected");
+        assert_eq!(git(&b, &o, &t).text, want);
+        assert_eq!(driver(&b, &o, &t), MergeOutcome::Clean(want.clone()));
+        assert_eq!(driver(&b, &t, &o), MergeOutcome::Clean(want));
+    }
+
+    /// Every way for each side to keep, rename, remove or add beside each of
+    /// four repos: a clean merge has the repos in the one order both sides
+    /// allow, or is git's text.
+    #[test]
+    fn renamed_repos_keep_their_place() {
+        const N: usize = 4;
+        // Per repo: 0 kept, 1 renamed, 2 removed, 3 kept with a new one after.
+        let render = |side: &str, edits: [usize; N]| {
+            let mut s = String::from("repos:\n");
+            let mut block = |name: &str, hook: usize| {
+                s.push_str(&format!(
+                    "  - repo: https://x/{name}\n    rev: v1.{hook}.0\n    hooks:\n      - id: h{hook}\n"
+                ))
+            };
+            for (i, e) in edits.into_iter().enumerate() {
+                match e {
+                    0 => block(&format!("r{i}"), i),
+                    1 => block(&format!("r{i}-{side}"), i),
+                    2 => {}
+                    _ => {
+                        block(&format!("r{i}"), i);
+                        block(&format!("new{i}-{side}"), i + N);
+                    }
+                }
+            }
+            s
+        };
+        let slots = |text: &str| -> Vec<usize> {
+            parse(text)
+                .unwrap()
+                .blocks
+                .iter()
+                .map(|x| {
+                    let i = x.url.find(|c: char| c.is_ascii_digit()).unwrap();
+                    let slot = 2 * x.url[i..i + 1].parse::<usize>().unwrap();
+                    slot + usize::from(x.url.contains("new"))
+                })
+                .collect()
+        };
+        let all =
+            |n: usize| -> [usize; N] { std::array::from_fn(|i| n / 4usize.pow(i as u32) % 4) };
+        let base = render("", [0; N]);
+        let (mut structured, mut renames) = (0, 0);
+        for x in 0..4usize.pow(N as u32) {
+            for y in 0..4usize.pow(N as u32) {
+                let (ex, ey) = (all(x), all(y));
+                let (o, t) = (render("ours", ex), render("theirs", ey));
+                let Structured::Clean(text) = merge(&base, &o, &t) else {
+                    // The driver's fallback for one rename on each side.
+                    let one = |e: [usize; N]| e.iter().sum::<usize>() == 1;
+                    if one(ex) && one(ey) {
+                        let lm = git(&base, &o, &t);
+                        assert_eq!(driver(&base, &o, &t).text(), lm.text, "{ex:?} {ey:?}");
+                        assert_eq!(lm.is_clean(), ex != ey, "{ex:?} {ey:?}");
+                        renames += 1;
+                    }
+                    continue;
+                };
+                let got = slots(&text);
+                assert!(got.is_sorted(), "{ex:?} {ey:?}\n{text}");
+                structured += 1;
+            }
+        }
+        // Not everything is refused; one rename on each side is, for the same
+        // repo or neighbours.
+        assert!(structured > 1000, "{structured}");
+        assert_eq!(renames, N + 2 * (N - 1));
     }
 
     #[test]

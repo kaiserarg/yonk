@@ -1,0 +1,14 @@
+{
+  "name": "yonk-dev",
+  "owner": {
+    "name": "Yonk contributors"
+  },
+  "description": "Yonk's own Claude Code marketplace: the plugin for semantic merge between parallel AI coding agents.",
+  "plugins": [
+    {
+      "name": "yonk",
+      "source": "./integrations/claude-plugin",
+      "description": "Function-by-function git merge for parallel agents: a skill, the yonk MCP server and radar hooks."
+    }
+  ]
+}

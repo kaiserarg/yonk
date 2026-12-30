@@ -45,9 +45,9 @@ inputs:
     required: false
     default: ""
   version:
-    description: Yonk release to install (e.g. 0.2.0), or `latest`.
+    description: Yonk release to install, or `latest` (the newest stable release; betas are skipped).
     required: false
-    default: latest
+    default: "0.0.1-beta.1"
   yonk-path:
     description: Use this yonk binary instead of installing a release (e.g. one built in the workflow).
     required: false

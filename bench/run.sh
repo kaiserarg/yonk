@@ -230,6 +230,8 @@ while IFS=$'\t' read -r name slug url commit language max_merges mode; do
       [ -n "$why" ] && args+=(--why)
     else
       args+=(--driver "$driver")
+      outer="$(bash "$here/tools.sh" driver-timeout "$tool" "${tool_args[@]}")"
+      [ -z "$outer" ] || args+=(--driver-timeout "$outer")
     fi
     echo "== $name: $tool: yonk ${args[*]}" >&2
     start="$(now)"

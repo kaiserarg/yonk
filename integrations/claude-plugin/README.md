@@ -31,11 +31,29 @@ yonk setup
 
 ## Install
 
-Once the plugin is listed in the official Claude plugin directory:
+This repository is its own plugin marketplace, `yonk-dev`. With Claude Code
+2.1.292 or later:
 
-```text
-/plugin install yonk@claude-plugins-official
+```bash
+claude plugin install yonk --marketplace kaiserarg/yonk
 ```
+
+With an older version:
+
+```bash
+claude plugin marketplace add kaiserarg/yonk
+claude plugin install yonk@yonk-dev
+```
+
+Updates come with `claude plugin update yonk@yonk-dev`, and only when `version`
+in the plugin's `plugin.json` has changed.
+
+Use the plugin or `yonk init --agent`, not both, for Claude Code.
+`yonk init --agent` already installs hooks, the skill and the MCP server in one
+repository. With both, the per-edit radar hook runs twice before each edit, so
+Claude is told about a claim twice, and the skill is listed twice. (Claude Code
+starts the MCP server only once.) The plugin is for having the radar, skill and
+server in every repository; it does not register the merge driver.
 
 Or load it straight from a checkout of this repository:
 

@@ -99,6 +99,7 @@ fn state() -> impl Strategy<Value = State> {
             log,
             urgent,
             titles: Default::default(),
+            actors: Default::default(),
         })
 }
 

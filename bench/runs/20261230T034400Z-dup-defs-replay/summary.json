@@ -1,0 +1,264 @@
+{
+ "total": {
+  "entries": 1354,
+  "files": 2965,
+  "git_clean": 2483,
+  "newly_conflicting": 1,
+  "newly_clean": 0,
+  "output_differs": 1,
+  "errors": 0,
+  "not_replayed": 0
+ },
+ "repos": {
+  "BerriAI/litellm": {
+   "entries": 98,
+   "not_replayed": [],
+   "files": 341,
+   "git_clean": 310,
+   "newly_conflicting": 1,
+   "newly_clean": 0,
+   "output_differs": 1,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 67,
+    "deleted on a side": 1,
+    "content changed on one side only": 1
+   }
+  },
+  "airbytehq/airbyte": {
+   "entries": 41,
+   "not_replayed": [],
+   "files": 108,
+   "git_clean": 48,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 10
+   }
+  },
+  "anthropics/claude-code-action": {
+   "entries": 53,
+   "not_replayed": [],
+   "files": 100,
+   "git_clean": 85,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 35
+   }
+  },
+  "apache/airflow": {
+   "entries": 46,
+   "not_replayed": [],
+   "files": 125,
+   "git_clean": 123,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 148,
+    "deleted on a side": 2
+   }
+  },
+  "calcom/cal.com": {
+   "entries": 80,
+   "not_replayed": [],
+   "files": 198,
+   "git_clean": 147,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "deleted on a side": 1,
+    "content changed on one side only": 2,
+    "same content on both sides": 7
+   }
+  },
+  "cline/cline": {
+   "entries": 33,
+   "not_replayed": [],
+   "files": 57,
+   "git_clean": 52,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 1
+   }
+  },
+  "continuedev/continue": {
+   "entries": 27,
+   "not_replayed": [],
+   "files": 16,
+   "git_clean": 12,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 5
+   }
+  },
+  "getsentry/sentry": {
+   "entries": 98,
+   "not_replayed": [],
+   "files": 195,
+   "git_clean": 156,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 18,
+    "deleted on a side": 1
+   }
+  },
+  "grafana/grafana": {
+   "entries": 98,
+   "not_replayed": [],
+   "files": 271,
+   "git_clean": 224,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 230
+   }
+  },
+  "home-assistant/core": {
+   "entries": 97,
+   "not_replayed": [],
+   "files": 199,
+   "git_clean": 177,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 24,
+    "deleted on a side": 2
+   }
+  },
+  "langchain-ai/langgraph": {
+   "entries": 22,
+   "not_replayed": [],
+   "files": 21,
+   "git_clean": 17,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 3
+   }
+  },
+  "microsoft/typescript-go": {
+   "entries": 98,
+   "not_replayed": [],
+   "files": 150,
+   "git_clean": 129,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {}
+  },
+  "microsoft/vscode": {
+   "entries": 98,
+   "not_replayed": [],
+   "files": 197,
+   "git_clean": 183,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {}
+  },
+  "microsoft/vscode-pull-request-github": {
+   "entries": 98,
+   "not_replayed": [],
+   "files": 114,
+   "git_clean": 91,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 67
+   }
+  },
+  "mlflow/mlflow": {
+   "entries": 98,
+   "not_replayed": [],
+   "files": 170,
+   "git_clean": 136,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 268,
+    "deleted on a side": 7
+   }
+  },
+  "prometheus/prometheus": {
+   "entries": 21,
+   "not_replayed": [],
+   "files": 22,
+   "git_clean": 22,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {}
+  },
+  "supabase/supabase": {
+   "entries": 98,
+   "not_replayed": [],
+   "files": 221,
+   "git_clean": 192,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 2
+   }
+  },
+  "temporalio/temporal": {
+   "entries": 98,
+   "not_replayed": [],
+   "files": 358,
+   "git_clean": 302,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 9
+   }
+  },
+  "vercel/next.js": {
+   "entries": 52,
+   "not_replayed": [],
+   "files": 102,
+   "git_clean": 77,
+   "newly_conflicting": 0,
+   "newly_clean": 0,
+   "output_differs": 0,
+   "errors": 0,
+   "skipped": {
+    "same content on both sides": 80
+   }
+  }
+ },
+ "failed": []
+}

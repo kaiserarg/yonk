@@ -1,0 +1,42 @@
+{
+  "block2": {
+    "license": "MIT",
+    "file": "objc2.txt",
+    "from": "https://raw.githubusercontent.com/madsmtm/objc2/b4167b582b2f75f9a1be75495c41b765344fd03c/LICENSE.md"
+  },
+  "dispatch2": {
+    "license": "Zlib OR Apache-2.0 OR MIT",
+    "file": "objc2.txt",
+    "from": "https://raw.githubusercontent.com/madsmtm/objc2/b4167b582b2f75f9a1be75495c41b765344fd03c/LICENSE.md"
+  },
+  "napi": {
+    "license": "MIT",
+    "file": "napi-rs.txt",
+    "from": "https://raw.githubusercontent.com/napi-rs/napi-rs/3aec61ffbbb72d9da45dbd2a7b84dfb8aef3836b/LICENSE"
+  },
+  "napi-sys": {
+    "license": "MIT",
+    "file": "napi-rs.txt",
+    "from": "https://raw.githubusercontent.com/napi-rs/napi-rs/3aec61ffbbb72d9da45dbd2a7b84dfb8aef3836b/LICENSE"
+  },
+  "objc2": {
+    "license": "MIT",
+    "file": "objc2.txt",
+    "from": "https://raw.githubusercontent.com/madsmtm/objc2/b4167b582b2f75f9a1be75495c41b765344fd03c/LICENSE.md"
+  },
+  "objc2-encode": {
+    "license": "MIT",
+    "file": "objc2.txt",
+    "from": "https://raw.githubusercontent.com/madsmtm/objc2/b4167b582b2f75f9a1be75495c41b765344fd03c/LICENSE.md"
+  },
+  "tree-sitter-java": {
+    "license": "MIT",
+    "file": "tree-sitter-java.txt",
+    "from": "https://raw.githubusercontent.com/tree-sitter/tree-sitter-java/94703d5a6bed02b98e438d7cad1136c01a60ba2c/LICENSE"
+  },
+  "tree-sitter-typescript": {
+    "license": "MIT",
+    "file": "tree-sitter-typescript.txt",
+    "from": "https://raw.githubusercontent.com/tree-sitter/tree-sitter-typescript/f975a621f4e7f532fe322e13c4f79495e0a7b2e7/LICENSE"
+  }
+}

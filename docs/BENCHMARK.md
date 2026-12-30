@@ -121,6 +121,127 @@ Generated from run `20261221T201354Z`, Yonk `c0f86749`, `yonk bench --limit 300`
 | **Total** | **5,989** | **849** | **284** | **97** | **0** | **0** | **4** | **1** |
 <!-- /bench-table -->
 
+## 2026-12-30: git, Yonk, weave and Mergiraf on all 19 agent-PR repos, conflicted files again, on main 21c0a1b3
+
+The per-file replay of the [2026-12-25 run](#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn), made again on Yonk main
+`21c0a1b3f1ec603cb46092cd4c36cc6c4350d13b`: every file git leaves conflicted in the 1,354
+entries of the corpus, each merged again with each tool. All 19 repos were replayed; the
+493 files are in 18 of them. **Yonk now removes the most conflicts, 237 (48%). Mergiraf
+removes 178 (36.1%) and weave 133 (26.9%).** Of the results read, Mergiraf has 20 false
+clean merges, weave 4 and Yonk none. Yonk's 2 unsure results are below, and so are the
+wrong merges Yonk is known to make or to have made.
+
+| Tool | Removed | Of 493 | Hand-checked | False clean, by hand | Unsure |
+|---|--:|--:|--:|--:|--:|
+| git | 0 | 0% | | | |
+| Yonk | 237 | 48% | 237 | 0 | 2 |
+| weave 0.7.1 | 133 | 26.9% | 122 | 4 | 0 |
+| Mergiraf 0.20.0 | 178 | 36.1% | 155 | 20 | 5 |
+
+- **Against the 2026-12-25 run.** Yonk went from 166 to 237: it newly removes 73 files and
+  now leaves 2 that it merged wrongly then, litellm `ad95a9a7cd0a` (`vertex_ai.py`) and
+  vscode `613fe2ad5a63` (`agentService.ts`). Mergiraf leaves the same files as then. weave
+  removes 2 more, both `.mdx` files: `yonk setup` now gives `*.mdx` a merge attribute, so
+  each tool runs on them, where git's own merge left them before.
+- **Mergiraf and weave still merge files that Yonk leaves**: 34 files that Mergiraf removes
+  and 20 that weave removes stay conflicted with Yonk. Yonk removes 93 files that Mergiraf
+  leaves and 124 that weave leaves.
+- **Hand-checked.** All 237 of Yonk's results were read: 73 newly, against base, ours and
+  theirs, and 164 by a verdict of the 2026-12-25 run, reused only because the bytes are the
+  same. All 73 new ones read as right. The 122 of weave and 155 of Mergiraf are verdicts of
+  that run on the same bytes; 11 of weave's results and 23 of Mergiraf's were not read, so
+  their false clean counts can be too low. The checker is Claude, working for Yonk. The new
+  verdicts are in `bench/runs/20261230T043347Z-agent-conflicts-19-repos/checks.json`, the
+  reused ones in `bench/runs/20261225T164533Z-agent-prs-19-repos/checks.json`.
+
+**Every wrong merge Yonk made.**
+
+- Among the 237 files it removes here, none was read as wrong. 2 are unsure:
+
+| Tool | Verdict | Repo and merge | File | Why |
+|---|---|---|---|---|
+| Yonk | unsure | airbytehq/airbyte `6e07803ba696` | `airbyte-cdk/bulk/core/load/changelog.md` | both rows kept, but both PRs took version 1.0.5, so the changelog lists it twice |
+| Yonk | unsure | mlflow/mlflow `20e6e109ed68` | `.github/workflows/docs.yml` | both sides added the workflow; nothing is lost and it is valid, but its two jobs run the same lint twice |
+
+- The 2026-12-25 build merged 2 files of this corpus wrongly: litellm `ad95a9a7cd0a` and
+  vscode `613fe2ad5a63`. Both are left in conflict here.
+- Open when [last replayed](#2026-12-30-the-open-wrong-clean-merges-replayed-on-main-cd3e0519),
+  on the older main `cd3e0519`, and not replayed again on this build: temporal
+  `7d9a9c94209c` (`tasks_test.go`, which git merges wrongly too, so this replay does not
+  cover it) and, on human merges, flask `daca74d93a0e`, where git conflicts and Yonk does
+  not.
+- The weave and Mergiraf false clean and unsure results are on the same files with the same
+  bytes as in the [2026-12-25 table](#false-clean-and-unsure-results-on-the-19-repos).
+
+**What this run can't see.**
+
+- Only files git leaves conflicted were merged. It does not show a conflict a tool adds
+  over git, or a wrong merge in a file git merges cleanly. The full bench was not run again.
+- Each file was merged in a small repo that holds only the files both sides changed, so a
+  break that depends on a file one side changed is not visible.
+- `yonk check` was not run on this build. Nothing read was compiled or type-checked, beyond
+  a Python parse and one `node --check`, and no real `git merge` of the two heads was made.
+- No time is measured. One Yonk result, `test_mcp_oauth_flows.py` of litellm
+  `b82650d05561`, took 453 seconds in its small repo, against 1 second for the three files
+  outside a repo. The full bench stops a driver after 90 seconds, so it would count a
+  conflict there.
+
+**How it was run.** `agent_conflicts_replay.py` on `bench/agent-prs/corpus.toml`, with
+`cargo build --release -p yonk --locked` of the commit above (sha256 `7270096002ce`), git
+2.43.0, weave-driver 0.7.1 and Mergiraf 0.20.0 with a limit of 60 seconds a file. The
+records are in `bench/runs/20261230T043347Z-agent-conflicts-19-repos/replay.json`:
+
+```bash
+python3 -I bench/runs/agent_pairs_replay.py corpus --out CORPUS
+python3 -I bench/runs/agent_conflicts_replay.py --config CORPUS --work WORK \
+  --yonk PATH --weave PATH --mergiraf PATH --out replay.json
+```
+
+## 2026-12-30: the open wrong clean merges, replayed on main cd3e0519
+
+Four merges were replayed with a release build of main
+`cd3e051951382faec1408efc69d0d16fc490ca8f`, each as a real `git merge` in both side orders,
+first with Yonk and then with git alone. One wrong merge is open where git conflicts and
+Yonk does not, and one more that git gets wrong too.
+
+| Merge | File | git alone | Yonk, both side orders | Yonk's result |
+|---|---|---|---|---|
+| pallets/flask `daca74d93a0e` | `tests/test_basic.py` | conflict | merged, same bytes | wrong, still open |
+| BerriAI/litellm `ad95a9a7cd0a` | `litellm/types/llms/vertex_ai.py` | conflict | conflict | right, closed |
+| BerriAI/litellm `906ed3cad5cf` | `tests/e2e/proxy_client.py` | merged, wrong | conflict | right, closed |
+| temporalio/temporal `7d9a9c94209c` | `chasm/lib/callback/tasks_test.go` | merged, wrong | merged, git's bytes | wrong, still open |
+
+- **flask, open.** The result imports `request_ctx` (line 23) and uses it on 8 more lines
+  (251 to 273: `assert not request_ctx._session.accessed`). The human merge has
+  `app_ctx` on each of them and no `request_ctx` at all.
+- **Two false clean merges are closed.** litellm `ad95a9a7cd0a` and `906ed3cad5cf` now
+  conflict in both side orders. In `vertex_ai.py` Yonk keeps 6 conflicts, among them
+  `FunctionResponsePartType`, which one side defines with
+  `media_resolution: ReadOnly[Literal["low", "medium", "high"]]` and the other on a new
+  base class with `media_resolution: ReadOnly[Mapping[str, str]]`. In `proxy_client.py`,
+  which git alone merges with no marker and two of each of `class Converged` and
+  `def await_converged`, Yonk keeps 12 conflicts, the first on `Converged`.
+
+The one that git gets wrong too, and that Yonk repeats:
+
+| Tool | Verdict | Merge | File | What is wrong |
+|---|---|---|---|---|
+| Yonk | false clean | temporalio/temporal `7d9a9c94209c` | `chasm/lib/callback/tasks_test.go` | one side's four new test cases (lines 665 to 710: `invalid-component-ref` and three `cross-namespace-*`) lack the `wantDeliveryOutcome` field that the other side now asserts for every case (line 897), so they fail |
+
+- **How it was run.** Clones from GitHub, `yonk setup` with its lines moved to
+  `.git/info/attributes`, git 2.43, on 4 CPUs. The heads of each merge are in the
+  `corpus.toml` of its agent-PR run, under `bench/runs/`; flask's are the parents of its
+  merge commit. In each clone, with `A` and `B` the two heads, then the other way round:
+
+  ```bash
+  git checkout -f --detach A && git merge --no-commit --no-ff B
+  git diff --name-only --diff-filter=U    # the files left in conflict
+  ```
+
+  For git alone, the same with `.git/info/attributes` moved away.
+- Only these four merges were replayed. The tables below keep what their own builds did,
+  and `bench/conflicts/status.json` was not saved again.
+
 ## 2026-12-29: vscode 613fe2ad5a63 now conflicts like git (bead yonk-5upw9)
 
 That one merge was replayed with a release build of main `4a0bf200`, which has the
@@ -162,8 +283,8 @@ repo no earlier run reached.
 - **How the files were merged.** Each file was merged again with each tool as git's
   merge driver, in a small repo that holds the files both sides changed
   (`bench/runs/agent_conflicts_replay.py`). This is not the full bench: it does not show
-  conflicts a tool adds over git, or time. The full bench ran on 16 repos, below, and
-  leaves the same files conflicted for every tool, but for one that Mergiraf ran out of
+  conflicts a tool adds over git, or time. The full bench ran on 19 repos, below, and
+  leaves the same files conflicted for every tool, but for two that Mergiraf ran out of
   time on.
 - **Why it can be trusted.** On the 17 repos of the two earlier runs, the build of those
   runs gives the same state here for all 414 files and the same bytes for all 93 of
@@ -183,7 +304,7 @@ repo no earlier run reached.
   alarms. 88 of the true ones say that both sides edited the same thing, and nothing wrong
   was found in the merged code; 1 is the call to a deleted method in vscode
   `613fe2ad5a63`; and 7 point at a wrong clean merge that git makes too, in two pairs that
-  no table here counts, because Yonk solves neither file: temporal `7d9a9c94209c`
+  the replay does not cover, because git leaves neither file conflicted: temporal `7d9a9c94209c`
   (`tasks_test.go`: one side's new test cases lack the fields the other side now asserts)
   and litellm `906ed3cad5cf` (`proxy_client.py`: both sides add helpers of the same
   names). Each false alarm is a deleted name matched with an unrelated one spelled the
@@ -299,37 +420,65 @@ have too:
 
 ### The full bench, on the repos that finished
 
-`bench/run.sh` over every entry, with the same binaries, in four sets of runs: one of 7
-repos with this run, and three later ones (`bench/runs/agent-prs-19-full-a/`, `-b/` and
-`-c/`) of 9 more. It finished 16 repos (1,060 entries, 0 skipped) for all three tools:
-airbytehq/airbyte, anthropics/claude-code-action, apache/airflow, calcom/cal.com,
-cline/cline, continuedev/continue, grafana/grafana, home-assistant/core,
-langchain-ai/langgraph, microsoft/typescript-go, microsoft/vscode-pull-request-github,
+`bench/run.sh` over every entry, with the same binaries, in seven sets of runs: one of 7
+repos with this run, and six later ones of 12 more (`bench/runs/agent-prs-19-full-a/`,
+`-b/`, `-c/`, `-vscode/`, `-sentry/` and `-litellm/`). It finished 19 repos (1,354
+entries, 0 skipped) for all three tools: airbytehq/airbyte, anthropics/claude-code-action,
+apache/airflow, BerriAI/litellm, calcom/cal.com, cline/cline, continuedev/continue,
+getsentry/sentry, grafana/grafana, home-assistant/core, langchain-ai/langgraph,
+microsoft/typescript-go, microsoft/vscode, microsoft/vscode-pull-request-github,
 mlflow/mlflow, prometheus/prometheus, supabase/supabase, temporalio/temporal,
 vercel/next.js. Every conflicted file was merged a second time in the full clone, and the
-same files stayed conflicted, but for one.
-**Mergiraf's number in this table is one too low for its merging**: in the first run its
-10-second limit stopped it on `package-lock.json` in cline `fc576a26b2e5`, which it
-merges in the replay and merged in the older runs.
+same files stayed conflicted, but for two.
+**Mergiraf's number in this table is two too low for its merging**: its 10-second limit
+stopped it on `package-lock.json` in cline `fc576a26b2e5`, which it merges in the replay
+and merged in the older runs, and on `litellm/proxy/_lazy_openapi_snapshot.json` in litellm
+`7e1f17b50318`, a 1.4 MB file that it merged in about 11 seconds when run alone.
 
 | Tool | Git conflicts | Removed | Added over git | Caught breaks | Flagged by `yonk check` | Driver errors |
 |---|--:|--:|--:|--:|--:|--:|
-| Yonk | 407 | 134 | 6 | 4 | 0 | 0 |
-| weave 0.7.1 | 407 | 108 | 41 | 3 | 3 | 0 |
-| Mergiraf 0.20.0 | 407 | 141 | 0 | 0 | 6 | 0 |
+| Yonk | 493 | 166 | 11 | 4 | 1 | 0 |
+| weave 0.7.1 | 493 | 131 | 52 | 3 | 3 | 0 |
+| Mergiraf 0.20.0 | 493 | 176 | 3 | 0 | 9 | 0 |
 
-In the 9 repos run later, Yonk adds 3 conflicts over git and catches 4 breaks where
+In the 12 repos run later, Yonk adds 8 conflicts over git and catches 4 breaks where
 git's clean result is broken. The 4 caught breaks are real imports dropped by one side and
-used by the other. Of the 3 added conflicts, one is in supabase's `pnpm-lock.yaml`, where
-git's clean file is broken too; one is in mlflow's `uv.lock`, where git's file is right;
-and one is in grafana's `driver.go`, where git's result reads as right. The added conflicts
-and caught breaks were read, not compiled. The reasons are in the README or `notes.json`
-of each later run. The 6 results of Mergiraf and 3 of weave that `yonk check` flags were
-all read: one of weave's is right, and the other 8 are false clean merges.
+used by the other. Of the 8 added conflicts:
+
+- One is in supabase's `pnpm-lock.yaml`, where git's clean file is broken too; one is in
+  mlflow's `uv.lock`, where git's file is right; and one is in grafana's `driver.go`, where
+  git's result reads as right.
+- One is in vscode's `chatAttachmentWidgets.ts` (`67230196c5c9`), a false conflict: one
+  side adds a click handler where the other adds an `ariaLabel` line, and git's file keeps
+  both.
+- Four are in litellm, all false conflicts: `router_rust/core.py` twice (`2be01c302118`,
+  `696ca57bbdfd`), where one side moves a function's body and the other edits lines that
+  git keeps in it; `proxy_server.py` (`1a5e82f320a4`), where git's file holds both edits;
+  and `uv.lock` (`3192cd609e2c`), where git's file is the union.
+- sentry adds none for Yonk, and the three newest runs have no caught break.
+
+The added conflicts and caught breaks were read, not compiled. The reasons are in the
+README or `notes.json` of each later run.
+
+The rivals' added conflicts in vscode, sentry and litellm were read too. weave has 11:
+six in vscode, two in sentry and three in litellm. Mergiraf has 3, one in each. All read as
+false conflicts but one of each, where **weave and Mergiraf are right to conflict**: litellm
+`906ed3cad5cf` (`tests/e2e/proxy_client.py`). Both sides add the same classes, functions
+and a method, and the file that git and Yonk merge clean defines each twice, so one side's
+call reaches the other side's `await_converged_everywhere`, which takes other arguments.
+Yonk reports duplicate definitions there but exits 0. The bench did not suspect it, and no
+column above counts it against git or Yonk.
+
+The 9 results of Mergiraf, 3 of weave and 1 of Yonk that `yonk check` flags were all read:
+one of weave's is right, and the other 12 are false clean merges. Two of Mergiraf's are in
+sentry, `test_calculations.py` (`461c234fc896`) and `metricPanel/index.tsx`
+(`e8a4ee5da110`), where its file uses names whose imports it dropped. Yonk's and one of
+Mergiraf's are the known vscode `613fe2ad5a63`.
 
 "Removed" here is a count, not a verdict: the hand checks are those of the replay, above.
-In the later runs, git and Yonk merge 3 files cleanly, to different bytes. Base, ours,
-theirs and both results were read (`bench/runs/agent-prs-19-later-clean-diffs.json`), not compiled:
+In the later runs, git and Yonk merge 4 files cleanly, to different bytes. Base, ours,
+theirs and both results were read (`bench/runs/agent-prs-19-later-clean-diffs.json`, and vscode's in
+`bench/runs/agent-prs-19-full-vscode/clean-diffs.json`), not compiled:
 
 - `handlePaymentSuccess.ts` in `34b030efe76e`: both sides added the `safeStringify`
   import. git keeps it twice, a duplicate identifier; Yonk keeps it once, and the other
@@ -341,29 +490,31 @@ theirs and both results were read (`bench/runs/agent-prs-19-later-clean-diffs.js
 - `go.mod` in `8e564fa11862`: the same requirements in both. git leaves one new indirect
   requirement on its own `require` line at the end, Yonk moves it into the block of
   indirect ones.
+- `chatWidget.ts` in `6cbbb9e415d8`: the same lines in both, two in other places. Yonk
+  leaves the lifecycle import, with the name one side added, where the base had it, and
+  puts that side's new field after the other side's two. Neither changes what runs.
 
-Not in the full bench:
-
-- BerriAI/litellm: time limit: not started. One of its merges takes over 4 minutes to check. The older build has a full bench of it, in [its own section](#2026-12-25-berriailitellm-added-to-the-agent-pr-run-bead-yonk-l9lm5).
-- getsentry/sentry: time limit: stopped during its pairs, and its landed merges were not started.
-- microsoft/vscode: time limit: not started.
+Nothing is left out of the full bench: every entry of the corpus, landed merges and pairs,
+finished for all three tools.
+litellm also has a full bench on an older build, in
+[its own section](#2026-12-25-berriailitellm-added-to-the-agent-pr-run-bead-yonk-l9lm5).
 
 By kind and file type. "Code" is TypeScript/JavaScript, Python and Go.
 
 | Files | Tool | Git conflicts | Removed | Added over git | Caught breaks | Flagged by `yonk check` |
 |---|---|--:|--:|--:|--:|--:|
-| all | yonk | 407 | 134 | 6 | 4 | 0 |
-| all | weave | 407 | 108 | 41 | 3 | 3 |
-| all | mergiraf | 407 | 141 | 0 | 0 | 6 |
+| all | yonk | 493 | 166 | 11 | 4 | 1 |
+| all | weave | 493 | 131 | 52 | 3 | 3 |
+| all | mergiraf | 493 | 176 | 3 | 0 | 9 |
 | merges | yonk | 26 | 3 | 0 | 1 | 0 |
 | merges | weave | 26 | 11 | 6 | 0 | 0 |
-| merges | mergiraf | 26 | 4 | 0 | 0 | 2 |
-| pairs | yonk | 381 | 131 | 6 | 3 | 0 |
-| pairs | weave | 381 | 97 | 35 | 3 | 3 |
-| pairs | mergiraf | 381 | 137 | 0 | 0 | 4 |
-| code | yonk | 252 | 91 | 2 | 4 | 0 |
-| code | weave | 252 | 88 | 34 | 3 | 3 |
-| code | mergiraf | 252 | 121 | 0 | 0 | 6 |
+| merges | mergiraf | 26 | 4 | 1 | 0 | 2 |
+| pairs | yonk | 467 | 163 | 11 | 3 | 1 |
+| pairs | weave | 467 | 120 | 46 | 3 | 3 |
+| pairs | mergiraf | 467 | 172 | 2 | 0 | 7 |
+| code | yonk | 330 | 119 | 6 | 4 | 1 |
+| code | weave | 330 | 110 | 45 | 3 | 3 |
+| code | mergiraf | 330 | 155 | 3 | 0 | 9 |
 
 Why Yonk leaves files that a rival merges, in these repos. The last three columns count
 only the merged results that have a verdict in the replay's `checks.json`, which holds a
@@ -371,15 +522,15 @@ part of weave's and Mergiraf's:
 
 | Why Yonk leaves it | Files | weave merges | Mergiraf merges | Checked right | False clean | Unsure |
 |---|--:|--:|--:|--:|--:|--:|
-| same_entity_both_sides | 25 | 6 | 24 | 11 | 4 | 0 |
-| toplevel_region | 13 | 7 | 12 | 8 | 6 | 0 |
+| same_entity_both_sides | 37 | 8 | 35 | 18 | 6 | 2 |
+| toplevel_region | 14 | 8 | 13 | 10 | 6 | 0 |
 | same_entity_both_sides / nested_insert | 7 | 7 | 2 | 7 | 2 | 0 |
 | crossfile_kept | 5 | 1 | 4 | 3 | 2 | 0 |
 | structured_clash / json_config | 5 | 3 | 2 | 3 | 1 | 0 |
+| delete_vs_edit | 4 | 0 | 4 | 2 | 1 | 1 |
+| parse_error | 3 | 2 | 1 | 1 | 1 | 0 |
 | same_entity_both_sides / both_inserted | 3 | 3 | 0 | 2 | 0 | 0 |
-| parse_error | 2 | 1 | 1 | 1 | 1 | 0 |
 | structured_clash / gha_pins | 2 | 0 | 2 | 1 | 0 | 0 |
-| delete_vs_edit | 1 | 0 | 1 | 1 | 0 | 0 |
 | structured_clash / requirements | 1 | 1 | 0 | 1 | 0 | 0 |
 | structured_clash / toml_config | 1 | 0 | 1 | 0 | 0 | 1 |
 
@@ -396,10 +547,10 @@ files: 32 right, 70 conflict and 1 wrong, the known vscode `613fe2ad5a63`.
 
 The data is in `bench/runs/20261225T164533Z-agent-prs-19-repos/`: `replay.json` (which
 tools leave each file, and the hash of each clean result), `checks.json`,
-`clean-diffs.json`, `rules.json`, and the first 7 repos of the full bench. The other 9 are
-in `bench/runs/agent-prs-19-full-a/`, `-b/` and `-c/`. The test
+`clean-diffs.json`, `rules.json`, and the first 7 repos of the full bench. The other 12 are
+in `bench/runs/agent-prs-19-full-a/`, `-b/`, `-c/`, `-vscode/`, `-sentry/` and `-litellm/`. The test
 `bench/runs/test_agent_prs_19_run.py` rebuilds these tables from the saved JSON; for the
-full bench it puts the four directories together and runs `bench/aggregate.py combine`.
+full bench it puts the seven directories together and runs `bench/aggregate.py combine`.
 
 ```bash
 D=bench/runs/20261225T164533Z-agent-prs-19-repos

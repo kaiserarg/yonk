@@ -1,0 +1,599 @@
+{
+ "max_batch": 1,
+ "run": 3,
+ "load_average_at_start": 1.08,
+ "test_runs": 18,
+ "runner_seconds": 44.0,
+ "seconds_first_enqueue_to_last_landing": 49.23,
+ "landed": [
+  1,
+  2,
+  3,
+  4,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  15,
+  17,
+  18,
+  19,
+  20,
+  21
+ ],
+ "sent_back": [
+  {
+   "pr": 14,
+   "reason": "PR #14 conflicts with main: src/flask/helpers.py",
+   "main": "d5c7692f981466fd18aa4e0f50c93cb840db07b2",
+   "git_merge_tree_conflicts": [
+    "src/flask/helpers.py"
+   ]
+  },
+  {
+   "pr": 16,
+   "reason": "PR #16 conflicts with main: src/flask/app.py, tests/test_request.py",
+   "main": "b61054a16f1a5d9544b769799a6987d142438671",
+   "git_merge_tree_conflicts": [
+    "src/flask/app.py",
+    "tests/test_request.py"
+   ]
+  }
+ ],
+ "not_landed_not_sent_back": [],
+ "final_main": "4c12fa630d7cfb26a695de4c5dd2a9c9a2a32912",
+ "final_main_tested_alone": {
+  "exit": 0,
+  "seconds": 2.624,
+  "summary": "497 passed, 2 skipped in 1.48s"
+ },
+ "changes": {
+  "1": {
+   "merge_commit": "81a7810b3300d35ce7f9dd393012f892b037eb49",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 11,
+   "added_lines_not_in_final_main": [
+    {
+     "file": "docs/config.rst",
+     "line": ".. versionadded:: 3.10",
+     "count": 1,
+     "removed_by": [
+      18
+     ]
+    },
+    {
+     "file": "src/flask/sansio/app.py",
+     "line": "            if \"OPTIONS\" not in methods and self.config[\"PROVIDE_AUTOMATIC_OPTIONS\"]:",
+     "count": 1,
+     "removed_by": [
+      18
+     ]
+    }
+   ]
+  },
+  "2": {
+   "merge_commit": "5523b09b3f83d70d6c973cd99f9eae865d66a6a1",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 26,
+   "added_lines_not_in_final_main": []
+  },
+  "3": {
+   "merge_commit": "44534e3a85581dc6b7818ee733ee3e7321689067",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 67,
+   "added_lines_not_in_final_main": [
+    {
+     "file": "src/flask/app.py",
+     "line": "            return open(path, mode)",
+     "count": 1,
+     "removed_by": [
+      4
+     ]
+    },
+    {
+     "file": "src/flask/blueprints.py",
+     "line": "            return open(path, mode)",
+     "count": 1,
+     "removed_by": [
+      4
+     ]
+    }
+   ]
+  },
+  "4": {
+   "merge_commit": "50de7bd4e0f473395c53a071d998441842ede08f",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 22,
+   "added_lines_not_in_final_main": [
+    {
+     "file": "pyproject.toml",
+     "line": "include = [\"src/flask\", \"tests/typing\"]",
+     "count": 1,
+     "removed_by": [
+      9
+     ]
+    }
+   ]
+  },
+  "6": {
+   "merge_commit": "3f1bc289ea1cbcd6cb612167f8fde61c704d0855",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 182,
+   "added_lines_not_in_final_main": []
+  },
+  "7": {
+   "merge_commit": "c2a5a5181c0b2927d6efce26c5b1c21f3111dc96",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 62,
+   "added_lines_not_in_final_main": []
+  },
+  "8": {
+   "merge_commit": "876834b7e630bb7f0ded9704fceeeaaadb5c8cdb",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 78,
+   "added_lines_not_in_final_main": []
+  },
+  "9": {
+   "merge_commit": "cae0f149b1aa29284cee96f224f0ff628feb018e",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 152,
+   "added_lines_not_in_final_main": []
+  },
+  "10": {
+   "merge_commit": "3efc4e88e6eac61df07c326dddb02244cdd05e80",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 81,
+   "added_lines_not_in_final_main": []
+  },
+  "11": {
+   "merge_commit": "55609968b23954d5c86af625fd8f3310cea97510",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 336,
+   "added_lines_not_in_final_main": []
+  },
+  "12": {
+   "merge_commit": "455d9ea0198a2625cd990c44495ba278c677edc1",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 14,
+   "added_lines_not_in_final_main": []
+  },
+  "13": {
+   "merge_commit": "d5c7692f981466fd18aa4e0f50c93cb840db07b2",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 51,
+   "added_lines_not_in_final_main": []
+  },
+  "15": {
+   "merge_commit": "b61054a16f1a5d9544b769799a6987d142438671",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 12,
+   "added_lines_not_in_final_main": []
+  },
+  "17": {
+   "merge_commit": "90cd8982c1a02b354271f90c79979164df1e12d1",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 127,
+   "added_lines_not_in_final_main": []
+  },
+  "18": {
+   "merge_commit": "dc50e0cda8ea6cedb5a4fc846608103fad438817",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 91,
+   "added_lines_not_in_final_main": []
+  },
+  "19": {
+   "merge_commit": "b631cda34a21f6072c8c18266147da0075f72104",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 18,
+   "added_lines_not_in_final_main": []
+  },
+  "20": {
+   "merge_commit": "036b7491d3c64e2904523f721b3ab5624dbb7de2",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 16,
+   "added_lines_not_in_final_main": []
+  },
+  "21": {
+   "merge_commit": "4c12fa630d7cfb26a695de4c5dd2a9c9a2a32912",
+   "head_is_ancestor_of_final_main": true,
+   "merge_applied_same_lines_as_pr": true,
+   "only_in_pr": [],
+   "only_in_merge": [],
+   "added_lines": 14,
+   "added_lines_not_in_final_main": []
+  }
+ },
+ "tests": [
+  {
+   "prs": [
+    1
+   ],
+   "base": "10409673d5e16dd735181320b1b795001685ad2d",
+   "candidate": "81a7810b3300d35ce7f9dd393012f892b037eb49",
+   "seconds": 2.375,
+   "exit": 0,
+   "summary": "482 passed, 2 skipped in 1.30s"
+  },
+  {
+   "prs": [
+    2
+   ],
+   "base": "81a7810b3300d35ce7f9dd393012f892b037eb49",
+   "candidate": "5523b09b3f83d70d6c973cd99f9eae865d66a6a1",
+   "seconds": 2.372,
+   "exit": 0,
+   "summary": "482 passed, 2 skipped in 1.29s"
+  },
+  {
+   "prs": [
+    3
+   ],
+   "base": "5523b09b3f83d70d6c973cd99f9eae865d66a6a1",
+   "candidate": "44534e3a85581dc6b7818ee733ee3e7321689067",
+   "seconds": 2.382,
+   "exit": 0,
+   "summary": "484 passed, 2 skipped in 1.31s"
+  },
+  {
+   "prs": [
+    4
+   ],
+   "base": "44534e3a85581dc6b7818ee733ee3e7321689067",
+   "candidate": "50de7bd4e0f473395c53a071d998441842ede08f",
+   "seconds": 2.404,
+   "exit": 0,
+   "summary": "484 passed, 2 skipped in 1.33s"
+  },
+  {
+   "prs": [
+    6
+   ],
+   "base": "50de7bd4e0f473395c53a071d998441842ede08f",
+   "candidate": "3f1bc289ea1cbcd6cb612167f8fde61c704d0855",
+   "seconds": 2.404,
+   "exit": 0,
+   "summary": "485 passed, 2 skipped in 1.31s"
+  },
+  {
+   "prs": [
+    7
+   ],
+   "base": "3f1bc289ea1cbcd6cb612167f8fde61c704d0855",
+   "candidate": "c2a5a5181c0b2927d6efce26c5b1c21f3111dc96",
+   "seconds": 2.401,
+   "exit": 0,
+   "summary": "485 passed, 2 skipped in 1.32s"
+  },
+  {
+   "prs": [
+    8
+   ],
+   "base": "c2a5a5181c0b2927d6efce26c5b1c21f3111dc96",
+   "candidate": "876834b7e630bb7f0ded9704fceeeaaadb5c8cdb",
+   "seconds": 2.417,
+   "exit": 0,
+   "summary": "485 passed, 2 skipped in 1.32s"
+  },
+  {
+   "prs": [
+    9
+   ],
+   "base": "876834b7e630bb7f0ded9704fceeeaaadb5c8cdb",
+   "candidate": "cae0f149b1aa29284cee96f224f0ff628feb018e",
+   "seconds": 2.484,
+   "exit": 0,
+   "summary": "486 passed, 2 skipped in 1.38s"
+  },
+  {
+   "prs": [
+    10
+   ],
+   "base": "cae0f149b1aa29284cee96f224f0ff628feb018e",
+   "candidate": "3efc4e88e6eac61df07c326dddb02244cdd05e80",
+   "seconds": 2.447,
+   "exit": 0,
+   "summary": "489 passed, 2 skipped in 1.35s"
+  },
+  {
+   "prs": [
+    11
+   ],
+   "base": "3efc4e88e6eac61df07c326dddb02244cdd05e80",
+   "candidate": "55609968b23954d5c86af625fd8f3310cea97510",
+   "seconds": 2.543,
+   "exit": 0,
+   "summary": "489 passed, 2 skipped in 1.45s"
+  },
+  {
+   "prs": [
+    12
+   ],
+   "base": "55609968b23954d5c86af625fd8f3310cea97510",
+   "candidate": "455d9ea0198a2625cd990c44495ba278c677edc1",
+   "seconds": 2.435,
+   "exit": 0,
+   "summary": "489 passed, 2 skipped in 1.34s"
+  },
+  {
+   "prs": [
+    13
+   ],
+   "base": "455d9ea0198a2625cd990c44495ba278c677edc1",
+   "candidate": "d5c7692f981466fd18aa4e0f50c93cb840db07b2",
+   "seconds": 2.468,
+   "exit": 0,
+   "summary": "490 passed, 2 skipped in 1.37s"
+  },
+  {
+   "prs": [
+    15
+   ],
+   "base": "d5c7692f981466fd18aa4e0f50c93cb840db07b2",
+   "candidate": "b61054a16f1a5d9544b769799a6987d142438671",
+   "seconds": 2.528,
+   "exit": 0,
+   "summary": "491 passed, 2 skipped in 1.44s"
+  },
+  {
+   "prs": [
+    17
+   ],
+   "base": "b61054a16f1a5d9544b769799a6987d142438671",
+   "candidate": "90cd8982c1a02b354271f90c79979164df1e12d1",
+   "seconds": 2.47,
+   "exit": 0,
+   "summary": "491 passed, 2 skipped in 1.37s"
+  },
+  {
+   "prs": [
+    18
+   ],
+   "base": "90cd8982c1a02b354271f90c79979164df1e12d1",
+   "candidate": "dc50e0cda8ea6cedb5a4fc846608103fad438817",
+   "seconds": 2.451,
+   "exit": 0,
+   "summary": "495 passed, 2 skipped in 1.35s"
+  },
+  {
+   "prs": [
+    19
+   ],
+   "base": "dc50e0cda8ea6cedb5a4fc846608103fad438817",
+   "candidate": "b631cda34a21f6072c8c18266147da0075f72104",
+   "seconds": 2.486,
+   "exit": 0,
+   "summary": "497 passed, 2 skipped in 1.39s"
+  },
+  {
+   "prs": [
+    20
+   ],
+   "base": "b631cda34a21f6072c8c18266147da0075f72104",
+   "candidate": "036b7491d3c64e2904523f721b3ab5624dbb7de2",
+   "seconds": 2.467,
+   "exit": 0,
+   "summary": "497 passed, 2 skipped in 1.37s"
+  },
+  {
+   "prs": [
+    21
+   ],
+   "base": "036b7491d3c64e2904523f721b3ab5624dbb7de2",
+   "candidate": "4c12fa630d7cfb26a695de4c5dd2a9c9a2a32912",
+   "seconds": 2.465,
+   "exit": 0,
+   "summary": "497 passed, 2 skipped in 1.36s"
+  }
+ ],
+ "queue_log": [
+  {
+   "event": "landed",
+   "prs": [
+    1
+   ],
+   "commit": "81a7810b3300d35ce7f9dd393012f892b037eb49",
+   "base": "10409673d5e16dd735181320b1b795001685ad2d"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    2
+   ],
+   "commit": "5523b09b3f83d70d6c973cd99f9eae865d66a6a1",
+   "base": "81a7810b3300d35ce7f9dd393012f892b037eb49"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    3
+   ],
+   "commit": "44534e3a85581dc6b7818ee733ee3e7321689067",
+   "base": "5523b09b3f83d70d6c973cd99f9eae865d66a6a1"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    4
+   ],
+   "commit": "50de7bd4e0f473395c53a071d998441842ede08f",
+   "base": "44534e3a85581dc6b7818ee733ee3e7321689067"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    6
+   ],
+   "commit": "3f1bc289ea1cbcd6cb612167f8fde61c704d0855",
+   "base": "50de7bd4e0f473395c53a071d998441842ede08f"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    7
+   ],
+   "commit": "c2a5a5181c0b2927d6efce26c5b1c21f3111dc96",
+   "base": "3f1bc289ea1cbcd6cb612167f8fde61c704d0855"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    8
+   ],
+   "commit": "876834b7e630bb7f0ded9704fceeeaaadb5c8cdb",
+   "base": "c2a5a5181c0b2927d6efce26c5b1c21f3111dc96"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    9
+   ],
+   "commit": "cae0f149b1aa29284cee96f224f0ff628feb018e",
+   "base": "876834b7e630bb7f0ded9704fceeeaaadb5c8cdb"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    10
+   ],
+   "commit": "3efc4e88e6eac61df07c326dddb02244cdd05e80",
+   "base": "cae0f149b1aa29284cee96f224f0ff628feb018e"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    11
+   ],
+   "commit": "55609968b23954d5c86af625fd8f3310cea97510",
+   "base": "3efc4e88e6eac61df07c326dddb02244cdd05e80"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    12
+   ],
+   "commit": "455d9ea0198a2625cd990c44495ba278c677edc1",
+   "base": "55609968b23954d5c86af625fd8f3310cea97510"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    13
+   ],
+   "commit": "d5c7692f981466fd18aa4e0f50c93cb840db07b2",
+   "base": "455d9ea0198a2625cd990c44495ba278c677edc1"
+  },
+  {
+   "event": "ejected",
+   "pr": 14,
+   "reason": "PR #14 conflicts with main: src/flask/helpers.py"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    15
+   ],
+   "commit": "b61054a16f1a5d9544b769799a6987d142438671",
+   "base": "d5c7692f981466fd18aa4e0f50c93cb840db07b2"
+  },
+  {
+   "event": "ejected",
+   "pr": 16,
+   "reason": "PR #16 conflicts with main: src/flask/app.py, tests/test_request.py"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    17
+   ],
+   "commit": "90cd8982c1a02b354271f90c79979164df1e12d1",
+   "base": "b61054a16f1a5d9544b769799a6987d142438671"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    18
+   ],
+   "commit": "dc50e0cda8ea6cedb5a4fc846608103fad438817",
+   "base": "90cd8982c1a02b354271f90c79979164df1e12d1"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    19
+   ],
+   "commit": "b631cda34a21f6072c8c18266147da0075f72104",
+   "base": "dc50e0cda8ea6cedb5a4fc846608103fad438817"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    20
+   ],
+   "commit": "036b7491d3c64e2904523f721b3ab5624dbb7de2",
+   "base": "b631cda34a21f6072c8c18266147da0075f72104"
+  },
+  {
+   "event": "landed",
+   "prs": [
+    21
+   ],
+   "commit": "4c12fa630d7cfb26a695de4c5dd2a9c9a2a32912",
+   "base": "036b7491d3c64e2904523f721b3ab5624dbb7de2"
+  }
+ ]
+}

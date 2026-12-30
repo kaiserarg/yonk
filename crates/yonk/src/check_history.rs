@@ -57,10 +57,10 @@ const MAY_READ: [&str; 22] = [
 const NOTE: &str = "A finding is what the check reports when the two sides are merged again. \
                     It is not proof that main broke.";
 
-const NO_PARENT: &str = "root commit: nothing to compare it with";
-const SHALLOW_PARENT: &str =
+pub(crate) const NO_PARENT: &str = "root commit: nothing to compare it with";
+pub(crate) const SHALLOW_PARENT: &str =
     "its parents are cut off by the shallow clone (get them with `git fetch --unshallow`)";
-const SHALLOW_BASE: &str =
+pub(crate) const SHALLOW_BASE: &str =
     "its merge base may be cut off by the shallow clone (get it with `git fetch --unshallow`)";
 const OCTOPUS: &str = "a merge of more than two branches";
 const NO_NUMBER: &str = "one parent and no `(#N)` at the end of the title: \
@@ -72,10 +72,7 @@ const ALL_CONFLICTS: &str = "every changed file conflicts when merged again";
 const NO_FILES: &str = "no text file changed";
 
 pub fn run(n: u32, repo: Option<&Path>, strict: bool, as_json: bool) -> Result<ExitCode> {
-    // Before any git call, for every git this process starts. Git before 2.45
-    // doesn't know the first; the second stops the fetch itself.
-    std::env::set_var("GIT_NO_LAZY_FETCH", "1");
-    std::env::set_var("GIT_ALLOW_PROTOCOL", "none");
+    stay_offline();
     let history = match replay(n, repo.unwrap_or(Path::new("."))) {
         Ok(h) => h,
         Err(err) => {
@@ -100,12 +97,20 @@ pub fn run(n: u32, repo: Option<&Path>, strict: bool, as_json: bool) -> Result<E
     Ok(ExitCode::from(if stopped > 0 { EXIT_FOUND } else { 0 }))
 }
 
+/// Keep git off the network. Call it before any git call: it counts for every
+/// git this process starts. Git before 2.45 doesn't know the first; the second
+/// stops the fetch itself.
+pub(crate) fn stay_offline() {
+    std::env::set_var("GIT_NO_LAZY_FETCH", "1");
+    std::env::set_var("GIT_ALLOW_PROTOCOL", "none");
+}
+
 /// One first-parent commit.
 #[derive(Debug, PartialEq)]
-struct Change {
-    commit: String,
-    parents: Vec<String>,
-    title: String,
+pub(crate) struct Change {
+    pub(crate) commit: String,
+    pub(crate) parents: Vec<String>,
+    pub(crate) title: String,
 }
 
 /// What became of one change.
@@ -157,8 +162,15 @@ struct Clone<'a> {
 
 fn replay(n: u32, repo: &Path) -> Result<History> {
     git(repo, &["rev-parse", "--git-dir"])?;
-    let shallow = git(repo, &["rev-parse", "--is-shallow-repository"])?.trim() == "true";
-    let changes = list_changes(repo, n)?;
+    let shallow = is_shallow(repo)?;
+    // No commit check here: a HEAD that names a missing commit is an error
+    // below, not an empty history.
+    let born = output(repo, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+    let changes = if born.status.success() {
+        list_changes(repo, "HEAD", n)?
+    } else {
+        Vec::new() // A branch without a commit.
+    };
     let clone = Clone {
         repo,
         shallow,
@@ -173,8 +185,12 @@ fn replay(n: u32, repo: &Path) -> Result<History> {
     })
 }
 
+pub(crate) fn is_shallow(repo: &Path) -> Result<bool> {
+    Ok(git(repo, &["rev-parse", "--is-shallow-repository"])?.trim() == "true")
+}
+
 /// Run git and return its output, whatever its exit code.
-fn output(repo: &Path, args: &[&str]) -> Result<Output> {
+pub(crate) fn output(repo: &Path, args: &[&str]) -> Result<Output> {
     Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -184,7 +200,7 @@ fn output(repo: &Path, args: &[&str]) -> Result<Output> {
         .context("running git (is it installed?)")
 }
 
-fn failure(args: &[&str], out: &Output) -> anyhow::Error {
+pub(crate) fn failure(args: &[&str], out: &Output) -> anyhow::Error {
     anyhow!(
         "git {} failed: {}",
         args.first().unwrap_or(&""),
@@ -204,17 +220,8 @@ fn is_partial(repo: &Path) -> Result<bool> {
     }
 }
 
-/// The last `n` first-parent commits of `HEAD`, newest first. None on a
-/// branch without a commit.
-fn list_changes(repo: &Path, n: u32) -> Result<Vec<Change>> {
-    // No commit check here: a HEAD that names a missing commit is an error
-    // below, not an empty history.
-    if !output(repo, &["rev-parse", "--verify", "--quiet", "HEAD"])?
-        .status
-        .success()
-    {
-        return Ok(Vec::new());
-    }
+/// The last `n` first-parent commits of `rev`, newest first.
+pub(crate) fn list_changes(repo: &Path, rev: &str, n: u32) -> Result<Vec<Change>> {
     let n = n.to_string();
     let args = [
         "rev-list",
@@ -223,7 +230,7 @@ fn list_changes(repo: &Path, n: u32) -> Result<Vec<Change>> {
         &n,
         "--encoding=UTF-8",
         "--format=%P%n%s",
-        "HEAD",
+        rev,
         "--",
     ];
     let out = output(repo, &args)?;
@@ -299,8 +306,8 @@ fn remote(repo: &Path) -> Result<String> {
     Ok(name.unwrap_or("<remote>").to_string())
 }
 
-/// Check every change, a few at a time, and keep their order.
-fn check_all(clone: &Clone, changes: Vec<Change>) -> Result<Vec<Row>> {
+/// Run `f` on every change, a few at a time, and keep their order.
+pub(crate) fn each<T: Send>(changes: &[Change], f: impl Fn(&Change) -> T + Sync) -> Result<Vec<T>> {
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(MAX_THREADS)
@@ -309,8 +316,7 @@ fn check_all(clone: &Clone, changes: Vec<Change>) -> Result<Vec<Row>> {
     let work = || {
         let mut done = Vec::new();
         while let Some(change) = changes.get(next.fetch_add(1, Ordering::Relaxed)) {
-            let result = guarded(|| check_change(clone, change));
-            done.push((change.commit.as_str(), result));
+            done.push((change.commit.as_str(), f(change)));
         }
         done
     };
@@ -322,10 +328,15 @@ fn check_all(clone: &Clone, changes: Vec<Change>) -> Result<Vec<Row>> {
         }
         Ok(())
     })?;
-    let mut parts: Vec<_> = Vec::with_capacity(changes.len());
-    for c in &changes {
-        parts.push(results.remove(c.commit.as_str()).context("a lost result")?);
-    }
+    changes
+        .iter()
+        .map(|c| results.remove(c.commit.as_str()).context("a lost result"))
+        .collect()
+}
+
+/// Check every change.
+fn check_all(clone: &Clone, changes: Vec<Change>) -> Result<Vec<Row>> {
+    let parts = each(&changes, |change| guarded(|| check_change(clone, change)))?;
     Ok(changes
         .into_iter()
         .zip(parts)
@@ -385,18 +396,12 @@ fn check_pair(
             return skip(REUSED);
         }
     }
-    if clone.shallow {
-        // Commits on one side only. One without a parent is where the clone
-        // was cut (or a root), so the real merge base may lie beyond it.
-        let range = format!("{base}...{head}");
-        let out = git(repo, &["rev-list", "--parents", &range, "--"])?;
-        if out.lines().any(|line| !line.contains(' ')) {
-            return skip(SHALLOW_BASE);
-        }
+    if clone.shallow && fork_cut_off(repo, base, head)? {
+        return skip(SHALLOW_BASE);
     }
     let ancestor =
         git(repo, &["merge-base", base, head]).context("the two sides have no common ancestor")?;
-    need_blobs(repo, ancestor.trim(), [base, head])?;
+    need_blobs(repo, ancestor.trim(), &[base, head])?;
     if clone.partial {
         need_tree(repo, base)?;
     }
@@ -415,6 +420,15 @@ fn check_pair(
     )
 }
 
+/// Whether a shallow clone may lack the point where two commits forked.
+pub(crate) fn fork_cut_off(repo: &Path, base: &str, head: &str) -> Result<bool> {
+    // Commits on one side only. One without a parent is where the clone
+    // was cut (or a root), so the real merge base may lie beyond it.
+    let range = format!("{base}...{head}");
+    let out = git(repo, &["rev-list", "--parents", &range, "--"])?;
+    Ok(out.lines().any(|line| !line.contains(' ')))
+}
+
 fn is_ancestor(repo: &Path, a: &str, b: &str) -> Result<bool> {
     let args = ["merge-base", "--is-ancestor", a, b];
     let out = output(repo, &args)?;
@@ -428,7 +442,7 @@ fn is_ancestor(repo: &Path, a: &str, b: &str) -> Result<bool> {
 /// Fail if the clone lacks a blob the check reads: [`check_refs`] would leave
 /// that file out. Asked of the object database itself, as `git diff` takes a
 /// file from the working tree when it can.
-fn need_blobs(repo: &Path, ancestor: &str, sides: [&str; 2]) -> Result<()> {
+pub(crate) fn need_blobs(repo: &Path, ancestor: &str, sides: &[&str]) -> Result<()> {
     let mut ids = BTreeSet::new();
     for side in sides {
         for entry in diff_raw(repo, ancestor, side, Renames::Off)? {
@@ -705,11 +719,11 @@ impl History {
     }
 }
 
-fn changes(n: usize) -> String {
+pub(crate) fn changes(n: usize) -> String {
     format!("{n} change{}", if n == 1 { "" } else { "s" })
 }
 
-fn short(id: &str) -> &str {
+pub(crate) fn short(id: &str) -> &str {
     id.get(..12).unwrap_or(id)
 }
 

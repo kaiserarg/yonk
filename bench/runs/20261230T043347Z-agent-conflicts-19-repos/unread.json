@@ -1,0 +1,513 @@
+[
+ {
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "607fc4d1bf883a9658c4d136a6392053d2456737",
+  "path": "ui/litellm-dashboard/src/components/EntityUsageExport/types.ts",
+  "why": "new",
+  "result_sha256": "f0458bdc0d7fc6efd2bfb7ad1b02f4bc728764a5095615738c359350619d12a8"
+ },
+ {
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "8b29f960d679c6a53e41540b57597da31d73796a",
+  "path": "litellm/llms/github_copilot/authenticator.py",
+  "why": "new",
+  "result_sha256": "30be754903a5aefe3a9ed1f2491ff6428e31a8dcaa4ca56fce19d253d58d8adc"
+ },
+ {
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "aef4f43ae72437cd77d5b4499d6c839cb8a3835d",
+  "path": "ui/litellm-dashboard/src/components/AIHub/ModelHubTable.tsx",
+  "why": "new",
+  "result_sha256": "4ad32bb2a749dc4e11b6cfbd0f58ce83c474c0fe817eb3a966ba918c364429ec"
+ },
+ {
+  "repo": "calcom/cal.com+pairs",
+  "merge": "54f1d3e95f199bb924f7bf012b644fd406f26019",
+  "path": "packages/features/ee/billing/service/billingProvider/IBillingProviderService.ts",
+  "why": "new",
+  "result_sha256": "46a46e0f321efb1e9633fb8e722a55c8dafead8768ef1577d71649f16b1a4aca"
+ },
+ {
+  "repo": "calcom/cal.com+pairs",
+  "merge": "54f1d3e95f199bb924f7bf012b644fd406f26019",
+  "path": "packages/features/ee/billing/service/billingProvider/StripeBillingService.ts",
+  "why": "new",
+  "result_sha256": "4d443973c4ad9617e6521b69c05846d092c3b633a66336a8f39ae6b4cd163125"
+ },
+ {
+  "repo": "calcom/cal.com+pairs",
+  "merge": "bb8b0fe351bf7a1565492bddc53bbee7eec6fd98",
+  "path": "packages/prisma/schema.prisma",
+  "why": "new",
+  "result_sha256": "402458d94d7af70287313b80f80699258cbce0e35c43763efc5993dfa0ccdaa9"
+ },
+ {
+  "repo": "calcom/cal.com+pairs",
+  "merge": "c9718fab687b0d8feff36a1b5bdf09128dd61743",
+  "path": "packages/features/bookings/lib/payment/handleNoShowFee.test.ts",
+  "why": "new",
+  "result_sha256": "0084a9f65ce650506d00abb8d74fea8da555b6973bc9b00c847e9d192d498931"
+ },
+ {
+  "repo": "calcom/cal.com+pairs",
+  "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+  "path": "apps/web/lib/apps/installation/[[...step]]/getServerSideProps.ts",
+  "why": "new",
+  "result_sha256": "28fa4e0be92fe6743cd3fa2b685c96cd3305d5a21e6f72630de0fee89cf9de2b"
+ },
+ {
+  "repo": "calcom/cal.com+pairs",
+  "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+  "path": "apps/web/modules/insights/views/insights-call-history-view.tsx",
+  "why": "new",
+  "result_sha256": "cfb2337e6a6bf689b5a638e4a6392323eaebce6541b5eee72ca5e8c4fd323f2b"
+ },
+ {
+  "repo": "calcom/cal.com+pairs",
+  "merge": "fb53fa4c3068a6c5457d7712b306dc3169873278",
+  "path": "apps/web/modules/shell/navigation/NavigationItem.tsx",
+  "why": "new",
+  "result_sha256": "3825de5d3424d47f0b3f5668a225db778d2dd48f9c1225ee8183a326340ee4d6"
+ },
+ {
+  "repo": "continuedev/continue+pairs",
+  "merge": "49754406b3d237a4b637c4cf5ed45fd2c5659a2a",
+  "path": "src/commands/chat.ts",
+  "why": "new",
+  "result_sha256": "9b39c2a0cf3828bc8a957f5590627b10f5b550398d5cdde10d4d7642059d583d"
+ },
+ {
+  "repo": "continuedev/continue+pairs",
+  "merge": "49754406b3d237a4b637c4cf5ed45fd2c5659a2a",
+  "path": "src/index.ts",
+  "why": "new",
+  "result_sha256": "bb8cec171830a8a1c3345d31b9744899853cae175c428e4ce93cb92335c3ae90"
+ },
+ {
+  "repo": "getsentry/sentry+pairs",
+  "merge": "348b1074db262f2a223a7bf15feccdf682eb727a",
+  "path": "static/app/views/performance/transactionSummary/transactionEvents/eventsTable.tsx",
+  "why": "new",
+  "result_sha256": "96fbbabd727236cb394745976943f9280d17ce3f6459ca42f1ddc63b8cb43123"
+ },
+ {
+  "repo": "getsentry/sentry+pairs",
+  "merge": "6ae80657268cc28d349c5740a74eaa1a0ed58a1a",
+  "path": "src/sentry/options/defaults.py",
+  "why": "new",
+  "result_sha256": "92297183865a473c94b76042209ec0994c6064d50a1f1f9f21b4059d4d6e66dd"
+ },
+ {
+  "repo": "getsentry/sentry+pairs",
+  "merge": "c5f7fbb2ed24f7914f26cd87cff15e8cd48a5c59",
+  "path": "src/sentry/dashboards/endpoints/organization_dashboard_details.py",
+  "why": "new",
+  "result_sha256": "9198877451338432a2eb5807a1311605db27faad70263b1e01669afc88781f98"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "0f9401de3ab5a0901bf3b54c4c07ef98c5ef6274",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "why": "new",
+  "result_sha256": "329ecd93f545a3f6c38533ba14426e4c19bf7635630fdc7a360e0728f6b7dfa3"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "37e0497df80060a1718ec0cf1135eebf4ababa66",
+  "path": "packages/grafana-runtime/src/internal/openFeature/openfeature-types.gen.d.ts",
+  "why": "new",
+  "result_sha256": "a9179dc46f73a45fd12a61084c074fb91623d9f33114d847f1e3bc81b9a208df"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "37e0497df80060a1718ec0cf1135eebf4ababa66",
+  "path": "packages/grafana-runtime/src/internal/openFeature/openfeature.gen.ts",
+  "why": "new",
+  "result_sha256": "1d2a49580851dc0d7c69724568cff7f8e3021156a6e21c93e429c649546463f9"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "37e0497df80060a1718ec0cf1135eebf4ababa66",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "why": "new",
+  "result_sha256": "2ce0e2a67dc0424ce54772fb5703bf8a0c525db62197d32ba0e729490f4dfd1d"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "37e0497df80060a1718ec0cf1135eebf4ababa66",
+  "path": "pkg/services/featuremgmt/toggles_gen.json",
+  "why": "new",
+  "result_sha256": "5bb75062aab786f89b72db8819e9285711605c4c8a52de8797756b03a2683a5e"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "8e564fa118623d9098c01661acca5dd3c9852ca9",
+  "path": "go.work.sum",
+  "why": "new",
+  "result_sha256": "f4bcf3779cde0658733a875032e83da13aa8bbdf5d16ae9670023e089971b9b9"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "914b50a2f12606d8d5a28828264f054ff2502849",
+  "path": "packages/grafana-runtime/src/internal/openFeature/openfeature-types.gen.d.ts",
+  "why": "new",
+  "result_sha256": "f7181884c7afd045d545be683bc615d4e4789f454fd6ae8858dce6853ad56b46"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "a2ea981b13b0b9deb96457dd4eb4f962c03bd733",
+  "path": "public/app/features/plugins/extensions/registry/setup.ts",
+  "why": "new",
+  "result_sha256": "9fb122978617aee0b0bdb8898f6f9c2aad4d252083a7dc998f3ade96c9e465e5"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "bea8d84fbd5cb1cf4a4621a43c5d4297cf27a272",
+  "path": "pkg/registry/apis/wireset.go",
+  "why": "new",
+  "result_sha256": "5f98db752d233b38a20845d308b6b2e04797fc2a0a754139dfae5da24120fec2"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "de628be19a6b2c539a233c40b95fe900721aea28",
+  "path": "packages/grafana-data/src/types/featureToggles.gen.ts",
+  "why": "new",
+  "result_sha256": "e166a0baba7a94d5f23e09edb987a1a83b4e6108aa7feede94a6258ac4fabb7f"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "de628be19a6b2c539a233c40b95fe900721aea28",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "why": "new",
+  "result_sha256": "f86d809d1c0b2770a1d4622ba029b685b0353de0f210cfb4c087f93872aace10"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "def47dd6142252fc73f7091d262d59601768a7c3",
+  "path": "packages/grafana-runtime/src/internal/openFeature/openfeature-types.gen.d.ts",
+  "why": "new",
+  "result_sha256": "3c9c6e464d0c41772a951ec92254e9e8ec576da13a5f0326394ce98307c86f8b"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "def47dd6142252fc73f7091d262d59601768a7c3",
+  "path": "pkg/services/featuremgmt/registry.go",
+  "why": "new",
+  "result_sha256": "7563078e27cb10b80e773ab3b7b0bdb36aa764ceed889268c70d555b6bb86988"
+ },
+ {
+  "repo": "grafana/grafana+pairs",
+  "merge": "f985c864c46b6e113a4e67b514a92ade1e2c0afd",
+  "path": "pkg/registry/apis/wireset.go",
+  "why": "new",
+  "result_sha256": "1a82174cb604ea95ecd19ab492a61ae36d3436d170f5c5cea4245b6ce6c19f6c"
+ },
+ {
+  "repo": "home-assistant/core+pairs",
+  "merge": "113024e4b82d662e40252e8cc402f9fc2480560b",
+  "path": "tests/components/lyric/conftest.py",
+  "why": "new",
+  "result_sha256": "7051b13cd0a4043b8faed848003cca1db6b764e5a3317feb11d808af28fdc035"
+ },
+ {
+  "repo": "home-assistant/core+pairs",
+  "merge": "57528d63d611b732476ce45655cd1b1bf3f3a082",
+  "path": "tests/components/nightscout/test_sensor.py",
+  "why": "new",
+  "result_sha256": "f3274fb1c595c2943deed52275b6e7d85f1d09c4fb476b4aab40fe7b9f461635"
+ },
+ {
+  "repo": "home-assistant/core+pairs",
+  "merge": "7e349f6867402518068c5d7f29c8e881f713ad77",
+  "path": "homeassistant/components/conversation/chat_log.py",
+  "why": "new",
+  "result_sha256": "726ef4c22cd9cb31d02168cc15b763680e196137c1111e40f86c09f9f651f0cc"
+ },
+ {
+  "repo": "home-assistant/core+pairs",
+  "merge": "af84e123fd680a0f5dbd9fa19b748ed1731f4029",
+  "path": "homeassistant/components/bluetti_modbus/__init__.py",
+  "why": "new",
+  "result_sha256": "ef3753fbb9fe3cce37ecc24a2fbb2a72126cfe85515536a8df4aec9b607c625c"
+ },
+ {
+  "repo": "home-assistant/core+pairs",
+  "merge": "c865cfd51ff9082c0e4ec5edd114951a3a807c5d",
+  "path": "homeassistant/components/bluetti_modbus/coordinator.py",
+  "why": "new",
+  "result_sha256": "93cd5b8c6a60b68053b406cae3c1655452eb5e1e237f72e998898406d22359dc"
+ },
+ {
+  "repo": "home-assistant/core+pairs",
+  "merge": "cf2d96beb88daddc4310cd763e8a977707ace757",
+  "path": "tests/helpers/test_config_entry_flow.py",
+  "why": "new",
+  "result_sha256": "952b5fc94e94be2e54b11f193028e3a750e2fafb0405f79c05394f9906a905fe"
+ },
+ {
+  "repo": "home-assistant/core+pairs",
+  "merge": "cf2d96beb88daddc4310cd763e8a977707ace757",
+  "path": "tests/test_config_entries.py",
+  "why": "new",
+  "result_sha256": "342f6f54ccbdf63d4f875d32066dab952e496576f653eb1d873ed4c69550f224"
+ },
+ {
+  "repo": "home-assistant/core+pairs",
+  "merge": "d2925f21909aacc369fec2eb5fdc0a711a413b40",
+  "path": "requirements_all.txt",
+  "why": "new",
+  "result_sha256": "3bf0588287353b05dc82168a2d9d292ae44cec20cbe2acac22430c63133f9058"
+ },
+ {
+  "repo": "home-assistant/core+pairs",
+  "merge": "d76006c9ba039ddd13f8c7b3548647e9a7431754",
+  "path": "homeassistant/components/vistapool/__init__.py",
+  "why": "new",
+  "result_sha256": "6873a4613a99fb4a7d97b1dd61b4b23d8141c14405b2ed2128e68d2393253491"
+ },
+ {
+  "repo": "home-assistant/core+pairs",
+  "merge": "d852f935ed05d5b4205f0722cdeb09566a9aa784",
+  "path": "homeassistant/components/mpd/config_flow.py",
+  "why": "new",
+  "result_sha256": "67d746c412469bbf659f1a31d1400d17e6f0db56de1dc40a48c019d6c8f7946e"
+ },
+ {
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "386d43b962c57a1bad401f91a98a1181c1c8e395",
+  "path": "testdata/submoduleTriaged.txt",
+  "why": "new",
+  "result_sha256": "c9261e1e59bfcfbf5a7ba984b7b6307926207c70dd32a4596443df53f8d68517"
+ },
+ {
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "7e6afcf04fe773758023e8e74ae588f8041a4730",
+  "path": "testdata/submoduleAccepted.txt",
+  "why": "new",
+  "result_sha256": "8099a9745facefab76779b95809c1d62de0f1f2343bb4a1cce00ddb112be9717"
+ },
+ {
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "a1575b4f15da181cbd5065576d88aee72a9f2c4f",
+  "path": "testdata/submoduleAccepted.txt",
+  "why": "new",
+  "result_sha256": "16b3d6047bc875cf118b4bd6fda44d9d27891bc3de149b32e1a740e95275e0cb"
+ },
+ {
+  "repo": "microsoft/typescript-go+pairs",
+  "merge": "da38c7bef5bb55b53dc32c750c6dd93f45c30719",
+  "path": "testdata/submoduleTriaged.txt",
+  "why": "new",
+  "result_sha256": "c9261e1e59bfcfbf5a7ba984b7b6307926207c70dd32a4596443df53f8d68517"
+ },
+ {
+  "repo": "microsoft/vscode+pairs",
+  "merge": "0394ef528bc4b0abe0d0d8c931c4dc10251b6538",
+  "path": "src/vs/workbench/contrib/chat/browser/chatInputWindow/chatInputWindowService.ts",
+  "why": "new",
+  "result_sha256": "695a08c2a1f9bd4f550471b9c78eb2ceaedbf5f043e93cdfe01bcb481baab075"
+ },
+ {
+  "repo": "microsoft/vscode+pairs",
+  "merge": "ce9c64e46404ad0a558b65a7cc2e0da0bae41dba",
+  "path": "src/vs/platform/quickinput/browser/tree/quickInputTreeController.ts",
+  "why": "new",
+  "result_sha256": "c6501d5171e14fbed928cf373d2ca2691e63cfc5af1af3c548a5e88f79f67910"
+ },
+ {
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+  "path": "src/github/activityBarViewProvider.ts",
+  "why": "new",
+  "result_sha256": "98d08d4a30d67dfd2b0740e24be980a2c5f57f74e8e066ca961225d222e9efbc"
+ },
+ {
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+  "path": "src/github/pullRequestOverview.ts",
+  "why": "new",
+  "result_sha256": "c07759ed64440039b81b9a0ee8c760e40f5431765ac858cc0c2e43c8644a3dff"
+ },
+ {
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "5569a802f3d5b535ed19d08d2a860ed1df628d68",
+  "path": "src/github/pullRequestReviewCommon.ts",
+  "why": "new",
+  "result_sha256": "e166a356fce23ff70b42dceedad07021fbfeca00948c52ed22128b112bf33fba"
+ },
+ {
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "src/github/activityBarViewProvider.ts",
+  "why": "new",
+  "result_sha256": "98d08d4a30d67dfd2b0740e24be980a2c5f57f74e8e066ca961225d222e9efbc"
+ },
+ {
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "src/github/pullRequestOverview.ts",
+  "why": "new",
+  "result_sha256": "c07759ed64440039b81b9a0ee8c760e40f5431765ac858cc0c2e43c8644a3dff"
+ },
+ {
+  "repo": "microsoft/vscode-pull-request-github+pairs",
+  "merge": "c00fd6ed48b819e38f8be051a7ced0b47c1293ba",
+  "path": "src/github/pullRequestReviewCommon.ts",
+  "why": "new",
+  "result_sha256": "e166a356fce23ff70b42dceedad07021fbfeca00948c52ed22128b112bf33fba"
+ },
+ {
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "20e6e109ed6883e485dcade3d19c766ce999e99f",
+  "path": "docs/docusaurus.config.ts",
+  "why": "new",
+  "result_sha256": "a6d6704e65730591cab13d30328a078e1282379794c67709b88fc5e7b76f6f3e"
+ },
+ {
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "445ab459e104b717d2affac37836b4e28d66ddb2",
+  "path": "dev/generate_protos.py",
+  "why": "new",
+  "result_sha256": "b8a396180de6e7ccd0ac052e35cfba484d45b21050ad84d1f956c185122ad53a"
+ },
+ {
+  "repo": "mlflow/mlflow+pairs",
+  "merge": "e4bcb57367a74970c6422ca4e21cd47aed7e4b7d",
+  "path": "requirements/core-requirements.txt",
+  "why": "new",
+  "result_sha256": "2b60b352824fd80152a449b183eaaf1dee840abde46730d402d7853cd8ab7780"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "02a4f3a20ecb9fe84b1ecf297479555cc88d3496",
+  "path": "apps/docs/components/Navigation/NavigationMenu/NavigationMenu.constants.ts",
+  "why": "new",
+  "result_sha256": "580e3261a65c4307894f15f69648d7f682bd6949493f6aabe4e815cbba0d0a6f"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/components/layouts/OrganizationLayout.tsx",
+  "why": "new",
+  "result_sha256": "765f8b986a6252493c42cc3a2a50f8d5c34bdac662c515107180d71591750f7f"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "33b1077624c428d4c7f51eba08659f5364933327",
+  "path": "apps/studio/data/organizations/organizations-query.ts",
+  "why": "new",
+  "result_sha256": "c1e1fd11b0ca5994275fa253f48c998112b4751c8bd6ec79c76d0987af15a47c"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "428984d206a34ca9396200700cdf3da8b25fccba",
+  "path": "apps/docs/content/guides/integrations/build-a-supabase-oauth-integration.mdx",
+  "why": "new",
+  "result_sha256": "798a79e912b92d1ae579f8383ebcabf9aa4eaaf542cb7c0949793f5e63709583"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "481a25ba752c31352c50f5a5e82d3b0335a5238c",
+  "path": "apps/www/lib/authors.json",
+  "why": "new",
+  "result_sha256": "74b3bf9278c610b8e97f5aa8df541bc7603cb8c651109266d9a1a92ab3b5ac66"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "7141b241169c06f7eabe7c40e8379aa6ddf8f4fa",
+  "path": "apps/docs/content/guides/self-hosting.mdx",
+  "why": "new",
+  "result_sha256": "bd7f06f98da2af071ea2cc2f2012a072bc5c87a4f3fb86ffaaf3be22827652df"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "78fb0e2c639b43079e7dc28c61ff48d3d7b2d519",
+  "path": "apps/docs/components/Navigation/NavigationMenu/NavigationMenu.constants.ts",
+  "why": "new",
+  "result_sha256": "40d989501aca33310268ba413d6a1cd97eadf6df9ee8a2b4318fe8eef87627de"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "7a7f882595424bcd87cce39779bd1d2f74d4a5a4",
+  "path": "apps/docs/components/Navigation/NavigationMenu/NavigationMenu.constants.ts",
+  "why": "new",
+  "result_sha256": "7fe8665e83be77032d40ef84de2d4483ee5dc2861a9ae082d324b03503228e4f"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "968bbeb5374fa693f73dd4b5060997cf4f4985c2",
+  "path": "apps/www/_blog/2021-07-02-supabase-beta-june-2021.mdx",
+  "why": "new",
+  "result_sha256": "1c320a4ed13a0d348cc8d93b8df6aa9cdc7bff2608a89821795aac8a1e6f4afa"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "968bbeb5374fa693f73dd4b5060997cf4f4985c2",
+  "path": "apps/www/_blog/2022-06-07-beta-update-may-2022.mdx",
+  "why": "new",
+  "result_sha256": "85d01e910936e7ebeb9be676e977d5a131bb2a4bf512348087ce5b6232dfcfa5"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "968bbeb5374fa693f73dd4b5060997cf4f4985c2",
+  "path": "apps/www/_blog/2022-07-05-beta-update-june-2022.mdx",
+  "why": "new",
+  "result_sha256": "ded7664ba856e2ff93c585128a0b6da1b9e86943d373d6df676dd82dedda1c16"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "968bbeb5374fa693f73dd4b5060997cf4f4985c2",
+  "path": "apps/www/_blog/2022-11-02-supabase-beta-update-october-2022.mdx",
+  "why": "new",
+  "result_sha256": "394628206709e4cd7f94e29573e01f40b7fde4dc60dc1f3429b7d13a751582b2"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "968bbeb5374fa693f73dd4b5060997cf4f4985c2",
+  "path": "apps/www/_blog/2022-12-07-supabase-beta-november-2022.mdx",
+  "why": "new",
+  "result_sha256": "ea9a048e03309e67b4c652541e9fef0959d29cd7ac744a6ecfc2853d679a97ff"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "968bbeb5374fa693f73dd4b5060997cf4f4985c2",
+  "path": "apps/www/_blog/2023-04-08-supabase-beta-update-march-2023.mdx",
+  "why": "new",
+  "result_sha256": "4dae02fd7744d5d3f4976b2b10c1e1219b7d2cc8b235b1b974ac7394e983d3cf"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "968bbeb5374fa693f73dd4b5060997cf4f4985c2",
+  "path": "apps/www/_blog/2023-07-06-supabase-beta-update-june-2023.mdx",
+  "why": "new",
+  "result_sha256": "ed8802c44f7e672c0ed03d7312ecbf2f49f2425af76fc9c08bafa4c78d89bd49"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "968bbeb5374fa693f73dd4b5060997cf4f4985c2",
+  "path": "apps/www/_blog/2023-10-04-beta-update-september-2023.mdx",
+  "why": "new",
+  "result_sha256": "250795b592043e226c7406f2c22404578a3f0cc788b26d4a9b35cd8677ef131d"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "968bbeb5374fa693f73dd4b5060997cf4f4985c2",
+  "path": "apps/www/_blog/2026-08-24-enterprise-managed-auth-for-the-supabase-mcp-server.mdx",
+  "why": "new",
+  "result_sha256": "e4e5ecc36ec239998f9b09e14eaaae054420fc6e273c121742461a342fe335a1"
+ },
+ {
+  "repo": "supabase/supabase+pairs",
+  "merge": "968bbeb5374fa693f73dd4b5060997cf4f4985c2",
+  "path": "apps/www/_blog/2026-11-10-set-up-supabase-for-every-expo-environment-in-one-command.mdx",
+  "why": "new",
+  "result_sha256": "1bfe29ed557e452d8e472538e8bf07828300841c9ee1ae216fa5ca7e563a9f80"
+ },
+ {
+  "repo": "vercel/next.js+pairs",
+  "merge": "8e3666b1343435f4e70b88105b660c5ea1e495d0",
+  "path": "scripts/pr-status.js",
+  "why": "new",
+  "result_sha256": "f6af77c2d09651b8ebb0236f2915e4b13ffcbf9e14e951f84b95dca7b467c0c4"
+ }
+]

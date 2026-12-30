@@ -27,7 +27,8 @@
 //! uncertain selects the full suite and says why: a changed path the map
 //! does not know (config, lockfiles, data, other languages, deleted files),
 //! or a code change that reaches no test at all (more likely a missed edge
-//! than untested code). Only two kinds of diff select nothing: documentation
+//! than untested code), or one that reaches tests only through what was
+//! guessed about a file that can't be parsed. Only two kinds of diff select nothing: documentation
 //! only, and dev tooling outside the shipped code (`noxfile.py`,
 //! `benchmarks/`, ...) that reaches no test and that no other code file even
 //! names (bead `yonk-7n6r`), other than code in a top-level directory
@@ -380,6 +381,17 @@ fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
     if let Some(path) = map.reached_bun_preload(&changed) {
         let reason = format!("changes reach the Bun preload {path}");
         return Ok(full(changed, Vec::new(), reason));
+    }
+    // A guess may add tests, never stand in for the whole suite.
+    if !selection.tests.is_empty() {
+        let unscanned = map.only_guessed(&changed);
+        if !unscanned.is_empty() {
+            let reason = format!(
+                "changed code reaches tests only through {}, which could not be parsed",
+                preview(&unscanned)
+            );
+            return Ok(full(changed, Vec::new(), reason));
+        }
     }
     if selection.tests.is_empty() && code_changed && !changed.is_empty() {
         match unreachable_tooling(root, &considered, map) {

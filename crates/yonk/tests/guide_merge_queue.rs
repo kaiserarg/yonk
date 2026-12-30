@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use test_support::TempDir;
+use yonk_core::queue::engine::Event;
+use yonk_core::queue::size::sizes;
 
 const YONK: &str = env!("CARGO_BIN_EXE_yonk");
 const GUIDE: &str = "docs/guides/merge-queue.md";
@@ -363,8 +365,9 @@ fn guide_own_workflow_example() {
     // The first workflow with one more permission, and the other input.
     let lines = yaml_lines(workflow);
     let at = |line: &str| lines.iter().position(|l| l == line).expect(line);
-    let mut want = lines[at("permissions:")..at("jobs:")].to_vec();
+    let mut want = lines[at("permissions:")..at("env:")].to_vec();
     want.push("  actions: write".into());
+    want.extend_from_slice(&lines[at("env:")..at("jobs:")]);
     want.push("jobs:".into());
     want.extend_from_slice(&lines[at("  run:")..]);
     let command = want.pop().unwrap();
@@ -423,6 +426,56 @@ fn guide_names_what_the_action_has() {
         assert!(guide.contains(text), "the guide doesn't quote: {text}");
         assert!(action.contains(text), "the Action doesn't write: {text}");
     }
+}
+
+/// The table of `--adaptive-batch` is what the queue computes from 20 pull
+/// requests, with ceilings high enough not to show.
+#[test]
+fn guide_adaptive_batch_table_is_what_the_queue_does() {
+    let guide = read(GUIDE);
+    let rows: Vec<&str> = guide
+        .lines()
+        .skip_while(|l| !l.starts_with("| Failed, of the last 20 |"))
+        .skip(2)
+        .take_while(|l| l.starts_with('|'))
+        .collect();
+    let mut covered = Vec::new();
+    for row in rows {
+        let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+        let (failed, batch, train) = (cells[1], cells[2], cells[3]);
+        let number = |s: &str| s.parse::<usize>().unwrap();
+        let (from, to) = match failed.split_once(' ') {
+            None => (number(failed), number(failed)),
+            Some((from, rest)) => {
+                let to = rest.split(' ').next_back().unwrap();
+                (number(from), if to == "more" { 20 } else { number(to) })
+            }
+        };
+        for k in from..=to {
+            let log: Vec<Event> = (0..20)
+                .map(|pr| match pr < k {
+                    true => Event::Ejected {
+                        pr: pr as u64,
+                        reason: "tests failed (exit status: 1)".into(),
+                    },
+                    false => Event::Landed {
+                        prs: vec![pr as u64],
+                        commit: String::new(),
+                        base: String::new(),
+                    },
+                })
+                .collect();
+            let got = sizes(&log, 100, 4);
+            if k == 0 {
+                assert_eq!((batch, train), ("`max-batch`", "N"));
+                assert_eq!((got.batch, got.train), (100, 4));
+            } else {
+                assert_eq!((got.batch, got.train), (number(batch), number(train)), "{k}");
+            }
+            covered.push(k);
+        }
+    }
+    assert_eq!(covered, (0..=20).collect::<Vec<_>>());
 }
 
 #[test]

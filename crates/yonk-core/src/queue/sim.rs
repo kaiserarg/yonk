@@ -16,10 +16,10 @@ use super::error::{bail, Result};
 use crate::failure::{Report, Stage};
 
 /// Deterministic xorshift, so failures replay from the seed.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x << 13;
         x ^= x >> 7;
@@ -27,29 +27,29 @@ impl Rng {
         self.0 = x;
         x
     }
-    fn below(&mut self, n: u64) -> u64 {
+    pub(super) fn below(&mut self, n: u64) -> u64 {
         self.next() % n.max(1)
     }
-    fn chance(&mut self, percent: u64) -> bool {
+    pub(super) fn chance(&mut self, percent: u64) -> bool {
         self.below(100) < percent
     }
 }
 
 /// What the fake CI knows about the PRs.
 #[derive(Default)]
-struct World {
+pub(super) struct World {
     /// PRs whose tests fail on their own, by head.
-    bad: BTreeSet<String>,
+    pub(super) bad: BTreeSet<String>,
     /// Heads that pass alone but fail together (a semantic conflict).
-    clash: Vec<(String, String)>,
+    pub(super) clash: Vec<(String, String)>,
     /// Heads whose merge conflicts textually when both are in.
-    conflict: Vec<(String, String)>,
+    pub(super) conflict: Vec<(String, String)>,
     /// Main fails its own tests until this head is in it.
-    repair: Option<String>,
+    pub(super) repair: Option<String>,
 }
 
 impl World {
-    fn passes(&self, heads: &BTreeSet<String>) -> bool {
+    pub(super) fn passes(&self, heads: &BTreeSet<String>) -> bool {
         self.repair.as_ref().is_none_or(|r| heads.contains(r))
             && heads.iter().all(|h| !self.bad.contains(h))
             && !self
@@ -57,7 +57,7 @@ impl World {
                 .iter()
                 .any(|(a, b)| heads.contains(a) && heads.contains(b))
     }
-    fn conflicts(&self, heads: &BTreeSet<String>) -> bool {
+    pub(super) fn conflicts(&self, heads: &BTreeSet<String>) -> bool {
         self.conflict
             .iter()
             .any(|(a, b)| heads.contains(a) && heads.contains(b))
@@ -65,25 +65,25 @@ impl World {
 }
 
 /// A fake Git + CI. A commit is the set of PR heads it contains.
-struct Fake {
-    world: World,
+pub(super) struct Fake {
+    pub(super) world: World,
     /// What the quick check knows; `None` for a backend without one.
-    quick: Option<World>,
-    commits: HashMap<String, BTreeSet<String>>,
-    main: String,
+    pub(super) quick: Option<World>,
+    pub(super) commits: HashMap<String, BTreeSet<String>>,
+    pub(super) main: String,
     /// Candidate -> (the tip it was built on, the batch's touches).
-    built: HashMap<String, String>,
+    pub(super) built: HashMap<String, String>,
     /// (tip, candidate) pairs whose tests passed.
     passed: BTreeSet<(String, String)>,
     /// Percent chance that someone pushes to main between test and land.
     interference: u64,
     rng: Rng,
-    landings: usize,
-    main_moves: usize,
-    tests_run: usize,
-    main_tests: usize,
+    pub(super) landings: usize,
+    pub(super) main_moves: usize,
+    pub(super) tests_run: usize,
+    pub(super) main_tests: usize,
     /// The PRs of each quick check; empty for main itself.
-    quick_runs: Vec<Vec<u64>>,
+    pub(super) quick_runs: Vec<Vec<u64>>,
 }
 
 impl Fake {
@@ -116,13 +116,13 @@ impl Fake {
         }
     }
 
-    fn new_commit(&mut self, heads: BTreeSet<String>) -> String {
+    pub(super) fn new_commit(&mut self, heads: BTreeSet<String>) -> String {
         let id = format!("c{}", self.commits.len());
         self.commits.insert(id.clone(), heads);
         id
     }
 
-    fn main_heads(&self) -> &BTreeSet<String> {
+    pub(super) fn main_heads(&self) -> &BTreeSet<String> {
         &self.commits[&self.main]
     }
 }
@@ -217,40 +217,9 @@ impl Backend for Fake {
     }
 }
 
-/// A random PR stream run to completion, with some PRs queued at the front.
-/// Returns the fake for inspection.
-fn simulate(seed: u64) -> (Fake, State, Vec<Entry>) {
-    simulate_urgent(seed, None, 15, |_| None, step)
-}
-
-/// [`simulate`] with this stepper, and this interference instead of a random
-/// one.
-fn simulate_with(
-    seed: u64,
-    interference: Option<u64>,
-    step: impl FnMut(&mut State, &mut dyn Backend, usize) -> Result<Step>,
-) -> (Fake, State, Vec<Entry>) {
-    simulate_quick(seed, interference, |_| None, step)
-}
-
-/// [`simulate_with`] a quick check that knows `quick` about the PRs.
-fn simulate_quick(
-    seed: u64,
-    interference: Option<u64>,
-    quick: impl FnOnce(&[Entry]) -> Option<World>,
-    step: impl FnMut(&mut State, &mut dyn Backend, usize) -> Result<Step>,
-) -> (Fake, State, Vec<Entry>) {
-    simulate_urgent(seed, interference, 0, quick, step)
-}
-
-/// [`simulate_quick`] with this percentage of the PRs queued at the front.
-fn simulate_urgent(
-    seed: u64,
-    interference: Option<u64>,
-    urgent_percent: u64,
-    quick: impl FnOnce(&[Entry]) -> Option<World>,
-    mut step: impl FnMut(&mut State, &mut dyn Backend, usize) -> Result<Step>,
-) -> (Fake, State, Vec<Entry>) {
+/// The random PRs of `seed`, the fake that knows their defects, and the batch
+/// size; the generator goes on to say when the PRs arrive.
+pub(super) fn stream(seed: u64, interference: Option<u64>) -> (Rng, Fake, Vec<Entry>, usize) {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let n = 5 + rng.below(30);
     let files = ["a.ts", "b.ts", "c.py", "d.go", "e.txt"];
@@ -292,10 +261,48 @@ fn simulate_urgent(
     }
     let random = rng.below(30);
     let interference = interference.unwrap_or(random);
-    let mut fake = Fake::new(world, seed, interference);
+    let fake = Fake::new(world, seed, interference);
+    let max_batch = 1 + rng.below(8) as usize;
+    (rng, fake, prs, max_batch)
+}
+
+/// A random PR stream run to completion, with some PRs queued at the front.
+/// Returns the fake for inspection.
+fn simulate(seed: u64) -> (Fake, State, Vec<Entry>) {
+    simulate_urgent(seed, None, 15, |_| None, step)
+}
+
+/// [`simulate`] with this stepper, and this interference instead of a random
+/// one.
+fn simulate_with(
+    seed: u64,
+    interference: Option<u64>,
+    step: impl FnMut(&mut State, &mut dyn Backend, usize) -> Result<Step>,
+) -> (Fake, State, Vec<Entry>) {
+    simulate_quick(seed, interference, |_| None, step)
+}
+
+/// [`simulate_with`] a quick check that knows `quick` about the PRs.
+fn simulate_quick(
+    seed: u64,
+    interference: Option<u64>,
+    quick: impl FnOnce(&[Entry]) -> Option<World>,
+    step: impl FnMut(&mut State, &mut dyn Backend, usize) -> Result<Step>,
+) -> (Fake, State, Vec<Entry>) {
+    simulate_urgent(seed, interference, 0, quick, step)
+}
+
+/// [`simulate_quick`] with this percentage of the PRs queued at the front.
+fn simulate_urgent(
+    seed: u64,
+    interference: Option<u64>,
+    urgent_percent: u64,
+    quick: impl FnOnce(&[Entry]) -> Option<World>,
+    mut step: impl FnMut(&mut State, &mut dyn Backend, usize) -> Result<Step>,
+) -> (Fake, State, Vec<Entry>) {
+    let (mut rng, mut fake, prs, max_batch) = stream(seed, interference);
     fake.quick = quick(&prs);
     let mut state = State::default();
-    let max_batch = 1 + rng.below(8) as usize;
 
     // PRs arrive a few at a time between steps.
     // Drawn apart, so the other choices don't depend on which PRs are urgent.
@@ -1818,27 +1825,30 @@ fn without_a_quick_check_nothing_changes() {
     assert_eq!(total, (4872, 9189, 7938, 1179));
 }
 
+/// What a random quick check knows about `prs`.
+pub(super) fn quick_world(seed: u64, prs: &[Entry]) -> World {
+    let mut rng = Rng(seed.wrapping_mul(0xD134_2543_DE82_EF95) | 1);
+    let mut world = World::default();
+    for e in prs {
+        if rng.chance(15) {
+            world.bad.insert(e.head.clone());
+        }
+    }
+    for _ in 0..rng.below(4) {
+        let a = rng.below(prs.len() as u64) as usize;
+        let b = rng.below(prs.len() as u64) as usize;
+        if a != b {
+            let pair = (prs[a].head.clone(), prs[b].head.clone());
+            world.clash.push(pair);
+        }
+    }
+    world
+}
+
 #[test]
 fn with_a_quick_check_main_always_passes_both() {
     for seed in 1..=400u64 {
-        let quick = |prs: &[Entry]| {
-            let mut rng = Rng(seed.wrapping_mul(0xD134_2543_DE82_EF95) | 1);
-            let mut world = World::default();
-            for e in prs {
-                if rng.chance(15) {
-                    world.bad.insert(e.head.clone());
-                }
-            }
-            for _ in 0..rng.below(4) {
-                let a = rng.below(prs.len() as u64) as usize;
-                let b = rng.below(prs.len() as u64) as usize;
-                if a != b {
-                    let pair = (prs[a].head.clone(), prs[b].head.clone());
-                    world.clash.push(pair);
-                }
-            }
-            Some(world)
-        };
+        let quick = |prs: &[Entry]| Some(quick_world(seed, prs));
         let mut watch = MainWatch::default();
         let (fake, state, prs) = simulate_quick(seed, None, quick, hold_none(&mut watch));
         let main = fake.main_heads();

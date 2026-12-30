@@ -56,13 +56,14 @@ target_triple() {
 }
 
 # The tag `releases/latest` redirects to, read from the redirect alone (no API call).
+# It skips pre-releases, so there may be none.
 latest_tag() {
-    local url
+    local url hint="set the \`version\` input to a release listed at $RELEASES"
     url=$(curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o /dev/null -w '%{url_effective}' "$RELEASES/latest") \
-        || err "could not reach $RELEASES/latest"
+        || err "found no stable release: could not read $RELEASES/latest; $hint"
     case "$url" in
         */releases/tag/*) echo "${url##*/releases/tag/}" ;;
-        *) err "no Yonk release found at $RELEASES/latest" ;;
+        *) err "found no stable Yonk release at $RELEASES/latest; $hint" ;;
     esac
 }
 
@@ -86,7 +87,7 @@ resolve() {
         dir="$(posix "${RUNNER_TEMP:-${TMPDIR:-/tmp}}")/setup-yonk/custom-${target}"
     else
         if [ "$version" = latest ]; then
-            version=$(latest_tag)
+            version=$(latest_tag) || exit 1
         fi
         [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] \
             || err "input 'version' must be 'latest' or a version like 0.1.0 or v0.1.0, got '$version'"

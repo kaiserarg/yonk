@@ -50,6 +50,11 @@
       "description": "The queued PRs that were put at the front. Absent if there are none.",
       "items": { "type": "integer", "minimum": 0 }
     },
+    "actors": {
+      "type": "object",
+      "description": "Who queued a PR, by PR number, where it was not an agent. Absent if there is none.",
+      "additionalProperties": { "enum": ["human", "bot"] }
+    },
     "next_batch": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
     "main_broken": {
       "type": ["object", "null"],
@@ -88,6 +93,7 @@
       "additionalProperties": false,
       "properties": {
         "stage": { "enum": ["conflict", "semantic-check", "quick", "tests", "timeout"] },
+        "kind": { "const": "policy", "description": "Only if `.yonk/policy.json` refused the PR; `stage` is then `semantic-check`." },
         "clash": {
           "type": "object",
           "description": "What the PR clashes with, as far as it is known.",

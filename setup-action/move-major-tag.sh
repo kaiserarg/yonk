@@ -1,7 +1,6 @@
 #!/bin/sh
 # Moves the major-version tag of the setup-yonk action (v0 for v0.x.y) to a
-# stable release, so `uses: kaiserarg/yonk/setup-action@v0` follows the newest
-# v0 release. Run by the `setup-action-tag` job of
+# stable release, so `setup-action@v0` follows the newest v0 release. Run by the `setup-action-tag` job of
 # .github/workflows/release.yml.
 #
 # Usage: move-major-tag.sh <release-tag> <commit> [remote]

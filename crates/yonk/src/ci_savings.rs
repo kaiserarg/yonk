@@ -18,8 +18,10 @@ use anyhow::{bail, Context, Result};
 use clap::Args;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use yonk_core::ci::savings::landing::{self, Head, Landings};
 use yonk_core::ci::savings::{self, Advice, End, Files, JobRow, Report, Row, RunRow};
 
+use crate::ci_per_landing;
 use crate::gitread::git;
 use crate::json_out;
 
@@ -45,6 +47,9 @@ pub struct SavingsArgs {
     /// Runs per workflow whose jobs are read to work out its cost.
     #[arg(long, value_name = "N", default_value_t = 40, value_parser = clap::value_parser!(u64).range(1..=100))]
     pub sample: u64,
+    /// Compare the pull requests that landed before this day (UTC) with those from it on.
+    #[arg(long, value_name = "YYYY-MM-DD", value_parser = ci_per_landing::date)]
+    pub before: Option<u64>,
     /// Read the history from a file written by --save instead of GitHub.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["github", "save"])]
     pub from: Option<PathBuf>,
@@ -76,6 +81,9 @@ struct History {
     jobs: Vec<JobRow>,
     /// The runs whose jobs were read.
     sampled: Vec<(u64, String)>,
+    /// Missing from a history saved by an older version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    landings: Option<Landings>,
 }
 
 pub fn run(dir: &Path, args: &SavingsArgs) -> Result<ExitCode> {
@@ -100,16 +108,33 @@ pub fn run(dir: &Path, args: &SavingsArgs) -> Result<ExitCode> {
     for r in &history.runs {
         history.files.entry(r.workflow.clone()).or_default();
     }
+    if args.before.is_some() && history.landings.is_none() {
+        bail!("this history has no pull requests, which --before needs: save it again");
+    }
     let costs = savings::costs(&history.jobs, &history.sampled, &history.runs);
     let files = Files::read(&history.files);
     let report = savings::analyze(&history.runs, &costs, &files, history.days, args.every);
+    let per_landing = history
+        .landings
+        .as_ref()
+        .map(|l| landing::per_landing(&history.runs, &costs, l, history.days, args.before));
     if args.json {
-        json_out::print(&json_out::stamp(
-            "ci-savings",
-            serde_json::to_value(&report)?,
-        ));
+        let mut doc = serde_json::to_value(&report)?;
+        if let (Some(part), Some(doc)) = (&per_landing, doc.as_object_mut()) {
+            doc.insert("per_landing".into(), serde_json::to_value(part)?);
+        }
+        json_out::print(&json_out::stamp("ci-savings", doc));
     } else {
         print!("{}", text(&report));
+        if let Some(part) = &per_landing {
+            // The most runs of one workflow that the history has jobs of.
+            let mut read: BTreeMap<&str, u64> = BTreeMap::new();
+            for (_, workflow) in &history.sampled {
+                *read.entry(workflow).or_default() += 1;
+            }
+            let sample = read.into_values().max().unwrap_or(0);
+            print!("{}", ci_per_landing::text(part, args.before, sample));
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -138,6 +163,7 @@ fn fetch(dir: &Path, args: &SavingsArgs) -> Result<History> {
         .map(|d| (now - (d + 1) * 86_400 + 1, now - d * 86_400))
         .collect();
     let mut runs: BTreeMap<u64, RunRow> = BTreeMap::new();
+    let mut heads: BTreeMap<u64, Head> = BTreeMap::new();
     while !spans.is_empty() {
         let firsts = parallel(&spans, |s| page(&repo, *s, 1))?;
         let mut rest = Vec::new();
@@ -149,11 +175,17 @@ fn fetch(dir: &Path, args: &SavingsArgs) -> Result<History> {
                 split.extend([(from, mid), (mid + 1, to)]);
                 continue;
             }
-            runs.extend(rows.into_iter().map(|r| (r.id, r)));
+            for (run, head) in rows {
+                heads.insert(run.id, head);
+                runs.insert(run.id, run);
+            }
             rest.extend((2..=total.min(LISTED).div_ceil(PAGE)).map(|p| (*span, p)));
         }
         for (_, rows) in parallel(&rest, |(span, p)| page(&repo, *span, *p))? {
-            runs.extend(rows.into_iter().map(|r| (r.id, r)));
+            for (run, head) in rows {
+                heads.insert(run.id, head);
+                runs.insert(run.id, run);
+            }
         }
         spans = split;
     }
@@ -167,7 +199,16 @@ fn fetch(dir: &Path, args: &SavingsArgs) -> Result<History> {
     let texts = parallel(&names, |w| {
         Ok((!off.contains(w)).then(|| file(&repo, w)).flatten())
     })?;
+    let since = now.saturating_sub(args.days * 86_400);
+    let (main, pulls) = ci_per_landing::pulls(&repo, since)?;
     Ok(History {
+        landings: Some(Landings {
+            repo,
+            main,
+            until: now,
+            heads,
+            pulls,
+        }),
         days: args.days,
         files: names.into_iter().zip(texts).collect(),
         runs,
@@ -216,7 +257,7 @@ fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Result<R> + Sync) -
     done.into_iter().map(|(_, r)| r).collect()
 }
 
-fn api(path: &str) -> Result<Value> {
+pub(crate) fn api(path: &str) -> Result<Value> {
     serde_json::from_slice(&gh(&[path])?).with_context(|| format!("gh api {path}: not JSON"))
 }
 
@@ -269,7 +310,7 @@ fn gh(args: &[&str]) -> Result<Vec<u8>> {
 }
 
 /// One page of the runs created in a span: how many there are, and these.
-fn page(repo: &str, (from, to): (u64, u64), page: u64) -> Result<(u64, Vec<RunRow>)> {
+fn page(repo: &str, (from, to): (u64, u64), page: u64) -> Result<(u64, Vec<(RunRow, Head)>)> {
     let doc = api(&format!(
         "repos/{repo}/actions/runs?per_page={PAGE}&page={page}&created={}..{}",
         rfc3339(from),
@@ -278,7 +319,8 @@ fn page(repo: &str, (from, to): (u64, u64), page: u64) -> Result<(u64, Vec<RunRo
     let rows = doc["workflow_runs"].as_array().into_iter().flatten();
     Ok((
         doc["total_count"].as_u64().unwrap_or(0),
-        rows.filter_map(run_row).collect(),
+        rows.filter_map(|r| Some((run_row(r)?, run_head(r))))
+            .collect(),
     ))
 }
 
@@ -301,6 +343,20 @@ fn run_row(r: &Value) -> Option<RunRow> {
         started: from_rfc3339(r["run_started_at"].as_str()?)?,
         ended: from_rfc3339(r["updated_at"].as_str()?)?,
     })
+}
+
+fn run_head(r: &Value) -> Head {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    Head {
+        branch: text(&r["head_branch"]),
+        repo: text(&r["head_repository"]["full_name"]),
+        attempt: r["run_attempt"].as_u64().unwrap_or(1),
+        created: r["created_at"]
+            .as_str()
+            .or_else(|| r["run_started_at"].as_str())
+            .and_then(from_rfc3339)
+            .unwrap_or(0),
+    }
 }
 
 fn jobs(repo: &str, run: u64, workflow: &str) -> Result<Vec<JobRow>> {
@@ -372,7 +428,7 @@ fn is_slug(s: &str) -> bool {
 }
 
 /// `2026-12-25T06:00:00Z`.
-fn rfc3339(secs: u64) -> String {
+pub(crate) fn rfc3339(secs: u64) -> String {
     let (days, s) = (secs / 86_400, secs % 86_400);
     // Days since 0000-03-01, in 400-year eras (Howard Hinnant's algorithm).
     let z = days + 719_468;
@@ -391,7 +447,7 @@ fn rfc3339(secs: u64) -> String {
     )
 }
 
-fn from_rfc3339(text: &str) -> Option<u64> {
+pub(crate) fn from_rfc3339(text: &str) -> Option<u64> {
     let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
     let nums = |s: &str, sep: char| -> Option<Vec<u64>> {
         s.split(sep)

@@ -16,6 +16,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+pub mod landing;
+
 /// Fewest commits with a finished run before a workflow's record says anything:
 /// with fewer, "at most one in a hundred" can't be told.
 pub const MIN_COMMITS: usize = 100;

@@ -1,0 +1,23 @@
+    4.04 484 passed, 2 skipped in 1.36s
+    4.07 landed #1 #3 #7 #8 as e1bc2f8347
+    6.82 484 passed, 2 skipped in 1.36s
+    6.83 landed #2 #4 #12 #21 as bf900254ff
+    9.51 485 passed, 2 skipped in 1.35s
+    9.52 landed #6 as 78e3bfaaec
+   12.16 486 passed, 2 skipped in 1.33s
+   12.18 landed #9 as 8c5f2b68d2
+   14.94 490 passed, 2 skipped in 1.35s
+   14.95 landed #10 #11 #13 as cd1ee1c908
+   15.15 batch failed (PR #14 conflicts with main: src/flask/helpers.py); bisecting [14] | [15]
+   15.57 ejected #14: PR #14 conflicts with main: src/flask/helpers.py
+   18.20 491 passed, 2 skipped in 1.37s
+   18.21 landed #15 as b6372641cd
+   18.39 batch failed (PR #16 conflicts with main: src/flask/app.py, tests/test_request.py); bisecting [16] | [17]
+   18.94 ejected #16: PR #16 conflicts with main: src/flask/app.py, tests/test_request.py
+   21.51 491 passed, 2 skipped in 1.38s
+   21.54 landed #17 as 94851950cf
+   24.25 495 passed, 2 skipped in 1.37s
+   24.28 landed #18 as 0e7ec9b60d
+   27.05 497 passed, 2 skipped in 1.37s
+   27.07 landed #19 #20 as 11196b42a4
+   27.08 queue empty

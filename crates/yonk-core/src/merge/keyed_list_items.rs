@@ -26,6 +26,12 @@
 //! another `url`. [`doubled`] finds that in a clean merge, in any list of a
 //! constant, and the unit becomes a conflict (bead yonk-cw5k9.53). It can only
 //! refuse a merge, never make one. Names are compared as `list_append` does.
+//!
+//! A function is read too, but only its registrations, such as
+//! `widgetRegistry.register({ configs: [..] })` (bead yonk-cw5k9.73, see
+//! [`registered`]). Code says more about order than data does, so this allows
+//! far less than the constant case, and lists what it accepts, not what it
+//! refuses.
 
 use super::object_keys::{literal, ItemName, Shape};
 use crate::parse::{named_children, parse_with_tree};
@@ -60,10 +66,30 @@ const RIVAL: [&str; 18] = [
     "primary",
 ];
 
-/// Merge the units `[base, ours, theirs]` when both sides only inserted
-/// objects at the same place of the same list. `None` on any doubt.
-pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Option<String> {
-    if kind != EntityKind::Constant
+/// The keys of the objects a function may register. Any other key, such as a
+/// place on screen or an order, is a conflict.
+const REGISTERED_KEYS: [&str; 5] = ["id", "name", "title", "description", "component"];
+
+/// The entries of `register({..})` that hold a list this rule reads.
+const REGISTERED_LISTS: [&str; 3] = ["configs", "definitions", "entries"];
+
+/// A comment in the function with a word that starts like one of these may say
+/// that the order of the list matters.
+const ORDER_WORDS: [&str; 14] = [
+    "order", "sort", "first", "last", "before", "after", "priorit", "preced", "sequence",
+    "position", "earlier", "later", "wins", "alphabet",
+];
+
+/// Merge the units `[base, ours, theirs]` of `files` when both sides only
+/// inserted objects at the same place of the same list. `None` on any doubt.
+pub(super) fn merge(
+    texts: [&str; 3],
+    kind: EntityKind,
+    lang: Language,
+    files: [&str; 3],
+) -> Option<String> {
+    let call = kind == EntityKind::Function;
+    if !(call || kind == EntityKind::Constant)
         || !matches!(
             lang,
             Language::TypeScript | Language::Tsx | Language::JavaScript
@@ -79,12 +105,13 @@ pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Optio
     let [pb, po, pt] = [b, o, t].map(|src| parse_with_tree(lang, src).ok());
     let (pb, po, pt) = (pb?, po?, pt?);
     let srcs = [b, o, t];
-    let values = [
-        assigned(pb.tree.root_node())?,
-        assigned(po.tree.root_node())?,
-        assigned(pt.tree.root_node())?,
-    ];
-    let (path, [lb, lo, lt]) = changed_list(srcs, values)?;
+    let roots = [&pb, &po, &pt].map(|p| p.tree.root_node());
+    let (path, [lb, lo, lt]) = if call {
+        registered_list(srcs, roots)?
+    } else {
+        let [b, o, t] = roots.map(assigned);
+        changed_list(srcs, [b?, o?, t?])?
+    };
     let (lb, lo, lt) = (List::new(lb, b)?, List::new(lo, o)?, List::new(lt, t)?);
 
     let k = lb.kept_before(&lo);
@@ -94,9 +121,16 @@ pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Optio
     let new_o = lb.inserted(&lo, k)?;
     let new_t = lb.inserted(&lt, k)?;
     let (add_o, add_t) = (lo.items.get(new_o)?, lt.items.get(new_t)?);
-    if !all_distinct([&lb.items, add_o, add_t])
-        || add_o.iter().any(|x| add_t.iter().any(|y| x.rivals(y)))
+    if add_o.iter().any(|x| add_t.iter().any(|y| x.rivals(y)))
         || !add_o.iter().chain(add_t).all(Item::is_plainly_named)
+    {
+        return None;
+    }
+    if call {
+        if k != lb.items.len() || !registrable(&lb.items, [add_o, add_t], files, lang) {
+            return None;
+        }
+    } else if !all_distinct([&lb.items, add_o, add_t])
         || !names_known(add_o, &lt.items)
         || !names_known(add_t, &lo.items)
     {
@@ -109,7 +143,12 @@ pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Optio
 
     // Parse it again: the list must hold exactly the items meant.
     let again = parse_with_tree(lang, &merged).ok()?;
-    let list = follow(assigned(again.tree.root_node())?, &path)?;
+    let root = again.tree.root_node();
+    let list = if call {
+        *registered(root, &merged).get(*path.first()?)?
+    } else {
+        follow(assigned(root)?, &path)?
+    };
     let got = List::new(list, &merged)?;
     let want = [lb.items.get(..k)?, add_o, add_t, lb.items.get(k..)?];
     got.items
@@ -123,6 +162,9 @@ pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Optio
 /// and theirs), holds two different objects that have, or may have, one
 /// `name`, while that list repeats no `name` in any input.
 pub(super) fn doubled(lang: Language, kind: EntityKind, texts: [&str; 3], merged: &str) -> bool {
+    if kind == EntityKind::Function {
+        return registered_twice(lang, texts, merged);
+    }
     if kind != EntityKind::Constant
         || !matches!(
             lang,
@@ -149,6 +191,224 @@ pub(super) fn doubled(lang: Language, kind: EntityKind, texts: [&str; 3], merged
         }
         list.repeats_differently() || list.unsure_from_both([b, o, t])
     })
+}
+
+/// The lists that the calls `<..Registry>.register({ configs: [..] })` under
+/// `root` hold, in the order of the source. A registry finds an entry by its
+/// `id`; other calls, such as a router's, may use the order.
+fn registered<'t>(root: Node<'t>, src: &str) -> Vec<Node<'t>> {
+    let text = |node: Node| src.get(node.byte_range()).unwrap_or_default();
+    let mut lists = Vec::new();
+    let mut todo = vec![root];
+    while let Some(node) = todo.pop() {
+        todo.extend(named_children(node));
+        if node.kind() != "call_expression" {
+            continue;
+        }
+        let callee = node.child_by_field_name("function");
+        let is_register = callee.is_some_and(|f| {
+            f.kind() == "member_expression"
+                && f.child_by_field_name("property")
+                    .is_some_and(|p| text(p) == "register")
+                && f.child_by_field_name("object")
+                    .is_some_and(|o| o.kind() == "identifier" && text(o).ends_with("Registry"))
+        });
+        let arguments = node.child_by_field_name("arguments");
+        let arguments = arguments.map(named_children).unwrap_or_default();
+        let [object] = arguments.as_slice() else {
+            continue;
+        };
+        if !is_register || object.kind() != "object" {
+            continue;
+        }
+        for pair in named_children(*object) {
+            if key_of(pair, src).is_some_and(|key| REGISTERED_LISTS.contains(&key)) {
+                lists.extend(
+                    pair.child_by_field_name("value")
+                        .filter(|v| v.kind() == "array"),
+                );
+            }
+        }
+    }
+    lists.sort_by_key(Node::start_byte);
+    lists
+}
+
+/// The one list of [`registered`] that both sides changed, and its number.
+fn registered_list<'t>(
+    srcs: [&str; 3],
+    roots: [Node<'t>; 3],
+) -> Option<(Vec<usize>, [Node<'t>; 3])> {
+    let ordered = |src: &str, root: Node| {
+        let mut todo = vec![root];
+        while let Some(node) = todo.pop() {
+            if node.kind() == "comment" {
+                let comment = src.get(node.byte_range()).unwrap_or_default();
+                let comment = comment.to_ascii_lowercase();
+                let mut words = comment.split(|c: char| !c.is_ascii_alphabetic());
+                if words.any(|word| ORDER_WORDS.iter().any(|w| word.starts_with(w))) {
+                    return true;
+                }
+            }
+            todo.extend(named_children(node));
+        }
+        false
+    };
+    if roots.iter().any(|root| root.has_error())
+        || srcs.iter().zip(roots).any(|(src, root)| ordered(src, root))
+    {
+        return None;
+    }
+    let lists = [0, 1, 2].map(|i| registered(roots[i], srcs[i]));
+    let [b, o, t] = &lists;
+    if b.len() != o.len() || b.len() != t.len() {
+        return None;
+    }
+    let text = |side: usize, i: usize| srcs[side].get(lists[side][i].byte_range());
+    let mut differs =
+        (0..b.len()).filter(|&i| text(0, i) != text(1, i) || text(0, i) != text(2, i));
+    let i = differs.next()?;
+    if differs.next().is_some() {
+        return None;
+    }
+    Some((vec![i], [b[i], o[i], t[i]]))
+}
+
+/// Whether the objects `added` by each side may be registered after those of
+/// `base`, going by the files `[base, ours, theirs]`: every object has only
+/// [`REGISTERED_KEYS`] and an `id` of its own, the list is not sorted, and
+/// each name that a new object uses is an import that both sides agree on.
+fn registrable(base: &[Item], added: [&[Item]; 2], files: [&str; 3], lang: Language) -> bool {
+    let all = || base.iter().chain(added[0]).chain(added[1]);
+    let [Some(in_base), Some(in_ours), Some(in_theirs)] = files.map(|file| imports(lang, file))
+    else {
+        return false;
+    };
+    // The constant an `id` is a member of, or "" for a string.
+    let constant = |it: &Item| -> Option<String> {
+        let id = it.fields.get("id")?;
+        if id.plain {
+            return Some(String::new());
+        }
+        let (root, member) = id.text.split_once('.')?;
+        let word =
+            |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
+        (root.starts_with(|c: char| c.is_ascii_uppercase())
+            && word(root)
+            && word(member)
+            && it.names.contains(id.text)
+            && [&in_base, &in_ours, &in_theirs]
+                .iter()
+                .all(|file| file.contains_key(root)))
+        .then(|| root.to_owned())
+    };
+    let Some(first) = base.first().and_then(constant) else {
+        return false;
+    };
+    let mut seen = HashSet::new();
+    let each_named = all().all(|it| {
+        it.fields.keys().all(|key| REGISTERED_KEYS.contains(key))
+            && constant(it).as_ref() == Some(&first)
+            && it.fields.get("id").is_some_and(|id| seen.insert(id.text))
+    });
+    // A list in the order of one of its keys asks for a place, not the end.
+    let sorted = REGISTERED_KEYS.iter().any(|key| {
+        let values: Option<Vec<String>> = base
+            .iter()
+            .map(|it| Some(it.fields.get(key)?.text.to_ascii_lowercase()))
+            .collect();
+        values.is_some_and(|v| {
+            v.windows(2).all(|w| w[0] <= w[1]) || v.windows(2).all(|w| w[0] >= w[1])
+        })
+    });
+    let known = |new: &[Item], mine: &Imports, other: &Imports| {
+        new.iter()
+            .flat_map(|it| &it.names)
+            .filter(|name| !name.contains('.'))
+            .all(|name| {
+                let from = mine.get(*name);
+                from.is_some()
+                    && match in_base.get(*name) {
+                        Some(_) => other.get(*name) == from,
+                        None => other.get(*name).map_or(true, |o| Some(o) == from),
+                    }
+            })
+    };
+    // Two objects are always in some order: it takes three to tell.
+    base.len() > 2
+        && each_named
+        && !sorted
+        && known(added[0], &in_ours, &in_theirs)
+        && known(added[1], &in_theirs, &in_ours)
+}
+
+/// The names a file imports, each with the module it is from.
+type Imports = HashMap<String, String>;
+
+fn imports(lang: Language, file: &str) -> Option<Imports> {
+    let parsed = parse_with_tree(lang, file).ok()?;
+    let text = |node: Node| file.get(node.byte_range()).unwrap_or_default();
+    let mut names = Imports::new();
+    for stmt in named_children(parsed.tree.root_node()) {
+        if stmt.kind() != "import_statement" {
+            continue;
+        }
+        let Some(from) = stmt.child_by_field_name("source") else {
+            continue;
+        };
+        let mut todo = named_children(stmt);
+        while let Some(node) = todo.pop() {
+            match node.kind() {
+                "identifier" => {
+                    names.insert(text(node).to_owned(), text(from).to_owned());
+                }
+                "import_specifier" => {
+                    let name = node
+                        .child_by_field_name("alias")
+                        .or_else(|| node.child_by_field_name("name"));
+                    if let Some(name) = name {
+                        names.insert(text(name).to_owned(), text(from).to_owned());
+                    }
+                }
+                "import_clause" | "named_imports" | "namespace_import" => {
+                    todo.extend(named_children(node))
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(names)
+}
+
+/// Whether a list of [`registered`] in `merged` holds one `id` twice, while
+/// none in any input does: git merges two registrations at two places of a
+/// list cleanly.
+fn registered_twice(lang: Language, texts: [&str; 3], merged: &str) -> bool {
+    if !matches!(
+        lang,
+        Language::TypeScript | Language::Tsx | Language::JavaScript
+    ) || !merged.contains("register(")
+    {
+        return false;
+    }
+    let repeats = |unit: &str| {
+        let (_, src) = split_closers(unit);
+        let Ok(parsed) = parse_with_tree(lang, src) else {
+            return false;
+        };
+        registered(parsed.tree.root_node(), src)
+            .into_iter()
+            .any(|list| {
+                let mut seen = HashSet::new();
+                named_children(list)
+                    .into_iter()
+                    .flat_map(named_children)
+                    .filter(|pair| key_of(*pair, src) == Some("id"))
+                    .filter_map(|pair| src.get(pair.child_by_field_name("value")?.byte_range()))
+                    .any(|id| !seen.insert(id.trim_matches(['\'', '"'])))
+            })
+    };
+    repeats(merged) && !texts.iter().any(|text| repeats(text))
 }
 
 /// The objects with a `name` in one list, in order: their text and `name`.

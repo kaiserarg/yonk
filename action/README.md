@@ -52,7 +52,7 @@ jobs:
 ```
 
 That is all: on a `pull_request` event the Action compares the PR's head with
-its base, installs the latest Yonk release, and annotates the diff.
+its base, installs Yonk `0.0.1-beta.1`, and annotates the diff.
 Without `pull-requests: write` (and on pull requests from forks, whose token
 is read-only) the forecast cannot comment: it prints a warning and the job
 still passes.
@@ -70,7 +70,7 @@ To fail the check on any finding, and to pin the Yonk version:
 ```yaml
       - uses: kaiserarg/yonk/action@main
         with:
-          version: 0.2.0
+          version: 0.0.1-beta.1
           strict: true
 ```
 
@@ -88,7 +88,7 @@ To use the count in a later step:
 | --- | --- | --- |
 | `base` | the PR's base commit | Base commit or ref to merge onto. Set it (with `head`) to run outside a `pull_request` event. |
 | `head` | the PR's head commit | Head commit or ref to merge. |
-| `version` | `latest` | Yonk release to install, e.g. `0.2.0`, or `latest`. |
+| `version` | `0.0.1-beta.1` | Yonk release to install, or `latest` (the newest stable release; betas are skipped). |
 | `yonk-path` | empty | Use this `yonk` binary instead of installing a release, e.g. one built earlier in the workflow. |
 | `strict` | `false` | Fail the step when there are findings, including both-edited definitions. |
 | `working-directory` | `.` | The repository to check. |

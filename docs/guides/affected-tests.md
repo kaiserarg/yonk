@@ -149,6 +149,14 @@ name, and where it sees it can't be precise, it takes more: a change between
 functions counts as a change to the whole file. It does not always see that; see
 [Limits](#limits).
 
+A file Yonk cannot parse (a syntax error, or syntax it does not know) is
+treated as one that may use anything it names: what it imports and, in Python,
+Rust and Java, every function, class and file whose name its text holds (in Go,
+those of its own package and of the packages it imports). So a test reached
+through such a file is still selected, at the cost of some that did not need to
+run. These links are guesses, so they only ever add tests: if a change reaches
+tests through them alone, the whole suite runs and the reason names the files.
+
 ### What runs everything
 
 - A changed file that Yonk doesn't read as code: config, manifests, lockfiles,
@@ -156,6 +164,7 @@ functions counts as a change to the whole file. It does not always see that; see
 - A deleted or renamed file.
 - A change to code that reaches no test at all. Yonk can't tell "untested" from
   "a link I missed".
+- A change that reaches tests only through a file that can't be parsed.
 - A change that reaches the preload file of `bun test`.
 
 A change to documentation only (Markdown, reStructuredText, AsciiDoc) selects no
@@ -191,13 +200,6 @@ hide the problem: if no other test reaches the changed code, everything runs.
   another repository is in no diff, so nothing is selected for it.
 - **pytest plugin names built at run time,** such as a `pytest_plugins` list made
   in a comprehension. Their fixtures are not followed.
-- **A file Yonk cannot parse** can lose the links that run through it. TypeScript
-  variance annotations (`class Server<in out T>`) are one case: in one
-  benchmark repository this hid many failing tests that Vitest's own `--changed`
-  found ([results](../../bench/verify/mutants-ts.md)).
-  `yonk outline FILE` says when a file has a syntax error.
-- **A deleted top-level Java class** whose file stays: classes in the same
-  package that use it without an import are not reached.
 
 What to check before select mode: search your code and tests for these patterns,
 and make sure the full run before main covers them.

@@ -108,8 +108,10 @@
         "check",
         "quick",
         "tests",
+        "ci_files",
         "other",
-        "unknown"
+        "unknown",
+        "policy"
       ],
       "additionalProperties": false,
       "properties": {
@@ -136,6 +138,11 @@
           "minimum": 0,
           "description": "The tests failed or timed out."
         },
+        "ci_files": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "It changes GitHub workflows or actions, or that can't be told (`--ci-changes send-back`)."
+        },
         "other": {
           "type": "integer",
           "minimum": 0,
@@ -145,6 +152,11 @@
           "type": "integer",
           "minimum": 0,
           "description": "The cause isn't stored."
+        },
+        "policy": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Refused by `.yonk/policy.json`."
         }
       }
     },

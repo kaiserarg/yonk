@@ -48,6 +48,8 @@
 //! - **`pnpm-lock.yaml`** ([`pnpm_lock`]): a key-wise merge of its YAML
 //!   lines, atomic per resolved package and per importer dependency, with
 //!   the same per-package and dangling-reference checks as `yarn.lock`.
+//! - **`bun.lock`** ([`bun_lock`]): a key-wise merge of its lines, atomic per
+//!   package, with the same per-reference checks.
 //! - **`go.mod`** ([`go_mod`]): a 3-way merge of `require`, `replace`,
 //!   `exclude` and `retract` entries keyed by module path, in our layout.
 //!   The same module set to two different versions is a conflict.
@@ -85,8 +87,8 @@
 //! - **Other `*.txt` files** ([`line_set`]): git's line merge, but where it
 //!   conflicts and all three versions are the same kind of sorted list with
 //!   no repeats, every kept and added line, sorted. Where that does not
-//!   apply either, the private `headed_list` module is asked; it is still
-//!   empty. Licenses, `CMakeLists.txt`, `robots.txt` and `llms.txt` have no
+//!   apply either, the private `headed_list` module merges lists under
+//!   headings. Licenses, `CMakeLists.txt`, `robots.txt` and `llms.txt` have no
 //!   [`Format`] and always take git's line merge.
 //! - **`.pre-commit-config.yaml`** ([`precommit`]): `repos:` blocks merged
 //!   by URL.
@@ -107,7 +109,7 @@
 //!   Compose files conflict on such a key too, and so does
 //!   `.pre-commit-config.yaml` where its own merge can't read the file.
 //!   Where git's line merge conflicts, the private `yaml_side_by_side` module
-//!   is asked; it is still empty.
+//!   is asked: it keeps entries both sides added side by side.
 //! - **`.env`, `.env.*` and `*.properties`** (the private `dotenv` module):
 //!   git's line merge, but a clean one that defines a key more often than
 //!   base and both sides do is a whole-file conflict whose opening marker
@@ -141,6 +143,8 @@
 //!   the other stays removed (yonk-gs11: the human merge kept the removal
 //!   in 124 of 124 such keys); any other change against a removal, or a
 //!   dependency moved to another section, still conflicts.
+//! - **`bun.lock`** ([`bun_lock::merge`]): only the project's own version
+//!   (`workspaces[""].version`), as for `package-lock.json`.
 //! - **`package-lock.json` and `npm-shrinkwrap.json`**
 //!   ([`json::merge_lock`]): only the project's own version (top-level
 //!   `version` and `packages[""].version`), the higher of two different
@@ -182,13 +186,14 @@ mod added_twice_proto;
 mod added_twice_terraform;
 mod blocks;
 pub mod bump;
+pub mod bun_lock;
 pub mod changelog;
 // `.env` and `.properties`: no merge of their own, only a check.
 mod dotenv;
 pub mod gha_pins;
 pub mod go_mod;
 pub mod go_sum;
-// Lists under headings in `*.txt`: still empty.
+// Lists under headings in `*.txt`.
 mod headed_list;
 pub mod json;
 // JSONC config files (comments, trailing commas), on the keyed core.
@@ -208,7 +213,7 @@ pub mod toml;
 pub mod toml_lock;
 pub mod xml_deps;
 pub mod yaml;
-// Entries both sides added side by side in plain YAML: still empty.
+// Entries both sides added side by side in plain YAML.
 mod yaml_side_by_side;
 pub mod yarn_lock;
 
@@ -232,6 +237,7 @@ pub const ATTR_PATTERNS: &[&str] = &[
     "uv.lock",
     "poetry.lock",
     "yarn.lock",
+    "bun.lock",
     "pom.xml",
     "*.csproj",
     "*.fsproj",
@@ -312,6 +318,8 @@ pub enum Format {
     Toml,
     /// `yarn.lock` (v1 and berry).
     YarnLock,
+    /// `bun.lock`, Bun's text lockfile.
+    BunLock,
     /// `*.md`, `*.markdown`, `*.mdx` (not changelogs). [`merge`] reads them
     /// all as Markdown; a file merge has the path, and uses
     /// [`markdown::merge_mdx_with`] for `*.mdx`.
@@ -350,10 +358,9 @@ impl Format {
         )
     }
 
-    /// Whether the format's own module is still empty, so that [`merge_with`]
-    /// is always [`Structured::Unsupported`] and reports should treat the file
-    /// as one without a structured merge. A module that starts to merge takes
-    /// its format out of this list.
+    /// Whether reports should treat the file as one without a structured
+    /// merge: its format's module is asked only where git's line merge, and
+    /// the checks a file of its kind gets, leave a conflict.
     pub fn line_only(self) -> bool {
         matches!(
             self,
@@ -429,6 +436,7 @@ pub fn format_for(path: &Path) -> Option<Format> {
         "uv.lock" => Some(Format::TomlLock(toml_lock::Flavor::Uv)),
         "poetry.lock" => Some(Format::TomlLock(toml_lock::Flavor::Poetry)),
         "yarn.lock" => Some(Format::YarnLock),
+        "bun.lock" => Some(Format::BunLock),
         "pom.xml" => Some(Format::XmlDeps),
         ".pre-commit-config.yaml" => Some(Format::PreCommit),
         "Directory.Packages.props" => Some(Format::XmlDeps),
@@ -491,6 +499,7 @@ pub fn merge_with(
         Format::TomlLock(flavor) => toml_lock::merge(flavor, base, ours, theirs),
         Format::Toml => toml::merge(base, ours, theirs),
         Format::YarnLock => yarn_lock::merge(base, ours, theirs),
+        Format::BunLock => bun_lock::merge(base, ours, theirs),
         Format::Markdown => {
             let result = markdown::merge_with(base, ours, theirs, diff_algorithm);
             or_links(result, base, ours, theirs, diff_algorithm)
@@ -1543,6 +1552,7 @@ mod tests {
             ("uv.lock", Format::TomlLock(Uv)),
             ("poetry.lock", Format::TomlLock(Poetry)),
             ("yarn.lock", Format::YarnLock),
+            ("bun.lock", Format::BunLock),
             ("pom.xml", Format::XmlDeps),
             ("*.csproj", Format::XmlDeps),
             ("*.fsproj", Format::XmlDeps),
@@ -1752,6 +1762,7 @@ mod tests {
                     Format::TomlLock(toml_lock::Flavor::Poetry) => "poetry.lock",
                     Format::Toml => "toml",
                     Format::YarnLock => "yarn.lock",
+                    Format::BunLock => "bun.lock",
                     Format::Markdown => "markdown",
                     Format::XmlDeps => "xml",
                     Format::LineSet(_) => "line-set",
@@ -1813,6 +1824,7 @@ mod tests {
             "poetry.lock",
             "toml",
             "yarn.lock",
+            "bun.lock",
             "xml",
         ] {
             let (clean, conflict) = seen.get(f).copied().unwrap_or_default();

@@ -58,6 +58,124 @@ the wait, among the settings that keep up.
   behind at every number of runs, and with 8 at once they cost more runs than
   batches of 1 or 2.
 
+## Landing a batch with the ones it was built on
+
+The train above lands in order: when a batch fails, the runs on top of it are
+cancelled. Another rule, **skip-ahead**, lets them finish: when one passes, it
+lands together with every batch it was built on, as that exact commit.
+
+```bash
+python3 bench/queue-sizes/sim.py --skip-ahead --write   # the tables below and skip-ahead.csv (about 3 minutes on 4 cores)
+```
+
+What this comparison adds to the assumptions above:
+
+- Each run, main's included, fails by chance 0, 2 or 5 times in 100, on its own.
+- One broken pull request in five is repaired by one of the next three that are
+  not broken: alone it fails, with the repair it passes. **This share is made
+  up, and the red commits below scale with it.** With no repairs there are
+  none, under either rule. It is also generous: the queue does not test pull
+  requests that touch the same code on top of each other, so only a repair in
+  other files can pass this way.
+- Under skip-ahead a failed batch waits for the runs already on top of it, and
+  is split, or its pull request sent back, only when none of them passed. No new
+  run is started on top of a failed batch.
+- If main fails every try, nobody is blamed and the pull request is tried again.
+- 30 seeds of 2000 pull requests, batches of up to 1 and 4, 2, 4 and 8 runs at
+  once. The tables show batches of 4; `skip-ahead.csv` has every setting, plus
+  `in-order-retries-2`, the in-order rule with `--retries 2`.
+
+"Sent back wrongly" is a pull request that is not broken. A broken one that a
+later one repairs is not counted there: it is in `broken_sent_back` or
+`broken_landed` in the CSV. A "red commit" is a commit on main, one per landed
+pull request, whose tests would fail if it were checked out alone. In order has
+some too: a pull request and its repair in one batch.
+
+What it shows, for batches of 4:
+
+- **Runs barely change**: from 0.09 fewer to 0.12 more per landed pull request.
+- **Flaky runs send fewer good pull requests back.** With 5% flaky runs, 4 at
+  once and 5% broken, 2.15 → 0.67 per 1000 in the quiet queue and 1.40 → 0.12
+  in the busy one.
+- **The slowest waits mostly get longer**, because a failed batch now waits
+  for later runs before it is split: p95 2.0 → 3.0 in the quiet queue at 5%
+  broken. They get shorter in some busy cases with 10% broken, and a little
+  with flaky runs at 1% broken.
+- **More red commits**: with 5% broken and 4 at once, 0.3 → 5 per 1000 landed in
+  the quiet queue and 3 → 15 in the busy one; with 10% broken, 1 → 11 and
+  11 → 31.
+- **`--retries 2` removes more wrong send-backs without that price**: 2.15 →
+  0.10 per 1000 in the quiet case above. It costs more runs (1.26 → 1.35), and
+  in a busy queue with many broken pull requests much longer waits.
+
+<!-- skip-ahead: written by sim.py --skip-ahead --write -->
+
+### 0.5 pull requests arriving per test run, batches of 4
+
+| Broken | Flaky | At once | Runs per landed PR | Median wait | p95 wait | Sent back wrongly, per 1000 PRs | Red commits, per 1000 landed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1% | 0% | 2 | 1.02 → 1.02 | 1.0 → 1.0 | 1.3 → 1.4 | 0.00 → 0.00 | 0.03 → 0.35 |
+| 1% | 0% | 4 | 1.03 → 1.03 | 1.0 → 1.0 | 1.0 → 1.0 | 0.00 → 0.00 | 0.00 → 0.61 |
+| 1% | 0% | 8 | 1.03 → 1.04 | 1.0 → 1.0 | 1.0 → 1.0 | 0.00 → 0.00 | 0.00 → 0.61 |
+| 1% | 2% | 2 | 1.04 → 1.04 | 1.0 → 1.0 | 1.6 → 1.5 | 0.35 → 0.08 | 0.03 → 0.35 |
+| 1% | 2% | 4 | 1.05 → 1.05 | 1.0 → 1.0 | 1.0 → 1.0 | 0.32 → 0.07 | 0.00 → 0.61 |
+| 1% | 2% | 8 | 1.05 → 1.05 | 1.0 → 1.0 | 1.0 → 1.0 | 0.35 → 0.05 | 0.00 → 0.61 |
+| 1% | 5% | 2 | 1.07 → 1.07 | 1.0 → 1.0 | 2.0 → 1.9 | 2.33 → 0.87 | 0.03 → 0.35 |
+| 1% | 5% | 4 | 1.09 → 1.09 | 1.0 → 1.0 | 2.0 → 1.6 | 2.57 → 1.02 | 0.00 → 0.61 |
+| 1% | 5% | 8 | 1.09 → 1.09 | 1.0 → 1.0 | 2.0 → 1.6 | 2.57 → 1.00 | 0.00 → 0.61 |
+| 5% | 0% | 2 | 1.16 → 1.16 | 1.0 → 1.0 | 2.1 → 3.0 | 0.00 → 0.00 | 0.33 → 2.53 |
+| 5% | 0% | 4 | 1.20 → 1.20 | 1.0 → 1.0 | 2.0 → 3.0 | 0.00 → 0.00 | 0.25 → 5.13 |
+| 5% | 0% | 8 | 1.20 → 1.21 | 1.0 → 1.0 | 2.0 → 3.1 | 0.00 → 0.00 | 0.25 → 5.13 |
+| 5% | 2% | 2 | 1.18 → 1.18 | 1.0 → 1.0 | 2.2 → 3.0 | 0.30 → 0.12 | 0.35 → 2.52 |
+| 5% | 2% | 4 | 1.22 → 1.22 | 1.0 → 1.0 | 2.0 → 3.1 | 0.30 → 0.13 | 0.26 → 5.13 |
+| 5% | 2% | 8 | 1.22 → 1.23 | 1.0 → 1.0 | 2.0 → 3.2 | 0.28 → 0.15 | 0.25 → 5.13 |
+| 5% | 5% | 2 | 1.22 → 1.21 | 1.0 → 1.0 | 2.4 → 3.0 | 2.17 → 0.73 | 0.35 → 2.59 |
+| 5% | 5% | 4 | 1.26 → 1.25 | 1.0 → 1.0 | 2.2 → 3.2 | 2.15 → 0.67 | 0.26 → 5.13 |
+| 5% | 5% | 8 | 1.26 → 1.26 | 1.0 → 1.0 | 2.2 → 3.3 | 2.08 → 0.73 | 0.26 → 5.13 |
+| 10% | 0% | 2 | 1.38 → 1.38 | 1.0 → 1.0 | 3.4 → 4.0 | 0.00 → 0.00 | 1.13 → 6.40 |
+| 10% | 0% | 4 | 1.45 → 1.47 | 1.0 → 1.0 | 3.3 → 4.5 | 0.00 → 0.00 | 0.96 → 10.97 |
+| 10% | 0% | 8 | 1.45 → 1.48 | 1.0 → 1.0 | 3.3 → 4.7 | 0.00 → 0.00 | 0.96 → 11.01 |
+| 10% | 2% | 2 | 1.40 → 1.40 | 1.0 → 1.0 | 3.5 → 4.0 | 0.20 → 0.13 | 1.13 → 6.40 |
+| 10% | 2% | 4 | 1.47 → 1.49 | 1.0 → 1.0 | 3.4 → 4.7 | 0.30 → 0.15 | 0.94 → 11.03 |
+| 10% | 2% | 8 | 1.48 → 1.50 | 1.0 → 1.0 | 3.4 → 4.8 | 0.32 → 0.17 | 0.94 → 11.03 |
+| 10% | 5% | 2 | 1.43 → 1.43 | 1.0 → 1.0 | 3.6 → 4.2 | 1.95 → 0.90 | 1.17 → 6.82 |
+| 10% | 5% | 4 | 1.51 → 1.52 | 1.0 → 1.0 | 3.5 → 4.9 | 1.87 → 0.90 | 0.98 → 11.03 |
+| 10% | 5% | 8 | 1.52 → 1.53 | 1.0 → 1.0 | 3.5 → 5.0 | 1.88 → 1.07 | 0.98 → 11.07 |
+
+### 2 pull requests arriving per test run, batches of 4
+
+| Broken | Flaky | At once | Runs per landed PR | Median wait | p95 wait | Sent back wrongly, per 1000 PRs | Red commits, per 1000 landed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1% | 0% | 2 | 0.77 → 0.77 | 1.1 → 1.1 | 2.6 → 3.2 | 0.00 → 0.00 | 0.32 → 1.36 |
+| 1% | 0% | 4 | 0.99 → 0.98 | 1.0 → 1.0 | 1.6 → 2.3 | 0.00 → 0.00 | 0.08 → 3.06 |
+| 1% | 0% | 8 | 1.05 → 1.04 | 1.0 → 1.0 | 1.4 → 2.5 | 0.00 → 0.00 | 0.05 → 3.06 |
+| 1% | 2% | 2 | 0.78 → 0.77 | 1.2 → 1.1 | 3.0 → 3.3 | 0.25 → 0.00 | 0.29 → 1.39 |
+| 1% | 2% | 4 | 1.00 → 1.00 | 1.0 → 1.0 | 2.0 → 2.3 | 0.35 → 0.00 | 0.08 → 3.01 |
+| 1% | 2% | 8 | 1.07 → 1.06 | 1.0 → 1.0 | 2.0 → 2.6 | 0.37 → 0.02 | 0.10 → 3.01 |
+| 1% | 5% | 2 | 0.79 → 0.78 | 1.2 → 1.2 | 3.4 → 3.4 | 1.05 → 0.02 | 0.47 → 1.50 |
+| 1% | 5% | 4 | 1.03 → 1.02 | 1.0 → 1.0 | 2.4 → 2.4 | 1.88 → 0.07 | 0.13 → 3.01 |
+| 1% | 5% | 8 | 1.10 → 1.09 | 1.0 → 1.0 | 2.2 → 2.7 | 2.35 → 0.17 | 0.05 → 3.06 |
+| 5% | 0% | 2 | 0.86 → 0.84 | 1.5 → 1.6 | 9.8 → 10.3 | 0.00 → 0.00 | 3.79 → 11.08 |
+| 5% | 0% | 4 | 1.16 → 1.13 | 1.0 → 1.0 | 6.9 → 9.3 | 0.00 → 0.00 | 2.55 → 15.49 |
+| 5% | 0% | 8 | 1.32 → 1.37 | 1.0 → 1.0 | 6.5 → 13.0 | 0.00 → 0.00 | 2.13 → 15.58 |
+| 5% | 2% | 2 | 0.87 → 0.85 | 1.7 → 1.7 | 10.6 → 10.6 | 0.10 → 0.00 | 4.05 → 11.11 |
+| 5% | 2% | 4 | 1.18 → 1.14 | 1.0 → 1.0 | 7.1 → 9.5 | 0.20 → 0.00 | 2.73 → 15.39 |
+| 5% | 2% | 8 | 1.35 → 1.39 | 1.0 → 1.0 | 6.7 → 13.2 | 0.18 → 0.02 | 2.19 → 15.58 |
+| 5% | 5% | 2 | 0.88 → 0.86 | 2.0 → 1.8 | 11.5 → 11.3 | 0.75 → 0.08 | 4.19 → 10.96 |
+| 5% | 5% | 4 | 1.21 → 1.16 | 1.1 → 1.1 | 7.9 → 9.8 | 1.40 → 0.12 | 2.59 → 15.47 |
+| 5% | 5% | 8 | 1.40 → 1.42 | 1.0 → 1.0 | 7.2 → 13.5 | 1.38 → 0.12 | 2.05 → 15.61 |
+| 10% | 0% | 2 | 1.07 → 1.04 | behind → behind | behind → behind | 0.00 → 0.00 | 13.12 → 25.18 |
+| 10% | 0% | 4 | 1.53 → 1.47 | 9.3 → 9.5 | 44.2 → 32.0 | 0.00 → 0.00 | 11.12 → 31.19 |
+| 10% | 0% | 8 | 2.21 → 2.32 | 6.4 → 13.7 | 30.5 → 32.8 | 0.00 → 0.00 | 10.19 → 31.19 |
+| 10% | 2% | 2 | 1.09 → 1.05 | behind → behind | behind → behind | 0.03 → 0.03 | 12.96 → 25.71 |
+| 10% | 2% | 4 | 1.56 → 1.48 | behind → 9.8 | behind → 33.2 | 0.03 → 0.00 | 11.05 → 31.24 |
+| 10% | 2% | 8 | 2.27 → 2.35 | 7.4 → 14.0 | 36.8 → 33.8 | 0.05 → 0.00 | 10.30 → 31.48 |
+| 10% | 5% | 2 | 1.11 → 1.07 | behind → behind | behind → behind | 0.18 → 0.08 | 13.20 → 25.60 |
+| 10% | 5% | 4 | 1.59 → 1.49 | behind → 10.6 | behind → 36.2 | 0.45 → 0.22 | 11.29 → 31.63 |
+| 10% | 5% | 8 | 2.38 → 2.37 | 9.5 → 14.7 | 42.5 → 35.4 | 0.50 → 0.08 | 9.92 → 31.34 |
+
+<!-- skip-ahead: end -->
+
 <!-- results: written by sim.py --write -->
 
 ## Best setting

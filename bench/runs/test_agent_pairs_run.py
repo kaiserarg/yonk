@@ -46,6 +46,19 @@ def left_out(corpus):
     return {r.strip() for r in line.split(",") if r.strip()}
 
 
+def as_recorded(got, want):
+    """Compare what a run of the saved file's age recorded: aggregate.py began
+    to keep each tool's `by_kind` later. A saved file that has any is compared
+    whole."""
+    if '"by_kind"' in json.dumps(want["tools"]):
+        return
+    for repo in got["tools"]["repos"]:
+        for run in repo["runs"].values():
+            (run.get("counts") or {}).pop("by_kind", None)
+    for total in got["tools"]["totals"].values():
+        total.pop("by_kind", None)
+
+
 class RunChecks:
     """What holds for every committed run. A subclass sets the run directory,
     the bead in the heading of its BENCHMARK.md section, and the words in the
@@ -77,6 +90,7 @@ class RunChecks:
         for d in (got, want):
             d.pop("generated_at")
             d.pop("notes", None)
+        as_recorded(got, want)
         self.assertEqual(got, want)
 
     def test_published_total_is_the_run(self):

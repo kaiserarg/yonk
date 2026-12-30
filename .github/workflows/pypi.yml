@@ -113,6 +113,16 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           args: --release --locked --out dist -m crates/yonk-py/Cargo.toml
+      # Written beside dist/, which the Linux build leaves owned by root.
+      - name: Add the licences to the wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          python .github/scripts/third_party_licences.py --package yonk-py --features python \
+            --out licences/THIRD_PARTY_LICENSES.txt
+          mv dist dist-bare
+          python .github/scripts/wheel_licences.py --out-dir dist \
+            --file LICENSE --file licences/THIRD_PARTY_LICENSES.txt dist-bare/*.whl
       - name: Smoke-test the wheel
         if: matrix.smoke
         shell: bash

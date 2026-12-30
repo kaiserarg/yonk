@@ -1,0 +1,268 @@
+//! The test commands of a [`GitBackend`](super::git::GitBackend) that run side
+//! by side: one child per slot, each in its own worktree and process group.
+//! No threads: the children are polled.
+//!
+//! Only the head's log is streamed, the run whose base is the tip of main. The
+//! output of the others is shown once their base is main.
+//!
+//! A run that is cancelled, times out or is dropped has its whole process group
+//! killed and its worktree removed. So do all of them once the flag given to
+//! [`Slots::stop_on`] is set: a program's answer to Ctrl-C, which these groups
+//! don't get.
+
+use std::process::{Child, ExitStatus};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use super::engine::{Ticket, Verdict};
+use super::error::{bail, Context, Result};
+use super::git::{kill_group, log_report, outcome, TestLog, Worktree, LOG_ECHO};
+use crate::failure::Report;
+
+/// How long to sleep between two looks at the running children.
+const POLL: Duration = Duration::from_millis(20);
+
+/// How many test commands a backend may run at once, and those that run now.
+/// The default is one: the backend stays serial.
+#[derive(Default)]
+pub struct Slots {
+    limit: usize,
+    pool: Mutex<Pool>,
+    stop: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Pool {
+    last_ticket: u64,
+    /// The tip of main, as the backend last saw it.
+    tip: String,
+    running: Vec<Run>,
+    done: Vec<Done>,
+    /// How long each run that ended took, until [`Slots::took`] asks.
+    took: Vec<(Ticket, Duration)>,
+    /// The logs of ended runs that were not shown yet.
+    unshown: Vec<Unshown>,
+}
+
+/// A test command that runs.
+pub(super) struct Run {
+    /// Set by [`Slots::add`].
+    pub ticket: Ticket,
+    pub slot: usize,
+    pub base: String,
+    pub candidate: String,
+    pub child: Child,
+    /// Set once the child is waited for: its process id may be reused then.
+    pub reaped: bool,
+    pub log: Option<TestLog>,
+    /// Removed when the run drops.
+    pub _worktree: Worktree,
+    pub started: Instant,
+    pub timeout: Option<Duration>,
+    pub want_report: bool,
+}
+
+/// Kills the group before the fields drop, which removes the worktree.
+impl Drop for Run {
+    fn drop(&mut self) {
+        if !self.reaped {
+            kill_group(&mut self.child);
+        }
+    }
+}
+
+struct Done {
+    ticket: Ticket,
+    verdict: Verdict,
+    report: Option<Report>,
+}
+
+struct Unshown {
+    ticket: Ticket,
+    base: String,
+    candidate: String,
+    log: TestLog,
+}
+
+impl Slots {
+    /// Room for `limit` runs at once.
+    pub fn new(limit: usize) -> Slots {
+        Slots {
+            limit,
+            pool: Mutex::default(),
+            stop: Arc::default(),
+        }
+    }
+
+    /// Once `flag` is set, kill every run, start none and fail every wait for
+    /// one.
+    pub fn stop_on(mut self, flag: Arc<AtomicBool>) -> Slots {
+        self.stop = flag;
+        self
+    }
+
+    /// Fails once the flag of [`Slots::stop_on`] is set.
+    pub(super) fn check_stop(&self) -> Result<()> {
+        if self.stop.load(Ordering::SeqCst) {
+            // Dropping a run kills its group and removes its worktree.
+            self.pool().running.clear();
+            bail!("interrupted");
+        }
+        Ok(())
+    }
+
+    /// At least 1.
+    pub fn limit(&self) -> usize {
+        self.limit.max(1)
+    }
+
+    fn pool(&self) -> MutexGuard<'_, Pool> {
+        self.pool.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The lowest slot number no running command has.
+    pub(super) fn free(&self) -> Option<usize> {
+        let pool = self.pool();
+        (0..self.limit()).find(|&n| pool.running.iter().all(|r| r.slot != n))
+    }
+
+    /// Main is at `tip` now: show what ended runs on it printed.
+    pub(super) fn set_tip(&self, tip: &str) {
+        let mut pool = self.pool();
+        pool.tip = tip.to_string();
+        pool.show();
+    }
+
+    /// Note the runs that ended and stop those past their time limit, without
+    /// printing anything. Call it while something else blocks, so that a time
+    /// limit is still enforced.
+    pub(super) fn poll(&self) -> Result<()> {
+        self.pool().poll()
+    }
+
+    /// Take over a started run.
+    pub(super) fn add(&self, mut run: Run) -> Ticket {
+        let mut pool = self.pool();
+        // What an earlier candidate on this base printed is of no use now.
+        pool.unshown
+            .retain(|u| u.base != run.base || u.candidate == run.candidate);
+        pool.last_ticket += 1;
+        run.ticket = Ticket(pool.last_ticket);
+        let ticket = run.ticket;
+        pool.running.push(run);
+        ticket
+    }
+
+    /// Wait for one run to end.
+    pub(super) fn next(&self) -> Result<(Ticket, Verdict, Option<Report>)> {
+        loop {
+            let mut pause = POLL;
+            self.check_stop()?;
+            {
+                let mut pool = self.pool();
+                pool.poll()?;
+                pool.show();
+                // Before a result is returned, so that what the head printed
+                // until then comes before what the caller says about it.
+                let tip = pool.tip.clone();
+                for run in &mut pool.running {
+                    if run.base == tip {
+                        if let Some(log) = &mut run.log {
+                            log.echo(LOG_ECHO);
+                        }
+                    }
+                    if let Some(limit) = run.timeout {
+                        pause = pause.min(limit.saturating_sub(run.started.elapsed()));
+                    }
+                }
+                if !pool.done.is_empty() {
+                    let done = pool.done.remove(0);
+                    return Ok((done.ticket, done.verdict, done.report));
+                }
+                if pool.running.is_empty() {
+                    bail!("no test run to wait for");
+                }
+            }
+            std::thread::sleep(pause);
+        }
+    }
+
+    /// How long the run `ticket` took, once it ended. Tells it once.
+    pub(super) fn took(&self, ticket: Ticket) -> Option<Duration> {
+        let mut pool = self.pool();
+        let at = pool.took.iter().position(|(t, _)| *t == ticket)?;
+        Some(pool.took.remove(at).1)
+    }
+
+    /// Stop the run `ticket` and forget its result. Unknown tickets are fine.
+    pub(super) fn cancel(&self, ticket: Ticket) {
+        let mut pool = self.pool();
+        pool.running.retain(|r| r.ticket != ticket);
+        pool.done.retain(|d| d.ticket != ticket);
+        pool.took.retain(|(t, _)| *t != ticket);
+        pool.unshown.retain(|u| u.ticket != ticket);
+    }
+}
+
+impl Pool {
+    fn poll(&mut self) -> Result<()> {
+        let mut at = 0;
+        while at < self.running.len() {
+            let run = &mut self.running[at];
+            let status = run.child.try_wait().context("waiting for a test command")?;
+            let late = run.timeout.is_some_and(|l| run.started.elapsed() >= l);
+            match status {
+                Some(status) => {
+                    run.reaped = true;
+                    self.end(at, Some(status));
+                }
+                None if late => {
+                    kill_group(&mut run.child);
+                    run.reaped = true;
+                    self.end(at, None);
+                }
+                None => at += 1,
+            }
+        }
+        Ok(())
+    }
+
+    /// The run at `at` ended with `status`; `None` means it timed out.
+    fn end(&mut self, at: usize, status: Option<ExitStatus>) {
+        let mut run = self.running.remove(at);
+        let ticket = run.ticket;
+        self.took.push((ticket, run.started.elapsed()));
+        let (verdict, stage) = outcome(status, false, run.timeout);
+        let report = stage.filter(|_| run.want_report).map(|stage| {
+            let text = run.log.as_ref().and_then(TestLog::text);
+            log_report(stage, text.as_deref())
+        });
+        if let Some(log) = run.log.take() {
+            self.unshown.push(Unshown {
+                ticket,
+                base: std::mem::take(&mut run.base),
+                candidate: std::mem::take(&mut run.candidate),
+                log,
+            });
+        }
+        self.done.push(Done {
+            ticket,
+            verdict,
+            report,
+        });
+    }
+
+    /// Show the rest of the logs of the ended runs on the tip.
+    fn show(&mut self) {
+        let tip = &self.tip;
+        self.unshown.retain_mut(|u| {
+            let head = u.base == *tip;
+            if head {
+                u.log.finish();
+            }
+            !head
+        });
+    }
+}

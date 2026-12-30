@@ -1,0 +1,1718 @@
+{
+ "commands": {
+  "": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode",
+    "--version"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "audit": {
+   "arguments": false,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--kind",
+    "--limit",
+    "--log",
+    "--output-mode",
+    "--path",
+    "--since",
+    "--until"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--kind",
+    "--limit",
+    "--log",
+    "--output-mode",
+    "--path",
+    "--since",
+    "--until"
+   ]
+  },
+  "audit verify": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--log",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--log",
+    "--output-mode"
+   ]
+  },
+  "bench": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--driver",
+    "--driver-timeout",
+    "--dry-run",
+    "--help",
+    "--jobs",
+    "--json",
+    "--limit",
+    "--markdown",
+    "--merges",
+    "--output-mode",
+    "--since",
+    "--why"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--driver",
+    "--driver-timeout",
+    "--jobs",
+    "--limit",
+    "--markdown",
+    "--merges",
+    "--output-mode",
+    "--since"
+   ]
+  },
+  "bench compare": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "bench edit": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--limit",
+    "--markdown",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--limit",
+    "--output-mode"
+   ]
+  },
+  "bench tokens": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--commit",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--markdown",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--commit",
+    "--cursor",
+    "--markdown",
+    "--output-mode"
+   ]
+  },
+  "blame": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--limit",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--limit",
+    "--output-mode"
+   ]
+  },
+  "capabilities": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "check": {
+   "arguments": true,
+   "flags": [
+    "--base",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--fix",
+    "--format",
+    "--from",
+    "--head",
+    "--help",
+    "--history",
+    "--json",
+    "--onto",
+    "--output-mode",
+    "--repo",
+    "--strict"
+   ],
+   "values": [
+    "--base",
+    "--budget",
+    "--cursor",
+    "--format",
+    "--from",
+    "--head",
+    "--history",
+    "--onto",
+    "--output-mode",
+    "--repo"
+   ]
+  },
+  "ci": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode",
+    "--repo"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode",
+    "--repo"
+   ]
+  },
+  "ci init": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--force",
+    "--help",
+    "--output-mode",
+    "--repo",
+    "--workflow"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode",
+    "--repo"
+   ]
+  },
+  "ci plan": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode",
+    "--repo"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode",
+    "--repo"
+   ]
+  },
+  "ci run": {
+   "arguments": false,
+   "flags": [
+    "--actor",
+    "--agent",
+    "--branch",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--head",
+    "--help",
+    "--json",
+    "--output-mode",
+    "--repo",
+    "--strict"
+   ],
+   "values": [
+    "--actor",
+    "--agent",
+    "--branch",
+    "--budget",
+    "--cursor",
+    "--head",
+    "--output-mode",
+    "--repo"
+   ]
+  },
+  "ci savings": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--days",
+    "--dry-run",
+    "--every",
+    "--from",
+    "--github",
+    "--help",
+    "--json",
+    "--output-mode",
+    "--repo",
+    "--sample",
+    "--save"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--days",
+    "--every",
+    "--from",
+    "--github",
+    "--output-mode",
+    "--repo",
+    "--sample",
+    "--save"
+   ]
+  },
+  "claim": {
+   "arguments": true,
+   "flags": [
+    "--agent",
+    "--auto",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--force",
+    "--from-hook",
+    "--help",
+    "--intent",
+    "--json",
+    "--output-mode",
+    "--release",
+    "--remote",
+    "--sync",
+    "--ttl"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--intent",
+    "--output-mode",
+    "--remote",
+    "--ttl"
+   ]
+  },
+  "completions": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "conflicts": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--max-bytes",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--max-bytes",
+    "--output-mode"
+   ]
+  },
+  "context": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "daemon": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--detach",
+    "--dry-run",
+    "--help",
+    "--idle-timeout",
+    "--output-mode",
+    "--status",
+    "--stop"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--idle-timeout",
+    "--output-mode"
+   ]
+  },
+  "demo": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--no-color",
+    "--output-mode",
+    "--speed"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode",
+    "--speed"
+   ]
+  },
+  "diff": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--entity",
+    "--full",
+    "--help",
+    "--json",
+    "--output-mode",
+    "--staged"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--entity",
+    "--output-mode"
+   ]
+  },
+  "doctor": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "dupes": {
+   "arguments": true,
+   "flags": [
+    "--all",
+    "--base",
+    "--budget",
+    "--check",
+    "--code",
+    "--cursor",
+    "--dry-run",
+    "--exclude",
+    "--from-hook",
+    "--help",
+    "--json",
+    "--lang",
+    "--min-tokens",
+    "--no-branches",
+    "--no-cache",
+    "--no-default-excludes",
+    "--output-mode",
+    "--similar-to",
+    "--threshold"
+   ],
+   "values": [
+    "--base",
+    "--budget",
+    "--code",
+    "--cursor",
+    "--exclude",
+    "--lang",
+    "--min-tokens",
+    "--output-mode",
+    "--similar-to",
+    "--threshold"
+   ]
+  },
+  "edit": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "edit delete": {
+   "arguments": true,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--force",
+    "--help",
+    "--json",
+    "--no-claim",
+    "--output-mode"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "edit insert-after": {
+   "arguments": true,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--force",
+    "--from",
+    "--help",
+    "--json",
+    "--no-claim",
+    "--output-mode",
+    "--text"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--from",
+    "--output-mode",
+    "--text"
+   ]
+  },
+  "edit insert-before": {
+   "arguments": true,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--force",
+    "--from",
+    "--help",
+    "--json",
+    "--no-claim",
+    "--output-mode",
+    "--text"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--from",
+    "--output-mode",
+    "--text"
+   ]
+  },
+  "edit patch": {
+   "arguments": true,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--force",
+    "--help",
+    "--json",
+    "--new",
+    "--no-claim",
+    "--old",
+    "--output-mode"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--new",
+    "--old",
+    "--output-mode"
+   ]
+  },
+  "edit rename": {
+   "arguments": true,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--file-wide",
+    "--force",
+    "--help",
+    "--json",
+    "--no-claim",
+    "--output-mode"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "edit replace": {
+   "arguments": true,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--force",
+    "--from",
+    "--help",
+    "--json",
+    "--no-claim",
+    "--output-mode",
+    "--text"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--from",
+    "--output-mode",
+    "--text"
+   ]
+  },
+  "env": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "env down": {
+   "arguments": false,
+   "flags": [
+    "--branch",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--no-db",
+    "--output-mode",
+    "--release"
+   ],
+   "values": [
+    "--branch",
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "env hook": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "env hooks": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "env hooks install": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "env hooks uninstall": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "env router": {
+   "arguments": false,
+   "flags": [
+    "--bind",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--list",
+    "--output-mode",
+    "--port",
+    "--service"
+   ],
+   "values": [
+    "--bind",
+    "--budget",
+    "--cursor",
+    "--output-mode",
+    "--port",
+    "--service"
+   ]
+  },
+  "env up": {
+   "arguments": false,
+   "flags": [
+    "--branch",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--file",
+    "--help",
+    "--json",
+    "--no-db",
+    "--output-mode",
+    "--port-base",
+    "--port-span",
+    "--router-port"
+   ],
+   "values": [
+    "--branch",
+    "--budget",
+    "--cursor",
+    "--file",
+    "--output-mode",
+    "--port-base",
+    "--port-span",
+    "--router-port"
+   ]
+  },
+  "explain": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--install-hooks",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "find": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--limit",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--limit",
+    "--output-mode"
+   ]
+  },
+  "headsup": {
+   "arguments": false,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--impact",
+    "--json",
+    "--output-mode",
+    "--peek"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--impact",
+    "--output-mode"
+   ]
+  },
+  "headsup scan": {
+   "arguments": true,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--default-branch",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--default-branch",
+    "--output-mode"
+   ]
+  },
+  "init": {
+   "arguments": false,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--harness",
+    "--help",
+    "--keep-merge-driver",
+    "--no-merge-check",
+    "--orient-hook",
+    "--output-mode",
+    "--sync-claims",
+    "--undo"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--harness",
+    "--output-mode"
+   ]
+  },
+  "land": {
+   "arguments": false,
+   "flags": [
+    "--bead",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--no-pr",
+    "--onto",
+    "--output-mode",
+    "--rebase",
+    "--remote",
+    "--save"
+   ],
+   "values": [
+    "--bead",
+    "--budget",
+    "--cursor",
+    "--onto",
+    "--output-mode",
+    "--remote"
+   ]
+  },
+  "lock": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "lock fix": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "log": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--entities",
+    "--help",
+    "--json",
+    "--max-count",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--max-count",
+    "--output-mode"
+   ]
+  },
+  "mcp": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode",
+    "--repo"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode",
+    "--repo"
+   ]
+  },
+  "merge": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--conflict-style",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--marker-size",
+    "--output",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--conflict-style",
+    "--cursor",
+    "--marker-size",
+    "--output",
+    "--output-mode"
+   ]
+  },
+  "orient": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--from-hook",
+    "--help",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--from-hook",
+    "--output-mode"
+   ]
+  },
+  "outline": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode",
+    "--rev"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode",
+    "--rev"
+   ]
+  },
+  "plan": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode",
+    "--repo",
+    "--tasks"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode",
+    "--repo",
+    "--tasks"
+   ]
+  },
+  "policy": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "policy check": {
+   "arguments": false,
+   "flags": [
+    "--action",
+    "--actor",
+    "--base",
+    "--budget",
+    "--config",
+    "--cursor",
+    "--dry-run",
+    "--head",
+    "--help",
+    "--json",
+    "--output-mode",
+    "--repo"
+   ],
+   "values": [
+    "--action",
+    "--actor",
+    "--base",
+    "--budget",
+    "--config",
+    "--cursor",
+    "--head",
+    "--output-mode",
+    "--repo"
+   ]
+  },
+  "preview": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--into",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--into",
+    "--output-mode"
+   ]
+  },
+  "queue": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--main",
+    "--output-mode",
+    "--remote",
+    "--repo"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--main",
+    "--output-mode",
+    "--remote",
+    "--repo"
+   ]
+  },
+  "queue dequeue": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--main",
+    "--output-mode",
+    "--pr",
+    "--remote",
+    "--repo"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--main",
+    "--output-mode",
+    "--pr",
+    "--remote",
+    "--repo"
+   ]
+  },
+  "queue enqueue": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--head",
+    "--help",
+    "--main",
+    "--output-mode",
+    "--pr",
+    "--remote",
+    "--repo"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--head",
+    "--main",
+    "--output-mode",
+    "--pr",
+    "--remote",
+    "--repo"
+   ]
+  },
+  "queue init": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--force",
+    "--help",
+    "--main",
+    "--output-mode",
+    "--remote",
+    "--repo",
+    "--test-cmd"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--main",
+    "--output-mode",
+    "--remote",
+    "--repo",
+    "--test-cmd"
+   ]
+  },
+  "queue run": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--main",
+    "--max-batch",
+    "--max-steps",
+    "--once",
+    "--output-mode",
+    "--quick-cmd",
+    "--remote",
+    "--repo",
+    "--retries",
+    "--strict-check",
+    "--test-cmd",
+    "--test-timeout"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--main",
+    "--max-batch",
+    "--max-steps",
+    "--output-mode",
+    "--quick-cmd",
+    "--remote",
+    "--repo",
+    "--retries",
+    "--test-cmd",
+    "--test-timeout"
+   ]
+  },
+  "queue stats": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--main",
+    "--output-mode",
+    "--remote",
+    "--repo",
+    "--since"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--main",
+    "--output-mode",
+    "--remote",
+    "--repo",
+    "--since"
+   ]
+  },
+  "queue status": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--main",
+    "--mine",
+    "--output-mode",
+    "--pr",
+    "--remote",
+    "--repo"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--main",
+    "--output-mode",
+    "--pr",
+    "--remote",
+    "--repo"
+   ]
+  },
+  "queue wait": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--main",
+    "--output-mode",
+    "--pr",
+    "--remote",
+    "--repo",
+    "--timeout"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--main",
+    "--output-mode",
+    "--pr",
+    "--remote",
+    "--repo",
+    "--timeout"
+   ]
+  },
+  "radar": {
+   "arguments": true,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "refactor": {
+   "arguments": true,
+   "flags": [
+    "--add",
+    "--budget",
+    "--commit",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--message",
+    "--move",
+    "--op-json",
+    "--output-mode",
+    "--remove"
+   ],
+   "values": [
+    "--add",
+    "--budget",
+    "--cursor",
+    "--message",
+    "--move",
+    "--op-json",
+    "--output-mode",
+    "--remove"
+   ]
+  },
+  "report": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--merge",
+    "--no-redact",
+    "--out",
+    "--output-mode",
+    "--redact"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--merge",
+    "--out",
+    "--output-mode"
+   ]
+  },
+  "resolve": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--output-mode",
+    "--resolver",
+    "--take",
+    "--with"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode",
+    "--resolver",
+    "--take",
+    "--with"
+   ]
+  },
+  "restack": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--onto",
+    "--output-mode",
+    "--stack"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--onto",
+    "--output-mode"
+   ]
+  },
+  "run": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--lines",
+    "--output-mode",
+    "--tail"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--lines",
+    "--output-mode",
+    "--tail"
+   ]
+  },
+  "save": {
+   "arguments": true,
+   "flags": [
+    "--bead",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--intent",
+    "--json",
+    "--output-mode",
+    "--staged"
+   ],
+   "values": [
+    "--bead",
+    "--budget",
+    "--cursor",
+    "--intent",
+    "--output-mode"
+   ]
+  },
+  "setup": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--global",
+    "--help",
+    "--jj",
+    "--no-merge-check",
+    "--output-mode",
+    "--uninstall"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "show": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode",
+    "--rev",
+    "--with-callers"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode",
+    "--rev"
+   ]
+  },
+  "stats": {
+   "arguments": false,
+   "flags": [
+    "--badge",
+    "--budget",
+    "--card",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output",
+    "--output-mode",
+    "--period"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output",
+    "--output-mode",
+    "--period"
+   ]
+  },
+  "status": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "sync": {
+   "arguments": false,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--onto",
+    "--output-mode",
+    "--rebase",
+    "--remote",
+    "--save"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--onto",
+    "--output-mode",
+    "--remote"
+   ]
+  },
+  "sync-pr": {
+   "arguments": true,
+   "flags": [
+    "--base",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--no-push",
+    "--output-mode",
+    "--remote"
+   ],
+   "values": [
+    "--base",
+    "--budget",
+    "--cursor",
+    "--output-mode",
+    "--remote"
+   ]
+  },
+  "tests-for": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cmd",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "undo": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--list",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  },
+  "verify": {
+   "arguments": false,
+   "flags": [
+    "--base",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--history",
+    "--json",
+    "--junit",
+    "--learn",
+    "--list",
+    "--output-mode",
+    "--report",
+    "--run-skipped",
+    "--why"
+   ],
+   "values": [
+    "--base",
+    "--budget",
+    "--cursor",
+    "--history",
+    "--junit",
+    "--output-mode",
+    "--report",
+    "--why"
+   ]
+  },
+  "who": {
+   "arguments": true,
+   "flags": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--from-hook",
+    "--help",
+    "--intent",
+    "--json",
+    "--output-mode",
+    "--remote",
+    "--sync"
+   ],
+   "values": [
+    "--agent",
+    "--budget",
+    "--cursor",
+    "--intent",
+    "--output-mode",
+    "--remote"
+   ]
+  },
+  "why": {
+   "arguments": true,
+   "flags": [
+    "--budget",
+    "--cursor",
+    "--dry-run",
+    "--help",
+    "--json",
+    "--output-mode"
+   ],
+   "values": [
+    "--budget",
+    "--cursor",
+    "--output-mode"
+   ]
+  }
+ },
+ "version": "0.0.1-beta.1"
+}

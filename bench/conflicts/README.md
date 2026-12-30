@@ -26,6 +26,9 @@ for another folder outside this repo). On a 4-core cloud machine it took 7 min a
 which needs no network, 5 min: in the biggest merges Yonk's cross-file rule reads hundreds of files
 and one side order takes over a minute.
 
+The conflicts of the newest run that no earlier page covered are sorted in
+[UNSOLVED_DEC_30.md](UNSOLVED_DEC_30.md), with rule drafts.
+
 ## Today
 
 yonk fc1fbef189 (public main of 2026-12-29), saved in `status.json`. A file counts as its worse side

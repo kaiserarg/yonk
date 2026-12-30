@@ -875,6 +875,7 @@ pub fn format_name(format: Format, path: &str) -> &'static str {
         Format::TomlLock(toml_lock::Flavor::Uv) => "uv_lock",
         Format::TomlLock(toml_lock::Flavor::Poetry) => "poetry_lock",
         Format::YarnLock => "yarn_lock",
+        Format::BunLock => "bun_lock",
         Format::Markdown => "markdown",
         Format::LineSet(line_set::Flavor::Requirements) => "requirements",
         Format::LineSet(line_set::Flavor::Ignore) => "ignore",

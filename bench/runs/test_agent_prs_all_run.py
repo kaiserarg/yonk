@@ -18,7 +18,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 import agent_pairs_replay as pairs  # noqa: E402
 import aggregate  # noqa: E402
-from test_agent_pairs_run import left_out, read, section  # noqa: E402
+from test_agent_pairs_run import as_recorded, left_out, read, section  # noqa: E402
 
 (RUN,) = glob.glob(os.path.join(HERE, "*-agent-prs-all"))
 (ADDED,) = glob.glob(os.path.join(HERE, "*-agent-prs-pairs-5-repos"))
@@ -90,6 +90,7 @@ class RunTest(unittest.TestCase):
         for d in (got, want):
             d.pop("generated_at")
             d.pop("notes", None)
+        as_recorded(got, want)
         self.assertEqual(got, want)
 
     def test_published_total_is_the_run(self):

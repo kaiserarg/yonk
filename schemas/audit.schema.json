@@ -25,10 +25,12 @@
         "agent": { "type": "string" },
         "branch": { "type": "string" },
         "target": { "type": "string" },
-        "commit": { "type": "string" },
+        "commit": { "type": "string", "description": "The commit that landed. For a pull request that was sent back (`outcome` is `rejected`), its head." },
+        "pr": { "type": "integer", "minimum": 0, "description": "The pull request that `yonk queue run --record` landed or sent back." },
         "files": { "type": "array", "items": { "type": "string" } },
         "checks": { "type": "array", "items": { "$ref": "#/$defs/check" } },
         "policies": { "type": "array", "items": { "type": "string" } },
+        "approved_by": { "type": "array", "items": { "type": "string" }, "description": "Who approved the change, where someone had to." },
         "other_agent": { "type": "string" },
         "outcome": { "type": "string" },
         "note": { "type": "string" }

@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk policy check --history --json",
+  "description": "`yonk policy check --base <rev> --history <N> --json` judges the last N changes that landed on the base (first-parent commits, newest first) with one policy. It exits 0 whatever it finds; an error that stops the whole run prints a `yonk/error` document instead and exits 2. A change that was not judged is `skipped` or `failed`, with the reason, and its verdict is null. With no policy found, a short document with `policy: null` and a `note` instead.",
+  "schema_version": 1,
+  "oneOf": [
+    {"$ref": "#/$defs/history"},
+    {"$ref": "#/$defs/no_policy"}
+  ],
+  "$defs": {
+    "history": {
+      "type": "object",
+      "required": [
+        "schema",
+        "schema_version",
+        "policy",
+        "base",
+        "action",
+        "agent_authors",
+        "summary",
+        "actors",
+        "rules",
+        "changes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schema": {"const": "yonk/policy-history"},
+        "schema_version": {"const": 1},
+        "policy": {
+          "type": "string",
+          "description": "Where the policy came from: the --config file, or `<base>:.yonk/policy.json`."
+        },
+        "base": {"type": "string", "description": "The --base commit, the newest change looked at."},
+        "action": {"enum": ["merge", "push", "claim"]},
+        "agent_authors": {
+          "type": "array",
+          "description": "The --agent-authors globs; empty when every change was given the same actor.",
+          "items": {"type": "string"}
+        },
+        "summary": {"$ref": "#/$defs/summary"},
+        "actors": {
+          "type": "array",
+          "description": "The verdicts by actor: one entry, or `agent` and `human` with --agent-authors.",
+          "items": {"$ref": "#/$defs/actor_counts"}
+        },
+        "rules": {
+          "type": "array",
+          "description": "Every rule of the policy, in its order. A change can count for several rules.",
+          "items": {"$ref": "#/$defs/rule"}
+        },
+        "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}}
+      }
+    },
+    "no_policy": {
+      "type": "object",
+      "required": ["schema", "schema_version", "policy", "base", "note"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": {"const": "yonk/policy-history"},
+        "schema_version": {"const": 1},
+        "policy": {"type": "null"},
+        "base": {"type": "string"},
+        "note": {"type": "string"}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "requested",
+        "found",
+        "judged",
+        "allowed",
+        "review",
+        "denied",
+        "skipped",
+        "failed",
+        "shallow"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "requested": {"type": "integer", "minimum": 0, "description": "The N asked for."},
+        "found": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Commits looked at: `judged` + `skipped` + `failed`."
+        },
+        "judged": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "`allowed` + `review` + `denied`."
+        },
+        "allowed": {"type": "integer", "minimum": 0},
+        "review": {"type": "integer", "minimum": 0},
+        "denied": {"type": "integer", "minimum": 0},
+        "skipped": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0},
+        "shallow": {"type": "boolean"}
+      }
+    },
+    "actor_counts": {
+      "type": "object",
+      "required": ["actor", "judged", "allowed", "review", "denied"],
+      "additionalProperties": false,
+      "properties": {
+        "actor": {"$ref": "#/$defs/actor"},
+        "judged": {"type": "integer", "minimum": 0},
+        "allowed": {"type": "integer", "minimum": 0},
+        "review": {"type": "integer", "minimum": 0},
+        "denied": {"type": "integer", "minimum": 0}
+      }
+    },
+    "rule": {
+      "type": "object",
+      "required": ["rule", "effect", "message", "changes", "examples"],
+      "additionalProperties": false,
+      "properties": {
+        "rule": {"type": "string"},
+        "effect": {"$ref": "#/$defs/effect"},
+        "message": {"type": ["string", "null"]},
+        "changes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The changes a deny or review rule stopped. For an allow rule, the changes in which it let through something another rule stops."
+        },
+        "examples": {
+          "type": "array",
+          "maxItems": 5,
+          "description": "The newest of those changes.",
+          "items": {"$ref": "#/$defs/example"}
+        }
+      }
+    },
+    "example": {
+      "type": "object",
+      "required": ["commit", "title", "actor", "path", "entity", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "commit": {"type": "string"},
+        "title": {"type": "string"},
+        "actor": {"$ref": "#/$defs/actor"},
+        "path": {"type": "string", "description": "The first path the rule decided about."},
+        "entity": {
+          "type": ["string", "null"],
+          "description": "The function or class in it, when the rule was about that."
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many files of the change the rule decided about."
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "required": ["commit", "title", "status", "reason", "actor", "verdict", "rules"],
+      "additionalProperties": false,
+      "properties": {
+        "commit": {"type": "string", "description": "The first-parent commit's object id."},
+        "title": {"type": "string"},
+        "status": {"enum": ["judged", "skipped", "failed"]},
+        "reason": {
+          "type": ["string", "null"],
+          "description": "Why the change was skipped or failed; null when judged."
+        },
+        "actor": {"enum": ["human", "agent", "bot", null]},
+        "verdict": {"enum": ["allow", "review", "deny", null]},
+        "rules": {
+          "type": ["array", "null"],
+          "description": "The names of the rules that count this change.",
+          "items": {"type": "string"}
+        }
+      }
+    },
+    "actor": {"enum": ["human", "agent", "bot"]},
+    "effect": {"enum": ["allow", "review", "deny"]}
+  }
+}

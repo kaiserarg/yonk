@@ -379,7 +379,61 @@ pub(crate) fn top_symbol(kind: Option<EntityKind>, name: &str) -> &str {
 /// Scan `src` as `lang`. Returns `None` if the file does not parse cleanly:
 /// its symbols can't be trusted, so callers treat it as one opaque unit.
 pub(crate) fn scan_file(lang: Language, src: &str) -> Option<FileScan> {
-    scan_parsed(lang, src, &parse_with_tree(lang, src).ok()?)
+    if let Ok(parsed) = parse_with_tree(lang, src) {
+        return scan_parsed(lang, src, &parsed);
+    }
+    let src = mask_variance(lang, src)?;
+    scan_parsed(lang, &src, &parse_with_tree(lang, &src).ok()?)
+}
+
+/// `src` with the variance annotations of TypeScript 4.7 (`<in out T>`) blanked
+/// out, which the grammar lacks: same length, same lines, same names. `None`
+/// if there is none. Only the test map reads a file this way, and only one
+/// that did not parse as written.
+fn mask_variance(lang: Language, src: &str) -> Option<String> {
+    if !matches!(lang, Language::TypeScript | Language::Tsx) {
+        return None;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    // Words and single punctuation characters, with their byte offsets.
+    let mut tokens: Vec<(usize, &str)> = Vec::new();
+    let mut chars = src.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if c.is_whitespace() {
+            continue;
+        }
+        let mut end = start + c.len_utf8();
+        if word(c) {
+            while let Some((at, c)) = chars.next_if(|&(_, c)| word(c)) {
+                end = at + c.len_utf8();
+            }
+        }
+        tokens.push((start, &src[start..end]));
+    }
+    let token = |i: usize| tokens.get(i).map_or("", |t| t.1);
+    let is_word = |i: usize| token(i).starts_with(word);
+    let mut out = src.as_bytes().to_vec();
+    let mut masked = false;
+    for (i, &(_, open)) in tokens.iter().enumerate() {
+        if open != "<" && open != "," {
+            continue;
+        }
+        let first = i + 1 + usize::from(token(i + 1) == "const");
+        let mut name = first;
+        while matches!(token(name), "in" | "out")
+            && is_word(name + 1)
+            && token(name + 1) != "extends"
+        {
+            name += 1;
+        }
+        if name > first && is_word(name) && matches!(token(name + 1), ">" | "," | "=" | "extends") {
+            for &(at, modifier) in &tokens[first..name] {
+                out[at..at + modifier.len()].fill(b' ');
+            }
+            masked = true;
+        }
+    }
+    masked.then(|| String::from_utf8(out).ok()).flatten()
 }
 
 /// [`scan_file`] on a version already parsed by [`parse_with_tree`], so a
@@ -693,4 +747,38 @@ pub(crate) fn unquote(s: &str) -> String {
     let s = s.strip_prefix(['"', '\'', '`']).unwrap_or(s);
     let s = s.strip_suffix(['"', '\'', '`']).unwrap_or(s);
     s.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_variance_annotations_are_blanked() {
+        let cases = [
+            ("class A<in T> {}", Some("class A<   T> {}")),
+            ("class A<in out T> {}", Some("class A<       T> {}")),
+            (
+                "type F<const out K, in V = 1> = K",
+                Some("type F<const     K,    V = 1> = K"),
+            ),
+            (
+                "interface I<\n  in out T extends U,\n> {}",
+                Some("interface I<\n         T extends U,\n> {}"),
+            ),
+            ("class A<in out> {}", Some("class A<   out> {}")),
+            // `out` as a name, and `in` as an operator.
+            ("class A<out> {}", None),
+            ("class A<out extends string> {}", None),
+            ("f(a, out, b); if (k < n) for (k in o) {}", None),
+        ];
+        for (src, masked) in cases {
+            let got = mask_variance(Language::TypeScript, src);
+            assert_eq!(got.as_deref(), masked, "{src}");
+        }
+        assert_eq!(
+            mask_variance(Language::JavaScript, "class A<in T> {}"),
+            None
+        );
+    }
 }

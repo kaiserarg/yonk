@@ -64,10 +64,6 @@ fn setup_action_inputs_documented() {
             "input `{input}` of setup-action/action.yml has no row in the README's Inputs table"
         );
     }
-    assert!(
-        yml.contains("default: latest"),
-        "version must default to latest"
-    );
 }
 
 #[test]

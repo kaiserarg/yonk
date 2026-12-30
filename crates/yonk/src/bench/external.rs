@@ -22,6 +22,12 @@
 //! reads it from the run's [`MergeView::stderr`], so a retried run counts
 //! once and a skipped merge not at all.
 //!
+//! Mergiraf has a time limit of its own (`--timeout`, in milliseconds; 10 s
+//! when not given) past which it returns git's line merge. When that merge
+//! conflicts, the wrapper reads Mergiraf's warning ([`MERGIRAF_GAVE_UP`]) and
+//! counts the file as a `timeout` driver error, not as Mergiraf's conflict. A
+//! `--driver-timeout` that is not longer than a given `--timeout` is refused.
+//!
 //! Metrics that carry the Yonk engine's own reasons are left out for an
 //! external driver (bead yonk-s88m): a conflict it adds is never labelled
 //! a refused clean merge (`refused_clean_files`, `clean_merges_refused`),
@@ -29,6 +35,7 @@
 //! rule (`removed_by_bump*`). Those fields are absent from `--json`, and
 //! the text report has no line for them (see [`strip_engine_verdicts`]).
 
+use std::io::{Read, Write};
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -43,6 +50,28 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 /// Start of the stderr line the wrapper writes for a driver error:
 /// `<prefix>\t<kind>\t<path>`.
 pub const NOTE_PREFIX: &str = "yonk-bench-driver-error";
+
+/// What Mergiraf's warning says when its own time limit ends a merge.
+const MERGIRAF_GAVE_UP: &str = "took too long, falling back to Git";
+
+/// The `--timeout` (`-t`) a Mergiraf command line gives, in milliseconds.
+fn mergiraf_timeout_ms(cmd: &str) -> Option<u64> {
+    if tool_name(cmd) != "mergiraf" {
+        return None;
+    }
+    let mut words = cmd.split_whitespace();
+    let mut limit = None;
+    while let Some(word) = words.next() {
+        let value = match word {
+            "--timeout" | "-t" => words.next(),
+            _ => word.strip_prefix("--timeout="),
+        };
+        if let Some(ms) = value.and_then(|v| v.parse().ok()) {
+            limit = Some(ms);
+        }
+    }
+    limit
+}
 
 /// An external merge driver command line and its per-file timeout.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,10 +92,31 @@ impl ExternalDriver {
         if timeout_secs == 0 {
             bail!("--driver-timeout must be at least 1 second");
         }
+        // 0 is Mergiraf's "no limit": the outer one is then the only limit.
+        if let Some(ms) = mergiraf_timeout_ms(cmd) {
+            if ms >= timeout_secs.saturating_mul(1000) {
+                bail!(
+                    "--driver-timeout ({timeout_secs} s) must be longer than \
+                     Mergiraf's own --timeout ({ms} ms)"
+                );
+            }
+        }
         Ok(ExternalDriver {
             cmd: cmd.to_owned(),
             timeout: Duration::from_secs(timeout_secs),
         })
+    }
+
+    /// Add the limits this run used to a `--json` document: the per-file one,
+    /// and Mergiraf's own when its command line gives it.
+    pub fn add_limits_to_json(&self, doc: &mut Value) {
+        let Some(obj) = doc.as_object_mut() else {
+            return;
+        };
+        obj.insert("driver_timeout_secs".into(), json!(self.timeout.as_secs()));
+        if let Some(ms) = mergiraf_timeout_ms(&self.cmd) {
+            obj.insert("tool_timeout_ms".into(), json!(ms));
+        }
     }
 
     /// The `"tool"` name of a run: the file name of `cmd`'s first word.
@@ -204,7 +254,13 @@ pub fn exec(driver: &ExternalDriver, args: &[String]) -> ExitCode {
         path,
         marker_size,
     };
-    match run_with_timeout(&expand(&driver.cmd, &files), driver.timeout) {
+    let script = expand(&driver.cmd, &files);
+    let verdict = if driver.tool() == "mergiraf" {
+        run_mergiraf(&script, driver.timeout)
+    } else {
+        run_with_timeout(&script, driver.timeout)
+    };
+    match verdict {
         Verdict::Clean => ExitCode::SUCCESS,
         Verdict::Conflict => ExitCode::from(1),
         Verdict::Error(e) => {
@@ -221,8 +277,33 @@ pub fn exec(driver: &ExternalDriver, args: &[String]) -> ExitCode {
 /// driver left in its process group are killed too, so they can't outlive the
 /// merge, keep git's pipes open or touch the worktree later.
 pub fn run_with_timeout(script: &str, timeout: Duration) -> Verdict {
+    run_script(script, timeout, None)
+}
+
+/// [`run_with_timeout`] for Mergiraf: its stderr is read (and passed on), so a
+/// conflict that is git's line merge after its own time limit is a timeout.
+fn run_mergiraf(script: &str, timeout: Duration) -> Verdict {
+    let mut stderr = Vec::new();
+    let verdict = run_script(script, timeout, Some(&mut stderr));
+    // Nothing to do if our own stderr is gone.
+    let _ = std::io::stderr().write_all(&stderr);
+    if stderr.last().is_some_and(|&b| b != b'\n') {
+        eprintln!();
+    }
+    if verdict == Verdict::Conflict && String::from_utf8_lossy(&stderr).contains(MERGIRAF_GAVE_UP) {
+        return Verdict::Error(DriverError::Timeout);
+    }
+    verdict
+}
+
+/// Run `script` as [`run_with_timeout`] says, collecting its stderr into
+/// `capture` when given (otherwise it is inherited).
+fn run_script(script: &str, timeout: Duration, capture: Option<&mut Vec<u8>>) -> Verdict {
     let mut cmd = Command::new("sh");
     cmd.arg("-c").arg(script).stdin(Stdio::null());
+    if capture.is_some() {
+        cmd.stderr(Stdio::piped());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -232,20 +313,37 @@ pub fn run_with_timeout(script: &str, timeout: Duration) -> Verdict {
         Ok(c) => c,
         Err(_) => return Verdict::Error(DriverError::Missing),
     };
+    // Read while the driver runs, so a full pipe can't stall it.
+    let reader = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            bytes
+        })
+    });
+    let verdict = wait(&mut child, timeout);
+    if let (Some(into), Some(reader)) = (capture, reader) {
+        *into = reader.join().unwrap_or_default();
+    }
+    verdict
+}
+
+/// Wait for the driver, killing it once `timeout` passes.
+fn wait(child: &mut Child, timeout: Duration) -> Verdict {
     let start = Instant::now();
     let mut pause = Duration::from_millis(1);
     loop {
-        match try_finish(&mut child) {
+        match try_finish(child) {
             Ok(Some(status)) => return verdict(status),
             Ok(None) => {}
             Err(_) => {
-                kill(&mut child);
+                kill(child);
                 return Verdict::Error(DriverError::Crashed);
             }
         }
         let elapsed = start.elapsed();
         if elapsed >= timeout {
-            kill(&mut child);
+            kill(child);
             return Verdict::Error(DriverError::Timeout);
         }
         std::thread::sleep(pause.min(timeout - elapsed));

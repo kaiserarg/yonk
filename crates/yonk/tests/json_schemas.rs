@@ -122,8 +122,21 @@ fn json_commands() -> BTreeSet<Vec<String>> {
 /// Documents a command prints besides its own `schemas/<command>.schema.json`:
 /// each one's schema name and the arguments that print it, which
 /// `json_outputs_match_schemas` runs.
-const EXTRA_DOCUMENTS: &[(&str, &[&str])] =
-    &[("check-history", &["check", "--history", "2", "--json"])];
+const EXTRA_DOCUMENTS: &[(&str, &[&str])] = &[
+    ("check-history", &["check", "--history", "2", "--json"]),
+    (
+        "policy-history",
+        &[
+            "policy",
+            "check",
+            "--base",
+            "HEAD",
+            "--history",
+            "2",
+            "--json",
+        ],
+    ),
+];
 
 /// The schema names that are neither a command's nor an extra document's.
 fn orphan_schemas<'a>(have: &'a BTreeSet<String>, commands: &BTreeSet<String>) -> Vec<&'a String> {
@@ -865,6 +878,38 @@ fn json_outputs_match_schemas() {
             ],
             &[0, 1],
         ),
+        case(
+            "policy-history",
+            &[
+                "policy",
+                "check",
+                "--json",
+                "--base",
+                "main",
+                "--history",
+                "9",
+                "--config",
+                &policy,
+            ],
+            &[0],
+        ),
+        case(
+            "policy-history",
+            &[
+                "policy",
+                "check",
+                "--json",
+                "--base",
+                "main",
+                "--history",
+                "9",
+                "--config",
+                &policy,
+                "--agent-authors",
+                "*",
+            ],
+            &[0],
+        ),
         case("queue-status", &["queue", "status", "--json"], &[0]),
         case("ci-plan", &["ci", "plan", "--json", "--repo", "m/ci"], &[0]),
         case(
@@ -1320,7 +1365,21 @@ fn json_outputs_match_schemas() {
         duration_ms: Some(900),
     }];
     landing.policies = vec!["require-green".into()];
-    log.append(landing).unwrap();
+    landing.pr = Some(7);
+    landing.approved_by = vec!["carol".into()];
+    log.append(landing.clone()).unwrap();
+    // The same in a ref of a remote, here the repository itself.
+    let here = yonk_core::queue::git::Git {
+        repo: repo.0.to_path_buf(),
+    };
+    let on_remote = yonk_core::queue::audit_ref::RefLog::new(&here, ".");
+    on_remote.append(&[landing]).unwrap();
+    run(&case("audit", &["audit", "--json", "--remote", "."], &[0]));
+    run(&case(
+        "audit-verify",
+        &["audit", "verify", "--json", "--remote", "."],
+        &[0],
+    ));
     let mut clash =
         yonk_core::audit::Entry::collision("bob", "alice", vec!["src/app.py".into()], 2);
     clash.outcome = "conflict".into();

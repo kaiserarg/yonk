@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 // Stage npm packages from built `yonk` binaries. Publishes nothing.
 //
-//   node npm/scripts/stage.mjs [--version X.Y.Z] [--out DIR] [--completions-from BIN] <target>=<binary> ...
+//   node npm/scripts/stage.mjs [--version X.Y.Z] [--out DIR] [--completions-from BIN] [--third-party FILE]
+//     <target>=<binary> ...
+//
+// Every package gets the repository's LICENSE and, with --third-party (as in
+// the release), that file as THIRD_PARTY_LICENSES.txt.
 //
 // <target> is an npm platform key (linux-x64, linux-arm64, darwin-x64,
 // darwin-arm64, win32-x64, win32-arm64) or a Rust target triple (x86_64-unknown-linux-musl,
@@ -93,9 +97,24 @@ function writeJson(file, value) {
   fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
 }
 
+// The licence files every package ships: name in the package -> source.
+export function licenceFiles(thirdParty) {
+  const files = { LICENSE: path.join(REPO_DIR, "LICENSE") };
+  if (thirdParty !== undefined) files["THIRD_PARTY_LICENSES.txt"] = thirdParty;
+  for (const src of Object.values(files)) {
+    if (!fs.statSync(src, { throwIfNoEntry: false })?.isFile()) throw new Error(`licence file not found: ${src}`);
+  }
+  return files;
+}
+
+export function copyLicences(files, dir) {
+  for (const [name, src] of Object.entries(files)) fs.copyFileSync(src, path.join(dir, name));
+  return Object.keys(files);
+}
+
 // Stages every package. `binaries` maps a target (key or triple) to a binary path.
 // Returns the directories written, platform packages first.
-export function stage({ version, outDir, binaries, completionsFrom, mainDir = path.join(NPM_DIR, "yonk-cli") }) {
+export function stage({ version, outDir, binaries, completionsFrom, thirdParty, mainDir = path.join(NPM_DIR, "yonk-cli") }) {
   if (!SEMVER.test(version)) throw new Error(`invalid version "${version}"`);
   const entries = Object.entries(binaries);
   if (entries.length === 0) throw new Error("no binaries given");
@@ -107,6 +126,7 @@ export function stage({ version, outDir, binaries, completionsFrom, mainDir = pa
     if (!fs.statSync(bin, { throwIfNoEntry: false })?.isFile()) throw new Error(`binary not found: ${bin}`);
     byKey.set(key, bin);
   }
+  const licences = licenceFiles(thirdParty);
   let completions;
   if (completionsFrom !== undefined) {
     if (!fs.statSync(completionsFrom, { throwIfNoEntry: false })?.isFile()) {
@@ -147,7 +167,7 @@ export function stage({ version, outDir, binaries, completionsFrom, mainDir = pa
       homepage: main.homepage,
       os: [os],
       cpu: [cpu],
-      files: [`bin/${exe}`],
+      files: [`bin/${exe}`, ...copyLicences(licences, dir)],
       preferUnplugged: true,
     });
     fs.writeFileSync(
@@ -162,13 +182,13 @@ export function stage({ version, outDir, binaries, completionsFrom, mainDir = pa
   fs.copyFileSync(path.join(mainDir, "bin", "yonk.js"), path.join(mainOut, "bin", "yonk.js"));
   fs.chmodSync(path.join(mainOut, "bin", "yonk.js"), 0o755);
   fs.copyFileSync(path.join(mainDir, "README.md"), path.join(mainOut, "README.md"));
-  let files = main.files;
+  let files = [...(main.files ?? []), ...copyLicences(licences, mainOut)];
   if (completions) {
     fs.mkdirSync(path.join(mainOut, "completions"));
     for (const [file, text] of Object.entries(completions)) {
       fs.writeFileSync(path.join(mainOut, "completions", file), text);
     }
-    files = [...(files ?? []), ...Object.keys(completions).map((f) => `completions/${f}`)];
+    files = [...files, ...Object.keys(completions).map((f) => `completions/${f}`)];
   }
   const optionalDependencies = {};
   for (const name of Object.keys(main.optionalDependencies ?? {})) optionalDependencies[name] = version;
@@ -178,14 +198,15 @@ export function stage({ version, outDir, binaries, completionsFrom, mainDir = pa
 }
 
 export function parseArgs(argv) {
-  const opts = { version: undefined, outDir: path.join(NPM_DIR, "dist"), binaries: {}, completionsFrom: undefined };
+  const opts = { version: undefined, outDir: path.join(NPM_DIR, "dist"), binaries: {}, completionsFrom: undefined, thirdParty: undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--version" || a === "--out" || a === "--completions-from") {
+    if (a === "--version" || a === "--out" || a === "--completions-from" || a === "--third-party") {
       const v = argv[++i];
       if (v === undefined) throw new Error(`${a} needs a value`);
       if (a === "--version") opts.version = v;
       else if (a === "--out") opts.outDir = path.resolve(v);
+      else if (a === "--third-party") opts.thirdParty = path.resolve(v);
       else opts.completionsFrom = path.resolve(v);
     } else if (a.includes("=") && !a.startsWith("-")) {
       const at = a.indexOf("=");
@@ -203,7 +224,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const dir of stage(parseArgs(process.argv.slice(2)))) console.log(dir);
   } catch (err) {
     console.error(`stage: ${err.message}`);
-    console.error("usage: node npm/scripts/stage.mjs [--version X.Y.Z] [--out DIR] [--completions-from BIN] <target>=<binary> ...");
+    console.error("usage: node npm/scripts/stage.mjs [--version X.Y.Z] [--out DIR] [--completions-from BIN] [--third-party FILE] <target>=<binary> ...");
     process.exit(1);
   }
 }

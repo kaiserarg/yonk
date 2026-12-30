@@ -45,6 +45,8 @@ required-features = ["pypi-alias"]
 [features]
 # Also build `yonk-cli`, the launcher `uvx yonk-cli` needs.
 pypi-alias = []
+# Merge C# by type and member (see yonk-core). Off until it is measured.
+csharp = ["yonk-core/csharp"]
 
 [dependencies]
 anyhow.workspace = true
@@ -63,6 +65,7 @@ rustix = { version = "1", default-features = false, features = ["process", "std"
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
+yonk-core = { workspace = true, features = ["csharp"] }
 
 # Integration tests are modules of one program, `suite` (see suite_gen.rs). The
 # others are named on their own by a workflow or a doc, or build sources that

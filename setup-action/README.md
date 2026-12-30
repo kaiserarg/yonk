@@ -7,7 +7,7 @@ agent workflows, plain GitHub Actions jobs).
 ```yaml
 steps:
   - uses: actions/checkout@v4
-  - uses: kaiserarg/yonk/setup-action@v0
+  - uses: kaiserarg/yonk/setup-action@main
     with:
       setup-driver: true   # also run `yonk setup` in this repository
   - run: yonk --version
@@ -26,13 +26,14 @@ What it does:
 4. Prints `yonk --version`, and runs `yonk setup` when `setup-driver` is `true`.
 
 `latest` is resolved from the `releases/latest` redirect, so the action makes
-no GitHub API calls and needs no token.
+no GitHub API calls and needs no token. It finds stable releases only; while
+Yonk has only betas, name one.
 
 ## Inputs
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `version` | `latest` | Version to install, e.g. `0.1.0` or `v0.1.0`. `latest` means the newest release. Pin a version for reproducible CI. |
+| `version` | `0.0.1-beta.1` | Version to install, e.g. `0.0.1-beta.1` or `v0.0.1-beta.1`. `latest` means the newest stable release (betas are skipped). |
 | `setup-driver` | `false` | When `true`, run `yonk setup` in the job's working directory, which must be a git checkout. It registers the `merge.yonk` driver in the repo's git config and writes the Yonk block to `.gitattributes`. |
 | `cache` | `true` | When `true`, cache the verified binary with `actions/cache`. Set `false` to always download. |
 | `download-url` | (empty) | Base URL or local directory holding the release assets (`yonk-<target>.tar.gz` or `.zip`, and `SHA256SUMS`). Overrides `version` and turns the cache off. For mirrors, air-gapped runners and testing. |
@@ -50,9 +51,9 @@ no GitHub API calls and needs no token.
 Pin a version and merge with Yonk in CI:
 
 ```yaml
-- uses: kaiserarg/yonk/setup-action@v0
+- uses: kaiserarg/yonk/setup-action@main
   with:
-    version: 0.1.0
+    version: 0.0.1-beta.1
     setup-driver: true
 - run: git merge --no-edit origin/feature   # entity-level merges via yonk
 ```
@@ -60,21 +61,21 @@ Pin a version and merge with Yonk in CI:
 Install from a mirror:
 
 ```yaml
-- uses: kaiserarg/yonk/setup-action@v0
+- uses: kaiserarg/yonk/setup-action@main
   with:
-    download-url: https://mirror.example.com/yonk/v0.1.0
+    download-url: https://mirror.example.com/yonk/v0.0.1-beta.1
 ```
 
 ## Versioning
 
-`@v0` is a moving tag that points at the newest stable `v0.x.y` release, so
-it picks up fixes to the action without breaking changes. The `setup-action-tag`
-job of `.github/workflows/release.yml` moves it with
+Use `@main` until Yonk's first stable release. From then on, `@v0` is a moving
+tag that points at the newest stable `v0.x.y` release, so it picks up fixes to
+the action without breaking changes. The `setup-action-tag` job of
+`.github/workflows/release.yml` moves it with
 [`move-major-tag.sh`](move-major-tag.sh) after each stable release;
 pre-releases (`v0.2.0-rc.1`) and re-runs of older releases never move it. You
-can also pin a release tag (`@v0.1.0`) or a commit SHA, which your policy may
-require. The `version` input, not the action ref, decides which Yonk binary is
-installed.
+can also pin a release tag or a commit SHA, which your policy may require. The
+`version` input, not the action ref, decides which Yonk binary is installed.
 
 ## Testing
 

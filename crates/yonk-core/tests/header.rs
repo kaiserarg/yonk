@@ -118,3 +118,145 @@ fn additions_before_the_first_entity_on_both_sides_keep_one_header() {
         "{out}"
     );
 }
+
+/// An opening comment of 22 numbered lines, and a little code below it.
+/// Each of `edits` adds its word to the end of its line.
+fn opening(path: &str, edits: &[(usize, &str)]) -> String {
+    let (mark, code) = match path.rsplit_once('.').unwrap().1 {
+        "py" => ("#", "import os\n\ndef f():\n    return os\n"),
+        "go" => ("//", "package p\n\nfunc f() int {\n\treturn 1\n}\n"),
+        "rs" => ("//", "use std::fs;\n\nfn f() -> u32 {\n    1\n}\n"),
+        "java" => (
+            "//",
+            "import java.util.List;\n\nclass A {\n    int f() {\n        return 1;\n    }\n}\n",
+        ),
+        _ => (
+            "//",
+            "import x from \"x\";\n\nexport function f() {\n  return x;\n}\n",
+        ),
+    };
+    let lines: Vec<String> = (0..22).map(|i| format!("{mark} words number {i}")).collect();
+    reworded(&format!("{}\n\n{code}", lines.join("\n")), edits)
+}
+
+fn reworded(text: &str, edits: &[(usize, &str)]) -> String {
+    let lines = text.split('\n').enumerate().map(|(i, line)| {
+        let word = edits.iter().find(|(row, _)| *row == i);
+        word.map_or(line.to_owned(), |(_, word)| format!("{line} {word}"))
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Both side orders give `expected`.
+fn merges_to(path: &str, base: &str, ours: &str, theirs: &str, expected: &str) {
+    for (a, b) in [(ours, theirs), (theirs, ours)] {
+        let (outcome, _) = merge(path, base, a, b);
+        assert_eq!(outcome, MergeOutcome::Clean(expected.to_owned()), "{path}");
+    }
+}
+
+fn conflicts_both_ways(path: &str, base: &str, ours: &str, theirs: &str) {
+    conflicts(path, base, ours, theirs);
+    conflicts(path, base, theirs, ours);
+}
+
+const PATHS: [&str; 6] = ["a.py", "a.ts", "a.tsx", "a.go", "a.rs", "A.java"];
+
+#[test]
+fn two_sides_that_reword_different_lines_of_the_opening_comment_merge_clean() {
+    for path in PATHS {
+        let base = opening(path, &[]);
+        for gap in [3, 8, 20] {
+            merges_to(
+                path,
+                &base,
+                &opening(path, &[(0, "more")]),
+                &opening(path, &[(gap, "extra")]),
+                &opening(path, &[(0, "more"), (gap, "extra")]),
+            );
+        }
+        // Two edits on each side, taking turns.
+        merges_to(
+            path,
+            &base,
+            &opening(path, &[(1, "a"), (11, "b")]),
+            &opening(path, &[(6, "c"), (18, "d")]),
+            &opening(path, &[(1, "a"), (6, "c"), (11, "b"), (18, "d")]),
+        );
+    }
+}
+
+const BLOCK: &str = "/**\n * The reader.\n *\n * It reads files.\n * One at a time.\n *\n * Errors are returned.\n */\n\nimport x from \"x\";\n\nexport function f() {\n  return x;\n}\n";
+const LICENCE: &str = "// Copyright 2025 The Authors.\n// All rights reserved.\n//\n// Use of this source code is governed by a licence\n// that can be found in the LICENSE file.\n//\n// Package p does things.\n\npackage p\n\nfunc f() int {\n\treturn 1\n}\n";
+
+#[test]
+fn block_comments_and_licence_headers_merge_clean_too() {
+    for (path, base) in [("a.ts", BLOCK), ("a.go", LICENCE)] {
+        merges_to(
+            path,
+            base,
+            &reworded(base, &[(1, "really")]),
+            &reworded(base, &[(6, "always")]),
+            &reworded(base, &[(1, "really"), (6, "always")]),
+        );
+    }
+}
+
+#[test]
+fn the_opening_comment_still_conflicts_where_git_or_doubt_says_so() {
+    for path in PATHS {
+        let base = opening(path, &[]);
+        let ours = opening(path, &[(5, "more")]);
+        // The same line, and the one next to it.
+        for row in [5, 6, 4] {
+            conflicts_both_ways(path, &base, &ours, &opening(path, &[(row, "extra")]));
+        }
+        // One side deletes the comment that the other edits.
+        let deleted = base.split_once("\n\n").unwrap().1;
+        conflicts_both_ways(path, &base, &ours, deleted);
+    }
+    // One side moves a paragraph that the other edits.
+    for (path, base, first, second) in [
+        (
+            "a.ts",
+            BLOCK,
+            " * It reads files.\n * One at a time.\n",
+            " * Errors are returned.\n",
+        ),
+        (
+            "a.go",
+            LICENCE,
+            "// Use of this source code is governed by a licence\n// that can be found in the LICENSE file.\n",
+            "// Package p does things.\n",
+        ),
+    ] {
+        let blank = if path == "a.ts" { " *\n" } else { "//\n" };
+        let moved = base.replace(
+            &format!("{first}{blank}{second}"),
+            &format!("{second}{blank}{first}"),
+        );
+        assert_ne!(moved, base);
+        let edited = base.replace(first, &first.replacen('\n', " now\n", 1));
+        conflicts_both_ways(path, base, &moved, &edited);
+    }
+}
+
+/// Two comments that share most lines, each above its own function. Ours
+/// deletes the first with its function, so the second becomes the opening
+/// paragraph; theirs edits a line of the first, which must not land on the
+/// second.
+#[test]
+fn deleting_the_opening_comment_next_to_a_look_alike_still_conflicts() {
+    let first = "# Section\n# shared 1\n# shared 2\n# own 0 3\n# own 0 4\n# shared 5\n";
+    let second = "# Section\n# shared 1\n# shared 2\n# own 1 3\n# shared 4\n# shared 5\n";
+    // The same, but with first lines that differ.
+    let renamed = second.replacen("# Section", "# Part two", 1);
+    // ...and with the second one attached to its function in base.
+    for (second, gap) in [(second, "\n"), (&renamed, "\n"), (&renamed, "")] {
+        let f = |n: u32| format!("def f{n}():\n    return {n}\n");
+        let base = format!("{first}\n{}\n{second}{gap}{}", f(0), f(1));
+        let ours = format!("{second}\n{}", f(1));
+        let theirs = base.replacen("# shared 1", "# theirs says 1", 1);
+        conflicts_both_ways("a.py", &base, &ours, &theirs);
+    }
+}

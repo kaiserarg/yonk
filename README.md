@@ -132,6 +132,12 @@ yonk bench          # replay your repo's own past merges: "Yonk would have remov
 `yonk init` changes only what it lists in its receipt, a second run changes
 nothing, `--dry-run` shows the plan, and `yonk init --undo` removes it again.
 
+Claude Code users can instead get the skill, MCP server and radar hooks in every
+repository from the [plugin](integrations/claude-plugin/README.md)
+(`claude plugin install yonk --marketplace kaiserarg/yonk`, then `yonk setup`
+per repository); use it or `yonk init --agent` for Claude Code, not both, or the
+pre-edit radar hook runs twice.
+
 ## The numbers
 
 We replay real merges from popular open-source repositories with plain git and
@@ -166,12 +172,12 @@ The honest part:
   whitespace) and 111 differ. Most differences we checked are import order,
   blank lines or edits the human made during the merge, but this is where
   false clean merges hide.
-- **Two known false clean merges are open.** In this replay, flask
-  `daca74d93a0e` `tests/test_basic.py`: Yonk merges cleanly but keeps 9 uses
-  of the deprecated `request_ctx` that the human merge changed to `app_ctx`.
-  In a separate run on agent PRs, litellm `ad95a9a7cd0a`
-  `vertex_ai.py`: both sides give one class a field of the same name with
-  different types, and Yonk keeps both, which mypy and pyright reject.
+- **Two known false clean merges are open.** One where git conflicts and Yonk
+  does not: flask `daca74d93a0e` `tests/test_basic.py`, where Yonk merges
+  cleanly but keeps 9 uses of the deprecated `request_ctx` that the human merge
+  changed to `app_ctx`. One that git gets wrong too: temporal `7d9a9c94209c`
+  `tasks_test.go`, where one side's new test cases lack a field that the other
+  side now asserts.
   The 4 found by earlier runs of this replay conflict
   like git. The last of those was a cross-file break in Prometheus (a test
   added on one side reads a field the other side removed in another file);
@@ -252,7 +258,7 @@ structure instead of by line:
 
 | Files | How |
 | --- | --- |
-| `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` | key by key, package by package |
+| `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock` | key by key, package by package |
 | `Cargo.lock`, `uv.lock`, `poetry.lock`, `go.mod`, `go.sum` | keyed blocks and entries |
 | `requirements*.txt`, `constraints*.txt`, `.gitignore` | both sides' new lines kept |
 | `pom.xml`, `*.csproj`, `*.fsproj`, `*.vbproj`, `Directory.Packages.props` | the dependency lists, as keyed sets |
@@ -304,8 +310,8 @@ jobs:
       - uses: kaiserarg/yonk/action@main
 ```
 
-While Yonk is in beta, add `with: { version: 0.0.1-beta.1 }`: the default,
-`latest`, skips pre-releases.
+The Action installs Yonk `0.0.1-beta.1` unless you set `version`. `latest`
+means the newest stable release and skips pre-releases.
 
 **On every local merge.** Git calls a merge driver once per file, so a break
 that spans files still merges. `yonk setup` and `yonk init` therefore install
@@ -507,7 +513,8 @@ Adding a language is one [language pack](docs/LANGUAGE_PACKS.md).
 **Does it get anything wrong?**
 Yes, and we publish it. Every known false clean merge from the benchmark is in
 [`docs/BENCHMARK.md`](docs/BENCHMARK.md) with its fix status (two are
-open: flask `daca74d93a0e` and, on agent PRs, litellm `ad95a9a7cd0a`), and the fixed ones are regression fixtures. If you find a merge Yonk gets wrong, please open
+open: flask `daca74d93a0e` and temporal `7d9a9c94209c`, which git gets wrong
+too), and the fixed ones are regression fixtures. If you find a merge Yonk gets wrong, please open
 an issue with the three versions (`yonk report` bundles them, redacted).
 
 **Does it send anything anywhere?**

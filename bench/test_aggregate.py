@@ -290,7 +290,7 @@ class ToolsSh(unittest.TestCase):
             fake.chmod(0o755)
             r = tools_sh("driver", "mergiraf", "--mergiraf", str(fake))
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(r.stdout.strip(), f"'{fake}' merge --git %O %A %B -p %P -l %L")
+            self.assertEqual(r.stdout.strip(), f"'{fake}' merge --git %O %A %B -p %P -l %L --timeout 60000")
             r = tools_sh("driver", "weave", "--weave", str(fake))
             self.assertEqual(r.stdout.strip(), f"'{fake}' %O %A %B %L %P")
             r = tools_sh("version", "mergiraf", "--mergiraf", str(fake))

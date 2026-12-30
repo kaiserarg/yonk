@@ -98,7 +98,7 @@ To turn `select` on:
 | `sample` | `5` | With `mode: select`, the percentage of pull request commits, 0 to 100, that still run every test. |
 | `server` | empty | Send each report to this server, see below. Without it, nothing leaves the runner. |
 | `token` | empty | Bearer token for `server`. Pass it from `secrets`. |
-| `version` | `latest` | Yonk release to install, e.g. `0.2.0`, or `latest`. |
+| `version` | `0.0.1-beta.1` | Yonk release to install, or `latest` (the newest stable release; betas are skipped). |
 | `yonk-path` | empty | Use this `yonk` binary instead of installing a release. |
 | `working-directory` | `.` | The repository to test. |
 

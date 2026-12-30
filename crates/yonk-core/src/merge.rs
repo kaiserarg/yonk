@@ -685,12 +685,14 @@ fn entity_merge(
         // result conflicts as a whole: what git got wrong may be anywhere.
         let localize = |whole_units| {
             let units = [&b[..], &o[..], &t[..]];
-            localized::localized(src, units, changes, &opts.line, whole_units).filter(|m| {
-                let size = opts.line.marker_size;
-                !unit_doubles(changes)
-                    && !renamed_doubles(&m.text)
-                    && safe_parent_conflict(lang, src, units, changes, &m.text, size).is_some()
-            })
+            localized::localized(lang, src, parses, units, changes, &opts.line, whole_units).filter(
+                |m| {
+                    let size = opts.line.marker_size;
+                    !unit_doubles(changes)
+                        && !renamed_doubles(&m.text)
+                        && safe_parent_conflict(lang, src, units, changes, &m.text, size).is_some()
+                },
+            )
         };
         let whole = match r.outcome {
             // Contested comments: a header merged alone by lines can bring a
@@ -733,12 +735,21 @@ fn entity_merge(
         }
         mixed
     };
+    // Whether a clean line merge of the file defines what both sides added
+    // once more than either does.
+    let redefines = |text: &str| {
+        let versions = [&pb.entities[..], &po.entities, &pt.entities];
+        doubled_definitions::doubled(lang, [base, ours, theirs], versions, text)
+    };
     let checked = |r: Result<MergeReport, MergeError>, changes: &[EntityChange]| {
         r.map(|r| {
             let r = unbound_fallback(lang, src, parses, [&b, &o, &t], changes, &opts.line, r);
             let mixed = match &r.outcome {
                 MergeOutcome::Clean(text) => {
-                    !mixed_units(changes).is_empty() || doubles(text) || unit_doubles(changes)
+                    !mixed_units(changes).is_empty()
+                        || doubles(text)
+                        || unit_doubles(changes)
+                        || matches!(r.strategy, MergeStrategy::Line(_)) && redefines(text)
                 }
                 MergeOutcome::Conflict { .. } => false,
             };
@@ -777,18 +788,43 @@ fn entity_merge(
     let folded = calls
         .each_ref()
         .map(|v| v.iter().filter(|c| refold || c.folded).collect::<Vec<_>>());
-    let rehosted = groups::rehosted_run_changed([&b, &o, &t], [base, ours, theirs], folded);
+    // Nor can the units say where the statements of an unwrapped definition
+    // belong: they fold into a neighbour or the container's closer, and what
+    // the other side adds or moves there lands on the wrong side of them.
+    let rehosted = groups::rehosted_run_changed([&b, &o, &t], [base, ours, theirs], folded)
+        || unwrapped(
+            &changes,
+            [(&b, base), (&o, ours)],
+            |c| c.ours.index,
+            [&loose.0, &loose.1],
+        )
+        || unwrapped(
+            &changes,
+            [(&b, base), (&t, theirs)],
+            |c| c.theirs.index,
+            [&loose.0, &loose.2],
+        );
     // The matcher lays the units out in ours' order. If only theirs
     // reordered units, match the other way round so the output follows
     // theirs' layout and theirs' move is kept.
-    let ours_reordered = reordered(&changes, |c| c.ours.index);
-    let theirs_reordered = reordered(&changes, |c| c.theirs.index);
+    // A container's closer that moved past a definition (which left or
+    // entered the container) is a reorder too: in the other side's layout the
+    // definition would stay where it was, and the code before the closer
+    // would end up after it.
+    let theirs_closer_moved = closer_moved(&changes, |c| c.theirs.index);
+    let ours_reordered =
+        reordered(&changes, |c| c.ours.index) || closer_moved(&changes, |c| c.ours.index);
+    let theirs_reordered = reordered(&changes, |c| c.theirs.index) || theirs_closer_moved;
     let layout = match (ours_reordered, theirs_reordered) {
         (false, false) => Layout::Unmoved,
         (_, false) => Layout::Ours { other_moved: false },
         (true, true) => Layout::Ours { other_moved: true },
         (false, true) => Layout::Theirs,
     };
+    // Ours' layout can't show where theirs closed the container.
+    if theirs_closer_moved && layout != Layout::Theirs {
+        return checked(git_fallback(FallbackReason::Ambiguous), &changes);
+    }
     // A unit still starting mid-line after joining (two members on one line,
     // `x = 1; y = 2`, or a comment `units` could not hand back) can't be
     // emitted on a line of its own without splitting that line, which
@@ -960,10 +996,11 @@ fn entity_merge(
         // Spans didn't index the sources: never trust a partial result.
         return checked(git_fallback(FallbackReason::ParseError), &changes);
     };
-    // A run of folded calls changed units: a clean result may have lost or
-    // misplaced the other side's change to it, so the line merge decides. It
-    // also does when it conflicts itself, as it shows that change too; where
-    // it is clean, the units' conflict is handled like any other below.
+    // A run of folded calls, or the statements of an unwrapped definition,
+    // changed units: a clean result may have lost or misplaced the other
+    // side's change to it, so the line merge decides. It also does when it
+    // conflicts itself, as it shows that change too; where it is clean, the
+    // units' conflict is handled like any other below.
     if rehosted {
         let lm = git
             .take()
@@ -1099,6 +1136,7 @@ fn entity_merge(
                         go_interface_methods::doubled(lang, [base, ours, theirs], text)
                             || go_struct_fields::doubled(lang, [base, ours, theirs], text)
                             || doubled_name(lang, [base, ours, theirs], text)
+                            || redefines(text)
                             || !copies_left(&changes, [&b, &o, &t], src, &cores, &opts.line)
                                 .is_empty()
                     }
@@ -3777,6 +3815,80 @@ fn reordered(changes: &[EntityChange], side: fn(&EntityChange) -> Option<usize>)
     pairs.windows(2).any(|w| w[0].1 > w[1].1)
 }
 
+/// Whether a side has a container's closer ([`CLASS_END`]) on the other side
+/// of a definition than base has it: the definition moved out of the container
+/// or into it, with no other definition passed, so [`reordered`] can't tell.
+fn closer_moved(changes: &[EntityChange], side: fn(&EntityChange) -> Option<usize>) -> bool {
+    let mut pairs: Vec<(usize, usize, bool)> = changes
+        .iter()
+        .filter_map(|c| {
+            let closer = c.name.starts_with(CLASS_END);
+            (closer || c.kind != EntityKind::Interstitial).then_some((side(c)?, c.base?, closer))
+        })
+        .collect();
+    pairs.sort_unstable();
+    // The last base position seen so far, of any unit and of a closer.
+    let (mut any, mut closers) = (0, 0);
+    pairs.into_iter().any(|(_, base, closer)| {
+        let moved = base < if closer { any } else { closers };
+        any = any.max(base);
+        if closer {
+            closers = closers.max(base);
+        }
+        moved
+    })
+}
+
+/// Whether a side deleted a definition's header and kept its statements (it
+/// removed the `it('..', function () {` line): at least a third of the lines
+/// of a unit it lacks (it may have edited the rest) are code outside every
+/// definition there, or in the unit of the container that held it, more often
+/// than in base. `versions` and `loose` hold the units, text and
+/// [`loose_lines`] of base and that side.
+fn unwrapped(
+    changes: &[EntityChange],
+    versions: [(&[Entity], &str); 2],
+    side: fn(&EntityChange) -> Option<usize>,
+    loose: [&HashMap<validate::LooseLine, i64>; 2],
+) -> bool {
+    fn code(text: &str) -> impl Iterator<Item = &str> {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| l.contains(|ch: char| ch.is_alphanumeric()))
+    }
+    let unit_at = |version: usize, i: usize| {
+        let (units, src) = versions[version];
+        let e: &Entity = units.get(i)?;
+        Some((e, src.get(e.span.clone())?))
+    };
+    changes.iter().any(|c| {
+        if c.kind == EntityKind::Interstitial || side(c).is_some() {
+            return false;
+        }
+        let Some((unit, text)) = c.base.and_then(|i| unit_at(0, i)) else {
+            return false;
+        };
+        // A container left without members holds the statements itself.
+        let scope = unit_scope(&unit.name, unit.kind, true);
+        let held = versions[0]
+            .0
+            .iter()
+            .position(|e| !scope.is_empty() && family(&e.name) == scope)
+            .and_then(|at| {
+                let c = changes.iter().find(|c| c.base == Some(at))?;
+                Some([unit_at(0, at)?.1, unit_at(1, side(c)?)?.1])
+            });
+        let count = |version: usize, line: &str| {
+            let key = (String::new(), line);
+            let outside = loose[version].get(&key).copied().unwrap_or(0);
+            let inside = held.map_or(0, |h| code(h[version]).filter(|l| *l == line).count());
+            outside + inside as i64
+        };
+        let freed = code(text).filter(|l| count(1, l) > count(0, l)).count();
+        freed > 0 && freed * 3 >= code(text).count()
+    })
+}
+
 /// Whether entities of `kind` may hold members (`Method` units named
 /// `Owner.member` right after them): classes, and in Rust also an enum or
 /// struct (its variants or fields) and a function (its dispatch match's
@@ -5108,7 +5220,7 @@ fn unit_rules(
     .or_else(|| {
         offered(
             "keyed_list_items",
-            keyed_list_items::merge(texts, kind, lang),
+            keyed_list_items::merge(texts, kind, lang, files),
         )
     })
     .or_else(|| {
@@ -6010,6 +6122,7 @@ mod decorators;
 mod deleted_parent; // bead yonk-89pk
 mod doubled_bindings_ecma; // bead yonk-t1d6n
 mod doubled_decls_go; // bead yonk-t1d6n
+mod doubled_definitions; // bead yonk-cw5k9
 mod doubled_members_ecma; // bead yonk-t1d6n
 mod doubled_members_java; // bead yonk-t1d6n
 mod doubled_members_python; // bead yonk-t1d6n

@@ -220,7 +220,7 @@ jobs:
           git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/heads/$YONK_MAIN"
           mkdir -p .git/info
           printf '%s\n' 'node_modules/' '*.egg-info/' >> .git/info/exclude
-{toolchains}      - uses: kaiserarg/yonk/setup-action@v0
+{toolchains}      - uses: kaiserarg/yonk/setup-action@main
       - name: Run the pipeline
         env:
           HEAD_REF: ${{{{ github.head_ref }}}}
@@ -799,7 +799,7 @@ mod property {
             ]),
         ];
         steps.extend(expected_toolchains(files, cmds));
-        steps.push(map([("uses", plain("kaiserarg/yonk/setup-action@v0"))]));
+        steps.push(map([("uses", plain("kaiserarg/yonk/setup-action@main"))]));
         steps.push(map([
             ("name", plain("Run the pipeline")),
             ("env", map([("HEAD_REF", plain("${{ github.head_ref }}"))])),

@@ -36,7 +36,8 @@
 //! change between entities (top-level statements, imports) counts as a change
 //! to the whole file; a name imported from a file that doesn't define it, a
 //! namespace used without a recognizable member, a file that doesn't parse
-//! and an opaque `require()` all make the user depend on the whole file. A
+//! and an opaque `require()` all make the user depend on the whole file, and
+//! a file that doesn't parse depends on all it may name (`unparsed.rs`). A
 //! deleted name counts as a change to its whole file too, except in Go
 //! (every use spells it) and for a deleted non-default TS/JS function
 //! declaration or plain Python `def` (no decorator,
@@ -44,6 +45,8 @@
 //! its module ran no code for it, so only code that names it, imports it,
 //! spells it in a string, star-imports or introspects the module can notice
 //! (a module that lists its own globals stays a whole-file change). A
+//! deleted top-level Java type also reaches the code of its package that
+//! still names it (`java_types.rs`). A
 //! Python symbol whose definition runs code on import (a registering
 //! decorator or initializer: `@app.route(...)`, `JSON = register(...)`)
 //! is a load dependency of its module, so a change to it reaches every
@@ -77,11 +80,13 @@ mod fingerprint; // bead yonk-uftk: unit tests only; build.rs includes the file
 pub mod flaky; // bead yonk-85m.4
 pub mod go; // `test_functions`: bead yonk-85m.12
 mod graph;
+mod java_types;
 mod langpacks;
 mod pytest_config;
 mod python;
 mod python_classes;
 mod scan;
+mod unparsed;
 
 #[cfg(test)]
 mod tests;
@@ -217,6 +222,20 @@ pub struct ChangedEntity {
     /// [`diff_entities`]; lets [`TestMap::affected`] select the code that
     /// names it instead of everything that loads its file.
     pub removed_plain_def: bool,
+    /// The top-level Java types that went with this change: the old version
+    /// of the file declared them and the new one doesn't, or not in the same
+    /// package. Set by [`diff_entities`]; [`TestMap::affected`] also selects
+    /// the code of their package that still names them.
+    pub removed_types: Vec<RemovedType>,
+}
+
+/// A top-level Java type that a file no longer declares.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RemovedType {
+    /// The package it was in, empty for the default one, or `None` if that
+    /// can't be told.
+    pub package: Option<String>,
+    pub name: String,
 }
 
 impl ChangedEntity {
@@ -226,6 +245,7 @@ impl ChangedEntity {
             path: path.into(),
             entity: None,
             removed_plain_def: false,
+            removed_types: Vec::new(),
         }
     }
 
@@ -235,6 +255,7 @@ impl ChangedEntity {
             path: path.into(),
             entity: Some(name.into()),
             removed_plain_def: false,
+            removed_types: Vec::new(),
         }
     }
 
@@ -528,7 +549,11 @@ pub(crate) struct FileRec {
     pub lang: Language,
     /// `None` if the file is too large, not UTF-8 or doesn't parse.
     pub scan: Option<FileScan>,
+    /// What an unscanned file's text says it may use (`unparsed.rs`).
+    pub guess: Option<Box<unparsed::Guess>>,
     pub test: Option<Framework>,
+    /// Made up to stand under unknown imports (`ecma_resolve.rs`).
+    pub net: bool,
 }
 
 /// The entity-to-test map of one repo snapshot.
@@ -582,11 +607,15 @@ impl TestMap {
                 used.insert(key, scan.clone());
             }
             let test = support(lang).and_then(|s| s.test_framework(&path, scan.as_ref(), &repo));
+            let guess = (scan.is_none() && support(lang).is_some())
+                .then(|| Box::new(unparsed::guess(root, &path, lang)));
             files.push(FileRec {
                 path,
                 lang,
+                guess,
                 scan,
                 test,
+                net: false,
             });
         }
         if let Some(cache) = cache {
@@ -684,6 +713,31 @@ impl TestMap {
         }
     }
 
+    /// The unscanned files that alone lead `changes` to a test: the changes
+    /// reach tests ([`TestMap::affected`]), but none without what was guessed
+    /// from those files' text (`unparsed.rs`). Empty otherwise.
+    pub fn only_guessed(&self, changes: &[ChangedEntity]) -> Vec<String> {
+        let guessing = |f: u32| self.files[f as usize].guess.is_some();
+        if !(0..self.files.len() as u32).any(guessing) {
+            return Vec::new();
+        }
+        let seeds = self.seeds(changes, &mut BTreeSet::new());
+        let test = |f: u32| self.files[f as usize].test.is_some();
+        if self
+            .graph
+            .reaching_surely(&seeds, test)
+            .into_iter()
+            .any(test)
+        {
+            return Vec::new();
+        }
+        self.graph
+            .guesses_between(&seeds, test, guessing)
+            .into_iter()
+            .map(|f| self.files[f as usize].path.clone())
+            .collect()
+    }
+
     /// The first Bun preload file (`bunfig.toml`) that `changes` reach, if
     /// any: why [`TestMap::affected`] selects every test.
     pub fn reached_bun_preload(&self, changes: &[ChangedEntity]) -> Option<String> {
@@ -711,12 +765,14 @@ impl TestMap {
         // Deleted plain Python defs: `(file, name)`, resolved in one pass.
         let mut removed_ecma = Vec::new();
         let mut removed: Vec<(u32, &str)> = Vec::new();
+        let mut removed_java = BTreeSet::new();
         for change in changes {
             let path = normalize_path(&change.path);
             let Some(&file) = self.index.get(&path) else {
                 unmapped.insert(path);
                 continue;
             };
+            removed_java.extend(change.removed_types.iter().map(|t| (file, t.clone())));
             // A class member split out of its class (`Class.method`).
             if let Some(node) = change
                 .entity
@@ -759,8 +815,21 @@ impl TestMap {
                 {
                     removed_ecma.push((file, symbol))
                 }
-                None => seeds.push(self.graph.module(file)),
+                None => {
+                    seeds.push(self.graph.module(file));
+                    // A Java type named by a caller that knows no package.
+                    let f = &self.files[file as usize];
+                    if f.lang.name() == "java" && change.removed_types.is_empty() {
+                        let package = f.scan.as_ref();
+                        let package = package.map(|s| s.package.clone().unwrap_or_default());
+                        let name = symbol.to_string();
+                        removed_java.insert((file, RemovedType { package, name }));
+                    }
+                }
             }
+        }
+        if !removed_java.is_empty() {
+            self.naming_removed_java(&removed_java, &mut seeds);
         }
         if !removed_ecma.is_empty() {
             self.naming_removed_ecma(&removed_ecma, &mut seeds);
@@ -1048,11 +1117,26 @@ pub fn cache_path(git_common_dir: &Path) -> PathBuf {
 /// entities count as changed. If either version can't be parsed into
 /// entities, the whole file is reported as changed.
 pub fn diff_entities(path: &str, old: &str, new: &str) -> Vec<ChangedEntity> {
-    let whole = || vec![ChangedEntity::file(path)];
+    let file = || vec![ChangedEntity::file(path)];
     let Some(lang) = Language::from_path(Path::new(path)) else {
-        return whole();
+        return file();
     };
-    let (Ok(before), Ok(after)) = (parse_with_tree(lang, old), parse_with_tree(lang, new)) else {
+    let (before, after) = (parse_with_tree(lang, old), parse_with_tree(lang, new));
+    let gone = if lang.name() == "java" {
+        java_types::gone(
+            (old, before.as_ref().ok().map(|p| &p.tree)),
+            (new, after.as_ref().ok().map(|p| &p.tree)),
+        )
+    } else {
+        Vec::new()
+    };
+    let whole = || {
+        vec![ChangedEntity {
+            removed_types: gone.clone(),
+            ..ChangedEntity::file(path)
+        }]
+    };
+    let (Ok(before), Ok(after)) = (before, after) else {
         return whole();
     };
     let (before_named, before_module, before_rest) = split_entities(old, &before.entities);
@@ -1111,10 +1195,29 @@ pub fn diff_entities(path: &str, old: &str, new: &str) -> Vec<ChangedEntity> {
             }
         }
     }
+    // A lost type goes with the change of its name, or with that of the
+    // `package` clause that moved it.
+    let gone: Vec<(&str, &RemovedType)> = gone
+        .iter()
+        .map(|t| match changed.contains(&t.name) {
+            true => (t.name.as_str(), t),
+            false => ("package", t),
+        })
+        .collect();
+    if gone.iter().any(|(of, _)| !changed.contains(*of)) {
+        return whole();
+    }
     changed
         .into_iter()
         .map(|name| {
-            if plain_removed.contains(&name) {
+            let own = gone.iter().filter(|(of, _)| *of == name);
+            let removed_types: Vec<RemovedType> = own.map(|(_, t)| (*t).clone()).collect();
+            if !removed_types.is_empty() {
+                ChangedEntity {
+                    removed_types,
+                    ..ChangedEntity::entity(path, name)
+                }
+            } else if plain_removed.contains(&name) {
                 ChangedEntity::removed_plain_def(path, name)
             } else {
                 ChangedEntity::entity(path, name)

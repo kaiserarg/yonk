@@ -473,6 +473,11 @@ pub(super) fn misplaced(versions: [&str; 3], merged: &str, openers: &[&str]) -> 
     if !look_alike(versions, openers) {
         return false;
     }
+    let settled = settled_opening(versions, merged, openers);
+    let versions = match &settled {
+        Some([b, o, t]) => [b.as_str(), o, t],
+        None => versions,
+    };
     let [base, ours, theirs] = versions.map(|v| places(v, openers));
     let merged = places(merged, openers);
     let count = |v: &Places, k: &(bool, String)| v.get(k).map_or(0, Vec::len);
@@ -513,6 +518,72 @@ pub(super) fn misplaced(versions: [&str; 3], merged: &str, openers: &[&str]) -> 
                         .any(|(in_side, in_merged)| above(in_side, was) != above(in_merged, is))
                 })
             })
+}
+
+/// `versions` with their opening comment (the first paragraph, all comment
+/// lines) replaced by `merged`'s, when that one is the only way to read what
+/// both sides did: each only reworded lines in place, never the same line or
+/// neighbouring ones, and `merged` has all of both. [`misplaced`] would
+/// otherwise take the two rewordings for a paragraph that got lost. A line
+/// that was only moved is not reworded. `None` for anything else.
+///
+/// It also has to be certain which comment the opening one is: were it
+/// deleted, a later comment that shares lines with it would become the first
+/// paragraph and look reworded. So no line of any version's opening comment
+/// may occur anywhere else in base, ours, theirs or `merged`, on its own or
+/// above code. Lines without a letter or digit (bare markers, rules) don't
+/// count.
+fn settled_opening(versions: [&str; 3], merged: &str, openers: &[&str]) -> Option<[String; 3]> {
+    let opening = |text| {
+        let first = *host_paragraphs(text).first()?;
+        let comment = openers.iter().any(|o| first.starts_with(o));
+        (comment && only_comments(first, openers)).then_some(first)
+    };
+    let [base, ours, theirs] = versions.map(opening);
+    let paragraphs = [base?, ours?, theirs?, opening(merged)?];
+    let wording = |line: &&str| line.chars().any(char::is_alphanumeric);
+    let own: HashSet<&str> = paragraphs
+        .iter()
+        .flat_map(|p| p.lines().map(str::trim))
+        .filter(wording)
+        .collect();
+    let [base, ours, theirs] = versions;
+    let repeated = [base, ours, theirs, merged]
+        .iter()
+        .zip(paragraphs)
+        .any(|(text, first)| {
+            let (above, below) = text.split_once(first).unwrap_or(("", text));
+            let mut others = above.lines().chain(below.lines());
+            others.any(|line| own.contains(line.trim()))
+        });
+    if repeated {
+        return None;
+    }
+    let [b, o, t, m] = paragraphs.map(|p| p.split_inclusive('\n').collect::<Vec<_>>());
+    if o.len() != b.len() || t.len() != b.len() || m.len() != b.len() {
+        return None;
+    }
+    let reworded = |side: &[&str]| {
+        let rows: Vec<usize> = (0..b.len()).filter(|&i| side[i] != b[i]).collect();
+        let in_place = rows
+            .iter()
+            .all(|&i| !b.contains(&side[i]) && !side.contains(&b[i]));
+        (in_place && !rows.is_empty()).then_some(rows)
+    };
+    let (by_ours, by_theirs) = (reworded(&o)?, reworded(&t)?);
+    if by_ours
+        .iter()
+        .any(|i| by_theirs.iter().any(|j| i.abs_diff(*j) < 2))
+    {
+        return None;
+    }
+    let both = (0..b.len()).all(|i| m[i] == if o[i] != b[i] { o[i] } else { t[i] });
+    both.then(|| {
+        versions.map(|v| match opening(v) {
+            Some(first) => v.replacen(first, paragraphs[3], 1),
+            None => v.to_owned(),
+        })
+    })
 }
 
 /// Whether every line of the paragraph `text` is a comment.

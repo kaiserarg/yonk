@@ -55,7 +55,7 @@ RUN --mount=type=bind,target=/ctx \
       || { echo "yonk image: no SHA256SUMS entry for $asset" >&2; exit 1; }; \
     sha256sum -c asset.sha256; \
     mkdir -p /out; \
-    tar -xzf "$asset" -C /out yonk; \
+    tar -xzf "$asset" -C /out yonk LICENSE THIRD_PARTY_LICENSES.txt; \
     chmod 0755 /out/yonk
 
 FROM ${BASE_IMAGE}
@@ -66,6 +66,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && git config --system --add safe.directory '*'
 COPY --from=fetch /out/yonk /usr/local/bin/yonk
+COPY --from=fetch /out/LICENSE /out/THIRD_PARTY_LICENSES.txt /usr/share/doc/yonk/
 LABEL org.opencontainers.image.source="https://github.com/kaiserarg/yonk" \
       org.opencontainers.image.description="Yonk: entity-level semantic merge for git" \
       org.opencontainers.image.licenses="Apache-2.0"

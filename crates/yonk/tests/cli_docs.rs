@@ -145,6 +145,10 @@ fn render(helps: &[(Vec<String>, String)]) -> String {
         "<!-- Generated from `yonk --help` by crates/yonk/tests/cli_docs.rs. \
          Do not edit by hand; regenerate with: {REGENERATE} -->\n\n"
     ));
+    md.push_str(
+        "This describes `main`, which can be ahead of the last release; \
+         `yonk --version` tells you yours.\n\n",
+    );
     let mut commands = Vec::new();
     for (path, text) in helps {
         if path.is_empty() {

@@ -7,10 +7,14 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::engine::{Backend, Build, Entry, Touch, Verdict, QUICK_FAILED};
+use super::ci_files::{CiChanges, CI_FILES};
+use super::engine::{Backend, Build, Entry, Ticket, Touch, Verdict, QUICK_FAILED};
 use super::error::{bail, Context, Result};
+use super::nothing_lost::{self, Merged};
+use super::slots::{Run, Slots};
 use super::state;
 use crate::failure::{Report, Stage};
 use crate::verify::diff_entities;
@@ -27,7 +31,7 @@ pub struct Git {
 }
 
 impl Git {
-    fn command(&self, args: &[&str]) -> Command {
+    pub(super) fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new("git");
         cmd.arg("-C")
             .arg(&self.repo)
@@ -199,25 +203,33 @@ pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// A unique path in the temp dir.
-fn temp_path(what: &str) -> PathBuf {
+/// A unique path in the temp dir. The counter tells apart two threads that
+/// read the same clock tick: slots make their worktrees at the same time.
+pub(super) fn temp_path(what: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!("yonk-queue-{what}-{}-{nanos}", std::process::id()))
+    std::env::temp_dir().join(format!(
+        "yonk-queue-{what}-{}-{nanos}-{n}",
+        std::process::id()
+    ))
 }
 
 /// Run `cmd` for at most `limit`: `None` if it took longer and was killed,
-/// with every process in its group. Without a limit it stays in our own
-/// process group, so Ctrl-C reaches it. `tick` is called while it runs.
+/// with every process in its group. Without a limit and without `own_group` it
+/// stays in our own process group, so Ctrl-C reaches it. `tick` is called
+/// while it runs; an error from it kills the group and ends the wait.
 fn run_limited(
     cmd: &mut Command,
     limit: Option<Duration>,
-    mut tick: impl FnMut(),
+    own_group: bool,
+    mut tick: impl FnMut() -> std::io::Result<()>,
 ) -> std::io::Result<Option<ExitStatus>> {
     #[cfg(unix)]
-    if limit.is_some() {
+    if own_group || limit.is_some() {
         std::os::unix::process::CommandExt::process_group(cmd, 0);
     }
     let mut child = cmd.spawn()?;
@@ -232,7 +244,10 @@ fn run_limited(
                 return Err(e);
             }
         }
-        tick();
+        if let Err(e) = tick() {
+            kill_group(&mut child);
+            return Err(e);
+        }
         let mut pause = Duration::from_millis(20);
         if let Some(limit) = limit {
             let left = limit.saturating_sub(start.elapsed());
@@ -250,12 +265,12 @@ fn run_limited(
 const LOG_READ: u64 = 64 * 1024 * 1024;
 /// The most of it that is shown at a time while the tests run, so that a
 /// command that never stops printing still meets its time limit.
-const LOG_ECHO: u64 = 1024 * 1024;
+pub(super) const LOG_ECHO: u64 = 1024 * 1024;
 
 /// The output of a test command: a file outside its worktree, removed on drop.
 /// Not a pipe: a background process that outlives the tests would hold it open
 /// and hang the reader.
-struct TestLog {
+pub(super) struct TestLog {
     path: PathBuf,
     /// Reads what was not shown yet.
     unseen: File,
@@ -283,19 +298,19 @@ impl TestLog {
 
     /// Copy at most `max` new bytes to our stderr. Only for people to watch,
     /// so errors don't matter.
-    fn echo(&mut self, max: u64) {
+    pub(super) fn echo(&mut self, max: u64) {
         let _ = std::io::copy(&mut (&mut self.unseen).take(max), &mut std::io::stderr());
     }
 
     /// Show the rest. What a surviving process prints from now on is left out.
-    fn finish(&mut self) {
+    pub(super) fn finish(&mut self) {
         let end = self.unseen.metadata().map_or(0, |m| m.len());
         let at = self.unseen.stream_position().unwrap_or(end);
         self.echo(end.saturating_sub(at));
     }
 
     /// The end of the log, from the start of a line.
-    fn text(&self) -> Option<String> {
+    pub(super) fn text(&self) -> Option<String> {
         let mut file = File::open(&self.path).ok()?;
         let len = file.metadata().ok()?.len();
         let skipped = len.saturating_sub(LOG_READ);
@@ -317,7 +332,7 @@ impl Drop for TestLog {
 }
 
 /// What the log of a failed test run says.
-fn log_report(stage: Stage, log: Option<&str>) -> Report {
+pub(super) fn log_report(stage: Stage, log: Option<&str>) -> Report {
     let mut report = Report::new(stage);
     let Some(log) = log else { return report };
     let plain = strip_colors(log);
@@ -356,7 +371,7 @@ fn strip_colors(text: &str) -> String {
 }
 
 /// Kill `child`, the leader of its process group, and the whole group.
-fn kill_group(child: &mut Child) {
+pub(super) fn kill_group(child: &mut Child) {
     // Before `wait`: until the leader is reaped, no other process or group
     // can get its id.
     #[cfg(unix)]
@@ -369,6 +384,96 @@ fn kill_group(child: &mut Child) {
         .status();
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// How a test command ended: the verdict, and the stage of a failure. `status`
+/// is `None` if the command ran past `timeout`.
+pub(super) fn outcome(
+    status: Option<ExitStatus>,
+    quick: bool,
+    timeout: Option<Duration>,
+) -> (Verdict, Option<Stage>) {
+    let limit = timeout.unwrap_or_default().as_secs_f64();
+    let (stage, reason) = match (status, quick) {
+        (Some(status), _) if status.success() => return (Verdict::Pass, None),
+        (Some(status), false) => (Stage::Tests, format!("tests failed ({status})")),
+        (Some(status), true) => (Stage::Quick, format!("{QUICK_FAILED} ({status})")),
+        (None, false) => (Stage::Timeout, format!("tests timed out after {limit} s")),
+        (None, true) => (
+            Stage::Timeout,
+            format!("{QUICK_FAILED}: timed out after {limit} s"),
+        ),
+    };
+    (Verdict::Fail(reason), Some(stage))
+}
+
+/// A throwaway worktree in the temp dir, removed on drop.
+pub(super) struct Worktree {
+    repo: PathBuf,
+    dir: PathBuf,
+}
+
+impl Worktree {
+    fn add(git: &Git, commit: &str) -> Result<Worktree> {
+        // Made before the `?`: when a `post-checkout` hook fails, `worktree
+        // add` does too but keeps the worktree, so it must still be removed.
+        let worktree = Worktree {
+            repo: git.repo.clone(),
+            dir: temp_path("worktree"),
+        };
+        let dir = worktree.dir.to_string_lossy();
+        git.run(&["worktree", "add", "--quiet", "--detach", &dir, commit])?;
+        Ok(worktree)
+    }
+}
+
+impl Drop for Worktree {
+    fn drop(&mut self) {
+        let git = Git {
+            repo: std::mem::take(&mut self.repo),
+        };
+        let dir = self.dir.to_string_lossy();
+        let _ = git.run(&["worktree", "remove", "--force", &dir]);
+        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = git.run(&["worktree", "prune"]);
+    }
+}
+
+/// The command that tests `candidate` in `dir`, and its log. `slot` is set
+/// only when several may run at once.
+fn test_command(
+    test: &str,
+    dir: &Path,
+    base: &str,
+    candidate: &str,
+    prs: &str,
+    slot: Option<usize>,
+) -> (Command, Option<TestLog>) {
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c")
+        .arg(test)
+        .current_dir(dir)
+        .env("YONK_QUEUE_BASE", base)
+        .env("YONK_QUEUE_CANDIDATE", candidate)
+        .env("YONK_QUEUE_PRS", prs)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .stdin(Stdio::null());
+    if let Some(slot) = slot {
+        cmd.env("YONK_QUEUE_SLOT", slot.to_string());
+    }
+    let mut log = None;
+    // Without a log (a full disk?) the tests still run.
+    if let Ok((created, out, err)) = TestLog::create() {
+        cmd.stdout(out).stderr(err);
+        log = Some(created);
+    }
+    (cmd, log)
+}
+
+fn pr_list(batch: &[&Entry]) -> String {
+    let prs: Vec<String> = batch.iter().map(|e| e.pr.to_string()).collect();
+    prs.join(" ")
 }
 
 /// An extra check on each PR: called with the repository, a commit the PR is
@@ -479,6 +584,9 @@ pub struct GitBackend<'a> {
     pub yonk: PathBuf,
     /// Reject PRs this check has a reason against; `None` checks nothing.
     pub strict_check: Option<Check>,
+    /// The test runs going on at once, for [`super::train::Train`]. The
+    /// default is one at a time.
+    pub slots: Slots,
 }
 
 /// A command to test a commit with.
@@ -490,16 +598,16 @@ struct TestCommand<'a> {
 }
 
 impl GitBackend<'_> {
-    fn main_ref(&self) -> String {
+    pub(super) fn main_ref(&self) -> String {
         format!("refs/heads/{}", self.main)
     }
 
     /// Where the remote's main is tracked locally.
-    const TRACK: &'static str = "refs/yonk/main";
+    pub(super) const TRACK: &'static str = "refs/yonk/main";
 
     /// Make sure `entry.head` is in the object database, fetching it from
     /// the remote if needed.
-    fn have_head(&self, entry: &Entry) -> Result<bool> {
+    pub(super) fn have_head(&self, entry: &Entry) -> Result<bool> {
         if self.git.rev_parse(&entry.head)?.is_some() {
             return Ok(true);
         }
@@ -612,60 +720,43 @@ impl GitBackend<'_> {
         timeout: Option<Duration>,
         want_report: bool,
     ) -> Result<(Verdict, Option<Report>)> {
-        let dir = temp_path("worktree");
-        let dir_s = dir.to_string_lossy().to_string();
-        // Not `?` yet: when a `post-checkout` hook fails, `worktree add` does
-        // too but keeps the worktree, so the cleanup below must still run.
-        let added = self
-            .git
-            .run(&["worktree", "add", "--quiet", "--detach", &dir_s, candidate]);
+        // Other runs may be going on: see `Slots`.
+        self.slots.check_stop()?;
+        // With several at once, Ctrl-C is the caller's to handle: a command it
+        // killed by itself would look like failed tests.
+        let parallel = self.slots.limit() > 1;
+        let slot = (self.slots.limit() > 1).then(|| self.slots.free().unwrap_or(0));
+        let worktree = Worktree::add(self.git, candidate);
         let mut log = None;
-        let status = added.map(|_| {
-            let mut cmd = Command::new("sh");
-            cmd.arg("-c")
-                .arg(test.cmd)
-                .current_dir(&dir)
-                .env("YONK_QUEUE_BASE", base)
-                .env("YONK_QUEUE_CANDIDATE", candidate)
-                .env("YONK_QUEUE_PRS", prs)
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .stdin(Stdio::null());
-            // Without a log (a full disk?) the tests still run.
-            if let Ok((created, out, err)) = TestLog::create() {
-                cmd.stdout(out).stderr(err);
-                log = Some(created);
-            }
-            let status = run_limited(&mut cmd, timeout, || {
+        let status = worktree.as_ref().ok().map(|worktree| {
+            let (mut cmd, created) =
+                test_command(test.cmd, &worktree.dir, base, candidate, prs, slot);
+            log = created;
+            let status = run_limited(&mut cmd, timeout, parallel, || {
                 if let Some(log) = &mut log {
                     log.echo(LOG_ECHO);
                 }
+                // An error comes up again in `next_result`.
+                let _ = self.slots.poll();
+                self.slots.check_stop().map_err(std::io::Error::other)
             });
             if let Some(log) = &mut log {
                 log.finish();
             }
             status
         });
-        let _ = self.git.run(&["worktree", "remove", "--force", &dir_s]);
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = self.git.run(&["worktree", "prune"]);
-        let status = status?.context("running the test command")?;
-        let limit = timeout.unwrap_or_default().as_secs_f64();
-        let (stage, reason) = match (status, test.quick) {
-            (Some(status), _) if status.success() => return Ok((Verdict::Pass, None)),
-            (Some(status), false) => (Stage::Tests, format!("tests failed ({status})")),
-            (Some(status), true) => (Stage::Quick, format!("{QUICK_FAILED} ({status})")),
-            (None, false) => (Stage::Timeout, format!("tests timed out after {limit} s")),
-            (None, true) => (
-                Stage::Timeout,
-                format!("{QUICK_FAILED}: timed out after {limit} s"),
-            ),
-        };
-        let report = want_report.then(|| {
+        // The error of `worktree add`, or removes the worktree.
+        drop(worktree?);
+        self.slots.check_stop()?;
+        let status = status
+            .context("no worktree to test in")?
+            .context("running the test command")?;
+        let (verdict, stage) = outcome(status, test.quick, timeout);
+        let report = stage.filter(|_| want_report).map(|stage| {
             let text = log.as_ref().and_then(TestLog::text);
             log_report(stage, text.as_deref())
         });
-        Ok((Verdict::Fail(reason), report))
+        Ok((verdict, report))
     }
 
     /// Run `test` on `candidate`, built on `tip` from `batch`.
@@ -677,10 +768,10 @@ impl GitBackend<'_> {
         batch: &[&Entry],
         timeout: Option<Duration>,
     ) -> Result<(Verdict, Option<Report>)> {
-        let prs: Vec<String> = batch.iter().map(|e| e.pr.to_string()).collect();
         // A larger batch is split and tested again: no one is ejected yet.
         let want_report = batch.len() == 1;
-        self.run_tests(test, tip, candidate, &prs.join(" "), timeout, want_report)
+        let prs = pr_list(batch);
+        self.run_tests(test, tip, candidate, &prs, timeout, want_report)
     }
 
     /// Run `test` on a commit with main's exact tree whose merge base with
@@ -704,7 +795,7 @@ impl GitBackend<'_> {
     /// Merge `batch` onto `tip`: the result, how many PRs from the front of
     /// `batch` a merged candidate holds, and, if that is not all of them, why
     /// the batch ends there.
-    fn merge_batch(
+    pub(super) fn merge_batch(
         &self,
         method: Method,
         tip: &str,
@@ -758,6 +849,8 @@ impl GitBackend<'_> {
         // squash, `candidate` follows it with the same trees.
         let mut cur = self.with_heads(tip, &squashed)?;
         let mut candidate = tip.to_string();
+        let mut merges = Vec::new();
+        let mut clash = None;
         for (i, e) in batch.iter().enumerate() {
             let ids = |prs: &[&Entry]| {
                 let ids: Vec<String> = prs.iter().map(|e| format!("#{}", e.pr)).collect();
@@ -780,12 +873,12 @@ impl GitBackend<'_> {
             // batch ends here and it is checked again on the next main.
             if let (Some(check), true) = (&self.strict_check, i > 0) {
                 if let Some(reason) = check(&self.git.repo, &cur, &e.head)? {
-                    let clash = format!(
+                    clash = Some(format!(
                         "PR #{} clashes with {} in its batch: {reason}",
                         e.pr,
                         ids(&batch[..i])
-                    );
-                    return Ok((Build::Merged(candidate), i, Some(clash)));
+                    ));
+                    break;
                 }
             }
             let msg = queue_merge_subject(e.pr);
@@ -801,9 +894,23 @@ impl GitBackend<'_> {
                     self.squash_commit(&tree, &candidate, &cur, e, title)?
                 }
             };
-            cur = merge;
+            merges.push(Merged {
+                pr: e.pr,
+                head: &e.head,
+                into: std::mem::replace(&mut cur, merge),
+            });
         }
-        Ok((Build::Merged(candidate), all, None))
+        // Whatever built the candidate, nothing runs on it unless it kept
+        // every change.
+        let count = nothing_lost::check(self.git, tip, &candidate, &merges)?;
+        let prs: Vec<String> = merges.iter().map(|m| format!("#{}", m.pr)).collect();
+        eprintln!(
+            "yonk: the merge of {} lost nothing: {} paths checked, {} left to the merge",
+            prs.join(" "),
+            count.checked,
+            count.left_out
+        );
+        Ok((Build::Merged(candidate), merges.len(), clash))
     }
 
     /// The commits of `args`, a `git rev-list`, with their messages.
@@ -826,7 +933,7 @@ impl GitBackend<'_> {
     /// The heads of the PRs that main got as squash commits since `head`
     /// branched off, present in the repository. `Err` names a PR whose head
     /// can't be had: merging without it could undo what `head` did to it.
-    fn squashed_heads(
+    pub(super) fn squashed_heads(
         &self,
         tip: &str,
         head: &str,
@@ -854,7 +961,7 @@ impl GitBackend<'_> {
 
     /// `tip` as main would be had the squashed `heads` been merged instead: a
     /// commit with its tree that also has them as parents. Never lands.
-    fn with_heads(&self, tip: &str, heads: &BTreeSet<String>) -> Result<String> {
+    pub(super) fn with_heads(&self, tip: &str, heads: &BTreeSet<String>) -> Result<String> {
         if heads.is_empty() {
             return Ok(tip.to_string());
         }
@@ -1117,7 +1224,7 @@ impl GitBackend<'_> {
     }
 
     /// [`GitBackend::with_heads`] for one PR, if it can be told.
-    fn history(&self, tip: &str, head: &str) -> Option<String> {
+    pub(super) fn history(&self, tip: &str, head: &str) -> Option<String> {
         let heads = self.squashed_heads(tip, head).ok()?.ok()?;
         self.with_heads(tip, &heads).ok()
     }
@@ -1143,7 +1250,7 @@ fn queued_pr(message: &str) -> Option<u64> {
 
 /// `text` without line breaks and other control characters, at most
 /// [`TITLE_LIMIT`] characters.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     let words: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c.is_control())
         .filter(|w| !w.is_empty())
@@ -1181,15 +1288,17 @@ fn queue_merge_pr(subject: &str) -> Option<u64> {
 
 impl Backend for GitBackend<'_> {
     fn tip(&mut self) -> Result<String> {
-        match &self.remote {
-            None => self.git.commit(&self.main_ref()),
+        let tip = match &self.remote {
+            None => self.git.commit(&self.main_ref())?,
             Some(remote) => {
                 let spec = format!("+{}:{}", self.main_ref(), Self::TRACK);
                 self.git
                     .run(&["fetch", "--quiet", "--no-tags", remote, &spec])?;
-                self.git.commit(Self::TRACK)
+                self.git.commit(Self::TRACK)?
             }
-        }
+        };
+        self.slots.set_tip(&tip);
+        Ok(tip)
     }
 
     /// Never a candidate that lacks some of `batch`: a caller that knows only
@@ -1248,6 +1357,58 @@ impl Backend for GitBackend<'_> {
         Ok(Some(self.run_on_main(self.full_tests(), tip, timeout)?))
     }
 
+    fn parallel_limit(&self) -> usize {
+        self.slots.limit()
+    }
+
+    fn start_test(
+        &mut self,
+        base: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<Ticket> {
+        self.slots.check_stop()?;
+        let Some(slot) = self.slots.free() else {
+            bail!("all {} test slots are busy", self.slots.limit());
+        };
+        let worktree = Worktree::add(self.git, candidate)?;
+        let (mut cmd, log) = test_command(
+            &self.test_cmd,
+            &worktree.dir,
+            base,
+            candidate,
+            &pr_list(batch),
+            (self.slots.limit() > 1).then_some(slot),
+        );
+        // Its own group, so that it can be stopped with all it started.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        let child = cmd.spawn().context("running the test command")?;
+        Ok(self.slots.add(Run {
+            ticket: Ticket(0),
+            slot,
+            base: base.to_string(),
+            candidate: candidate.to_string(),
+            child,
+            reaped: false,
+            log,
+            _worktree: worktree,
+            started: Instant::now(),
+            timeout,
+            want_report: batch.len() == 1,
+        }))
+    }
+
+    fn next_result(&mut self) -> Result<(Ticket, Verdict, Option<Report>)> {
+        self.slots.next()
+    }
+
+    fn cancel(&mut self, ticket: Ticket) -> Result<()> {
+        self.slots.cancel(ticket);
+        Ok(())
+    }
+
     fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
         let main = self.main_ref();
         match self.remote.clone() {
@@ -1275,12 +1436,14 @@ impl Backend for GitBackend<'_> {
 }
 
 /// [`GitBackend`] with the choices a run makes: a quick check, a shell command
-/// that runs like the test command, before it, and the [`Method`]. Without a
-/// command and with [`Method::Merge`] it is the same as the inner backend.
+/// that runs like the test command, before it, the [`Method`], and what to do
+/// about changed CI files. Without a command, with [`Method::Merge`] and
+/// [`CiChanges::Allow`] it is the same as the inner backend.
 pub struct QuickBackend<'a> {
     pub inner: GitBackend<'a>,
     pub quick_cmd: Option<String>,
     pub method: Method,
+    pub ci_changes: CiChanges,
 }
 
 impl QuickBackend<'_> {
@@ -1297,14 +1460,21 @@ impl Backend for QuickBackend<'_> {
     }
 
     fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build> {
-        Ok(match self.inner.merge_batch(self.method, tip, batch)? {
-            (_, _, Some(clash)) => Build::Conflict(clash),
-            (build, _, None) => build,
-        })
+        Ok(
+            match self
+                .inner
+                .guarded_batch(self.ci_changes, self.method, tip, batch)?
+            {
+                (_, _, Some(clash)) => Build::Conflict(clash),
+                (build, _, None) => build,
+            },
+        )
     }
 
     fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> Result<(Build, usize)> {
-        let (build, built, _) = self.inner.merge_batch(self.method, tip, batch)?;
+        let (build, built, _) =
+            self.inner
+                .guarded_batch(self.ci_changes, self.method, tip, batch)?;
         Ok((build, built))
     }
 
@@ -1356,7 +1526,34 @@ impl Backend for QuickBackend<'_> {
     }
 
     fn explain_build(&mut self, tip: &str, entry: &Entry, build: &Build) -> Option<Report> {
-        self.inner.explain_build(tip, entry, build)
+        match build {
+            // Not a finding of the strict check. The reason says it all, and
+            // without a report no `--fix-command` runs on it.
+            Build::Reject { reason, .. } if reason.starts_with(CI_FILES) => None,
+            _ => self.inner.explain_build(tip, entry, build),
+        }
+    }
+
+    fn parallel_limit(&self) -> usize {
+        self.inner.parallel_limit()
+    }
+
+    fn start_test(
+        &mut self,
+        base: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<Ticket> {
+        self.inner.start_test(base, candidate, batch, timeout)
+    }
+
+    fn next_result(&mut self) -> Result<(Ticket, Verdict, Option<Report>)> {
+        self.inner.next_result()
+    }
+
+    fn cancel(&mut self, ticket: Ticket) -> Result<()> {
+        self.inner.cancel(ticket)
     }
 
     fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
@@ -1383,6 +1580,20 @@ mod tests {
         assert_eq!(sh_quote("it's"), r"'it'\''s'");
     }
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn temp_paths_made_at_the_same_time_differ() {
+        let paths: Vec<PathBuf> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| (0..2000).map(|_| temp_path("t")).collect::<Vec<_>>()))
+                .collect();
+            threads
+                .into_iter()
+                .flat_map(|t| t.join().unwrap())
+                .collect()
+        });
+        assert_eq!(paths.iter().collect::<BTreeSet<_>>().len(), 16_000);
+    }
 
     #[test]
     fn queue_merge_subjects() {
@@ -1461,6 +1672,7 @@ mod tests {
                 // No file changes on both sides, so no merge driver runs.
                 yonk: "false".into(),
                 strict_check: Some(check),
+                slots: Default::default(),
             }
         }
     }
@@ -1754,6 +1966,7 @@ mod squash_tests {
             test_cmd: "true".into(),
             yonk: "false".into(),
             strict_check: None,
+            slots: Default::default(),
         };
         let tip = backend.tip().unwrap();
         let entry = Entry {

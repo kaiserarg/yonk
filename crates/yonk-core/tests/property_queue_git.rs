@@ -190,6 +190,7 @@ impl Tools {
             test_cmd: test_cmd.into(),
             yonk: self.driver(),
             strict_check: None,
+            slots: Default::default(),
         }
     }
 }

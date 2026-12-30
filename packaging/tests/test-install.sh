@@ -52,6 +52,8 @@ make_release() {
             bin="$stage/yonk"
         fi
         printf '#!/bin/sh\necho "yonk 0.0.1 %s"\n' "$t" >"$bin"
+        echo licence >"$(dirname "$bin")/LICENSE"
+        echo licences >"$(dirname "$bin")/THIRD_PARTY_LICENSES.txt"
         chmod 755 "$bin"
         (cd "$stage" && tar -czf "$dir/yonk-$t.tar.gz" ./*)
         (cd "$dir" && printf '%s  %s\n' "$(sha256 "yonk-$t.tar.gz")" "yonk-$t.tar.gz" >>SHA256SUMS)

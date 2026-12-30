@@ -721,6 +721,7 @@ fn wild_state() -> impl Strategy<Value = State> {
             log,
             urgent: Vec::new(),
             titles: Default::default(),
+            actors: Default::default(),
         })
 }
 

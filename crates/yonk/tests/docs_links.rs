@@ -454,6 +454,8 @@ fn comparison_languages_cell_matches_the_packs() {
     let named: HashSet<&str> = cell.split(|c: char| !c.is_alphanumeric()).collect();
     let missing: Vec<&str> = yonk_core::Language::all()
         .map(|l| l.name())
+        // Only tests have this pack (feature `csharp`): what ships has not.
+        .filter(|name| *name != "csharp")
         .filter(|name| !named.contains(name))
         .collect();
     assert!(missing.is_empty(), "languages not named: {missing:?}");

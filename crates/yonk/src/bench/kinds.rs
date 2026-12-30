@@ -256,7 +256,8 @@ pub fn classify(path: &str) -> Kind {
             | Format::PnpmLock
             | Format::GoSum
             | Format::TomlLock(_)
-            | Format::YarnLock,
+            | Format::YarnLock
+            | Format::BunLock,
         ) => return Kind::Lockfile,
         // `*.prisma`: schemas.
         Some(Format::PrismaFields) => return Kind::Config,

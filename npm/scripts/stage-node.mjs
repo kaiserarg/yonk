@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Stage the yonk-node npm packages from built napi addons. Publishes nothing.
 //
-//   node npm/scripts/stage-node.mjs [--version X.Y.Z] [--out DIR] <target>=<addon> ...
+//   node npm/scripts/stage-node.mjs [--version X.Y.Z] [--out DIR] [--third-party FILE] <target>=<addon> ...
+//
+// Every package gets the repository's LICENSE and, with --third-party (as in
+// the release), that file as THIRD_PARTY_LICENSES.txt.
 //
 // <target> is a yonk-node platform key (linux-x64-gnu, linux-x64-musl,
 // linux-arm64-gnu, linux-arm64-musl, darwin-x64, darwin-arm64,
@@ -21,7 +24,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { cargoVersion } from "./stage.mjs";
+import { cargoVersion, copyLicences, licenceFiles } from "./stage.mjs";
 
 const require = createRequire(import.meta.url);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -51,7 +54,7 @@ function writeJson(file, value) {
 
 // Stages every package. `addons` maps a target (key or triple) to an addon path.
 // Returns the directories written, platform packages first.
-export function stageNode({ version, outDir, addons, mainDir = MAIN_DIR }) {
+export function stageNode({ version, outDir, addons, thirdParty, mainDir = MAIN_DIR }) {
   if (!SEMVER.test(version)) throw new Error(`invalid version "${version}"`);
   const entries = Object.entries(addons);
   if (entries.length === 0) throw new Error("no addons given");
@@ -75,6 +78,7 @@ export function stageNode({ version, outDir, addons, mainDir = MAIN_DIR }) {
   if (path.resolve(mainOut) === src || path.resolve(outDir) === src) {
     throw new Error(`--out ${outDir} would overwrite the source package ${mainDir}`);
   }
+  const licences = licenceFiles(thirdParty);
   const written = [];
   fs.mkdirSync(outDir, { recursive: true });
 
@@ -96,7 +100,7 @@ export function stageNode({ version, outDir, addons, mainDir = MAIN_DIR }) {
       os: [os],
       cpu: [cpu],
       main: addon,
-      files: [addon],
+      files: [addon, ...copyLicences(licences, dir)],
     };
     if (libc) pkg.libc = [libc];
     writeJson(path.join(dir, "package.json"), pkg);
@@ -112,20 +116,22 @@ export function stageNode({ version, outDir, addons, mainDir = MAIN_DIR }) {
   for (const f of main.files) fs.copyFileSync(path.join(mainDir, f), path.join(mainOut, f));
   const optionalDependencies = {};
   for (const name of Object.keys(main.optionalDependencies ?? {})) optionalDependencies[name] = version;
-  writeJson(path.join(mainOut, "package.json"), { ...main, version, optionalDependencies });
+  const files = [...main.files, ...copyLicences(licences, mainOut)];
+  writeJson(path.join(mainOut, "package.json"), { ...main, version, files, optionalDependencies });
   written.push(mainOut);
   return written;
 }
 
 export function parseArgs(argv) {
-  const opts = { version: undefined, outDir: path.join(NPM_DIR, "dist"), addons: {} };
+  const opts = { version: undefined, outDir: path.join(NPM_DIR, "dist"), addons: {}, thirdParty: undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--version" || a === "--out") {
+    if (a === "--version" || a === "--out" || a === "--third-party") {
       const v = argv[++i];
       if (v === undefined) throw new Error(`${a} needs a value`);
       if (a === "--version") opts.version = v;
-      else opts.outDir = path.resolve(v);
+      else if (a === "--out") opts.outDir = path.resolve(v);
+      else opts.thirdParty = path.resolve(v);
     } else if (a.includes("=") && !a.startsWith("-")) {
       const at = a.indexOf("=");
       opts.addons[a.slice(0, at)] = path.resolve(a.slice(at + 1));
@@ -142,7 +148,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const dir of stageNode(parseArgs(process.argv.slice(2)))) console.log(dir);
   } catch (err) {
     console.error(`stage-node: ${err.message}`);
-    console.error("usage: node npm/scripts/stage-node.mjs [--version X.Y.Z] [--out DIR] <target>=<addon> ...");
+    console.error("usage: node npm/scripts/stage-node.mjs [--version X.Y.Z] [--out DIR] [--third-party FILE] <target>=<addon> ...");
     process.exit(1);
   }
 }

@@ -11,13 +11,23 @@
 //! save fails because another process changed the queue, reload and
 //! [`engine::apply`] the same outcome. See [`engine`] for the invariant.
 
+pub mod audit_ref;
+pub mod ci_files;
 pub mod engine;
 mod error;
+pub mod fix;
 pub mod git;
+mod nothing_lost;
+pub mod policy;
+pub mod record;
 pub mod size;
+pub mod slots;
 pub mod state;
+pub mod train;
 
 #[cfg(test)]
 mod sim;
+#[cfg(test)]
+mod sim_train;
 
 pub use error::{Error, Result};

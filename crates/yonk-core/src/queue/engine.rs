@@ -70,6 +70,7 @@
 //! failure is judged by the command that failed. [`MainWatch`] remembers which
 //! heads passed alone on the current main, so they aren't checked again.
 
+use crate::policy::ActorKind;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -161,6 +162,9 @@ pub struct State {
     pub urgent: Vec<u64>,
     /// The titles of queued PRs, where one was given when it was queued.
     pub titles: BTreeMap<u64, String>,
+    /// Who queued a PR, where it was not an agent. The repository's policy
+    /// judges by it ([`super::policy`]).
+    pub actors: BTreeMap<u64, ActorKind>,
 }
 
 impl State {
@@ -190,6 +194,7 @@ impl State {
         self.entries.retain(|e| e.pr != pr);
         self.urgent.retain(|&p| p != pr);
         self.titles.remove(&pr);
+        self.actors.remove(&pr);
         for split in &mut self.splits {
             split.retain(|&p| p != pr);
         }
@@ -197,7 +202,7 @@ impl State {
         before != self.entries.len()
     }
 
-    fn entry(&self, pr: u64) -> Option<&Entry> {
+    pub(super) fn entry(&self, pr: u64) -> Option<&Entry> {
         self.entries.iter().find(|e| e.pr == pr)
     }
 
@@ -254,7 +259,7 @@ impl State {
     }
 
     /// Whether `pr` is queued and overlaps no entry ahead of it.
-    fn may_run(&self, pr: u64) -> bool {
+    pub(super) fn may_run(&self, pr: u64) -> bool {
         let Some(at) = self.entries.iter().position(|e| e.pr == pr) else {
             return false;
         };
@@ -300,6 +305,11 @@ pub enum Verdict {
     Pass,
     Fail(String),
 }
+
+/// Names one run started with [`Backend::start_test`]. A backend never hands
+/// out the same ticket twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Ticket(pub u64);
 
 /// Git, the test runner and the remote, as the engine sees them.
 pub trait Backend {
@@ -383,6 +393,34 @@ pub trait Backend {
     /// decided, so it can't change the outcome. The default says nothing.
     fn explain_build(&mut self, _tip: &str, _entry: &Entry, _build: &Build) -> Option<Report> {
         None
+    }
+    /// How many test runs this backend can have at once. Above 1,
+    /// [`super::train::Train`] tests with [`Backend::start_test`],
+    /// [`Backend::next_result`] and [`Backend::cancel`], which must then all
+    /// be implemented. The default, 1, is a serial backend: a wrapper that
+    /// doesn't pass these four on stays serial.
+    fn parallel_limit(&self) -> usize {
+        1
+    }
+    /// Start testing `candidate`, built on `base` from `batch`, the way
+    /// [`Backend::test_report`] does, and return at once. `base` need not be
+    /// on main yet.
+    fn start_test(
+        &mut self,
+        _base: &str,
+        _candidate: &str,
+        _batch: &[&Entry],
+        _timeout: Option<Duration>,
+    ) -> Result<Ticket> {
+        bail!("this queue backend cannot run tests in parallel")
+    }
+    /// Wait for one started run to end. A cancelled run may still be reported.
+    fn next_result(&mut self) -> Result<(Ticket, Verdict, Option<Report>)> {
+        bail!("this queue backend cannot run tests in parallel")
+    }
+    /// Stop the run `ticket`; its result is not wanted any more.
+    fn cancel(&mut self, _ticket: Ticket) -> Result<()> {
+        bail!("this queue backend cannot run tests in parallel")
     }
     /// Move main from `tip` to `candidate` if main is still at `tip`.
     /// Returns false (and changes nothing) if main moved.
@@ -492,23 +530,23 @@ pub struct MainWatch {
     tested: Option<(String, Verdict)>,
     /// PRs, at these heads, that failed on that commit, or on `quick.tip`,
     /// while it was broken.
-    held: Vec<(u64, String)>,
+    pub(super) held: Vec<(u64, String)>,
     /// Apart from `tested`: passing one command says nothing about the other.
-    quick: Quick,
+    pub(super) quick: Quick,
 }
 
 /// What the quick check found on one commit of main.
 #[derive(Debug, Clone, Default)]
-struct Quick {
-    tip: String,
+pub(super) struct Quick {
+    pub(super) tip: String,
     /// The result for main itself, once known.
     main: Option<Verdict>,
     /// Heads that passed, each merged alone onto `tip`.
-    passed: Vec<String>,
+    pub(super) passed: Vec<String>,
 }
 
 impl Quick {
-    fn at(tip: &str) -> Quick {
+    pub(super) fn at(tip: &str) -> Quick {
         Quick {
             tip: tip.to_string(),
             ..Quick::default()
@@ -519,7 +557,7 @@ impl Quick {
         self.passed.iter().any(|p| p == head)
     }
 
-    fn pass(&mut self, head: &str) {
+    pub(super) fn pass(&mut self, head: &str) {
         if !self.has_passed(head) {
             self.passed.push(head.to_string());
         }
@@ -621,13 +659,13 @@ impl MainWatch {
     }
 
     /// The failure of main's full tests, if they ran and failed.
-    fn tests_broken(&self) -> Option<BrokenMain> {
+    pub(super) fn tests_broken(&self) -> Option<BrokenMain> {
         let (commit, verdict) = self.tested.as_ref()?;
         broken_main(commit, verdict)
     }
 
     /// The failure of the quick check on main, if it ran and failed.
-    fn quick_broken(&self) -> Option<BrokenMain> {
+    pub(super) fn quick_broken(&self) -> Option<BrokenMain> {
         broken_main(&self.quick.tip, self.quick.main.as_ref()?)
     }
 
@@ -641,7 +679,7 @@ impl MainWatch {
 
     /// Whether main fails its tests at `tip`: remembered, or tested now up to
     /// `1 + retries` times until it passes.
-    fn main_fails(
+    pub(super) fn main_fails(
         &mut self,
         backend: &mut dyn Backend,
         tip: &str,
@@ -656,7 +694,7 @@ impl MainWatch {
     }
 
     /// Like `main_fails`, for the quick check at `self.quick.tip`.
-    fn quick_main_fails(
+    pub(super) fn quick_main_fails(
         &mut self,
         backend: &mut dyn Backend,
         options: &Options,
@@ -672,7 +710,7 @@ impl MainWatch {
 
     /// Forget what was found on other commits of main than `tip`, and about
     /// PRs that have a new head or are no longer queued in `state`.
-    fn refresh(&mut self, tip: &str, state: &State) {
+    pub(super) fn refresh(&mut self, tip: &str, state: &State) {
         if self.tested.as_ref().is_some_and(|(at, _)| at != tip) {
             self.tested = None;
             self.held.clear();
@@ -754,13 +792,27 @@ pub fn step_reported(
         return Ok((Progress::Stopped(main), None));
     }
     let quick = &mut watch.quick;
-    let (outcome, report, failed) = attempt(&view, backend, &prs, tip.clone(), options, quick)?;
+    let judged = attempt(&view, backend, &prs, tip.clone(), options, quick)?;
+    conclude(state, backend, judged, &tip, known_broken, options, watch)
+}
+
+/// Record what was `judged` of a batch built on `tip`, the current tip of
+/// main: hold the PR instead of ejecting it if main fails too.
+pub(super) fn conclude(
+    state: &mut State,
+    backend: &mut dyn Backend,
+    (outcome, report, failed): Judged,
+    tip: &str,
+    known_broken: bool,
+    options: &Options,
+    watch: &mut MainWatch,
+) -> Result<(Progress, Option<Report>)> {
     if let Step::Ejected { pr, head, .. } = &outcome.step {
         // Main is judged by the command that the PR failed.
         let broken = match failed {
             Failed::No => None,
             Failed::Quick => watch.quick_main_fails(backend, options)?,
-            Failed::Tests => watch.main_fails(backend, &tip, options)?,
+            Failed::Tests => watch.main_fails(backend, tip, options)?,
         };
         if let Some(main) = broken {
             watch.held.push((*pr, head.clone()));
@@ -779,7 +831,7 @@ pub fn step_reported(
 }
 
 /// Which command a lone PR is being ejected for.
-enum Failed {
+pub(super) enum Failed {
     /// None: it can't be built, or nothing is ejected.
     No,
     Quick,
@@ -813,18 +865,18 @@ fn run_quick(
 /// A step with what goes along with it. The report is there only if the step
 /// ejects a PR and the backend can say why; [`Failed`] names a command only if
 /// it ejects a lone PR for failing that command.
-type Judged = (Outcome, Option<Report>, Failed);
+pub(super) type Judged = (Outcome, Option<Report>, Failed);
 
 /// Why a batch failed.
-struct Failure {
-    reason: String,
-    report: Option<Report>,
+pub(super) struct Failure {
+    pub(super) reason: String,
+    pub(super) report: Option<Report>,
     /// The command that failed, if one ran.
-    failed: Failed,
+    pub(super) failed: Failed,
 }
 
 /// What [`build_batch`] made of a batch.
-enum Built<'a> {
+pub(super) enum Built<'a> {
     /// `commit` holds these PRs and is ready for the full tests.
     Candidate {
         entries: Vec<&'a Entry>,
@@ -850,7 +902,7 @@ fn about(report: Option<Report>, base: &str, entry: &Entry) -> Option<Report> {
 
 /// Build `prs` on `base`, with the quick checks around it. `quick` holds what
 /// is known on `base`, and gains the heads that pass.
-fn build_batch<'a>(
+pub(super) fn build_batch<'a>(
     state: &'a State,
     backend: &mut dyn Backend,
     prs: &[u64],
@@ -944,7 +996,7 @@ fn build_batch<'a>(
 /// Turn the results of `entries`, built on `base`, into a step: land the
 /// candidate that passed (with the retry it took, if any), or eject or split
 /// the batch that failed.
-fn judge(
+pub(super) fn judge(
     backend: &mut dyn Backend,
     base: String,
     entries: &[&Entry],

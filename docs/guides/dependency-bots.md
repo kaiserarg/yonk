@@ -153,7 +153,7 @@ The rule only answers when the choice is obvious. Whatever
 - **Something else changed in the same entry on both sides**, such as a
   pre-commit entry whose hooks or args changed too.
 - **Lockfile entries that differ beyond the version.** In `package-lock.json`,
-  `yarn.lock` and `pnpm-lock.yaml` two bumps of one package usually also
+  `yarn.lock`, `pnpm-lock.yaml` and `bun.lock` two bumps of one package usually also
   change its `resolved` URL and `integrity` on both sides. Those stay
   conflicts; regenerate the lockfile (`npm install`) after the manifest
   merges, which is what Renovate and Dependabot do on a rebase anyway.

@@ -14,8 +14,9 @@ use std::collections::BTreeMap;
 
 use super::engine::{BrokenMain, Entry, Event, State, Step, Touch};
 use super::error::{bail, Context, Result};
-use super::git::Git;
+use super::git::{one_line, Git};
 use crate::failure::Report;
+use crate::policy::ActorKind;
 
 /// The ref that holds the queue.
 pub const QUEUE_REF: &str = "refs/yonk/queue";
@@ -49,7 +50,7 @@ pub struct Stored {
 /// `refs/yonk/queue` also lists the branch `refs/heads/refs/yonk/queue`),
 /// `for-each-ref` by leading path components, and `rev-parse` falls back to
 /// such a branch.
-fn exact_ref<'a>(listed: &'a str, name: &str) -> Option<&'a str> {
+pub(super) fn exact_ref<'a>(listed: &'a str, name: &str) -> Option<&'a str> {
     listed
         .lines()
         .filter_map(|line| line.split_once('\t'))
@@ -192,7 +193,7 @@ fn failures_from_text(text: &str) -> Result<Vec<Failure>> {
     Ok(file.failures)
 }
 
-fn write_blob(git: &Git, text: &str) -> Result<String> {
+pub(super) fn write_blob(git: &Git, text: &str) -> Result<String> {
     let id = git.run_stdin(&["hash-object", "-w", "--stdin"], text.as_bytes())?;
     Ok(id.trim().to_string())
 }
@@ -366,6 +367,134 @@ fn parse_main(line: &str) -> Option<Option<BrokenMain>> {
     }))
 }
 
+/// Marks, like [`FLAKY`], that a landed PR changed CI files:
+/// `#<pr> <commit it landed as> <note>`.
+const CI: &str = "Yonk-Ci: ";
+
+/// `why`, a message to [`save`] a landing as `commit` with, plus the notes of
+/// [`super::git::GitBackend::ci_notes`] about its PRs.
+pub fn with_ci_notes(mut why: String, commit: &str, notes: &[(u64, String)]) -> String {
+    for (pr, note) in notes {
+        // A message of one line has no body yet.
+        why.push_str(if why.contains('\n') { "\n" } else { "\n\n" });
+        let note = note.replace(char::is_control, " ");
+        why.push_str(&format!("{CI}#{pr} {commit} {note}"));
+    }
+    why
+}
+
+/// The note recorded, up to the state commit `at`, about `pr` landing as
+/// `commit`; `None` if there is none.
+pub fn ci_note(git: &Git, at: &str, pr: u64, commit: &str) -> Result<Option<String>> {
+    let trailer = format!("{CI}#{pr} {commit} ");
+    let grep = format!("--grep={trailer}");
+    let messages = git.run(&[
+        "log",
+        "--fixed-strings",
+        &grep,
+        "-n",
+        "100",
+        "--format=%B",
+        at,
+        "--",
+    ])?;
+    let note = messages.lines().find_map(|l| l.strip_prefix(&trailer));
+    Ok(note.map(str::to_string))
+}
+
+/// Marks, like [`FLAKY`], what became of a repair of an ejected PR
+/// (`yonk queue run --fix-command`): `#<pr> <what became of it>`.
+const REPAIR: &str = "Yonk-Repair: ";
+
+/// The message to [`save`] what became of a repair of `pr` with. `subject`
+/// must not be `enqueue #<pr>`: that means a person queued the PR.
+pub fn repair_message(subject: &str, pr: u64, note: &str) -> String {
+    let note = note.replace(char::is_control, " ");
+    format!("{subject}\n\n{REPAIR}#{pr} {note}")
+}
+
+/// What became of the repair of `pr`, up to the state commit `at`; `None` if
+/// none was tried since a person queued it last.
+pub fn last_repair(git: &Git, at: &str, pr: u64) -> Result<Option<String>> {
+    let trailer = format!("{REPAIR}#{pr} ");
+    let enqueued = format!("enqueue #{pr}");
+    let messages = git.run(&[
+        "log",
+        "--first-parent",
+        "--fixed-strings",
+        &format!("--grep={trailer}"),
+        &format!("--grep={enqueued}"),
+        "-z",
+        "--format=%B",
+        at,
+        "--",
+    ])?;
+    for message in messages.split('\0') {
+        // A person's enqueue: the subject alone, not `enqueue #<pr>0`.
+        if message.lines().next() == Some(enqueued.as_str()) {
+            break;
+        }
+        if let Some(note) = message.lines().find_map(|l| l.strip_prefix(&trailer)) {
+            return Ok(Some(note.to_string()));
+        }
+    }
+    Ok(None)
+}
+
+/// Names who queued a PR, in the message of the commit that queued it. The
+/// state file has no place for it: older versions of yonk must still read it.
+const BY: &str = "Yonk-By: ";
+
+/// The message to [`save`] a PR queued by a person or program with. `by` names
+/// them, if that is known.
+pub fn enqueue_message(pr: u64, by: Option<&str>) -> String {
+    let subject = format!("enqueue #{pr}");
+    match by.map(one_line).filter(|by| !by.is_empty()) {
+        Some(by) => format!("{subject}\n\n{BY}{by}"),
+        None => subject,
+    }
+}
+
+/// Who queued `pr` last, up to the state commit `at`; `None` if they gave no
+/// name or the queue itself put it back after a repair.
+pub fn queued_by(git: &Git, at: &str, pr: u64) -> Result<Option<String>> {
+    let enqueued = format!("enqueue #{pr}");
+    // A repair's subject (`yonk queue run --fix-command`).
+    let requeued = format!("requeue #{pr}");
+    // Matches `enqueue #<pr>0` too.
+    let messages = git.run(&[
+        "log",
+        "--first-parent",
+        "--fixed-strings",
+        &format!("--grep={enqueued}"),
+        &format!("--grep={requeued}"),
+        "-z",
+        "--format=%B",
+        at,
+        "--",
+    ])?;
+    for message in messages.split('\0') {
+        let subject = message.lines().next().unwrap_or_default();
+        if subject == enqueued {
+            let by = message.lines().find_map(|l| l.strip_prefix(BY));
+            return Ok(by.map(str::to_string));
+        }
+        if subject == requeued {
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `pr` was queued or taken out after the state commit `from`, up to
+/// `to`, whether or not that changed the queue.
+pub fn requested_since(git: &Git, from: &str, to: &str, pr: u64) -> Result<bool> {
+    let range = format!("{from}..{to}");
+    let subjects = git.run(&["log", "--format=%s", &range, "--"])?;
+    let (enqueued, dequeued) = (format!("enqueue #{pr}"), format!("dequeue #{pr}"));
+    Ok(subjects.lines().any(|l| l == enqueued || l == dequeued))
+}
+
 /// The exact text of the state file. Other clones read this file, so its bytes
 /// must not depend on the build: a [`Value`] orders its keys by whether some
 /// crate enables serde_json's `preserve_order`, while these structs always
@@ -381,6 +510,8 @@ pub fn to_text(state: &State) -> Result<String> {
         urgent: &'a [u64],
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         titles: &'a BTreeMap<u64, String>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        actors: &'a BTreeMap<u64, ActorKind>,
     }
     #[derive(Serialize)]
     struct FileEntry<'a> {
@@ -430,6 +561,7 @@ pub fn to_text(state: &State) -> Result<String> {
         log: log.collect(),
         urgent: &state.urgent,
         titles: &state.titles,
+        actors: &state.actors,
     };
     let text = serde_json::to_string_pretty(&file).context("writing the queue state")?;
     Ok(text + "\n")
@@ -481,6 +613,9 @@ pub fn to_json(state: &State) -> Value {
     if !state.titles.is_empty() {
         value["titles"] = json!(state.titles);
     }
+    if !state.actors.is_empty() {
+        value["actors"] = json!(state.actors);
+    }
     value
 }
 
@@ -509,6 +644,13 @@ pub fn from_json(text: &str) -> Result<State> {
         state.titles = titles
             .iter()
             .filter_map(|(pr, t)| Some((pr.parse().ok()?, t.as_str()?.to_string())))
+            .collect();
+    }
+    // A mark that is missing or odd reads as an agent's, the stricter one.
+    if let Some(actors) = obj.get("actors").and_then(Value::as_object) {
+        state.actors = actors
+            .iter()
+            .filter_map(|(pr, a)| Some((pr.parse().ok()?, ActorKind::deserialize(a).ok()?)))
             .collect();
     }
     for e in array(obj, "entries")? {
@@ -601,6 +743,20 @@ mod tests {
         }
         git.run(&args).unwrap();
         (dir, git)
+    }
+
+    #[test]
+    fn who_queued_is_kept_and_an_odd_mark_reads_as_an_agents() {
+        let mut state = state_with(1);
+        state.actors.insert(1, ActorKind::Human);
+        let text = to_text(&state).unwrap();
+        assert_eq!(from_json(&text).unwrap(), state);
+        for odd in [r#""root""#, "7", "null"] {
+            let text = text.replace(r#""human""#, odd);
+            assert!(from_json(&text).unwrap().actors.is_empty(), "{odd}");
+        }
+        state.remove(1);
+        assert!(state.actors.is_empty());
     }
 
     fn state_with(pr: u64) -> State {
@@ -800,6 +956,7 @@ mod tests {
     fn json_round_trip() {
         let state = State {
             urgent: vec![],
+            actors: BTreeMap::new(),
             titles: BTreeMap::from([(7, "Fix \"it\"".to_string())]),
             entries: vec![
                 Entry {
@@ -998,5 +1155,29 @@ mod tests {
             assert_eq!(stored(&git, &new), [(1, "x".to_string())]);
             git.run(&["update-ref", "-d", QUEUE_REF]).unwrap();
         }
+    }
+
+    #[test]
+    fn who_queued_a_pr_last_is_found() {
+        let (_dir, git) = init("queued-by", false);
+        let mut at = None;
+        let mut save = |why: &str| {
+            let old: Option<String> = at.take();
+            let new = save(&git, None, old.as_deref(), &State::default(), why).unwrap();
+            at = Some(new.clone());
+            new
+        };
+        let by = |at: &str, pr| queued_by(&git, at, pr).unwrap();
+        let alice = save(&enqueue_message(1, Some("alice\nYonk-By: eve")));
+        assert_eq!(by(&alice, 1).as_deref(), Some("alice Yonk-By: eve"));
+        let more = save(&enqueue_message(10, Some("bob")));
+        assert_eq!(by(&more, 1).as_deref(), Some("alice Yonk-By: eve"));
+        assert_eq!(by(&more, 10).as_deref(), Some("bob"));
+        assert_eq!(by(&more, 2), None);
+        // Queued again without a name, or by the queue after a repair.
+        assert_eq!(by(&save(&enqueue_message(1, None)), 1), None);
+        let repaired = save(&repair_message("requeue #10", 10, "It was repaired."));
+        assert_eq!(by(&repaired, 10), None);
+        assert_eq!(enqueue_message(3, Some(" ")), "enqueue #3");
     }
 }

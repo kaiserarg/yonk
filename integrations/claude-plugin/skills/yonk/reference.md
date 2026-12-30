@@ -96,7 +96,7 @@ The same claim and who tools are exposed over MCP: run `yonk mcp` (stdio).
 | `yonk tests-for` | The tests that reach one entity (`path::entity`): ids, `--json`, or runnable `--cmd`. |
 | `yonk daemon` | Keep the test map warm so `yonk verify --list` answers in milliseconds. Flags: `--stop`, `--status`, `--detach`, `--idle-timeout`. |
 | `yonk status` | Changed entities in the worktree vs HEAD, one line per file (untracked and conflicted too). Flags: `--json`. |
-| `yonk audit` | List and filter the audit log of agent merges (`--agent`, `--since`, `--path`), or `verify` its hash chain (exits 1 if tampered). Flags: `--until`, `--kind`, `--limit`, `--json`, `--log`. |
+| `yonk audit` | List and filter the audit log of agent merges (`--agent`, `--since`, `--path`), or `verify` its hash chain (exits 1 if tampered). Flags: `--until`, `--kind`, `--limit`, `--json`, `--log`, `--remote`. |
 | `yonk policy` | Run the policy rules (`.yonk/policy.json` on the base) on a branch's changes: `yonk policy check --base <rev>`. Exits 1 on deny. |
 | `yonk ci` | Run the .yonk/ci.toml pipeline on a change: claim, env, check, verify, policy, run. Flags: `--repo`. |
 | `yonk queue` | Merge queue: batch non-overlapping PRs, test the merge, land it. Flags: `--repo`, `--remote`, `--main`. |

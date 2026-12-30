@@ -436,6 +436,30 @@ fn queue_init_matches_the_example_of_the_action() {
     }
 }
 
+/// Parallel testing is in the workflow, commented out: taking out the `# ` gives
+/// inputs that the Action has, on the `run` step.
+#[test]
+fn queue_init_offers_parallel_testing_commented_out() {
+    let dir = repo(CASES[0].1);
+    let out = init(&dir, &[]);
+    assert!(out.status.success(), "{}", text(&out));
+    let written = read(dir.path(), ".github/workflows/yonk-queue.yml");
+    let action = read(&test_support::manifest_dir().join("../.."), "action/queue/action.yml");
+    let mut on = written.clone();
+    for (input, value) in [("parallel", "4"), ("adaptive-batch", "true")] {
+        let commented = format!("\n          # {input}: {value}\n");
+        assert!(written.contains(&commented), "{written}");
+        assert!(action.contains(&format!("\n  {input}:\n")), "{input}");
+        on = on.replace(&commented, &format!("\n          {input}: {value}\n"));
+    }
+    let off = parse(&written).unwrap();
+    let on = parse(&on).unwrap();
+    let run = |wf: &Yaml| (*queue_steps(wf).last().unwrap()).clone();
+    assert!(run(&off).get("parallel").is_none() && run(&off).get("adaptive-batch").is_none());
+    assert_eq!(run(&on).at(&["parallel"]).str(), "4");
+    assert_eq!(run(&on).at(&["adaptive-batch"]).str(), "true");
+}
+
 #[test]
 fn queue_init_never_checks_out_a_fork() {
     let dir = repo(CASES[0].1);
@@ -474,6 +498,61 @@ fn queue_init_says_what_only_a_person_can_do() {
         for want in ["gh label create queue", "protected", "`token`", "from a fork"] {
             assert!(said.contains(want), "{extra:?}: no {want:?} in {said}");
         }
+    }
+}
+
+/// The `gh api ... <<'EOF'` command in `text`, through its `EOF`.
+fn policy_command(text: &str) -> &str {
+    let start = text.find("gh api --method POST").expect("no `gh api` command");
+    let end = start + text[start..].find("\nEOF\n").expect("no end of the heredoc");
+    &text[start..end]
+}
+
+#[test]
+fn queue_init_allows_every_event_of_the_workflow_in_a_public_repository() {
+    let dir = repo(CASES[0].1);
+    let root = test_support::manifest_dir().join("../..");
+    let guide = read(&root, "docs/guides/merge-queue.md").replace("\r\n", "\n");
+    for extra in [&["--dry-run"][..], &[]] {
+        let out = init(&dir, extra);
+        assert!(out.status.success(), "{}", text(&out));
+        let said = String::from_utf8(out.stderr).unwrap();
+        assert!(said.contains("public repository"), "{said}");
+        let command = policy_command(&said);
+        assert_eq!(command, policy_command(&guide), "the guide's command");
+
+        // A dry run prints only the workflow on stdout.
+        let printed = String::from_utf8(out.stdout).unwrap();
+        let yaml = match extra {
+            [] => read(&dir, WORKFLOW),
+            _ => {
+                assert!(printed.starts_with('#'), "{printed}");
+                assert!(!printed.contains("gh api"), "{printed}");
+                printed
+            }
+        };
+
+        // The heredoc: the lines from the first that is `{` alone.
+        let json = &command[command.find("\n{\n").expect("no JSON")..];
+        let policy: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(policy["enforcement"], "active");
+        let paths = &policy["conditions"]["workflow_path"];
+        assert_eq!(paths["include"], serde_json::json!([WORKFLOW]));
+        assert_eq!(paths["exclude"], serde_json::json!([]));
+        let rules = policy["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0]["type"], "restrict_action_events");
+
+        let wf = parse(&yaml).unwrap_or_else(|e| panic!("{e}\n{yaml}"));
+        let Yaml::Map(on) = wf.at(&["on"]) else {
+            panic!("`on:` is not a map");
+        };
+        let mut events: Vec<&str> = on.iter().map(|(event, _)| event.as_str()).collect();
+        let allowed = rules[0]["parameters"]["allowed_events"].as_array().unwrap();
+        let mut allowed: Vec<&str> = allowed.iter().map(|e| e.as_str().unwrap()).collect();
+        events.sort_unstable();
+        allowed.sort_unstable();
+        assert_eq!(allowed, events);
     }
 }
 

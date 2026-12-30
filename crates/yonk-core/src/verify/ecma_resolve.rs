@@ -910,7 +910,18 @@ pub(super) fn widen(files: &mut Vec<FileRec>, repo: &Repo) {
         if !ecma::supports(f.lang) {
             continue;
         }
-        let Some(scan) = &mut f.scan else { continue };
+        let Some(scan) = &mut f.scan else {
+            // An unscanned file's imports are guessed, and as unknown.
+            let mut reasons = BTreeSet::new();
+            for spec in f.guess.iter().flat_map(|g| &g.imports) {
+                let found = repo.ecma_packages.find(spec, &f.path, &exists);
+                reasons.extend(repo.ecma_packages.unknown(spec, &f.path, &found));
+            }
+            if !reasons.is_empty() {
+                unknown.push((i, reasons));
+            }
+            continue;
+        };
         // A file imports many names from one module: look it up once.
         let mut seen: HashMap<&str, (usize, bool)> = HashMap::new();
         let mut specs: BTreeSet<String> = BTreeSet::new();
@@ -1022,8 +1033,11 @@ fn add_net(files: &mut Vec<FileRec>, repo: &Repo, unknown: &[(usize, BTreeSet<St
                 imports: vec![link(NET)],
                 ..FileScan::default()
             });
-            if let Some(scan) = &mut files[*i].scan {
+            let file = &mut files[*i];
+            if let Some(scan) = &mut file.scan {
                 scan.imports.push(link(reason));
+            } else if let Some(guess) = &mut file.guess {
+                guess.specs.insert(reserved(reason));
             }
         }
     }
@@ -1031,7 +1045,9 @@ fn add_net(files: &mut Vec<FileRec>, repo: &Repo, unknown: &[(usize, BTreeSet<St
         path: path.to_string(),
         lang: Language::JavaScript,
         scan: Some(scan),
+        guess: None,
         test: None,
+        net: true,
     }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
 }

@@ -12,6 +12,62 @@ def log(result):
     return [(int(t), kind, prs) for t, kind, prs in result.log]
 
 
+class Draws:
+    """`random()` gives these, then 0.9 for ever."""
+
+    def __init__(self, *values):
+        self.values = list(values)
+
+    def random(self):
+        return self.values.pop(0) if self.values else 0.9
+
+
+class SkipAhead(unittest.TestCase):
+    def pair(self, skip_ahead):
+        """PR 1 repairs the broken PR 0; one per batch, two at once."""
+        return sim.simulate([0, 0], {0}, 1, 2, skip_ahead=skip_ahead, repairs={0: 1})
+
+    def test_in_order_sends_the_broken_pr_back(self):
+        r = self.pair(False)
+        self.assertEqual((r.ejected, r.landed, r.red), ({0: 3}, {1: 4}, 0))
+
+    def test_skip_ahead_lands_it_with_its_repair_and_one_commit_is_red(self):
+        r = self.pair(True)
+        self.assertEqual((r.ejected, r.landed, r.order, r.red), ({}, {0: 1, 1: 1}, [0, 1], 1))
+
+    def test_a_repair_in_the_same_batch_is_red_in_order_too(self):
+        r = sim.simulate([0, 0], {0}, 2, repairs={0: 1})
+        self.assertEqual((r.landed, r.red), ({0: 1, 1: 1}, 1))
+
+    def test_a_failed_batch_waits_for_the_runs_on_top_of_it(self):
+        args = ([0, 0.5], {0}, 1, 2, 0)
+        self.assertEqual(sim.simulate(*args, skip_ahead=True).ejected, {0: 2.5})
+        self.assertEqual(sim.simulate(*args).ejected, {0: 2})
+
+    def test_without_repairs_nothing_broken_lands(self):
+        arrivals, broken = sim.workload(1, 10, 2.0, 500)
+        r = sim.simulate(
+            arrivals, broken, 4, 4, skip_ahead=True, flaky=0.05, chance=sim.random.Random(1)
+        )
+        self.assertEqual((r.red, r.landed.keys() & broken), (0, set()))
+        self.assertEqual(sorted(r.order + list(r.ejected)), list(range(500)))
+
+    def test_two_flakes_send_a_good_pr_back(self):
+        r = sim.simulate([0], set(), 1, flaky=0.5, chance=Draws(0, 0))
+        self.assertEqual((r.runs, r.ejected), (3, {0: 3}))
+
+    def test_a_main_that_flakes_every_try_blames_nobody(self):
+        r = sim.simulate([0], set(), 1, flaky=0.5, chance=Draws(0, 0, 0, 0))
+        self.assertEqual((r.runs, r.ejected, r.landed), (5, {}, {0: 5}))
+
+    def test_a_repair_comes_later_and_is_not_broken(self):
+        broken = sim.workload(1, 10, 2.0, 500)[1]
+        repairs = sim.repaired_by(1, broken, 500, share=100)
+        self.assertGreater(len(repairs), len(broken) // 2)
+        for pr, repair in repairs.items():
+            self.assertTrue(pr in broken and repair > pr and repair not in broken)
+
+
 class OneRunAtOnce(unittest.TestCase):
     def test_good_prs_one_by_one(self):
         r = sim.simulate([0, 0, 0], set(), max_batch=1)

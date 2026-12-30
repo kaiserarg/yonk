@@ -355,7 +355,6 @@ fn commas(n: f64) -> String {
 
 /// The README's token table as `bench/tokens/results.json` has it: medians
 /// and totals of the first tokenizer (`o200k_base`), as in docs/bench/TOKENS.md.
-/// The "4 edits" of the rename row is the one number results.json lacks.
 fn token_rows(results: &Value) -> Vec<String> {
     let first = |pointer: &str| {
         results
@@ -367,6 +366,12 @@ fn token_rows(results: &Value) -> Vec<String> {
     let median = |group: &str, name: &str| first(&format!("/{group}/medians/{name}")).round();
     let fewer = |without: f64, with: f64| format!("{:.0}% fewer", (1.0 - with / without) * 100.0);
     let times = |without: f64, with: f64| format!("{:.0}x fewer", without / with);
+
+    // A count of places, not of tokens: one number, not one per tokenizer.
+    let edits = results
+        .pointer("/refactor/median_sites")
+        .and_then(Value::as_f64)
+        .expect("results.json has a number at /refactor/median_sites");
 
     let merges: u64 = results["repos"]
         .as_array()
@@ -404,7 +409,8 @@ fn token_rows(results: &Value) -> Vec<String> {
             times(file, show)
         ),
         format!(
-            "| Rename a function (median, 4 edits) | {} (grep + an edit per site) | {} (`yonk refactor`) | **{}** |",
+            "| Rename a function (median, {} edits) | {} (grep + an edit per site) | {} (`yonk refactor`) | **{}** |",
+            commas(edits),
             commas(sites),
             commas(rename),
             times(sites, rename)
@@ -454,6 +460,7 @@ fn every_readme_token_row_follows_its_results() {
         ("/conflicts/all_conflicted_files/yonk_low/0", 0),
         ("/reads/medians/read_file/0", 1),
         ("/reads/medians/yonk_show/0", 1),
+        ("/refactor/median_sites", 2),
         ("/refactor/medians/sr_total/0", 2),
         ("/refactor/medians/yonk_refactor/0", 2),
         ("/edits/medians/sr_whole/0", 3),
@@ -523,7 +530,7 @@ fn unwrapped(text: &str) -> String {
 
 /// Every table row and sentence of `docs/bench/TOKENS.md` that quotes a
 /// number `results.json` has. Numbers it lacks (earlier runs, the 53 nest
-/// merges, the 4 sites of a rename) are not checked.
+/// merges) are not checked, nor are the 4 sites of a rename.
 fn tokens_doc_quotes(results: &Value) -> Vec<String> {
     let n = Numbers(results);
     let kind = |k: &str, rest: &str| format!("/conflicts/removed_by_kind/{k}/{rest}");

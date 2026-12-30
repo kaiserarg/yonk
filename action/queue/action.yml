@@ -15,31 +15,53 @@
 # `main` (the input). New commits or a new base branch take a queued PR out, and
 # a PR into another branch is refused; the comment says so and the label goes.
 #
+# In a public repository GitHub blocks `pull_request_target` until an Actions
+# policy allows it: see "Public repositories" in docs/guides/merge-queue.md.
+#
 #   on:
 #     pull_request_target:
 #       types: [labeled, unlabeled, closed, synchronize, edited]
 #     push:
 #       branches: [main]          # (optional) keep draining after landings
 #     workflow_dispatch:
+#       inputs:                      # the Yonk GitHub App names the pull request to queue
+#         pr:
+#           description: Pull request to queue
+#         head:
+#           description: Its head commit
 #   permissions:
 #     contents: write              # push to main and refs/yonk/queue
 #     pull-requests: write         # comment on PRs and remove the label
+#   env:
+#     YONK_APP: 'false'              # 'true' with the Yonk GitHub App: it queues a labelled PR once its required checks and reviews are done
 #   jobs:
 #     entry:                       # `queue` label added: enqueue; removed, PR closed, new commits or new base: dequeue
-#       if: github.event.action == 'closed' || github.event.label.name == 'queue' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base)) && contains(github.event.pull_request.labels.*.name, 'queue'))
+#       if: inputs.pr != '' || github.event.action == 'closed' || github.event.label.name == 'queue' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base)) && contains(github.event.pull_request.labels.*.name, 'queue'))
 #       runs-on: ubuntu-latest
-#       concurrency: yonk-queue-pr-${{ github.event.pull_request.number }}
+#       concurrency: yonk-queue-pr-${{ github.event.pull_request.number || inputs.pr }}
 #       steps:
 #         - uses: actions/checkout@v4
 #           with:
 #             fetch-depth: 0
-#         - if: github.event.action == 'labeled'
+#         - name: Check that the pull request is as the App saw it
+#           if: env.YONK_APP == 'true' && inputs.pr != ''
+#           env:
+#             GH_TOKEN: ${{ github.token }}
+#             PR: ${{ inputs.pr }}
+#             HEAD: ${{ inputs.head }}
+#           run: |
+#             now=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json state,headRefOid,baseRefName,isCrossRepository,labels --jq '[.state, .headRefOid, .baseRefName, .isCrossRepository, any(.labels[]; .name | ascii_downcase == "queue")] | @tsv')
+#             if [ "$now" != "$(printf 'OPEN\t%s\t%s\tfalse\ttrue' "$HEAD" "$GITHUB_REF_NAME")" ]; then
+#               echo "::error::#$PR is closed, unlabelled, from a fork or has moved since it was checked: not queued."
+#               exit 1
+#             fi
+#         - if: (env.YONK_APP == 'true' && inputs.pr != '') || (env.YONK_APP != 'true' && github.event.action == 'labeled')
 #           uses: kaiserarg/yonk/action/queue@main
 #           with:
 #             command: enqueue
-#             pr: ${{ github.event.pull_request.number }}
-#             head: ${{ github.event.pull_request.head.sha }}
-#         - if: github.event.action != 'labeled'
+#             pr: ${{ github.event.pull_request.number || inputs.pr }}
+#             head: ${{ github.event.pull_request.head.sha || inputs.head }}
+#         - if: github.event_name == 'pull_request_target' && github.event.action != 'labeled'
 #           uses: kaiserarg/yonk/action/queue@main
 #           with:
 #             command: dequeue
@@ -59,6 +81,9 @@
 #             # Sends back a PR that `yonk check` finds would break main, even if the tests pass; `false` turns it off.
 #             strict-check: true
 #             test-command: npm ci && yonk verify --base "$YONK_QUEUE_BASE"
+#             # Test up to 4 batches at once, and make batches smaller while tests often fail.
+#             # parallel: 4
+#             # adaptive-batch: true
 #
 # `entry` doesn't wait for `run`, so a PR can leave the queue while others are
 # being tested (saves of the queue ref never overwrite each other). A PR whose
@@ -70,11 +95,25 @@
 # repository. Label only PRs whose code you trust that far, and never one from a
 # fork that you haven't read.
 #
+# `fix-command: <your agent>` lets your own agent repair a pull request that
+# was sent back; its commits are queued again and checked like any other. It
+# runs the pull request's code with this job's rights. Read "Let your agent
+# repair it" in docs/guides/merge-queue.md first.
+#
 # To test with a workflow you already have, give `run` its file name as
 # `test-workflow: ci.yml` instead of a `test-command`. The workflow needs a
 # `workflow_dispatch` trigger, and this one the permission `actions: write`. The
 # PRs' code then runs in that workflow, not in this job. See
 # docs/guides/merge-queue.md.
+#
+# GitHub starts no `push` workflow for a push made with the workflow's own
+# token. To deploy after a landing, give `run` a workflow with a
+# `workflow_dispatch` trigger as `after-landing: deploy.yml`, and this one the
+# permission `actions: write`. See "Workflows after a landing" in the guide.
+#
+# To try the queue first, give `run` the input `watch-only: true`: it tests what
+# is queued and comments what would have happened, and changes nothing else. See
+# "Try it before it lands anything" in the guide.
 #
 # Pushing to a protected main needs a token or app allowed to bypass the
 # protection (pass it to actions/checkout).
@@ -140,14 +179,34 @@ inputs:
     description: How many more times to test a PR that failed on its own before it is sent back (`run`). Default is that of `yonk queue run`.
     required: false
     default: ""
+  fix-command:
+    description: "Shell command, such as your coding agent, that may repair a pull request sent back for a conflict, a finding or failed tests (`run`). What it commits is pushed to the pull request's branch and queued again, once per pull request. It runs the pull request's code with this job's rights. Can't be combined with `test-workflow`. Default is no repairs."
+    required: false
+    default: ""
+  fix-timeout:
+    description: Stop the fix command after this many seconds (`run`). Default is that of `yonk queue run`, 900.
+    required: false
+    default: ""
   max-batch:
     description: Most PRs in one batch.
     required: false
     default: "8"
+  parallel:
+    description: "Test up to this many batches at once, each built on the one before it (`run`): the flag `--parallel` of `yonk queue run`. The test commands run side by side on this runner, each with `YONK_QUEUE_SLOT`, so give each its own ports, databases and caches; with `test-workflow`, each batch is a run of that workflow. Default 1: one at a time. See docs/guides/merge-queue.md."
+    required: false
+    default: "1"
+  adaptive-batch:
+    description: "`true` makes batches, and the number tested at once, smaller while pull requests often fail their tests (`run`); `max-batch` and `parallel` stay the ceilings."
+    required: false
+    default: "false"
   strict-check:
     description: Send back a PR that `yonk check` finds would break main, such as a call to a function that another PR renamed, even if the tests pass (`run`). `false` turns it off.
     required: false
     default: "true"
+  ci-changes:
+    description: "What to do with a PR that changes files in `.github/workflows/` or `.github/actions/`, and so could weaken the tests that let it land (`run`). `allow` lands it like any other, and the comment and the log name the files. `send-back` sends it back before any test: a person lands it by hand."
+    required: false
+    default: allow
   label:
     description: The label that queues a PR; removed from a PR that is sent back, refused, or taken out by new commits or a new base branch.
     required: false
@@ -156,10 +215,22 @@ inputs:
     description: "Token for the comments and the label, with the permission to write pull requests; with `test-workflow` it also starts that workflow, which takes `actions: write`. The test command doesn't get it."
     required: false
     default: ${{ github.token }}
-  version:
-    description: Yonk release to install (e.g. 0.2.0), or `latest`.
+  after-landing:
+    description: "File name of a workflow of this repository, such as `deploy.yml`, to start once on `main` at the end of a `run` that landed at least one PR. It needs a `workflow_dispatch` trigger, and `token` the permission `actions: write`. A start that fails is a warning. Leave it out if an app or personal token pushes to `main`: its `push` workflows start anyway."
     required: false
-    default: latest
+    default: ""
+  watch-only:
+    description: "`true` only tries the queue (`run`): it builds and tests what is queued, and each PR's comment says whether it would have landed or been sent back, and why. Nothing is pushed to `main` or saved to the queue, no label is removed, no PR is closed, and `fix-command`, `after-landing` and `report-url` do nothing. Each head is tried once per commit of `main`. Any value but `true` or `false` stops the run. See docs/guides/merge-queue.md."
+    required: false
+    default: "false"
+  report-url:
+    description: "Address on a server you choose that gets one JSON report after each batch (`run`): commit ids, pull request numbers, the result and times, no code or logs. The job then needs the permission `id-token: write`, to sign the report with an OIDC token for this address; the test and quick commands don't get that right. A report that fails or takes over 10 seconds is a warning. Empty (the default): nothing is sent. See docs/guides/merge-queue.md."
+    required: false
+    default: ""
+  version:
+    description: Yonk release to install, or `latest` (the newest stable release; betas are skipped).
+    required: false
+    default: "0.0.1-beta.1"
   yonk-path:
     description: Use this yonk binary instead of installing a release.
     required: false
@@ -179,6 +250,10 @@ runs:
         YONK_PATH: ${{ inputs.yonk-path }}
         YONK_VERSION: ${{ inputs.version }}
         INSTALL_SH: ${{ github.action_path }}/../../install.sh
+        COMMAND: ${{ inputs.command }}
+        METHOD: ${{ inputs.method }}
+        CI_CHANGES: ${{ inputs.ci-changes }}
+        WATCH_ONLY: ${{ inputs.watch-only }}
       run: |
         set -euo pipefail
         if [ -n "$YONK_PATH" ]; then
@@ -189,8 +264,106 @@ runs:
           bin="$YONK_INSTALL_DIR/yonk"
         fi
         "$bin" --version
+        # This action can be newer than the release it installs.
+        if [ "$COMMAND" = run ] && [ -n "$METHOD" ] && [ "$METHOD" != merge ] &&
+          [[ "$("$bin" queue run --help)" != *--method* ]]; then
+          echo "::error title=yonk::the \`method\` input needs a newer Yonk than $("$bin" --version): set \`version\` to a release that has \`queue run --method\`, or remove \`method\`"
+          exit 1
+        fi
+        if [ "$COMMAND" = run ] && [ -n "$CI_CHANGES" ] && [ "$CI_CHANGES" != allow ] &&
+          [[ "$("$bin" queue run --help)" != *--ci-changes* ]]; then
+          echo "::error title=yonk::the \`ci-changes\` input needs a newer Yonk than $("$bin" --version): set \`version\` to a release that has \`queue run --ci-changes\`, or remove \`ci-changes\`"
+          exit 1
+        fi
+        if [ "$COMMAND" = run ] && [ "$WATCH_ONLY" = true ] &&
+          [[ "$("$bin" queue run --help)" != *--watch-only* ]]; then
+          echo "::error title=yonk::the \`watch-only\` input needs a newer Yonk than $("$bin" --version): set \`version\` to a release that has \`queue run --watch-only\`. Nothing was tried or landed"
+          exit 1
+        fi
         echo "bin=$bin" >> "$GITHUB_OUTPUT"
         echo "$(dirname "$bin")" >> "$GITHUB_PATH"
+
+    # A step of its own, ahead of the PRs' code: that code can write to the
+    # queue step's outputs, not to those of a step that has ended.
+    - name: Note where the queue is
+      id: mark
+      if: ${{ inputs.command == 'run' && inputs.watch-only == 'false' && inputs.after-landing != '' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        YONK: ${{ steps.install.outputs.bin }}
+        MAIN: ${{ inputs.main }}
+        REMOTE: ${{ inputs.remote }}
+      run: |
+        # A problem here is a warning: it must not fail the queue.
+        set +e -uo pipefail
+        if "$YONK" queue --remote "$REMOTE" --main "$MAIN" status >/dev/null; then
+          before=$(git show-ref --verify --hash refs/yonk/queue 2>/dev/null) || before=none
+          echo "before=$before" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning title=yonk after-landing::could not read the queue, so \`after-landing\` is not started after this run"
+        fi
+        exit 0
+
+    # A trial works on a copy: a bare repository on this machine with main and
+    # the queue, less the heads that were tried on this commit of main before.
+    # The comment on each PR holds the last trial's two commits, so nothing has
+    # to be saved to the queue. This step has the token and runs no PR's code.
+    - name: Find what is left to try
+      id: trial
+      if: ${{ inputs.command == 'run' && inputs.watch-only == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        YONK: ${{ steps.install.outputs.bin }}
+        COMMENT_SH: ${{ github.action_path }}/comment.sh
+        MAIN: ${{ inputs.main }}
+        REMOTE: ${{ inputs.remote }}
+        LABEL: ${{ inputs.label }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        "$YONK" queue --remote "$REMOTE" --main "$MAIN" status >/dev/null
+        # No ref: nothing was ever queued.
+        queue=$(git show-ref --verify --hash refs/yonk/queue 2>/dev/null) || exit 0
+        git fetch --quiet --no-tags "$REMOTE" "refs/heads/$MAIN"
+        main=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+
+        dir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/yonk-trial.XXXXXX")
+        copy=$dir/queue.git
+        git init --quiet --bare --object-format="$(git rev-parse --show-object-format)" "$copy"
+        objects=$(cd "$(git rev-parse --git-path objects)" && pwd)
+        mkdir -p "$copy/objects/info"
+        printf '%s\n' "$objects" > "$copy/objects/info/alternates"
+        git --git-dir="$copy" update-ref "refs/heads/$MAIN" "$main"
+        git --git-dir="$copy" update-ref refs/yonk/queue "$queue"
+
+        # yonk writes one field per line, `entries` before `splits`.
+        entries=$(git cat-file blob "$queue:queue.json" | sed -n '1,/^  "splits"/p' |
+          sed -n -e 's/^      "pr": \([0-9][0-9]*\),*$/\1/p' -e 's/^      "head": "\([0-9a-f]*\)",*$/\1/p' |
+          paste -d : - -)
+        left=''
+        for entry in $entries; do
+          pr=${entry%%:*} head=${entry#*:}
+          tried=$(PR=$pr STATE=tried bash "$COMMENT_SH")
+          if [ "$tried" = "$head $main" ]; then
+            echo "#$pr was tried at ${head:0:10} on this commit of $MAIN before"
+            (cd "$copy" && "$YONK" queue --main "$MAIN" dequeue --pr "$pr" >/dev/null)
+            continue
+          fi
+          left+="$entry "
+          # The copy has no pull requests to fetch a head from.
+          if ! git cat-file -e "$head^{commit}" 2>/dev/null; then
+            git fetch --quiet --no-tags "$REMOTE" "$head" 2>/dev/null ||
+              git fetch --quiet --no-tags "$REMOTE" "refs/pull/$pr/head" ||
+              echo "::warning title=yonk::could not fetch the head of #$pr"
+          fi
+        done
+        {
+          echo "dir=$dir"
+          echo "main=$main"
+          echo "left=${left% }"
+        } >> "$GITHUB_OUTPUT"
 
     - name: yonk queue
       id: queue
@@ -210,11 +383,20 @@ runs:
         TEST_COMMAND: ${{ inputs.test-command }}
         QUICK_COMMAND: ${{ inputs.quick-command }}
         TEST_TIMEOUT: ${{ inputs.test-timeout }}
+        FIX_COMMAND: ${{ inputs.fix-command }}
+        FIX_TIMEOUT: ${{ inputs.fix-timeout }}
         RETRIES: ${{ inputs.retries }}
         MAX_BATCH: ${{ inputs.max-batch }}
+        PARALLEL: ${{ inputs.parallel }}
+        ADAPTIVE: ${{ inputs.adaptive-batch }}
         STRICT: ${{ inputs.strict-check }}
+        CI_CHANGES: ${{ inputs.ci-changes }}
         TEST_WORKFLOW: ${{ inputs.test-workflow }}
         OWN_CI_SH: ${{ github.action_path }}/own-ci.sh
+        REPORT_URL: ${{ inputs.report-url }}
+        WATCH_ONLY: ${{ inputs.watch-only }}
+        TRIAL_DIR: ${{ steps.trial.outputs.dir }}
+        TRIAL_LEFT: ${{ steps.trial.outputs.left }}
         # Only with `test-workflow`: no code of the PRs runs in this step then.
         OWN_CI_TOKEN: ${{ inputs.test-workflow != '' && inputs.token || '' }}
       run: |
@@ -245,6 +427,21 @@ runs:
             fi
             "$YONK" "${common[@]}" "${args[@]}" ;;
           dequeue)
+            # The push of a `fix-command` repair comes here too, with a token
+            # other than the workflow's own. Then nothing is stale: the repair
+            # is not queued yet (saving anything now would drop it), or it is
+            # queued as the head that this event names.
+            if [ "$EVENT" = synchronize ] && now=$("$YONK" "${common[@]}" status --pr "$PR" 2>/dev/null); then
+              first=${now%%$'\n'*}
+              case "$first" in
+                "#$PR is queued at "*)
+                  repaired=$(sed -n '/^$/,$d; /^Repair: /p' <<<"$now")
+                  if [ -n "$repaired" ] && [ -n "$HEAD" ] && [[ "$first" == "#$PR is queued at ${HEAD:0:10}"* ]]; then
+                    exit 0
+                  fi ;;
+                *) exit 0 ;;
+              esac
+            fi
             take_out
             # For the comment: why it was taken out, if nobody asked for that.
             if [ "$code" -eq 0 ]; then
@@ -256,9 +453,16 @@ runs:
           status)
             "$YONK" "${common[@]}" status ;;
           run)
-            # First of all, before anything can run with the token.
+            # A typo must not start landing.
+            case "$WATCH_ONLY" in
+              true | false) ;;
+              *)
+                echo "::error title=yonk::\`watch-only\` must be \`true\` or \`false\`. Nothing was tried or landed"
+                exit 1 ;;
+            esac
+            # Before anything can run with the token.
             if [ -n "$TEST_WORKFLOW" ]; then
-              for other in "test-command:$TEST_COMMAND" "quick-command:$QUICK_COMMAND"; do
+              for other in "test-command:$TEST_COMMAND" "quick-command:$QUICK_COMMAND" "fix-command:$FIX_COMMAND"; do
                 if [ -n "${other#*:}" ]; then
                   echo "::error title=yonk::\`test-workflow\` can't be combined with \`${other%%:*}\`: that command would run the pull requests' code next to the token. Remove one of them."
                   exit 1
@@ -273,8 +477,20 @@ runs:
               # by the command whether main was found broken by the same tests.
               TEST_COMMAND="bash \"\$OWN_CI_SH\" $TEST_WORKFLOW"
             fi
+            if [ "$WATCH_ONLY" = true ]; then
+              if [ -z "$TRIAL_LEFT" ]; then
+                echo "trial: nothing to try: every queued pull request was tried on this commit of $MAIN, or none is queued"
+                exit 0
+              fi
+              if [ -n "$FIX_COMMAND" ]; then
+                FIX_COMMAND='' FIX_TIMEOUT=''
+                echo "trial: \`fix-command\` is not run"
+              fi
+              # The copy, so that not even a bug in yonk could change the real one.
+              common=(queue --remote "$TRIAL_DIR/queue.git" --main "$MAIN")
+            fi
             # Where the queue is now, for the comments: what leaves it after this.
-            if "$YONK" "${common[@]}" status >/dev/null; then
+            if [ "$WATCH_ONLY" = false ] && "$YONK" "${common[@]}" status >/dev/null; then
               before=$(git show-ref --verify --hash refs/yonk/queue 2>/dev/null) || before=none
               echo "before=$before" >> "$GITHUB_OUTPUT"
             fi
@@ -283,9 +499,37 @@ runs:
             if [ -n "$QUICK_COMMAND" ]; then args+=(--quick-cmd "$QUICK_COMMAND"); fi
             if [ -n "$TEST_TIMEOUT" ]; then args+=(--test-timeout "$TEST_TIMEOUT"); fi
             if [ -n "$RETRIES" ]; then args+=(--retries "$RETRIES"); fi
+            if [ -n "$FIX_COMMAND" ]; then args+=("--fix-command=$FIX_COMMAND"); fi
+            if [ -n "$FIX_TIMEOUT" ]; then args+=(--fix-timeout "$FIX_TIMEOUT"); fi
             if [ "$STRICT" = true ]; then args+=(--strict-check); fi
             if [ -n "$METHOD" ] && [ "$METHOD" != merge ]; then args+=("--method=$METHOD"); fi
-            "$YONK" "${common[@]}" "${args[@]}" ;;
+            if [ -n "$CI_CHANGES" ] && [ "$CI_CHANGES" != allow ]; then args+=("--ci-changes=$CI_CHANGES"); fi
+            # Releases from before these flags still run the queue, one batch at a time.
+            flags=()
+            if [ -n "$PARALLEL" ] && [ "$PARALLEL" != 1 ]; then flags+=(--parallel "$PARALLEL"); fi
+            if [ "$ADAPTIVE" = true ]; then flags+=(--adaptive-batch); fi
+            if [ "${#flags[@]}" -gt 0 ]; then
+              if [[ "$("$YONK" queue run --help)" == *--adaptive-batch* ]]; then
+                args+=("${flags[@]}")
+              else
+                echo "::warning title=yonk::this yonk release has no \`--parallel\` or \`--adaptive-batch\`: batches are tested one at a time"
+              fi
+            fi
+            if [ -n "$REPORT_URL" ]; then
+              # Releases from before `--report-url` still run the queue.
+              if [[ "$("$YONK" queue run --help)" == *--report-url* ]]; then
+                args+=("--report-url=$REPORT_URL")
+              else
+                unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+                echo "::warning title=yonk::this yonk release has no \`--report-url\`: nothing is sent"
+              fi
+            fi
+            if [ "$WATCH_ONLY" = true ]; then
+              # Only yonk writes there: a test command's output goes to stderr.
+              "$YONK" "${common[@]}" "${args[@]}" --watch-only | tee "$TRIAL_DIR/log"
+            else
+              "$YONK" "${common[@]}" "${args[@]}"
+            fi ;;
           *)
             echo "::error title=yonk::unknown command '$COMMAND' (enqueue, dequeue, run, status)"
             exit 1 ;;
@@ -295,7 +539,7 @@ runs:
     # has the token in its environment. `always()`: a run that fails or is
     # cancelled can have landed PRs before that.
     - name: Comment on the pull requests
-      if: ${{ always() && ((inputs.command == 'enqueue' && steps.queue.outcome == 'success') || (inputs.command == 'run' && steps.queue.outputs.before != '') || (inputs.command != 'run' && steps.queue.outputs.out != '')) }}
+      if: ${{ always() && ((inputs.command == 'enqueue' && steps.queue.outcome == 'success') || (inputs.command == 'run' && inputs.watch-only == 'false' && steps.queue.outputs.before != '') || (inputs.command != 'run' && steps.queue.outputs.out != '')) }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -364,14 +608,24 @@ runs:
 
         # Say on PR $1 what the queue says about it now.
         tell() {
-          local pr=$1 text code report state head=''
+          local pr=$1 text code report state repair files head=''
+          # What became of a `fix-command`, on the lines before the report.
+          repair=$(queue status --pr "$pr" 2>/dev/null | sed -n '/^$/,$d; s/^Repair: //p')
           text=$(queue wait --pr "$pr" --timeout 1 2>/dev/null)
           code=$?
           case "$code:$text" in
             0:*)
               state=landed
               head=$(squashed_head "$pr" "${text##* }")
-              text="Landed on \`$MAIN\` by the merge queue as ${text##* }." ;;
+              text="Landed on \`$MAIN\` by the merge queue as ${text##* }."
+              # Whether it changed the files that say how it was tested.
+              files=$(queue status --pr "$pr" 2>/dev/null | sed -n '/^$/,$d; /^CI files /p')
+              if [ -n "$files" ]; then text+=$'\n\n'"$files."; fi ;;
+            1:'## '*$'```text\nCI files '*)
+              # The reason has the way out, and there is no report.
+              state='sent back'
+              report=${text#*$'```text\n'}
+              text="Sent back by the merge queue before any test. ${report%%$'\n'*}. Or take the changes to these files out, push, then add the \`$LABEL\` label again." ;;
             1:'## '*)
               state='sent back'
               # The report, after a line that repeats the reason. Without one,
@@ -394,6 +648,9 @@ runs:
               warn "could not read what happened to PR $pr"
               return ;;
           esac
+          if [ -n "$repair" ]; then
+            text+=$'\n\n'"About the \`fix-command\`: $repair"
+          fi
           say "$pr" "$state" "$text" "$head"
         }
 
@@ -426,8 +683,162 @@ runs:
         if [ "$COMMAND" != run ]; then
           if [ -n "$OUT" ]; then tell_out; else tell "$PR"; fi
         elif prs=$(left); then
-          for pr in $prs; do tell "$pr"; done
+          # A repaired pull request that is queued again never left the queue.
+          range=refs/yonk/queue
+          [ "$BEFORE" = none ] || range="$BEFORE..$range"
+          repaired=$(git log --format=%B "$range" -- | sed -n 's/^Yonk-Repair: #\([0-9][0-9]*\) .*/\1/p')
+          for pr in $(printf '%s\n' $prs $repaired | sort -nu); do tell "$pr"; done
         else
           warn 'could not read the queue: no comments'
         fi
+        exit 0
+
+    # Never `sent back` or `landed` as the state: those remove the label and close
+    # the PR. `always()`: what a run that fails has tried is still worth saying.
+    - name: Comment on what was tried
+      if: ${{ always() && inputs.command == 'run' && inputs.watch-only == 'true' && steps.trial.outputs.left != '' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        YONK: ${{ steps.install.outputs.bin }}
+        COMMENT_SH: ${{ github.action_path }}/comment.sh
+        TRIAL_DIR: ${{ steps.trial.outputs.dir }}
+        TRIAL_MAIN: ${{ steps.trial.outputs.main }}
+        TRIAL_LEFT: ${{ steps.trial.outputs.left }}
+        MAIN: ${{ inputs.main }}
+        REMOTE: ${{ inputs.remote }}
+        LABEL: ${{ inputs.label }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        # A problem here is a warning: it must not fail the run.
+        set +e -uo pipefail
+        export LC_ALL=C # the log can hold any bytes
+        warn() { echo "::warning title=yonk queue comment::$1"; }
+        log=$TRIAL_DIR/log body=$TRIAL_DIR/body
+        [ -f "$log" ] || exit 0 # stopped before it tried anything
+
+        # The queue as it is now. What left it meanwhile, or has another head,
+        # has a comment that says so.
+        if ! "$YONK" queue --remote "$REMOTE" --main "$MAIN" status >/dev/null ||
+          ! now=$(git cat-file blob refs/yonk/queue:queue.json); then
+          warn 'could not read the queue: no comments'
+          exit 0
+        fi
+        now=$(sed -n '1,/^  "splits"/p' <<<"$now" |
+          sed -n -e 's/^      "pr": \([0-9][0-9]*\),*$/\1/p' -e 's/^      "head": "\([0-9a-f]*\)",*$/\1/p' |
+          paste -d : - -)
+
+        # Say on PR $1, tried at $2, what line $3 of the log says about it.
+        tell() {
+          local pr=$1 head=$2 number=${3%%:*} line=${3#*:} with verdict reason='' notes
+          line=${line#trial: }
+          # The others that would have landed by then: it was tested with them.
+          with=$(head -n "$number" "$log" |
+            sed -nE 's/^trial: would land ((#[0-9]+ )+)as .*/\1/p' | tr -s ' ' '\n' |
+            grep -vxF -e "#$pr" -e '' | paste -s -d ' ' -)
+          case "$line" in
+            'would land '*)
+              verdict='**Trial: this would have landed.** The tests passed.'
+              if [[ "$line" == *' (flaky: '* ]]; then reason="flaky: ${line#* (flaky: }" reason=${reason%)}; fi
+              notes=$(sed -n "s/^trial: #$pr: //p" "$log")
+              if [ -n "$notes" ]; then verdict+=" $notes."; fi ;;
+            'would send back '*)
+              verdict='**Trial: this would have been sent back.**'
+              reason=${line#*: } ;;
+            *)
+              verdict="**Trial: this would have waited in the queue,** because \`$MAIN\` itself fails."
+              reason=${line#*main is broken at }
+              reason=${reason#*: } reason=${reason%; every queued PR would be held} ;;
+          esac
+          {
+            echo "<!-- yonk-queue-trial $head $TRIAL_MAIN -->"
+            printf '%s\n' "$verdict"
+            if [ -n "$reason" ]; then
+              # No line of the reason can end its block.
+              printf '\n~~~text\n%s\n~~~\n' "${reason//'~~~'/'~ ~ ~'}"
+            fi
+            printf '\nThe merge queue is only being tried out: nothing was merged, and this pull request is still open and queued. '
+            printf 'It tried %s on `%s` at %s%s.\n' "${head:0:10}" "$MAIN" "${TRIAL_MAIN:0:10}" "${with:+, with $with}"
+          } > "$body.raw"
+          # Nothing in here may mention anybody: a zero-width space after each @.
+          sed $'s/@/@\xe2\x80\x8b/g' "$body.raw" > "$body"
+          PR=$pr STATE=trial BODY_FILE=$body bash "$COMMENT_SH"
+        }
+
+        all='^trial: main is broken at .*; every queued PR would be held$'
+        for tried in $TRIAL_LEFT; do
+          pr=${tried%%:*}
+          grep -qxF -e "$tried" <<<"$now" || continue
+          line=$(grep -a -n -m 1 -E "^trial: would (land (#[0-9]+ )*#$pr (#[0-9]+ )*as |send back #$pr: |hold #$pr: )" "$log") ||
+            line=$(grep -a -n -m 1 -E "$all" "$log") ||
+            continue # not reached: the next run tries it
+          tell "$pr" "${tried#*:}" "$line"
+        done
+        exit 0
+
+    # Like the comments, a step of its own: the PRs' code never has the token,
+    # and a run that is cancelled after a landing still gets here.
+    - name: Start the after-landing workflow
+      if: ${{ always() && inputs.command == 'run' && inputs.watch-only == 'false' && inputs.after-landing != '' && steps.mark.outputs.before != '' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        YONK: ${{ steps.install.outputs.bin }}
+        BEFORE: ${{ steps.mark.outputs.before }}
+        WORKFLOW: ${{ inputs.after-landing }}
+        MAIN: ${{ inputs.main }}
+        REMOTE: ${{ inputs.remote }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        # A problem here is a warning: what landed has landed.
+        set +e -uo pipefail
+        warn() { echo "::warning title=yonk after-landing::$(printf '%s' "$1" | tr '\r\n' '  ')"; }
+
+        if ! [[ "$WORKFLOW" =~ ^(\.github/workflows/)?[A-Za-z0-9_.-]+\.ya?ml$ ]]; then
+          warn "\`after-landing\` is not the file name of a workflow, such as deploy.yml: nothing is started"
+          exit 0
+        fi
+        workflow=${WORKFLOW#.github/workflows/}
+
+        # The commits that the queue saved in commit $1 says it landed. yonk
+        # writes one field per line, no string holds a line break, and only a
+        # landing has a `commit`.
+        landed() {
+          git cat-file blob "$1:queue.json" |
+            sed -n 's/^ *"commit": "\([0-9a-f]\{40,64\}\)",*$/\1/p'
+        }
+
+        # From the queue ref, never from what the PRs' code could have written.
+        unknown="could not read the queue: if a pull request landed, start $workflow by hand"
+        if ! "$YONK" queue --remote "$REMOTE" --main "$MAIN" status >/dev/null; then
+          warn "$unknown"
+          exit 0
+        fi
+        # No queue ref: nothing was ever queued.
+        after=$(git show-ref --verify --hash refs/yonk/queue) || exit 0
+        old=''
+        if [ "$BEFORE" = none ]; then
+          states=$(git rev-list --first-parent "$after")
+        else
+          old=$(landed "$BEFORE") && states=$(git rev-list --first-parent "$after" "^$BEFORE")
+        fi || { warn "$unknown"; exit 0; }
+        new=$(for commit in $states; do landed "$commit"; done | grep -vxF -e "$old")
+        if [ -z "$new" ]; then exit 0; fi
+
+        if answer=$(GH_ENTERPRISE_TOKEN="$GH_TOKEN" GH_DEBUG='' DEBUG='' GH_PROMPT_DISABLED=1 \
+          gh api --method POST -H 'X-GitHub-Api-Version: 2022-11-28' \
+          "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/dispatches" \
+          -f "ref=$MAIN" 2>&1); then
+          echo "started $workflow on $MAIN"
+          exit 0
+        fi
+        case "$answer" in
+          *"does not have 'workflow_dispatch'"*)
+            warn "$workflow was not started: add a \`workflow_dispatch\` trigger under its \`on:\` ($answer)" ;;
+          *'Resource not accessible'* | *'must have admin rights'*)
+            warn "$workflow was not started: the token needs the permission \`actions: write\` ($answer)" ;;
+          *'HTTP 404'*)
+            warn "$workflow was not started: GitHub finds no such file on the default branch, or the token may not see it ($answer)" ;;
+          *) warn "$workflow was not started: $answer" ;;
+        esac
         exit 0

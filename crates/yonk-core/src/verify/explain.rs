@@ -30,7 +30,7 @@ pub struct Explanation {
     /// From the changed entity (first) to a node of the test file (last).
     /// Each hop depends directly on the one before it, except that a
     /// deleted name the walk starts from the users of (a deleted plain
-    /// Python def, TS/JS function or Go name) is followed by the user that noticed.
+    /// Python def, TS/JS function, Go name or Java type) is followed by the user that noticed.
     pub hops: Vec<Hop>,
 }
 
@@ -114,7 +114,7 @@ impl TestMap {
 
     /// The graph nodes a change starts from, resolved exactly as
     /// [`TestMap::affected`] does (a deleted plain Python def or TS/JS function seeds the
-    /// code that can notice it, not its whole file), so explanations cover
+    /// code that can notice it, not its whole file; a deleted Java type seeds both), so explanations cover
     /// the tests `affected` selects. `None` if the path is not in the map.
     fn seed(&self, change: &ChangedEntity) -> Option<Seed> {
         let path = normalize_path(&change.path);
@@ -124,6 +124,7 @@ impl TestMap {
         nodes.dedup();
         // A name the file no longer defines whose walk starts somewhere
         // other than the file's top-level code: name it as the first hop.
+        let moved = !change.removed_types.is_empty();
         let origin = change
             .entity
             .as_deref()
@@ -137,7 +138,9 @@ impl TestMap {
                     path,
                     entity: Some(symbol.to_string()),
                 }
-            });
+            })
+            // Java types that went with a change to the file or its package.
+            .or_else(|| moved.then(|| self.hop(self.graph.module(file))));
         Some(Seed { nodes, origin })
     }
 
@@ -189,7 +192,9 @@ impl TestMap {
             hops.push(self.hop(p));
             n = p;
         }
-        hops.extend(seed.origin.clone());
+        if hops.last() != seed.origin.as_ref() {
+            hops.extend(seed.origin.clone());
+        }
         hops.reverse();
         hops
     }

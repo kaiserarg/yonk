@@ -4,7 +4,7 @@
 use super::scan::{
     top_symbol, DeferredKey, ForwardEntry, Import, ImportedCalls, ANY_MEMBER, MODULE, NAMES,
 };
-use super::{support, FileRec, Repo};
+use super::{support, unparsed, FileRec, Repo};
 use crate::Language;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -50,6 +50,8 @@ struct Links {
     /// [`LangSupport::reexport_attr`](super::LangSupport::reexport_attr)):
     /// not dependencies of the files loading it, but part of its closure.
     lazy: Vec<u32>,
+    /// Of an unscanned file's [`loads`](Self::loads), those not guessed.
+    sure: Vec<u32>,
 }
 
 pub(crate) struct Graph {
@@ -77,6 +79,11 @@ pub(crate) struct Graph {
     /// member's name depends on it only where the test running it also
     /// reaches the member's class (see [`Graph::reaching`]).
     members: MemberIndex,
+    /// The nodes whose dependencies are guesses, each with those that are
+    /// not: an unscanned file's (`unparsed.rs`), and the net under unknown
+    /// imports, which is built from what tests reach, guesses included, and
+    /// adds nothing to what they reach without it.
+    guessed: HashMap<u32, Vec<u32>>,
 }
 
 impl Graph {
@@ -117,6 +124,7 @@ impl Graph {
             symbols,
             lazy: links.iter().map(|l| l.lazy.clone()).collect(),
             names,
+            guessed: HashMap::new(),
         };
         let mut edges: Vec<(u32, u32)> = Vec::new();
         let resolver = Resolver {
@@ -125,6 +133,7 @@ impl Graph {
             links: &links,
         };
         let members = Members::build(&resolver).index(&resolver, &mut edges);
+        let mut names_index = None;
         for (i, f) in files.iter().enumerate() {
             let fi = i as u32;
             let m = graph.module[i];
@@ -153,6 +162,25 @@ impl Graph {
                 }
             }
             edges.extend(out.drain(..).map(|t| (m, t)));
+            // An unscanned file: what its words name (see `unparsed.rs`).
+            if let Some(guess) = &f.guess {
+                let index = names_index.get_or_insert_with(|| unparsed::Index::new(files, repo));
+                let found = index.matches(f, guess, &l.loads);
+                for (t, name) in found.symbols {
+                    edges.extend(graph.node(t, name).map(|node| (m, node)));
+                }
+                for t in found.files {
+                    graph.whole(t, &mut out);
+                    // What it re-exports by name (`from .dep import f`),
+                    // apart: `imported` sorts all it is given.
+                    let mut imported = Vec::new();
+                    resolver.imported(t, &mut imported);
+                    out.append(&mut imported);
+                }
+                out.sort_unstable();
+                out.dedup();
+                edges.extend(out.drain(..).map(|t| (m, t)));
+            }
             let Some(scan) = &f.scan else {
                 continue;
             };
@@ -186,7 +214,26 @@ impl Graph {
             r.dedup();
         }
         graph.members = members;
+        for (i, f) in files.iter().enumerate() {
+            if f.guess.is_some() {
+                let sure = links[i].sure.iter().map(|&t| graph.module[t as usize]);
+                let sure = sure.collect();
+                graph.guessed.insert(graph.module[i], sure);
+                graph.guessed.insert(graph.names[i], Vec::new());
+            } else if f.net {
+                for n in graph.file_nodes(i as u32) {
+                    graph.guessed.insert(n, Vec::new());
+                }
+            }
+        }
         graph
+    }
+
+    /// Whether node `from` depends on node `to` only by a guess.
+    fn is_guess(&self, from: u32, to: u32) -> bool {
+        self.guessed
+            .get(&from)
+            .is_some_and(|sure| !sure.contains(&to))
     }
 
     pub(crate) fn module(&self, file: u32) -> u32 {
@@ -291,8 +338,21 @@ impl Graph {
     /// own closure each, up to [`MAX_CHECKED`] files); the rest are dropped (callers pass `check`
     /// for the files they report, tests).
     pub(crate) fn reaching(&self, seeds: &[u32], check: impl Fn(u32) -> bool) -> HashSet<u32> {
+        self.reach(seeds, check, true)
+    }
+
+    /// [`Graph::reaching`] on no path through a guessed edge.
+    pub(crate) fn reaching_surely(
+        &self,
+        seeds: &[u32],
+        check: impl Fn(u32) -> bool,
+    ) -> HashSet<u32> {
+        self.reach(seeds, check, false)
+    }
+
+    fn reach(&self, seeds: &[u32], check: impl Fn(u32) -> bool, guesses: bool) -> HashSet<u32> {
         // Plain paths only: exact.
-        let plain = self.walk(seeds, false);
+        let plain = self.walk(seeds, false, guesses);
         let mut files: HashSet<u32> = HashSet::new();
         for (n, &reached) in plain.iter().enumerate() {
             if reached {
@@ -304,7 +364,7 @@ impl Graph {
         }
         // Paths through mentions, whatever class they need: candidates,
         // each confirmed by its own (gated) closure.
-        let all = self.walk(seeds, true);
+        let all = self.walk(seeds, true, guesses);
         let mut gated: Vec<u32> = Vec::new();
         for (n, &reached) in all.iter().enumerate() {
             let file = self.node_file[n];
@@ -325,7 +385,8 @@ impl Graph {
             is_seed[s as usize] = true;
         }
         for file in gated {
-            if self.closure(file, |n| is_seed[n as usize]).1 {
+            let seed = |n: u32| is_seed[n as usize];
+            if self.closure_over(file, seed, guesses).1 {
                 files.insert(file);
             }
         }
@@ -334,7 +395,7 @@ impl Graph {
 
     /// The nodes depending, transitively, on any of `seeds`, through the
     /// nodes mentioning a split-out member too when `mentions` is set.
-    fn walk(&self, seeds: &[u32], mentions: bool) -> Vec<bool> {
+    fn walk(&self, seeds: &[u32], mentions: bool, guesses: bool) -> Vec<bool> {
         let mut seen = vec![false; self.rev.len()];
         let mut stack: Vec<u32> = Vec::new();
         for &s in seeds {
@@ -349,13 +410,51 @@ impl Graph {
                 _ => [&[][..], &[][..]],
             };
             for &d in self.rev[n as usize].iter().chain(by[0]).chain(by[1]) {
-                if !seen[d as usize] {
+                if !seen[d as usize] && (guesses || !self.is_guess(d, n)) {
                     seen[d as usize] = true;
                     stack.push(d);
                 }
             }
         }
         seen
+    }
+
+    /// The unscanned files (`guessing`) with a guessed edge on a way from
+    /// `seeds` to one of the `tests`; where a split-out member's mention
+    /// hides the way, all with a guessed edge the seeds reach.
+    pub(crate) fn guesses_between(
+        &self,
+        seeds: &[u32],
+        tests: impl Fn(u32) -> bool,
+        guessing: impl Fn(u32) -> bool,
+    ) -> Vec<u32> {
+        let reached = self.walk(seeds, true, true);
+        let mut used = vec![false; self.rev.len()];
+        let mut stack: Vec<u32> = (0..self.rev.len() as u32)
+            .filter(|&n| tests(self.file_of(n)))
+            .collect();
+        while let Some(n) = stack.pop() {
+            if !std::mem::replace(&mut used[n as usize], true) {
+                stack.extend(self.fwd[n as usize].iter().filter(|&&d| !used[d as usize]));
+            }
+        }
+        let (mut between, mut near) = (Vec::new(), Vec::new());
+        for &n in self.guessed.keys() {
+            let file = self.file_of(n);
+            let guess = self.fwd[n as usize]
+                .iter()
+                .any(|&d| reached[d as usize] && self.is_guess(n, d));
+            if guess && guessing(file) {
+                near.push(file);
+                if used[n as usize] {
+                    between.push(file);
+                }
+            }
+        }
+        let mut out = if between.is_empty() { near } else { between };
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The nodes of `file`.
@@ -373,6 +472,15 @@ impl Graph {
     /// edges, and a split-out member's mention once its class is reached.
     /// `seen[n]` for each node reached; stops early when `stop(n)`.
     pub(crate) fn closure(&self, file: u32, stop: impl Fn(u32) -> bool) -> (Vec<bool>, bool) {
+        self.closure_over(file, stop, true)
+    }
+
+    fn closure_over(
+        &self,
+        file: u32,
+        stop: impl Fn(u32) -> bool,
+        guesses: bool,
+    ) -> (Vec<bool>, bool) {
         let mut seen = vec![false; self.rev.len()];
         // Class node -> members mentioned before the class was reached.
         let mut pending: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -403,6 +511,9 @@ impl Graph {
                 return (seen, true);
             }
             for &d in &self.fwd[n as usize] {
+                if !guesses && self.is_guess(n, d) {
+                    continue;
+                }
                 visit(d, &mut seen, &mut stack, &mut pending, &mut unlocked);
             }
             let named = idx
@@ -507,6 +618,20 @@ fn link(f: &FileRec, files: &[FileRec], index: &HashMap<&str, u32>, repo: &Repo)
         );
     }
     let Some(scan) = &f.scan else {
+        l.sure = l.loads.clone();
+        for spec in f.guess.iter().flat_map(|g| &g.specs) {
+            let targets = ids(lang.resolve(spec, &f.path, repo));
+            l.loads.extend_from_slice(&targets);
+            // Go spells the name of what it uses from a package (`pkg.F`),
+            // so its packages are matched name by name (see `build`).
+            if f.lang != Language::Go {
+                l.opaque.extend(targets);
+            }
+        }
+        l.loads.sort_unstable();
+        l.loads.dedup();
+        l.opaque.sort_unstable();
+        l.opaque.dedup();
         return l;
     };
     // Targets of re-exporting imports, kept apart from `loads` so another

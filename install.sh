@@ -4,7 +4,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/kaiserarg/yonk/main/install.sh | sh
 #
 # Environment variables (all optional):
-#   YONK_VERSION       version to install, e.g. 0.1.0 or v0.1.0 (default: latest)
+#   YONK_VERSION       version to install, e.g. 0.1.0 or v0.1.0 (default: latest,
+#                      the newest stable release; betas must be named)
 #   YONK_INSTALL_DIR   where to put the binary (default: $HOME/.local/bin)
 #   YONK_DOWNLOAD_URL  base URL or local directory holding the release assets;
 #                      overrides YONK_VERSION (used by tests and mirrors)
@@ -50,12 +51,13 @@ detect_target() {
 
 # fetch <source> <dest>: copy from a local directory or download over HTTPS.
 fetch() {
+    failed="download failed: $1${no_stable:-}"
     case "$1" in
         *://*)
             if command -v curl >/dev/null 2>&1; then
-                curl --proto '=https,file' --tlsv1.2 -fsSL "$1" -o "$2" || err "download failed: $1"
+                curl --proto '=https,file' --tlsv1.2 -fsSL "$1" -o "$2" || err "$failed"
             elif command -v wget >/dev/null 2>&1; then
-                wget -q -O "$2" "$1" || err "download failed: $1"
+                wget -q -O "$2" "$1" || err "$failed"
             else
                 err "need 'curl' or 'wget' to download"
             fi
@@ -84,13 +86,18 @@ main() {
 
     target=${YONK_TARGET:-$(detect_target)}
     asset="yonk-$target.tar.gz"
+    no_stable=""
 
     if [ -n "${YONK_DOWNLOAD_URL:-}" ]; then
         base=${YONK_DOWNLOAD_URL%/}
     else
         version=${YONK_VERSION:-latest}
         case "$version" in
-            latest) base="https://github.com/$REPO/releases/latest/download" ;;
+            latest)
+                base="https://github.com/$REPO/releases/latest/download"
+                # GitHub's "latest" skips betas, so there may be none yet.
+                no_stable=" (found no stable release there: set YONK_VERSION, the \`version\` input of the GitHub Actions, to a release listed at https://github.com/$REPO/releases)"
+                ;;
             v*) base="https://github.com/$REPO/releases/download/$version" ;;
             *) base="https://github.com/$REPO/releases/download/v$version" ;;
         esac

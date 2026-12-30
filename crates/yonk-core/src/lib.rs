@@ -36,6 +36,7 @@ pub mod packet; // bead yonk-dff.24
 pub mod parse; // spec 020-tree-sitter-entities
 pub mod plan; // bead yonk-dff.12
 pub mod policy; // bead yonk-mub.3
+pub mod policy_git; // what policy rules are judged on
 pub mod provenance; // bead yonk-dff.11
 pub mod queue; // bead yonk-ajm0b.4
 pub mod radar; // bead yonk-dff.1

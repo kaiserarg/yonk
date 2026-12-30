@@ -45,8 +45,18 @@ Mergiraf 0.20.0 on this file, on a 4-core Linux machine:
 The log of the 2026-12-23 run was not kept, so its load is not known. Its record
 fits the fallback: one hunk and 124 conflict lines, the same as git. So
 Mergiraf's count on large files can move with what else the machine runs. The
-bench's driver line (`bench/tools.sh`) passes no `--timeout`, which is also what
-Mergiraf's setup for git gives a user.
+bench's driver line (`bench/tools.sh`) passed no `--timeout` in these runs, which
+is also what Mergiraf's setup for git gives a user.
+
+Since 2026-12-30 the bench gives Mergiraf 60 seconds (`--timeout 60000`, under a
+90-second `--driver-timeout`) and reports a conflict left by that limit as a
+`timeout` driver error: on a 4-core Linux machine, this file, `package-lock.json`
+in cline `fc576a26b2e5` and `_lazy_openapi_snapshot.json` in litellm
+`7e1f17b50318` then merged to the same bytes without and with 4 busy loops (in up
+to 23 seconds under load, where the default 10 failed two of the three). The
+published totals in [BENCHMARK.md](../BENCHMARK.md) are unchanged, but Mergiraf's
+"Removed" there is low by 2 in the full-bench table (176), by 1 in litellm's own
+table (8) and by 1 in the 2026-12-23 total (108).
 
 To repeat it, take the file from the merge's base (`0cdd7c960531`) and parents
 (`889dd32df65c`, `885a880d39fc`) and run

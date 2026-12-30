@@ -119,9 +119,11 @@ rel=$srv/kaiserarg/yonk/releases/download/v$version
 mkdir -p "$rel" "$work/stage"
 cp "$bin" "$work/stage/yonk"
 chmod 755 "$work/stage/yonk"
+cp "$root/LICENSE" "$work/stage/LICENSE"
+echo licences >"$work/stage/THIRD_PARTY_LICENSES.txt"
 : >"$rel/SHA256SUMS"
 for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin; do
-    tar -C "$work/stage" -czf "$rel/yonk-$t.tar.gz" yonk
+    tar -C "$work/stage" -czf "$rel/yonk-$t.tar.gz" yonk LICENSE THIRD_PARTY_LICENSES.txt
     printf '%s  %s\n' "$(sha256 "$rel/yonk-$t.tar.gz")" "yonk-$t.tar.gz" >>"$rel/SHA256SUMS"
 done
 

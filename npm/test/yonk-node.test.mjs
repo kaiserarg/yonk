@@ -233,7 +233,7 @@ test("stageNode writes napi platform packages and the main package", (t) => {
   assert.equal(lp.version, "1.2.3");
   assert.deepEqual([lp.os, lp.cpu, lp.libc], [["linux"], ["x64"], ["musl"]]);
   assert.equal(lp.main, "yonk.linux-x64-musl.node");
-  assert.deepEqual(lp.files, ["yonk.linux-x64-musl.node"]);
+  assert.deepEqual(lp.files, ["yonk.linux-x64-musl.node", "LICENSE"]);
   assert.equal(fs.readFileSync(path.join(out, "node-linux-x64-musl", lp.main), "utf8"), "so");
 
   const wp = JSON.parse(fs.readFileSync(path.join(out, "node-win32-x64-msvc", "package.json"), "utf8"));
@@ -244,6 +244,26 @@ test("stageNode writes napi platform packages and the main package", (t) => {
   assert.equal(Object.keys(mp.optionalDependencies).length, EXPECTED.length);
   for (const v of Object.values(mp.optionalDependencies)) assert.equal(v, "1.2.3");
   for (const f of mp.files) assert.ok(fs.existsSync(path.join(out, "yonk-node", f)), f);
+});
+
+test("stageNode puts the licence files into every package", (t) => {
+  const dir = tmpdir(t);
+  const addon = path.join(dir, "a.node");
+  fs.writeFileSync(addon, "x");
+  const third = path.join(dir, "third.txt");
+  fs.writeFileSync(third, "their licences");
+  const written = stageNode({
+    version: "1.2.3",
+    outDir: path.join(dir, "dist"),
+    addons: { "linux-x64-gnu": addon },
+    thirdParty: third,
+  });
+  for (const pkg of written) {
+    const { files } = JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8"));
+    for (const f of ["LICENSE", "THIRD_PARTY_LICENSES.txt"]) {
+      assert.ok(files.includes(f) && fs.statSync(path.join(pkg, f)).size > 0, `${pkg}: ${f}`);
+    }
+  }
 });
 
 test("staged packages load end to end", { skip: HOST_SUPPORTED }, (t) => {

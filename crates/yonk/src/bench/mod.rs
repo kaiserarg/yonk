@@ -114,7 +114,7 @@ pub fn run(args: BenchArgs) -> Result<ExitCode> {
         );
     }
     let tool = driver.as_ref().map(external::ExternalDriver::tool);
-    if let Some(d) = driver {
+    if let Some(d) = driver.clone() {
         external::install(d)?;
     }
     let mut driver_errors = external::DriverErrors::default();
@@ -185,6 +185,9 @@ pub fn run(args: BenchArgs) -> Result<ExitCode> {
         if let Some(tool) = &tool {
             driver_errors.add_to_json(&mut doc, &records, tool);
             external::strip_engine_verdicts(&mut doc);
+            if let Some(d) = &driver {
+                d.add_limits_to_json(&mut doc);
+            }
         }
         let doc = crate::json_out::stamp("bench", doc);
         println!("{}", serde_json::to_string_pretty(&doc)?);

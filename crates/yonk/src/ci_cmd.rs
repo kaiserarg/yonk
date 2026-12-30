@@ -1,4 +1,4 @@
-//! `yonk ci init|plan|run|savings` (the last in [`crate::ci_savings`]): run the pipeline of `.yonk/ci.toml` on a change
+//! `yonk ci init|plan|run|savings` (the last in [`crate::ci_savings`] and `ci_per_landing`): run the pipeline of `.yonk/ci.toml` on a change
 //! (bead yonk-mub.1.2).
 //!
 //! The pipeline and its runner live in [`yonk_core::ci`]; this module
@@ -132,7 +132,7 @@ pub enum CiCmd {
     },
     /// Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails.
     Run(RunArgs),
-    /// From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`.
+    /// From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, what running them less often saves, and how many runs and minutes each landed pull request took. Changes nothing; needs `gh`.
     Savings(crate::ci_savings::SavingsArgs),
 }
 
@@ -390,6 +390,7 @@ fn queue_backend<'a>(git: &'a Git, config: &Config) -> Result<GitBackend<'a>> {
         yonk,
         // Strict mode would eject other PRs in the queue too.
         strict_check: None,
+        slots: Default::default(),
     })
 }
 

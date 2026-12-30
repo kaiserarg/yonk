@@ -25,15 +25,18 @@ use super::{conflict, family, go_map_keys, line_merge, list_append, object_keys,
 use super::{slid_insert, Merged};
 use crate::line;
 use crate::matching::{EntityChange, Sources};
-use crate::parse::parse_with_tree;
+use crate::parse::Parsed;
 use crate::{Entity, EntityKind, Language};
 use std::collections::HashSet;
 
 /// The localized conflict, or `None` when the versions share no usable cut,
 /// a shared unit moved, or nothing conflicts. With `whole_units`, a unit
 /// whose line merge conflicts is one ours-against-theirs conflict instead.
+/// `lang` and `parses` are the file's, as the caller parsed the versions.
 pub(super) fn localized(
+    lang: Language,
     src: Sources,
+    parses: [&Parsed; 3],
     units: [&[Entity]; 3],
     changes: &[EntityChange],
     opts: &line::MergeOptions,
@@ -81,12 +84,14 @@ pub(super) fn localized(
             // no unit all versions plainly share.
             let unit = from.map(|c| c[0]).filter(|_| m.is_clean());
             let kind = unit.and_then(|i| units[0].get(i)).map(|e| e.kind);
-            let clash = kind.is_some_and(|kind| slid(kind, parts, opts))
-                || (kind == Some(EntityKind::Constant) && literal_clash(parts, &m.text))
+            let clash = kind.is_some_and(|kind| slid(lang, kind, parts, opts))
+                || (kind == Some(EntityKind::Constant) && literal_clash(lang, parts, &m.text))
                 || (kind == Some(EntityKind::Constant)
                     && unit.is_some_and(|i| {
                         go_keys
-                            .get_or_insert_with(|| go_key_clashes(src, units, changes, opts))
+                            .get_or_insert_with(|| {
+                                go_key_clashes(lang, src, parses, units, changes, opts)
+                            })
                             .contains(&i)
                     }));
             if clash {
@@ -104,10 +109,7 @@ pub(super) fn localized(
     (out.conflicts > forced).then_some(out)
 }
 
-/// The languages the checks of one unit read. The file's own isn't known here,
-/// so each is tried. A wrong grammar mostly fails to parse, which is no clash,
-/// and can only add a conflict, to a file that conflicts anyway: a Rust or
-/// Java unit may conflict here too.
+/// The languages [`grammars`] tries for a file in none of them.
 const LANGS: [Language; 5] = [
     Language::TypeScript,
     Language::Tsx,
@@ -116,12 +118,23 @@ const LANGS: [Language; 5] = [
     Language::Go,
 ];
 
+/// The grammars the checks of one unit read: the file's own, when the checks
+/// know it. Else each of theirs is tried. A wrong grammar mostly fails to
+/// parse, which is no clash, and can only add a conflict, to a file that
+/// conflicts anyway: a Rust or Java unit may conflict here too.
+fn grammars(lang: Language) -> &'static [Language] {
+    match LANGS.iter().position(|&l| l == lang) {
+        Some(i) => &LANGS[i..=i],
+        None => &LANGS,
+    }
+}
+
 /// Whether the sides of one unit slid different insertions to one place (see
 /// `slid_insert`).
-fn slid(kind: EntityKind, texts: [&str; 3], opts: &line::MergeOptions) -> bool {
-    LANGS
-        .into_iter()
-        .any(|lang| slid_insert::clashes(lang, kind, texts, opts))
+fn slid(lang: Language, kind: EntityKind, texts: [&str; 3], opts: &line::MergeOptions) -> bool {
+    grammars(lang)
+        .iter()
+        .any(|&lang| slid_insert::clashes(lang, kind, texts, opts))
 }
 
 /// Whether `merged`, the clean line merge of one constant, revives, doubles or
@@ -132,9 +145,9 @@ fn slid(kind: EntityKind, texts: [&str; 3], opts: &line::MergeOptions) -> bool {
 /// When a constant key is there twice, as `doubled_key` sees it, the caller
 /// refuses the localized result and the whole file conflicts. This check
 /// covers the other keys, such as a Go map key that is a name.
-fn literal_clash(texts: [&str; 3], merged: &str) -> bool {
+fn literal_clash(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     let [b, o, t] = texts;
-    LANGS.into_iter().any(|lang| {
+    grammars(lang).iter().any(|&lang| {
         list_append::misplaced(lang, texts, merged) || object_keys::clashes(lang, b, o, t)
     })
 }
@@ -142,7 +155,9 @@ fn literal_clash(texts: [&str; 3], merged: &str) -> bool {
 /// The base units that are Go literals to which the sides add one key under
 /// two names (see `go_map_keys`); none when the file isn't Go.
 fn go_key_clashes(
+    lang: Language,
     src: Sources,
+    parses: [&Parsed; 3],
     units: [&[Entity]; 3],
     changes: &[EntityChange],
     opts: &line::MergeOptions,
@@ -150,11 +165,7 @@ fn go_key_clashes(
     if !src.base.lines().any(|l| l.starts_with("package ")) {
         return HashSet::new();
     }
-    let parse = |text| parse_with_tree(Language::Go, text);
-    let (Ok(b), Ok(o), Ok(t)) = (parse(src.base), parse(src.ours), parse(src.theirs)) else {
-        return HashSet::new();
-    };
-    go_map_keys::clashing(Language::Go, changes, units, src, [&b, &o, &t], opts)
+    go_map_keys::clashing(lang, changes, units, src, parses, opts)
         .into_iter()
         .filter_map(|i| changes.get(i)?.base)
         .collect()
@@ -202,7 +213,7 @@ mod tests {
     use crate::line::{ConflictStyle, DiffAlgorithm, MergeLevel};
     use crate::matching::match_entities;
     use crate::merge::{FallbackReason, MergeStrategy};
-    use crate::parse::parse_entities;
+    use crate::parse::{parse_entities, parse_with_tree};
     use crate::Language;
     use std::path::Path;
 
@@ -249,13 +260,14 @@ mod tests {
     fn direct_in(lang: Language, files: [&str; 3], whole_units: bool) -> Option<Merged> {
         let [base, ours, theirs] = files;
         let src = Sources { base, ours, theirs };
-        let [b, o, t] = files.map(|s| {
-            let parsed = parse_entities(lang, s).unwrap();
-            units(parsed, s, true, None, &HashSet::new())
-        });
+        let parses = files.map(|s| parse_with_tree(lang, s).unwrap());
+        let [pb, po, pt] = &parses;
+        let [b, o, t] = [(pb, base), (po, ours), (pt, theirs)]
+            .map(|(p, s)| units(p.entities.clone(), s, true, None, &HashSet::new()));
         let changes = match_entities(&b, &o, &t, src);
         let opts = line::MergeOptions::default();
-        localized(src, [&b, &o, &t], &changes, &opts, whole_units)
+        let units = [&b[..], &o, &t];
+        localized(lang, src, [pb, po, pt], units, &changes, &opts, whole_units)
     }
 
     /// nest 5d1b19bca65c `router-response-controller.spec.ts`: 39 blocks
@@ -524,6 +536,55 @@ describe('last', () => {
                     assert_eq!(line_picks(&m.text, 0).unwrap(), [o, t], "{name}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_unit_is_read_with_the_file_s_grammar() {
+        for lang in LANGS {
+            assert_eq!(grammars(lang), [lang]);
+        }
+        for name in ["rust", "java"] {
+            let lang = Language::from_name(name).unwrap();
+            assert_eq!(grammars(lang), LANGS);
+        }
+    }
+
+    /// Two names of one Go map key, added apart: read from the caller's
+    /// parses, the unit conflicts, though its line merge is clean.
+    #[test]
+    fn a_go_key_under_two_names_conflicts_its_unit() {
+        let map = |first: &str, last: &str| {
+            format!(
+                "package p\n\ntype M map[string]int\n\nvar A, B = \"x\", \"x\"\n\n\
+                 var m = M{{\n{first}\t\"k\": 1,\n\t\"l\": 2,\n\t\"n\": 3,\n{last}}}\n\n\
+                 func c() int {{\n\treturn 3\n}}\n"
+            )
+        };
+        let base = map("", "");
+        let ours = map("\tA: 5,\n", "").replace("return 3", "return 30");
+        let theirs = map("", "\tB: 6,\n").replace("return 3", "return 31");
+        assert!(!line_merge(
+            &map("", ""),
+            &map("\tA: 5,\n", ""),
+            &map("", "\tB: 6,\n"),
+            &Default::default()
+        )
+        .text
+        .contains("<<<<<<<"));
+        for files in [[&base, &ours, &theirs], [&base, &theirs, &ours]] {
+            let m = direct_in(Language::Go, files.map(String::as_str), false).unwrap();
+            let (inside, outside) = split(&m.text);
+            assert!(
+                inside.contains("A: 5") && inside.contains("B: 6"),
+                "{}",
+                m.text
+            );
+            assert!(
+                !outside.contains("A: 5") && !outside.contains("B: 6"),
+                "{}",
+                m.text
+            );
         }
     }
 

@@ -1,0 +1,13 @@
+{
+ "before": {
+  "commit": "36b14ca4de0c19a233207beb9c701a09f4baa0f2",
+  "sha256": "2ee9c283940447707ec4fb9381c3233044454f8c75477f0b29119173bd4c3f4b"
+ },
+ "after": {
+  "commit": "fc626c6ef7a0c1627a90885c8f7077e9348c8e51",
+  "sha256": "a5830abbec3728d84f602acf6f5c76bf404f0b4ac55f7ceb1f4cd0f568cc1223"
+ },
+ "build": "cargo build --release -p yonk --locked",
+ "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+ "git": "git version 2.43.0"
+}

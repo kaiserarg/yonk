@@ -53,6 +53,7 @@ COPY --chmod=0755 ${YONK_BINARY} /usr/local/bin/yonk
 FROM base AS release
 ARG TARGETARCH
 COPY --chmod=0755 packaging/runner/dist/linux-${TARGETARCH}/yonk /usr/local/bin/yonk
+COPY packaging/runner/dist/linux-${TARGETARCH}/LICENSE packaging/runner/dist/linux-${TARGETARCH}/THIRD_PARTY_LICENSES.txt /usr/share/doc/yonk/
 
 FROM base AS runtime
 COPY --from=builder /usr/local/bin/yonk /usr/local/bin/yonk

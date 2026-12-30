@@ -74,6 +74,7 @@ fn backend<'a>(git: &'a Git, test_cmd: &str, strict_check: Option<Check>) -> Git
         test_cmd: test_cmd.into(),
         yonk: PathBuf::from("/nonexistent/yonk"),
         strict_check,
+        slots: Default::default(),
     }
 }
 
@@ -140,6 +141,7 @@ fn state_v1_is_byte_identical() {
     let want = State {
         urgent: Vec::new(),
         titles: Default::default(),
+        actors: Default::default(),
         entries: vec![
             entry(
                 3,

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "yonk ci savings --json",
-  "description": "One line of JSON on stdout after `yonk ci savings --json`: each GitHub Actions workflow's cost and what it caught, costliest first.",
+  "description": "One line of JSON on stdout after `yonk ci savings --json`: each GitHub Actions workflow's cost and what it caught, costliest first, and what each landed pull request took.",
   "schema_version": 1,
   "type": "object",
   "required": [
@@ -68,6 +68,10 @@
       "type": "number",
       "minimum": 0,
       "description": "Of the workflows that stay: billed but not used, because each job rounds up to a minute."
+    },
+    "per_landing": {
+      "$ref": "#/$defs/per_landing",
+      "description": "The pull requests that landed; absent for a history saved without them."
     }
   },
   "$defs": {
@@ -150,6 +154,176 @@
         "dollars_saved": {
           "type": "number",
           "minimum": 0
+        }
+      }
+    },
+    "per_landing": {
+      "type": "object",
+      "required": [
+        "periods",
+        "too_few_to_compare"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "periods": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/period"
+          },
+          "description": "One, or with --before two: before the day and from it on."
+        },
+        "too_few_to_compare": {
+          "type": "boolean",
+          "description": "A side of --before has fewer than 20 landed pull requests."
+        }
+      }
+    },
+    "period": {
+      "type": "object",
+      "required": [
+        "from",
+        "until",
+        "landed",
+        "opened_earlier",
+        "before_landing",
+        "on_queue",
+        "on_main",
+        "push_to_landing",
+        "started_again",
+        "main_runs",
+        "main_failed",
+        "unmatched"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds since 1970."
+        },
+        "until": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds since 1970; not part of the period."
+        },
+        "landed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "opened_earlier": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Landed, but opened before the history begins."
+        },
+        "before_landing": {
+          "$ref": "#/$defs/stage"
+        },
+        "on_queue": {
+          "$ref": "#/$defs/stage"
+        },
+        "on_main": {
+          "$ref": "#/$defs/stage"
+        },
+        "push_to_landing": {
+          "type": "object",
+          "description": "Seconds from the last push to the landing, of the pull requests it could be told for.",
+          "required": [
+            "pulls",
+            "median",
+            "slowest_tenth"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "pulls": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "median": {
+              "type": "number",
+              "minimum": 0
+            },
+            "slowest_tenth": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "started_again": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "main_runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "main_failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unmatched": {
+          "type": "object",
+          "description": "Runs of no landed pull request of the period.",
+          "required": [
+            "main",
+            "queue",
+            "other"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "main": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queue": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "other": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "description": "For each landed pull request; minutes are billed ones, estimated from a sample.",
+      "required": [
+        "runs",
+        "minutes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "runs": {
+          "$ref": "#/$defs/spread"
+        },
+        "minutes": {
+          "$ref": "#/$defs/spread"
+        }
+      }
+    },
+    "spread": {
+      "type": "object",
+      "required": [
+        "median",
+        "mean",
+        "slowest_tenth"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "median": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mean": {
+          "type": "number",
+          "minimum": 0
+        },
+        "slowest_tenth": {
+          "type": "number",
+          "minimum": 0,
+          "description": "9 in 10 are at or under it."
         }
       }
     }

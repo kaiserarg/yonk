@@ -33,7 +33,7 @@ pub fn package_manifests(repo: &Path, rev: &str) -> Result<Vec<String>> {
 
 /// `capabilities::classify` looks for an [`std::io::Error`] in the chain. A
 /// transparent [`GitError::Io`] would hide it, so unwrap that one.
-fn to_anyhow(e: GitError) -> anyhow::Error {
+pub(crate) fn to_anyhow(e: GitError) -> anyhow::Error {
     match e {
         GitError::Io(e) => e.into(),
         e => e.into(),

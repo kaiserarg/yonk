@@ -1,7 +1,8 @@
 //! Checks the agent-directory listing files: the Claude Code plugin in
-//! `integrations/claude-plugin/`, the MCP registry entry `server.json`, and
-//! `llms.txt` / `llms-full.txt`. (Which commands they mention is checked by
-//! `integrations_drift.rs`; which flags, by `integrations_docs.rs`.)
+//! `integrations/claude-plugin/` and the marketplace that lists it, the MCP
+//! registry entry `server.json`, and `llms.txt` / `llms-full.txt`. (Which
+//! commands they mention is checked by `integrations_drift.rs`; which flags,
+//! by `integrations_docs.rs`.)
 //!
 //! `claude plugin validate --strict integrations/claude-plugin` and validation
 //! of `server.json` against the registry's JSON schema are run by hand (no
@@ -63,6 +64,53 @@ fn plugin_manifest_is_complete() {
     assert_eq!(m["network"]["hosts"], serde_json::json!([]));
     // The directory refuses a submission without a README.
     assert!(repo_root().join(PLUGIN).join("README.md").is_file());
+}
+
+/// The keys of a JSON object, for "no field Claude Code does not know".
+fn assert_only_keys(value: &Value, known: &[&str], what: &str) {
+    for key in value.as_object().expect(what).keys() {
+        assert!(
+            known.contains(&key.as_str()),
+            "{what} has unknown field {key:?}"
+        );
+    }
+}
+
+#[test]
+fn marketplace_lists_the_plugin() {
+    let m = json(".claude-plugin/marketplace.json");
+    assert_only_keys(
+        &m,
+        &["name", "owner", "description", "plugins"],
+        "marketplace",
+    );
+    // Users have it in their settings by this name: it never changes.
+    assert_eq!(m["name"], "yonk-dev");
+    assert_only_keys(&m["owner"], &["name", "email"], "owner");
+    assert!(m["owner"]["name"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(m["description"].as_str().is_some_and(|s| !s.is_empty()));
+
+    let plugins = m["plugins"].as_array().expect("plugins");
+    assert_eq!(plugins.len(), 1);
+    let entry = &plugins[0];
+    // No `version` here: plugin.json's is the one that counts.
+    assert_only_keys(entry, &["name", "source", "description"], "plugin entry");
+    let source = entry["source"].as_str().expect("source");
+    assert_eq!(source, "./integrations/claude-plugin");
+    assert!(repo_root().join(source).is_dir());
+    let manifest = json(&format!("{source}/.claude-plugin/plugin.json"));
+    assert_eq!(entry["name"], manifest["name"]);
+
+    let readme = read(&format!("{PLUGIN}/README.md"));
+    let by_name = format!(
+        "{}@{}",
+        manifest["name"].as_str().expect("name"),
+        m["name"].as_str().expect("name")
+    );
+    assert!(
+        readme.contains(&format!("claude plugin install {by_name}")),
+        "the plugin README must install {by_name}"
+    );
 }
 
 #[test]

@@ -23,6 +23,28 @@ use crate::verify_cmd::RunCmd;
 /// The workflow file, relative to the repository root.
 const WORKFLOW_PATH: &str = ".github/workflows/yonk-queue.yml";
 
+/// Allows the workflow's events in a public repository, where GitHub blocks
+/// `pull_request_target` unless a policy allows it. The rule lists every event
+/// the file may start on, so keep it in step with [`render`]'s `on:`. The same
+/// command is in `docs/guides/merge-queue.md`; `tests/queue_init.rs` checks
+/// both. `gh` fills in `{owner}` and `{repo}`.
+const PUBLIC_POLICY: &str = r#"gh api --method POST 'repos/{owner}/{repo}/actions/policies' \
+  -H 'X-GitHub-Api-Version: 2026-03-10' --input - <<'EOF'
+{
+  "name": "Yonk queue",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": { "include": [".github/workflows/yonk-queue.yml"], "exclude": [] }
+  },
+  "rules": [
+    {
+      "type": "restrict_action_events",
+      "parameters": { "allowed_events": ["pull_request_target", "push", "workflow_dispatch"] }
+    }
+  ]
+}
+EOF"#;
+
 #[derive(Args, Debug)]
 pub struct InitArgs {
     /// Replace the workflow if there is one.
@@ -183,14 +205,21 @@ on:
     branches:
       - {filter}
   workflow_dispatch:
+    inputs:                      # the Yonk GitHub App names the pull request to queue
+      pr:
+        description: Pull request to queue
+      head:
+        description: Its head commit
 permissions:
   contents: write              # push to main and refs/yonk/queue
   pull-requests: write         # comment on PRs and remove the label
+env:
+  YONK_APP: 'false'              # 'true' with the Yonk GitHub App: it queues a labelled PR once its required checks and reviews are done
 jobs:
   entry:                       # label added: enqueue; removed, PR closed, new commits or new base: dequeue
-    if: github.event.action == 'closed' || github.event.label.name == 'queue' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base)) && contains(github.event.pull_request.labels.*.name, 'queue'))
+    if: inputs.pr != '' || github.event.action == 'closed' || github.event.label.name == 'queue' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base)) && contains(github.event.pull_request.labels.*.name, 'queue'))
     runs-on: ubuntu-latest
-    concurrency: yonk-queue-pr-${{{{ github.event.pull_request.number }}}}
+    concurrency: yonk-queue-pr-${{{{ github.event.pull_request.number || inputs.pr }}}}
     steps:
       - name: Refuse a pull request from a fork
         if: github.event.action == 'labeled' && github.event.pull_request.head.repo.full_name != github.repository
@@ -200,14 +229,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - if: github.event.action == 'labeled'
+      - name: Check that the pull request is as the App saw it
+        if: env.YONK_APP == 'true' && inputs.pr != ''
+        env:
+          GH_TOKEN: ${{{{ github.token }}}}
+          PR: ${{{{ inputs.pr }}}}
+          HEAD: ${{{{ inputs.head }}}}
+        run: |
+          now=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json state,headRefOid,baseRefName,isCrossRepository,labels --jq '[.state, .headRefOid, .baseRefName, .isCrossRepository, any(.labels[]; .name | ascii_downcase == "queue")] | @tsv')
+          if [ "$now" != "$(printf 'OPEN\t%s\t%s\tfalse\ttrue' "$HEAD" "$GITHUB_REF_NAME")" ]; then
+            echo "::error::#$PR is closed, unlabelled, from a fork or has moved since it was checked: not queued."
+            exit 1
+          fi
+      - if: (env.YONK_APP == 'true' && inputs.pr != '') || (env.YONK_APP != 'true' && github.event.action == 'labeled')
         uses: kaiserarg/yonk/action/queue@main
         with:
           command: enqueue
           main: {main}
-          pr: ${{{{ github.event.pull_request.number }}}}
-          head: ${{{{ github.event.pull_request.head.sha }}}}
-      - if: github.event.action != 'labeled'
+          pr: ${{{{ github.event.pull_request.number || inputs.pr }}}}
+          head: ${{{{ github.event.pull_request.head.sha || inputs.head }}}}
+      - if: github.event_name == 'pull_request_target' && github.event.action != 'labeled'
         uses: kaiserarg/yonk/action/queue@main
         with:
           command: dequeue
@@ -235,6 +276,10 @@ jobs:
           # Sends back a PR that `yonk check` finds would break main, even if the tests pass.
           strict-check: true
           test-command: {test}
+          # Test up to 4 batches at once (give each its own ports and caches by
+          # YONK_QUEUE_SLOT), and make batches smaller while tests often fail.
+          # parallel: 4
+          # adaptive-batch: true
 "#
     ))
 }
@@ -263,6 +308,14 @@ fn notes(main: &str, cmds: &[RunCmd], own_test_cmd: bool) {
      a GitHub App or a person allowed to bypass the protection as a secret, and pass it as
      `token` to `actions/checkout` in the `run` job.
 Never queue a pull request from a fork: the `run` job executes its code with a write token."
+    );
+    eprintln!(
+        "
+In a public repository, also allow the workflow's events, or the label does nothing: GitHub
+blocks `pull_request_target` there by default. Run this once, as an admin of the repository
+(private and internal repositories don't need it):
+
+{PUBLIC_POLICY}"
     );
 }
 

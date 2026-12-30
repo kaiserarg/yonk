@@ -27,6 +27,12 @@ Homebrew and PyPI are prepared but not published yet. Once the tap repo
 | `yonk-aarch64-pc-windows-msvc.zip` | same (Windows ARM64) |
 | `SHA256SUMS` | `sha256sum` output for every archive (`<hex>  <file>`) |
 
+Every archive holds three files at its root: the program, `LICENSE` and
+`THIRD_PARTY_LICENSES.txt`, the licences of the crates linked into it
+(`.github/scripts/third_party_licences.py`). The npm packages and the wheels
+(in `.dist-info/licenses/`) carry the same two files, and the images have them
+in `/usr/share/doc/yonk/`.
+
 Asset names carry no version, so `releases/latest/download/<asset>` always
 points at the newest release. `.github/workflows/release.yml` builds exactly
 these names (it also attaches a `<asset>.sha256` sidecar per archive, which

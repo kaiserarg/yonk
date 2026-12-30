@@ -55,6 +55,15 @@ impl Stage {
     }
 }
 
+/// What sent a pull request back, where the [`Stage`] alone doesn't say. A
+/// field of its own, so that an older yonk still reads the stored failures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasonKind {
+    /// Refused by the repository's policy, at the semantic check's stage.
+    Policy,
+}
+
 /// A failing test and its first error lines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FailingTest {
@@ -97,6 +106,8 @@ impl Clash {
 pub struct Report {
     stage: Stage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<ReasonKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     clash: Option<Clash>,
     #[serde(default)]
     tests: Vec<FailingTest>,
@@ -116,6 +127,7 @@ impl Report {
     pub fn new(stage: Stage) -> Self {
         Report {
             stage,
+            kind: None,
             clash: None,
             tests: Vec::new(),
             tests_omitted: 0,
@@ -124,6 +136,18 @@ impl Report {
             main: None,
             head: None,
         }
+    }
+
+    /// The report of a pull request that the repository's policy refused.
+    pub fn policy() -> Self {
+        Report {
+            kind: Some(ReasonKind::Policy),
+            ..Report::new(Stage::SemanticCheck)
+        }
+    }
+
+    pub fn kind(&self) -> Option<ReasonKind> {
+        self.kind
     }
 
     /// Add a failing test with its error output, of which the first lines are
@@ -167,6 +191,13 @@ impl Report {
     /// The head commit of the pull request.
     pub fn set_head(&mut self, commit: &str) {
         self.head = Some(clean_field(commit));
+    }
+
+    fn headline(&self) -> &'static str {
+        match self.kind {
+            Some(ReasonKind::Policy) => "Refused by the repository's policy",
+            None => self.stage.headline(),
+        }
     }
 
     pub fn stage(&self) -> Stage {
@@ -219,7 +250,7 @@ impl Report {
     /// The report as Markdown, most useful first: at most [`MAX_LINES`] lines
     /// and [`MAX_BYTES`] bytes. The log gets the room the rest leaves.
     pub fn to_markdown(&self) -> String {
-        let mut top = format!("**{}**\n", self.stage.headline());
+        let mut top = format!("**{}**\n", self.headline());
         if let Some(clash) = &self.clash {
             let pr = clash.pr.map(|n| format!("PR #{n}"));
             let function = clash.function.as_deref().map(code);

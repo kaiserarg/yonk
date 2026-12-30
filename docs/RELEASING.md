@@ -103,8 +103,23 @@ the MCP registry entry `server.json` (its own `version` and the `yonk-cli`
 package's) and the Claude plugin manifest `plugin.json`. The tests in
 `crates/yonk/tests/listings.rs` fail when either file lags the workspace
 version. The third prints the runner Helm chart's `appVersion`, its default
-image tag (`packaging/runner/tests/test-helm.sh` fails when it lags). Dry-run
-the crates.io packaging before
+image tag (`packaging/runner/tests/test-helm.sh` fails when it lags).
+
+The Actions run from `main` and install their default `version`. Move the four
+defaults, their examples and `README.md`'s Install section along
+(`crates/yonk/tests/action_version.rs` fails when they differ):
+
+```sh
+OLD=$(sed -n 's/.*these install `\([^`]*\)`.*/\1/p' README.md)
+perl -pi -e 's/\Q'"$OLD"'\E/'"$VERSION"'/g' README.md {setup-action,action,verify-action}/{action.yml,README.md} action/queue/action.yml
+grep -n "default: \"$VERSION\"" {setup-action,action,action/queue,verify-action}/action.yml   # four lines
+```
+
+The last `grep` must print four lines. Tag and publish (step 3) as soon as the
+bump is on public `main`: until the release exists, the Actions' install step
+fails.
+
+Dry-run the crates.io packaging before
 merging; `yonk` depends on the published `yonk-core`, so only `yonk-core` can
 be fully verified before the first one is uploaded:
 
@@ -205,7 +220,7 @@ after the GitHub Release already exists.
 6. **setup-yonk action tag** (stable tags only): once the GitHub Release
    step succeeded, the `setup-action-tag` job force-moves the major tag
    (`v0` for `v0.x.y`) to the release commit with
-   `setup-action/move-major-tag.sh`, so `kaiserarg/yonk/setup-action@v0`
+   `setup-action/move-major-tag.sh`, so `setup-action@v0`
    follows the newest stable release. It is the only job with
    `contents: write` besides the release job. A tag that already points
    there is left alone, and a re-run of an older release never moves it back.
@@ -231,7 +246,9 @@ table (step 5) before announcing it.
 
 ## 5. Verify the release
 
-After the first stable release, take the beta version out of the install steps:
+After the first stable release, change `setup-action@main` to `setup-action@v0`
+in `setup-action/` and `crates/yonk/src/ci_init.rs`, and take the beta version
+out of the install steps:
 `git grep -n 0.0.1-beta.1 -- README.md docs llms.txt llms-full.txt`. The install
 script, cargo and the actions skip pre-releases unless a version is named.
 
@@ -276,6 +293,18 @@ npx --yes yonk-cli@"$VERSION" --version
 ```
 
 Each `--version` must print `yonk` followed by the version.
+
+The docs are held to what people can install. Write down what this release has
+with its binary (the one the install script gave above, on your machine), and
+commit the file:
+
+```sh
+python3 scripts/released_commands.py "/tmp/yonk-install-$VERSION/yonk"
+cargo test -p yonk --test suite released_commands::
+```
+
+The test fails on every `<!-- needs X -->` mark for a version that is now
+published: remove the mark and the "from version X" next to it.
 
 ## 6. Homebrew
 

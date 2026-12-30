@@ -12,7 +12,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use yonk_core::failure::Report;
 use yonk_core::queue::engine::{Backend, Build, Entry, Step, Verdict};
-use yonk_core::queue::git::Git;
+use yonk_core::queue::git::{Git, GitBackend};
+use yonk_core::queue::policy::GitQueue;
 use yonk_core::queue::Result as QueueResult;
 
 /// How every line of a trial starts, so nobody reads "land" as real.
@@ -123,7 +124,14 @@ fn remove_leftovers(repo: &Path) {
     let _ = git.run(&["worktree", "prune"]);
 }
 
-/// Passes on every method: one left out would silently get its default.
+impl<B: GitQueue> GitQueue for WatchBackend<B> {
+    fn git_backend(&self) -> &GitBackend<'_> {
+        self.inner.git_backend()
+    }
+}
+
+/// Passes on every method: one left out would silently get its default. The
+/// parallel ones are left at theirs on purpose: a trial is serial.
 impl<B: Backend> Backend for WatchBackend<B> {
     fn tip(&mut self) -> QueueResult<String> {
         match &self.tip {

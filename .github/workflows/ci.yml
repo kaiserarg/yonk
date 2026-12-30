@@ -63,6 +63,18 @@ jobs:
         env:
           YONK_BIN: ${{ github.workspace }}/target/debug/yonk
         run: python3 site/test_site.py
+      # The verify Action's tests, with the same binary. A skipped test is an
+      # error: it would be the one with the real program.
+      - name: verify-action tests
+        env:
+          YONK_BIN: ${{ github.workspace }}/target/debug/yonk
+        run: |
+          set -o pipefail
+          python3 -m unittest discover -s verify-action -q 2>&1 | tee "$RUNNER_TEMP/verify-action.txt"
+          if grep -q '^OK (.*skipped=' "$RUNNER_TEMP/verify-action.txt"; then
+            echo "::error::a verify-action test was skipped"
+            exit 1
+          fi
       # yonk-core's docs build without warnings (no broken or private
       # intra-doc links), so they stay that way.
       - name: rustdoc (yonk-core)

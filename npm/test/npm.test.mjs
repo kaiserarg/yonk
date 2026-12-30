@@ -155,14 +155,14 @@ test("stage writes platform packages with os, cpu and version", (t) => {
   assert.equal(lp.version, "1.2.3");
   assert.deepEqual(lp.os, ["linux"]);
   assert.deepEqual(lp.cpu, ["x64"]);
-  assert.deepEqual(lp.files, ["bin/yonk"]);
+  assert.deepEqual(lp.files, ["bin/yonk", "LICENSE"]);
   assert.ok(fs.existsSync(path.join(out, "linux-x64", "bin", "yonk")));
   if (process.platform !== "win32") {
     assert.equal(fs.statSync(path.join(out, "linux-x64", "bin", "yonk")).mode & 0o111, 0o111);
   }
 
   const wp = JSON.parse(fs.readFileSync(path.join(out, "win32-x64", "package.json"), "utf8"));
-  assert.deepEqual([wp.os, wp.cpu, wp.files], [["win32"], ["x64"], ["bin/yonk.exe"]]);
+  assert.deepEqual([wp.os, wp.cpu, wp.files], [["win32"], ["x64"], ["bin/yonk.exe", "LICENSE"]]);
   assert.ok(fs.existsSync(path.join(out, "win32-x64", "bin", "yonk.exe")));
 
   const mp = JSON.parse(fs.readFileSync(path.join(out, "yonk-cli", "package.json"), "utf8"));
@@ -234,7 +234,32 @@ test("stage ships completion scripts from --completions-from", { skip: POSIX_ONL
   stage({ version: "1.2.3", outDir: plain, binaries: { "linux-x64": bin } });
   assert.equal(fs.existsSync(path.join(plain, "yonk-cli", "completions")), false);
   const src = JSON.parse(fs.readFileSync(path.join(NPM_DIR, "yonk-cli", "package.json"), "utf8"));
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(plain, "yonk-cli", "package.json"), "utf8")).files, src.files);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(plain, "yonk-cli", "package.json"), "utf8")).files, [...src.files, "LICENSE"]);
+});
+
+// Every package carries our licence and, as staged by the release, the
+// licences of the crates in the binary.
+test("stage puts the licence files into every package", (t) => {
+  const dir = tmpdir(t);
+  const bin = fakeBinary(path.join(dir, "yonk"));
+  const third = path.join(dir, "third.txt");
+  fs.writeFileSync(third, "their licences\n");
+  const out = path.join(dir, "dist");
+  const o = parseArgs(["--third-party", third, "--out", out, `linux-x64=${bin}`, `darwin-arm64=${bin}`]);
+  for (const pkg of stage(o)) {
+    const { files } = JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8"));
+    assert.ok(files.includes("LICENSE") && files.includes("THIRD_PARTY_LICENSES.txt"), pkg);
+    assert.equal(
+      fs.readFileSync(path.join(pkg, "LICENSE"), "utf8"),
+      fs.readFileSync(path.join(NPM_DIR, "..", "LICENSE"), "utf8"),
+    );
+    assert.equal(fs.readFileSync(path.join(pkg, "THIRD_PARTY_LICENSES.txt"), "utf8"), "their licences\n");
+  }
+  assert.throws(
+    () => stage({ ...o, outDir: path.join(dir, "none"), thirdParty: path.join(dir, "missing") }),
+    /licence file not found/,
+  );
+  assert.equal(fs.existsSync(path.join(dir, "none")), false, "nothing written on error");
 });
 
 test("stage fails before writing when the completions binary fails", { skip: POSIX_ONLY }, (t) => {

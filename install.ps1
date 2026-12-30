@@ -57,8 +57,14 @@ function Install-Yonk {
     try {
         $zip = Join-Path $tmp $asset
         $sums = Join-Path $tmp 'SHA256SUMS'
-        Get-YonkAsset "$base/$asset" $zip
-        Get-YonkAsset "$base/SHA256SUMS" $sums
+        try {
+            Get-YonkAsset "$base/$asset" $zip
+            Get-YonkAsset "$base/SHA256SUMS" $sums
+        } catch {
+            # GitHub's "latest" skips betas, so there may be none yet.
+            if ($version -ne 'latest' -or $env:YONK_DOWNLOAD_URL) { throw }
+            throw "yonk install: found no stable release, or could not download it: set YONK_VERSION to a release listed at https://github.com/$repo/releases ($($_.Exception.Message))"
+        }
 
         # SHA256SUMS lines are "<hex>  <file>" (or "<hex> *<file>").
         $expected = $null

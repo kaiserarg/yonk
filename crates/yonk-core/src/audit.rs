@@ -26,6 +26,10 @@
 //! an OS lock queueing waiters plus a token lock file that a holder removes
 //! only while it is still its own) and written with one `write` call, so
 //! concurrent agents never interleave or fork the chain.
+//!
+//! `yonk queue run --record` writes one record per pull request that lands or
+//! is sent back. With a remote, the same lines are kept in a Git ref there
+//! instead of this file: see [`crate::queue::audit_ref`].
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -59,6 +63,8 @@ pub enum AuditError {
     Incomplete(String),
     #[error("audit log anchor ({ANCHOR_REF}): {0}")]
     Anchor(String),
+    #[error("audit log in {0}")]
+    Ref(String, #[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("audit log {path} is broken at line {line}: {reason}")]
     Tampered {
         path: PathBuf,
@@ -123,6 +129,9 @@ pub struct Entry {
     /// Commit that landed (or was merged).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub commit: String,
+    /// The pull request, if one landed or was sent back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<u64>,
     /// Files involved: changed files for a landing, contested files for a collision.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
@@ -132,6 +141,9 @@ pub struct Entry {
     /// Policies that applied (by name).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub policies: Vec<String>,
+    /// Who approved the change, where someone had to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved_by: Vec<String>,
     /// The other agent in a collision.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub other_agent: String,
@@ -153,9 +165,11 @@ impl Entry {
             branch: String::new(),
             target: String::new(),
             commit: String::new(),
+            pr: None,
             files: Vec::new(),
             checks: Vec::new(),
             policies: Vec::new(),
+            approved_by: Vec::new(),
             other_agent: String::new(),
             outcome: String::new(),
             note: String::new(),
@@ -271,6 +285,16 @@ impl Query {
             && self.since.map_or(true, |s| e.time >= s)
             && self.until.map_or(true, |u| e.time < u)
     }
+
+    /// The `records` that match, in their order, down to the newest `limit`.
+    pub fn select(&self, records: Vec<Sealed>) -> Vec<Sealed> {
+        let mut hits: Vec<Sealed> = records.into_iter().filter(|r| self.matches(r)).collect();
+        if let Some(n) = self.limit {
+            let drop = hits.len().saturating_sub(n);
+            hits.drain(..drop);
+        }
+        hits
+    }
 }
 
 /// Result of a successful [`AuditLog::verify`].
@@ -327,43 +351,72 @@ impl AuditLog {
     /// Verifies the existing chain first and refuses to extend a broken one
     /// (an edit, a torn write), so tampering is never papered over.
     pub fn append(&self, entry: Entry) -> Result<Sealed, AuditError> {
-        entry.validate()?;
+        let (mut sealed, anchored) = self.write_if(vec![entry], || true)?;
+        anchored?;
+        sealed
+            .pop()
+            .ok_or_else(|| AuditError::Incomplete("nothing was written".into()))
+    }
+
+    /// Append `entries` together with what they are about: they are written
+    /// first, then `act` runs, and unless it returns true they are taken out
+    /// again. So if the log is broken or can't be written, `act` never runs.
+    /// An anchor that can't be moved is only a warning by then: the next append
+    /// moves it.
+    pub fn append_if(
+        &self,
+        entries: Vec<Entry>,
+        act: impl FnOnce() -> bool,
+    ) -> Result<(), AuditError> {
+        if let (_, Err(e)) = self.write_if(entries, act)? {
+            eprintln!("yonk: warning: {e}");
+        }
+        Ok(())
+    }
+
+    /// See [`AuditLog::append_if`]. Returns the new records, none if they were
+    /// taken out again, and how moving the anchor went.
+    #[allow(clippy::type_complexity)]
+    fn write_if(
+        &self,
+        entries: Vec<Entry>,
+        act: impl FnOnce() -> bool,
+    ) -> Result<(Vec<Sealed>, Result<(), AuditError>), AuditError> {
+        for entry in &entries {
+            entry.validate()?;
+        }
         if let Some(dir) = self.file.parent() {
             fs::create_dir_all(dir).map_err(io_err(dir))?;
         }
         let _lock = Lock::acquire(&self.file)?;
         // Check the whole chain, not just the tail: never extend a broken log.
-        let (seq, prev) = match self.read_all()?.pop() {
-            None => (0, GENESIS.to_string()),
-            Some(last) => (last.seq + 1, last.hash),
-        };
-        let mut sealed = Sealed {
-            seq,
-            prev,
-            hash: String::new(),
-            entry,
-        };
-        let value =
-            serde_json::to_value(&sealed).map_err(|e| AuditError::Incomplete(e.to_string()))?;
-        sealed.hash = hash_value(&value);
-        let mut line =
-            serde_json::to_string(&sealed).map_err(|e| AuditError::Incomplete(e.to_string()))?;
-        line.push('\n');
+        let records = self.read_all()?;
+        let (sealed, lines) = seal(records.last(), entries)?;
         let mut f = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.file)
             .map_err(io_err(&self.file))?;
-        f.write_all(line.as_bytes())
-            .and_then(|()| f.sync_data())
-            .map_err(io_err(&self.file))?;
+        let before = f.metadata().map_err(io_err(&self.file))?.len();
+        if let Err(e) = f.write_all(lines.as_bytes()).and_then(|()| f.sync_data()) {
+            // A torn line would block every later append.
+            let _ = f.set_len(before);
+            return Err(io_err(&self.file)(e));
+        }
+        if !act() {
+            f.set_len(before)
+                .and_then(|()| f.sync_data())
+                .map_err(io_err(&self.file))?;
+            return Ok((Vec::new(), Ok(())));
+        }
         // Still under the lock, so anchors move in record order. If this
         // fails the record stays (the chain is intact) and the next append
         // anchors again.
-        if let Some(dir) = self.anchor_dir() {
-            write_anchor(dir, &sealed)?;
-        }
-        Ok(sealed)
+        let anchored = match (self.anchor_dir(), sealed.last()) {
+            (Some(dir), Some(last)) => write_anchor(dir, last),
+            _ => Ok(()),
+        };
+        Ok((sealed, anchored))
     }
 
     /// Every record, oldest first, after checking the whole chain and the
@@ -378,7 +431,16 @@ impl AuditLog {
     /// the anchor.
     fn read_checked(&self) -> Result<(Vec<Sealed>, Option<Anchor>), AuditError> {
         let anchor = self.anchor()?;
-        let text = self.read_text()?;
+        let out = self.parse(&self.read_text()?)?;
+        if let Some(a) = &anchor {
+            self.check_anchor(&out, a, ANCHOR_REF)?;
+        }
+        Ok((out, anchor))
+    }
+
+    /// The records of `text`, the content of a log, after checking the whole
+    /// chain.
+    pub(crate) fn parse(&self, text: &str) -> Result<Vec<Sealed>, AuditError> {
         let mut out = Vec::new();
         let mut prev = GENESIS.to_string();
         for (i, line) in text.lines().enumerate() {
@@ -404,10 +466,7 @@ impl AuditLog {
         if !text.is_empty() && !text.ends_with('\n') {
             return Err(self.tampered(out.len(), "last record is truncated"));
         }
-        if let Some(a) = &anchor {
-            self.check_anchor(&out, a)?;
-        }
-        Ok((out, anchor))
+        Ok(out)
     }
 
     /// Check the hash chain end to end, and the anchor.
@@ -438,21 +497,27 @@ impl AuditLog {
     }
 
     /// The record the anchor names must be in the log with the anchored
-    /// hash: a rewritten or truncated log breaks this.
-    fn check_anchor(&self, records: &[Sealed], a: &Anchor) -> Result<(), AuditError> {
+    /// hash: a rewritten or truncated log breaks this. `place` is where the
+    /// anchor is.
+    pub(crate) fn check_anchor(
+        &self,
+        records: &[Sealed],
+        a: &Anchor,
+        place: &str,
+    ) -> Result<(), AuditError> {
         let line = usize::try_from(a.seq).map_or(usize::MAX, |s| s.saturating_add(1));
         match usize::try_from(a.seq).ok().and_then(|i| records.get(i)) {
             Some(r) if r.hash == a.hash => Ok(()),
             Some(_) => Err(self.tampered(
                 line,
                 &format!(
-                    "the hash does not match the one anchored in {ANCHOR_REF}: the log was rewritten"
+                    "the hash does not match the one anchored in {place}: the log was rewritten"
                 ),
             )),
             None => Err(self.tampered(
                 line,
                 &format!(
-                    "the log has {} record(s) but {ANCHOR_REF} anchors record #{}: the log was truncated or replaced",
+                    "the log has {} record(s) but {place} anchors record #{}: the log was truncated or replaced",
                     records.len(),
                     a.seq
                 ),
@@ -463,16 +528,7 @@ impl AuditLog {
     /// Records matching `q`, oldest first. Verifies the chain first: a query
     /// over a tampered log is an error, not a silently wrong answer.
     pub fn query(&self, q: &Query) -> Result<Vec<Sealed>, AuditError> {
-        let mut hits: Vec<Sealed> = self
-            .read_all()?
-            .into_iter()
-            .filter(|r| q.matches(r))
-            .collect();
-        if let Some(n) = q.limit {
-            let drop = hits.len().saturating_sub(n);
-            hits.drain(..drop);
-        }
-        Ok(hits)
+        Ok(q.select(self.read_all()?))
     }
 
     fn read_text(&self) -> Result<String, AuditError> {
@@ -518,13 +574,43 @@ impl AuditLog {
             .map_err(|e| self.tampered(line_no, &format!("not an audit record: {e}")))
     }
 
-    fn tampered(&self, line: usize, reason: &str) -> AuditError {
+    pub(crate) fn tampered(&self, line: usize, reason: &str) -> AuditError {
         AuditError::Tampered {
             path: self.file.clone(),
             line,
             reason: reason.to_string(),
         }
     }
+}
+
+/// Chain `entries` after the record `last`: the records, and their lines as a
+/// log stores them.
+pub(crate) fn seal(
+    last: Option<&Sealed>,
+    entries: Vec<Entry>,
+) -> Result<(Vec<Sealed>, String), AuditError> {
+    let incomplete = |e: serde_json::Error| AuditError::Incomplete(e.to_string());
+    let (mut seq, mut prev) = match last {
+        None => (0, GENESIS.to_string()),
+        Some(last) => (last.seq + 1, last.hash.clone()),
+    };
+    let (mut records, mut lines) = (Vec::with_capacity(entries.len()), String::new());
+    for entry in entries {
+        entry.validate()?;
+        let mut sealed = Sealed {
+            seq,
+            prev,
+            hash: String::new(),
+            entry,
+        };
+        sealed.hash = hash_value(&serde_json::to_value(&sealed).map_err(incomplete)?);
+        lines.push_str(&serde_json::to_string(&sealed).map_err(incomplete)?);
+        lines.push('\n');
+        seq += 1;
+        prev = sealed.hash.clone();
+        records.push(sealed);
+    }
+    Ok((records, lines))
 }
 
 /// `git --git-dir <dir> <args>` with `stdin`; stdout, trimmed. Variables
@@ -571,7 +657,7 @@ fn git(dir: &Path, args: &[&str], stdin: Option<&str>) -> Result<String, AuditEr
 
 /// Point [`ANCHOR_REF`] at a blob naming `r` as the head.
 fn write_anchor(dir: &Path, r: &Sealed) -> Result<(), AuditError> {
-    let body = format!("{ANCHOR_MAGIC}\nseq {}\nhead {}\n", r.seq, r.hash);
+    let body = anchor_text(r);
     let oid = git(dir, &["hash-object", "-w", "--stdin"], Some(&body))?;
     git(
         dir,
@@ -600,7 +686,12 @@ fn read_anchor(dir: &Path) -> Result<Option<Anchor>, AuditError> {
         .ok_or_else(|| AuditError::Anchor(format!("malformed anchor blob {oid}")))
 }
 
-fn parse_anchor(body: &str) -> Option<Anchor> {
+/// What names `r` as the head of a log; [`parse_anchor`] reads it.
+pub(crate) fn anchor_text(r: &Sealed) -> String {
+    format!("{ANCHOR_MAGIC}\nseq {}\nhead {}\n", r.seq, r.hash)
+}
+
+pub(crate) fn parse_anchor(body: &str) -> Option<Anchor> {
     let mut lines = body.lines();
     if lines.next()? != ANCHOR_MAGIC {
         return None;
@@ -611,11 +702,16 @@ fn parse_anchor(body: &str) -> Option<Anchor> {
     hex.then_some(Anchor { seq, hash })
 }
 
+/// SHA-256 (hex) of `text`.
+pub(crate) fn hash_text(text: &str) -> String {
+    hex(&sha256(text.as_bytes()))
+}
+
 /// SHA-256 (hex) of the canonical encoding of `v`.
 fn hash_value(v: &Value) -> String {
     let mut buf = String::new();
     canonical(v, &mut buf);
-    hex(&sha256(buf.as_bytes()))
+    hash_text(&buf)
 }
 
 /// Compact JSON with object keys sorted, independent of serde_json's map
@@ -1348,5 +1444,36 @@ mod tests {
         ] {
             assert_eq!(parse_anchor(&bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn entries_of_what_did_not_happen_are_taken_out_again() {
+        let (_dir, log) = temp_log("append-if");
+        log.append(landing("a", 1)).unwrap();
+        let before = fs::read(log.path()).unwrap();
+        let two = || vec![landing("b", 2), landing("c", 3)];
+        let mut ran = false;
+        log.append_if(two(), || {
+            // Written first: from here on nothing can fail but the act.
+            ran = log.read_all().unwrap().len() == 3;
+            false
+        })
+        .unwrap();
+        assert!(ran);
+        assert_eq!(fs::read(log.path()).unwrap(), before);
+
+        log.append_if(two(), || true).unwrap();
+        let all = log.read_all().unwrap();
+        let agents: Vec<&str> = all.iter().map(|r| r.entry.agent.as_str()).collect();
+        assert_eq!(agents, ["a", "b", "c"]);
+
+        // On a broken log, or with a bad entry, the act never runs.
+        let never = || -> bool { panic!("it ran") };
+        let mut bad = landing("d", 4);
+        bad.target.clear();
+        assert!(log.append_if(vec![bad], never).is_err());
+        let text = fs::read_to_string(log.path()).unwrap();
+        fs::write(log.path(), text.replace("\"a\"", "\"x\"")).unwrap();
+        assert!(log.append_if(two(), never).is_err());
     }
 }

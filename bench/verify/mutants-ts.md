@@ -11,8 +11,9 @@ because of the bug and that the tool would not have run.
 - core (Vue): both missed 0 of 2,623.
 - trpc: no result. The run does not fit our time limit (see "trpc" below).
 
-All 550 have one cause: Yonk cannot parse `class ApolloServer<in out TContext>`.
-It is not fixed here.
+All 550 had one cause: Yonk could not parse `class ApolloServer<in out TContext>`.
+It is fixed since, and the table below is still the run before the fix (see
+"Fixed since").
 
 **Test files skipped**
 
@@ -100,7 +101,7 @@ through `ApolloServer.ts` to the tests. It still finds tests that reach the
 code another way, so it reports a normal selection and does not fall back to
 the full suite. Nothing in the output warns of the gap.
 
-Checked with Yonk built from this branch (its base is `3eaf03b1`), on the pinned
+Checked at the time with Yonk built from the benchmark's branch (its base is `3eaf03b1`), on the pinned
 apollo-server commit:
 
 - All nine bugs miss the same number of tests as recorded.
@@ -133,7 +134,8 @@ import { f } from './dep'
 test('f', () => { expect(f()).toBe(1) })
 ```
 
-Commit it, make `f` return 2, and run `yonk verify --base HEAD --json`:
+Commit it, make `f` return 2, and run `yonk verify --base HEAD --json`. Before
+the fix:
 
 | `server.ts` | `mode` | `tests` |
 |---|---|---|
@@ -144,23 +146,39 @@ Both tests fail, so the first selection misses one. `dep.test.ts` is needed to
 show it: without it nothing is selected, and Yonk runs the full suite with the
 reason "changed code reaches no test".
 
+## Fixed since
+
+December 2026, after the run above:
+
+- `in`, `out` and `in out` on type parameters parse. `yonk verify` blanks the
+  words before reading such a file; `yonk merge` reads it as before.
+- A file `yonk verify` cannot parse, in any language, may use anything it names:
+  what it imports and, in Python, Rust and Java, each symbol and file whose
+  name its text holds (in Go, the symbols of its own and imported packages). A file it cannot read at all depends on every file
+  of its language. These guesses only add tests: a change that reaches tests
+  through them alone runs the whole suite.
+
+The 40 apollo-server bugs were selected again on the same commit. Only the
+selections were run: the failing tests are those recorded above.
+
+| Yonk | Missed failing tests | Bugs with a miss | Test files selected, mean |
+|---|---:|---:|---:|
+| before | 550 of 2,405 | 9 | 15.2 |
+| after | 0 of 2,405 | 0 | 31.1 |
+
+The fixture below now selects both tests.
+
 ## Limits
 
 - These are 40 bugs in each of two repos. No misses in core does not mean none
   elsewhere.
-- An unparsed file hides links in any repo. How often other syntax the grammar
-  lacks does the same was not measured.
+- An unparsed file's links are now guessed from its text. A computed import in
+  it is still not followed, as in any file.
 
 ## Follow-ups
 
-Both still need filing as beads.
+Still needs filing as a bead.
 
-- **P1: `yonk verify` skips failing tests when a file on the path does not
-  parse.** A TypeScript class with `in` or `out` on a type parameter makes the
-  whole file unparsable, and tests that reach changed code only through it are
-  left out without a warning. Use the fixture above. Parse the annotations, and
-  run the full suite whenever a file that could link the change to a test does
-  not parse.
 - **P2: save seeded-bug results within a repo, then run trpc.** `mutants.py`
   saves only finished repos. Save the clean runs and each bug as they finish,
   so that a long repo can run in parts.

@@ -40,6 +40,8 @@ fn warn_cleanup(result: Result<()>) {
     }
 }
 
+// The parallel methods are left at their defaults on purpose: runs started by
+// the inner backend would skip the environment's smoke check.
 impl<B: Backend, E: Environment> Backend for EnvChecked<B, E> {
     fn tip(&mut self) -> queue::Result<String> {
         self.inner.tip()

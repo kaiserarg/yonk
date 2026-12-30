@@ -244,6 +244,9 @@ fn docker_image_builds_from_local_asset() {
     std::fs::create_dir_all(&stage).expect("mkdir");
     copy_exe(&stage.join("yonk"));
     let asset = format!("yonk-{arch}-unknown-linux-gnu.tar.gz");
+    for file in ["LICENSE", "THIRD_PARTY_LICENSES.txt"] {
+        std::fs::write(stage.join(file), "licences\n").expect("write a licence");
+    }
     let sh = |script: &str| {
         let out = Command::new("sh")
             .args(["-c", script])
@@ -259,7 +262,7 @@ fn docker_image_builds_from_local_asset() {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     sh(&format!(
-        "tar -C stage -czf {asset} yonk && sha256sum {asset} > SHA256SUMS && rm -r stage"
+        "tar -C stage -czf {asset} yonk LICENSE THIRD_PARTY_LICENSES.txt && sha256sum {asset} > SHA256SUMS && rm -r stage"
     ));
     let tag = format!("yonk-test:{}", std::process::id());
     let base = std::env::var("YONK_DOCKER_BASE").unwrap_or_else(|_| "debian:bookworm-slim".into());
@@ -270,6 +273,9 @@ fn docker_image_builds_from_local_asset() {
     ));
     let version = sh(&format!("docker run --rm {tag} --version"));
     let git = sh(&format!("docker run --rm --entrypoint git {tag} --version"));
+    sh(&format!(
+        "docker run --rm --entrypoint sh {tag} -c 'test -s /usr/share/doc/yonk/LICENSE && test -s /usr/share/doc/yonk/THIRD_PARTY_LICENSES.txt'"
+    ));
     let _ = Command::new("docker").args(["rmi", "-f", &tag]).output();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(

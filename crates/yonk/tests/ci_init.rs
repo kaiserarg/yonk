@@ -391,7 +391,7 @@ fn ci_init_writes_valid_workflow() {
         );
         assert!(shown[1].starts_with("git fetch "), "{name}: {shown:?}");
         assert_eq!(shown[2..n - 2], **toolchain, "{name}");
-        assert_eq!(shown[n - 2], "kaiserarg/yonk/setup-action@v0", "{name}");
+        assert_eq!(shown[n - 2], "kaiserarg/yonk/setup-action@main", "{name}");
         assert_eq!(shown[n - 1], "yonk ci run --branch=\"$HEAD_REF\"", "{name}");
 
         // PR fields reach a script only through env, and nothing hides a failure.

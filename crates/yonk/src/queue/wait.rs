@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Result};
 use clap::Args;
 use serde_json::json;
+use yonk_core::queue::ci_files::CI_FILES;
 use yonk_core::queue::engine::{Event, State};
 use yonk_core::queue::git::Git;
 use yonk_core::queue::state;
@@ -287,10 +288,15 @@ fn failure_markdown(pr: u64, reason: &str) -> String {
         .max()
         .unwrap_or_default();
     let fence = "`".repeat((longest_run + 1).max(3));
+    // An agent must not look for a way around this one.
+    let next = match reason.starts_with(CI_FILES) {
+        true => "Leave this to a person. Or take the changes to those files out, push, then run",
+        false => "Fix this, push, then run",
+    };
     format!(
         "## #{pr} was ejected from the merge queue\n\n\
          {fence}text\n{}\n{fence}\n\n\
-         Fix this, push, then run `yonk queue enqueue --pr {pr}` and \
+         {next} `yonk queue enqueue --pr {pr}` and \
          `yonk queue wait --pr {pr}` again.\n",
         reason.trim_end()
     )
@@ -333,5 +339,15 @@ mod tests {
             assert!(text.contains(&block), "{reason:?}: {text}");
             assert!(text.contains("`yonk queue wait --pr 7`"), "{text}");
         }
+    }
+
+    #[test]
+    fn changed_ci_files_are_left_to_a_person() {
+        let text = failure_markdown(7, &format!("{CI_FILES}changed: `x`"));
+        assert!(
+            text.contains("\n\nLeave this to a person. Or take"),
+            "{text}"
+        );
+        assert!(!text.contains("Fix this"), "{text}");
     }
 }

@@ -114,6 +114,7 @@ its own merge:
 | `Cargo.lock`, `uv.lock`, `poetry.lock` | Keyed `[[package]]` blocks; a dependency left pointing at a missing or ambiguous package is a conflict | [`toml_lock.rs`](../crates/yonk-core/src/structured/toml_lock.rs), [`blocks.rs`](../crates/yonk-core/src/structured/blocks.rs) |
 | `pnpm-lock.yaml` (v5.4 to v9) | Key by key; each resolved package and each dependency of a project is atomic, and a dependency left pointing at a missing package is a conflict | [`pnpm_lock.rs`](../crates/yonk-core/src/structured/pnpm_lock.rs) |
 | `yarn.lock` (v1 and berry) | Keyed entries, by descriptor line | [`yarn_lock.rs`](../crates/yonk-core/src/structured/yarn_lock.rs) |
+| `bun.lock` (Bun's text lockfile) | Key by key; each package is atomic, `workspaces[""].version` takes the higher version as in `package-lock.json`, and a dependency left missing, pointing at another version, or a package left unused, is a conflict | [`bun_lock.rs`](../crates/yonk-core/src/structured/bun_lock.rs) |
 | `go.sum` | Set of `module version hash` lines; one module version with two hashes is a conflict | [`go_sum.rs`](../crates/yonk-core/src/structured/go_sum.rs) |
 | `go.mod` | Keyed directives (`require` by module path, `replace`, `exclude`, `retract`); new entries go where `go mod tidy` puts them; two different versions of one module are a conflict | [`go_mod.rs`](../crates/yonk-core/src/structured/go_mod.rs) |
 | `pom.xml` (Maven), `*.csproj`, `*.fsproj`, `*.vbproj`, `Directory.Packages.props` (.NET) | Only the dependency lists: `<dependencies>` keyed by `groupId:artifactId:type:classifier`, `<ItemGroup>` of `<PackageReference>` (or `<PackageVersion>` in `Directory.Packages.props`) keyed by `Include` (case-insensitive) or `Update` plus `Condition`; entries merge as a keyed set, two versions of one artifact are a conflict, and the rest of the file is line merged | [`xml_deps.rs`](../crates/yonk-core/src/structured/xml_deps.rs) |
@@ -332,7 +333,15 @@ Then the entity conflict stands (`entity_caught` and `git_clean` in
 
 Where stand-alone comments look alike (the same first line), Myers can pair
 them wrongly, so a clean `git merge-file` result is replaced by `git merge`'s
-histogram result, or refused if histogram conflicts (`agreed_clean`).
+histogram result, or refused if histogram conflicts (`agreed_clean`). A clean
+result is also refused when it puts something in the wrong place (`misplaced`
+in [`merge/comments.rs`](../crates/yonk-core/src/merge/comments.rs)). The
+file's opening comment starts with the same line on both sides whenever both
+edit further down, so it is left out of that check when the result is certain:
+both sides only reworded lines in place, never the same line or neighbouring
+ones, the result has both edits, and the opening comment can't be mistaken for
+another: none of its lines (bare comment markers and rules aside) occurs
+anywhere else in any version or in the result.
 
 On the [2026-12-12 benchmark](BENCHMARK.md#2026-12-12-five-repos-after-never-worse-than-git-bead-yonk-9h9)
 of 1,500 real merges in five repositories, Yonk added no conflict that Git did

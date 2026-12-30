@@ -7,6 +7,9 @@
 #       `yonk bench --driver CMD` (bench/external.rs placeholders:
 #       %O %A %B %P %L). Exits 0 when the tool is found, 3 with a one-line
 #       note on stdout when it is not installed, 2 on a bad argument.
+#   bench/tools.sh driver-timeout TOOL [--weave PATH] [--mergiraf PATH]
+#       Print the `yonk bench --driver-timeout` seconds TOOL's run needs, or
+#       nothing when the default will do. Same exit statuses as `driver`.
 #   bench/tools.sh version TOOL [--weave PATH] [--mergiraf PATH]
 #       Print the tool's `--version` line (or "unknown").
 #   bench/tools.sh install mergiraf [--root DIR]
@@ -42,11 +45,16 @@
 # Driver lines (from each tool's own git setup instructions, minus the
 # placeholders `yonk bench --driver` does not expand, %S %X %Y, which only
 # label conflict markers):
-#   mergiraf merge --git %O %A %B -p %P -l %L
+#   mergiraf merge --git %O %A %B -p %P -l %L --timeout 60000
+#
+# Mergiraf stops a structured merge after 10 s by default and returns git's
+# line merge, so its result would depend on how busy the machine is. The bench
+# gives it 60 s (`--timeout` is in milliseconds), and `yonk bench` 90 s, so
+# Mergiraf's own limit is the one that is reached.
 #   weave-driver %O %A %B %L %P
 set -euo pipefail
 
-usage() { sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; }
 
 [ $# -ge 2 ] || { usage >&2; exit 2; }
 cmd="$1" tool="$2"
@@ -62,6 +70,9 @@ while [ $# -gt 0 ]; do
 done
 
 MERGIRAF_PIN=0.20.0
+MERGIRAF_TIMEOUT_SECS=60
+# `yonk bench`'s own per-file limit for mergiraf: longer than mergiraf's.
+MERGIRAF_DRIVER_TIMEOUT_SECS=90
 
 # `install mergiraf`: see the usage above. Progress goes to stderr; stdout
 # is the installed binary's path only.
@@ -149,7 +160,12 @@ case "$cmd" in
     case "$tool" in
       git|yonk) ;;
       weave) echo "$(q "$bin") %O %A %B %L %P" ;;
-      mergiraf) echo "$(q "$bin") merge --git %O %A %B -p %P -l %L" ;;
+      mergiraf) echo "$(q "$bin") merge --git %O %A %B -p %P -l %L --timeout $((MERGIRAF_TIMEOUT_SECS * 1000))" ;;
+    esac
+    ;;
+  driver-timeout)
+    case "$tool" in
+      mergiraf) echo "$MERGIRAF_DRIVER_TIMEOUT_SECS" ;;
     esac
     ;;
   version)
@@ -159,5 +175,5 @@ case "$cmd" in
       *) v="$("$bin" --version 2>/dev/null | head -n 1)" || v=""; echo "${v:-unknown}" ;;
     esac
     ;;
-  *) echo "tools.sh: unknown command: $cmd (driver, version or install)" >&2; exit 2 ;;
+  *) echo "tools.sh: unknown command: $cmd (driver, driver-timeout, version or install)" >&2; exit 2 ;;
 esac

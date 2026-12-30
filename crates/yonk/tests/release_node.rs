@@ -248,6 +248,14 @@ fn node_npm_publishes(tag: &str, addons: &[String]) -> Option<Result<Vec<String>
     assert!(copy.success());
     // stage.mjs (imported by stage-node.mjs) reads the workspace version.
     std::fs::copy(repo_root().join("Cargo.toml"), work.join("Cargo.toml")).unwrap();
+    // Our licence, and what the step before staging writes.
+    std::fs::copy(repo_root().join("LICENSE"), work.join("LICENSE")).unwrap();
+    std::fs::create_dir_all(work.join("npm-node-licences")).unwrap();
+    std::fs::write(
+        work.join("npm-node-licences/THIRD_PARTY_LICENSES.txt"),
+        "licences\n",
+    )
+    .unwrap();
     for key in addons {
         std::fs::write(work.join(format!("node-addon/yonk.{key}.node")), key).unwrap();
     }
@@ -378,11 +386,7 @@ fn node_npm_refuses_a_missing_addon() {
 #[test]
 fn releasing_doc_describes_the_node_jobs() {
     let doc = read("docs/RELEASING.md");
-    for needle in [
-        "`node-build`",
-        "`node-npm`",
-        "`yonk-node` last",
-    ] {
+    for needle in ["`node-build`", "`node-npm`", "`yonk-node` last"] {
         assert!(doc.contains(needle), "docs/RELEASING.md lacks `{needle}`");
     }
     assert!(!read("npm/README.md").contains("No release job publishes them yet"));

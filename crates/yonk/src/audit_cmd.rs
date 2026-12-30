@@ -9,13 +9,17 @@
 //!   naming the first bad record, when it is broken. It also checks the
 //!   head anchored outside the log in the git ref `refs/yonk/audit-head`
 //!   (bead yonk-ocuk), so a full rewrite of the file is caught too.
+//! - `--remote NAME` reads the log `yonk queue run --remote NAME --record`
+//!   keeps in the ref `refs/yonk/audit` there ([`yonk_core::queue::audit_ref`]).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
-use yonk_core::audit::{AuditError, AuditLog, EventKind, Query, Sealed, ANCHOR_REF};
+use yonk_core::audit::{AuditError, AuditLog, EventKind, Query, Sealed, VerifyReport, ANCHOR_REF};
+use yonk_core::queue::audit_ref::{RefLog, AUDIT_REF};
+use yonk_core::queue::git::Git;
 
 #[derive(Args, Debug)]
 #[command(args_conflicts_with_subcommands = true)]
@@ -57,8 +61,11 @@ pub struct ListArgs {
     #[arg(long)]
     pub json: bool,
     /// Read this log file instead of the repo's `<git-common-dir>/yonk/audit.jsonl`.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", conflicts_with = "remote")]
     pub log: Option<PathBuf>,
+    /// Read the log that `yonk queue run --record` keeps on this remote, in `refs/yonk/audit`.
+    #[arg(long, value_name = "REMOTE")]
+    pub remote: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -67,8 +74,12 @@ pub struct VerifyArgs {
     #[arg(long)]
     pub json: bool,
     /// Verify this log file instead of the repo's `<git-common-dir>/yonk/audit.jsonl`.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", conflicts_with = "remote")]
     pub log: Option<PathBuf>,
+    /// Verify the log that `yonk queue run --record` keeps on this remote, in `refs/yonk/audit`,
+    /// also against its history and what this clone saw there before.
+    #[arg(long, value_name = "REMOTE")]
+    pub remote: Option<String>,
 }
 
 fn parse_kind(s: &str) -> std::result::Result<EventKind, String> {
@@ -104,6 +115,51 @@ fn open_log(explicit: Option<PathBuf>) -> Result<AuditLog> {
     Ok(AuditLog::for_git_dir(&dir))
 }
 
+/// The log to read: a file, or the one on a remote.
+enum Source {
+    File(AuditLog),
+    Remote(Git, String),
+}
+
+impl Source {
+    fn open(file: Option<PathBuf>, remote: Option<String>) -> Result<Source> {
+        let Some(remote) = remote else {
+            return Ok(Source::File(open_log(file)?));
+        };
+        let repo = std::env::current_dir().context("reading current directory")?;
+        Ok(Source::Remote(Git { repo }, remote))
+    }
+
+    fn place(&self) -> String {
+        match self {
+            Source::File(log) => log.path().display().to_string(),
+            Source::Remote(git, remote) => RefLog::new(git, remote).place(),
+        }
+    }
+
+    fn query(&self, q: &Query) -> std::result::Result<Vec<Sealed>, AuditError> {
+        match self {
+            Source::File(log) => log.query(q),
+            Source::Remote(git, remote) => RefLog::new(git, remote).query(q),
+        }
+    }
+
+    fn verify(&self) -> std::result::Result<VerifyReport, AuditError> {
+        match self {
+            Source::File(log) => log.verify(),
+            Source::Remote(git, remote) => RefLog::new(git, remote).verify(),
+        }
+    }
+
+    /// The ref that anchors the log.
+    fn anchor_ref(&self) -> &'static str {
+        match self {
+            Source::File(_) => ANCHOR_REF,
+            Source::Remote(..) => AUDIT_REF,
+        }
+    }
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -123,7 +179,7 @@ fn list(args: ListArgs) -> Result<ExitCode> {
         .as_deref()
         .map(|s| parse_time(s, now).with_context(|| format!("bad --until `{s}`")))
         .transpose()?;
-    let log = open_log(args.log)?;
+    let log = Source::open(args.log, args.remote)?;
     let q = Query {
         kind: args.kind,
         agent: args.agent,
@@ -131,9 +187,11 @@ fn list(args: ListArgs) -> Result<ExitCode> {
         until,
         ..Query::default()
     };
-    let mut hits: Vec<Sealed> = log
-        .query(&q)
-        .map_err(|e| anyhow::anyhow!("{e} (run `yonk audit verify` for details)"))?;
+    let mut hits: Vec<Sealed> = log.query(&q).map_err(|e| match e {
+        // Not about what the log holds: its cause says more.
+        e @ AuditError::Ref(..) => anyhow::Error::from(e),
+        e => anyhow::anyhow!("{e} (run `yonk audit verify` for details)"),
+    })?;
     if let Some(p) = args.path.as_deref() {
         hits.retain(|r| r.entry.files.iter().any(|f| path_matches(f, p)));
     }
@@ -150,7 +208,7 @@ fn list(args: ListArgs) -> Result<ExitCode> {
         );
         println!("{}", serde_json::to_string_pretty(&doc)?);
     } else if hits.is_empty() {
-        println!("no audit records match ({})", log.path().display());
+        println!("no audit records match ({})", log.place());
     } else {
         let mut out = String::new();
         for r in &hits {
@@ -196,6 +254,9 @@ fn render_record(r: &Sealed, out: &mut String) {
     if !e.branch.is_empty() || !e.target.is_empty() {
         let _ = write!(out, "  {} -> {}", e.branch, e.target);
     }
+    if let Some(pr) = e.pr {
+        let _ = write!(out, "  #{pr}");
+    }
     if !e.commit.is_empty() {
         let _ = write!(out, "  {}", e.commit);
     }
@@ -223,23 +284,27 @@ fn render_record(r: &Sealed, out: &mut String) {
     if !e.policies.is_empty() {
         let _ = writeln!(out, "      policies: {}", e.policies.join(", "));
     }
+    if !e.approved_by.is_empty() {
+        let _ = writeln!(out, "      approved: {}", e.approved_by.join(", "));
+    }
     if !e.note.is_empty() {
         let _ = writeln!(out, "      note:     {}", e.note);
     }
 }
 
 fn verify(args: VerifyArgs) -> Result<ExitCode> {
-    let log = open_log(args.log)?;
+    let log = Source::open(args.log, args.remote)?;
+    let anchor_ref = log.anchor_ref();
     match log.verify() {
         Ok(report) => {
             let anchor = report
                 .anchor
                 .as_ref()
-                .map(|a| serde_json::json!({ "ref": ANCHOR_REF, "seq": a.seq, "hash": a.hash }));
+                .map(|a| serde_json::json!({ "ref": anchor_ref, "seq": a.seq, "hash": a.hash }));
             if args.json {
                 let v = serde_json::json!({
                     "ok": true,
-                    "log": log.path().display().to_string(),
+                    "log": log.place(),
                     "records": report.records,
                     "head": report.head,
                     "anchor": anchor,
@@ -251,10 +316,10 @@ fn verify(args: VerifyArgs) -> Result<ExitCode> {
                     "audit log OK: {} record(s), head {} ({})",
                     report.records,
                     report.head,
-                    log.path().display()
+                    log.place()
                 );
                 match &report.anchor {
-                    Some(a) => println!("anchored in {ANCHOR_REF} at record #{}", a.seq),
+                    Some(a) => println!("anchored in {anchor_ref} at record #{}", a.seq),
                     None if report.records > 0 => println!(
                         "not anchored: no {ANCHOR_REF} (an older log, or --log); a full \
                          rewrite of the file would go unnoticed"

@@ -240,7 +240,8 @@ fn every_number_of_a_busy_queue() {
         "landed": {"pull_requests": 6, "batches": 5, "after_retry": 1},
         "sent_back": {
             "total": 2, "conflict": 1, "check": 0, "quick": 0, "tests": 1,
-            "other": 0, "unknown": 0,
+            "ci_files": 0,
+            "other": 0, "unknown": 0, "policy": 0,
         },
         "main_held": {"seconds": 1800, "at_least": false},
         "queued_to_landed": {"median_seconds": 750, "longest_seconds": 2400, "unknown": 0},

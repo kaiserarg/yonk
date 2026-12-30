@@ -236,6 +236,7 @@ mod tests {
                 test_cmd: cmd.into(),
                 yonk: "false".into(),
                 strict_check: None,
+                slots: Default::default(),
             };
             let (verdict, _) = backend.test_report(&tip, &tip, &[], timeout).unwrap();
             let Verdict::Fail(reason) = verdict else {

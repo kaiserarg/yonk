@@ -2,6 +2,7 @@
 tools. No network: python3 -m unittest discover -s bench/runs"""
 
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -55,6 +56,20 @@ class Replay(unittest.TestCase):
         self.assertEqual((got["path"], got["left"]), ("a.py", ["weave"]))
         self.assertEqual(got["sha256"], {"yonk": hashlib.sha256(b"x = 5\n").hexdigest()})
         self.assertEqual(conflicts.replay(self.repo, self.work, self.entry(self.base), drivers, setup), [])
+
+
+class Verdicts(unittest.TestCase):
+    def test_every_unread_result_has_a_verdict_on_the_same_bytes(self):
+        run = os.path.join(HERE, "20261230T043347Z-agent-conflicts-19-repos")
+        with open(os.path.join(run, "unread.json")) as f:
+            unread = json.load(f)
+        with open(os.path.join(run, "checks.json")) as f:
+            checks = json.load(f)
+        key = lambda x: (x["repo"], x["merge"], x["path"], x["result_sha256"])
+        self.assertEqual([key(c) for c in checks], [key(u) for u in unread])
+        for c in checks:
+            self.assertIn(c["verdict"], ("right", "wrong", "unsure"))
+            self.assertTrue(c["reason"])
 
 
 if __name__ == "__main__":

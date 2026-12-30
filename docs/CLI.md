@@ -2,6 +2,8 @@
 
 <!-- Generated from `yonk --help` by crates/yonk/tests/cli_docs.rs. Do not edit by hand; regenerate with: UPDATE_CLI_DOCS=1 cargo test -p yonk --test cli_docs -->
 
+This describes `main`, which can be ahead of the last release; `yonk --version` tells you yours.
+
 Agent-native semantic merge: merges code function by function so parallel AI agents stop hitting false conflicts.
 
 ```text
@@ -114,7 +116,7 @@ Options:
 - [`yonk ci init`](#yonk-ci-init): Write a starting pipeline to .yonk/ci.toml
 - [`yonk ci plan`](#yonk-ci-plan): Print the pipeline of .yonk/ci.toml
 - [`yonk ci run`](#yonk-ci-run): Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
-- [`yonk ci savings`](#yonk-ci-savings): From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`
+- [`yonk ci savings`](#yonk-ci-savings): From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, what running them less often saves, and how many runs and minutes each landed pull request took. Changes nothing; needs `gh`
 - [`yonk queue`](#yonk-queue): Merge queue: batch non-overlapping PRs, test the merge, land it
 - [`yonk queue init`](#yonk-queue-init): Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops
 - [`yonk queue enqueue`](#yonk-queue-enqueue): Add a PR to the queue (again, after a new push: it goes to the back)
@@ -1191,6 +1193,7 @@ Options:
       --limit <N>                  Keep only the newest N matches
       --json                       Print one `yonk/audit` JSON document: the stored records, hashes included, under `records`
       --log <FILE>                 Read this log file instead of the repo's `<git-common-dir>/yonk/audit.jsonl`
+      --remote <REMOTE>            Read the log that `yonk queue run --record` keeps on this remote, in `refs/yonk/audit`
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
@@ -1214,6 +1217,7 @@ Options:
       --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
       --json                       Print the result as JSON
       --log <FILE>                 Verify this log file instead of the repo's `<git-common-dir>/yonk/audit.jsonl`
+      --remote <REMOTE>            Verify the log that `yonk queue run --record` keeps on this remote, in `refs/yonk/audit`, also against its history and what this clone saw there before
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
@@ -1265,6 +1269,8 @@ Options:
       --actor <ACTOR>              Who made the change [default: agent] [possible values: agent, human, bot]
       --action <ACTION>            What the actor is doing [default: merge] [possible values: merge, push]
       --config <FILE>              Read the policy from this file instead of `.yonk/policy.json` on `--base`
+      --history <N>                Judge the last N changes that landed on `--base` (first parents) with one policy, and count what it would have allowed, denied or sent to review, for each rule. Exits 0 whatever it finds
+      --agent-authors <GLOB>       With `--history`: a change is an agent's when its author, or a `Co-authored-by` line, matches this glob (`*` and `?`, any case; the name, the email or `Name <email>`), else a human's. Can be repeated
       --json                       Print the decision as JSON
       --repo <DIR>                 Repository to check (default: the current directory) [default: .]
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
@@ -1290,7 +1296,7 @@ Commands:
   init     Write a starting pipeline to .yonk/ci.toml
   plan     Print the pipeline of .yonk/ci.toml
   run      Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
-  savings  From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`
+  savings  From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, what running them less often saves, and how many runs and minutes each landed pull request took. Changes nothing; needs `gh`
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1385,7 +1391,7 @@ yonk ci run --help
 
 ## `yonk ci savings`
 
-From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, and what running them less often saves. Changes nothing; needs `gh`
+From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, what running them less often saves, and how many runs and minutes each landed pull request took. Changes nothing; needs `gh`
 
 ```text
 Usage: yonk ci savings [OPTIONS]
@@ -1396,8 +1402,9 @@ Options:
       --days <N>                   How many days of runs to read [default: 14]
       --every <HOURS>              Hours between runs of the workflows that catch almost nothing: 1, 2, 3, 4, 6, 8, 12 or 24 [default: 6]
       --sample <N>                 Runs per workflow whose jobs are read to work out its cost [default: 40]
-      --from <FILE>                Read the history from a file written by --save instead of GitHub
+      --before <YYYY-MM-DD>        Compare the pull requests that landed before this day (UTC) with those from it on
       --repo <DIR>                 The repository (default: the current directory)
+      --from <FILE>                Read the history from a file written by --save instead of GitHub
       --save <FILE>                Also write the history to a file
       --json                       Print one `yonk/ci-savings` JSON document (see `schemas/ci-savings.schema.json`)
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
@@ -1485,6 +1492,8 @@ Options:
       --head <HEAD>                The PR's head commit [default: HEAD]
       --front                      For an urgent PR: put it ahead of the queued PRs and of the halves of a split batch, to be built next, with the same tests. The batch being tested is not interrupted, and urgent PRs keep their order of arrival
       --title <TITLE>              The PR's title, for its commit with `run --method squash` [default: the subject of its first commit]
+      --actor <ACTOR>              Who made the change, for the rules of `.yonk/policy.json`. The queue takes your word for it [default: agent] [possible values: agent, human, bot]
+      --by <NAME>                  Who queues it, such as a login, for the entries of `run --record`. The queue takes your word for it [default: only what `--actor` says]
   -C, --repo <REPO>                The repository (default: the current directory)
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
       --main <MAIN>                The branch PRs land on [default: main]
@@ -1618,16 +1627,23 @@ Options:
       --test-cmd <TEST_CMD>        Shell command that tests a candidate, run in a worktree of it with `YONK_QUEUE_BASE` (the main it was built on), `YONK_QUEUE_CANDIDATE` and `YONK_QUEUE_PRS` set [default: yonk verify --base "$YONK_QUEUE_BASE"]
       --quick-cmd <CMD>            Shell command for a quick check, such as `npm run typecheck`, run like the test command: on each PR alone on main before it joins a batch, and on the batch before its tests. A PR that fails it is ejected without a full test run. `--retries` and `--test-timeout` apply to it too [default: no quick check]
       --retries <N>                Test a PR that failed on its own up to this many more times before ejecting it; if a run passes, it lands and is reported as flaky [default: 1]
-      --test-timeout <SECS>        Stop the test command and everything it started after this many seconds; the run counts as failed [default: no limit]. With a limit, Ctrl-C stops the queue but not a test command that is running
+      --test-timeout <SECS>        Stop the test command and everything it started after this many seconds; the run counts as failed [default: no limit]. With a limit, Ctrl-C stops the queue but not a test command that is running, except with `--parallel`, where it stops them all
       --max-batch <MAX_BATCH>      Most PRs in one batch [default: 8]
-      --max-steps <MAX_STEPS>      Stop after this many steps (builds), even if PRs remain [default: 100]
-      --once                       Run one step only
+      --max-steps <MAX_STEPS>      Stop after this many steps (builds), even if PRs remain. With `--parallel`, every batch that is started counts, also one that is cancelled later [default: 100]
+      --parallel <N>               Test up to N batches at once, each built on the one before it, so that it lands with no rebuild if that one passes; if it fails, the later runs are thrown away. The test commands run side by side on this machine, each with `YONK_QUEUE_SLOT` (0 to N-1): give them their own ports, databases and build directories. Suggested: at most 4. `--once` and `--watch-only` test one batch at a time [default: 1]
+      --adaptive-batch             Make batches, and with `--parallel` the number tested at once, smaller while pull requests often fail their tests: from the last 20 that landed or failed them. `--max-batch` and `--parallel` stay the ceilings
   -C, --repo <REPO>                The repository (default: the current directory)
-      --method <METHOD>            How PRs land: `merge` keeps their commits under one merge commit each; `squash` puts one commit per PR on main, with its title, number and `Co-authored-by` lines. The tests run on those commits [default: merge] [possible values: merge, squash]
+      --once                       Run one step only
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
-      --strict-check               Eject PRs that `yonk check` finds would break main
       --main <MAIN>                The branch PRs land on [default: main]
+      --method <METHOD>            How PRs land: `merge` keeps their commits under one merge commit each; `squash` puts one commit per PR on main, with its title, number and `Co-authored-by` lines. The tests run on those commits [default: merge] [possible values: merge, squash]
+      --ci-changes <CI_CHANGES>    What to do with a PR that changes files in `.github/workflows/` or `.github/actions/`, so that a workflow testing it would run in the PR's own version. `allow` lands it like any other and says so; `send-back` ejects it before any test, for a person to land by hand, also when the files can't be compared with main's [default: allow] [possible values: allow, send-back]
+      --strict-check               Eject PRs that `yonk check` finds would break main
       --watch-only                 Try the queue: build and test as usual, and print what would land and what would be sent back, and why. Main, the queue and the pull requests stay as they are. The test commands do run
+      --fix-command <CMD>          Shell command, such as your coding agent, that may repair a PR sent back for a conflict, a finding or failed tests. It runs in a throwaway worktree of the PR's head, with what `status --pr N --json` prints on stdin and `YONK_QUEUE_BASE` set to main. If it exits 0 with new commits, they are pushed to the PR's branch (never forced) and queued again. Once per PR until a person queues it again; not for forks. It runs the PR's code with the rights of this job. Needs `--remote` [default: no repairs]
+      --fix-timeout <SECS>         Stop the fix command and everything it started after this many seconds [default: 900]
+      --report-url <URL>           After each batch, post its result to this address, on a server you choose: commit ids, pull request numbers, the result and times, and no code or logs. It is signed with a GitHub Actions OIDC token for that audience, so it needs `id-token: write`; the test commands don't get that right. A report that fails, or takes over 10 seconds, is a warning and changes nothing. Ignored with `--watch-only`
+      --record                     Write one entry to the audit log for each PR that lands or is sent back: who queued it, the branches, the commit, the files, each check with its result and time, and the policy rules that applied; no code, diff or test output. Without `--remote` it is the log of this repository. With it, the log is in `refs/yonk/audit` there, and is pushed together with main: neither moves without the other. A log that was tampered with stops the run. `yonk audit` reads it. Ignored with `--watch-only`
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments

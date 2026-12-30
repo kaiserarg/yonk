@@ -17,7 +17,7 @@ RUNS = os.path.dirname(HERE)
 sys.path[:0] = [RUNS, os.path.dirname(RUNS)]
 import agent_pairs_replay as pairs  # noqa: E402
 import aggregate  # noqa: E402
-from test_agent_pairs_run import left_out, read, run_dir, section  # noqa: E402
+from test_agent_pairs_run import as_recorded, left_out, read, run_dir, section  # noqa: E402
 
 REPOS = ["calcom/cal.com", "airbytehq/airbyte", "temporalio/temporal", "microsoft/typescript-go"]
 # Files git leaves conflicted in the pairs of each repo, by the corpus.
@@ -140,6 +140,7 @@ class FullRunA(unittest.TestCase):
         for d in (got, want):
             d.pop("generated_at")
             d.pop("notes", None)
+        as_recorded(got, want)
         self.assertEqual(got, want)
 
 

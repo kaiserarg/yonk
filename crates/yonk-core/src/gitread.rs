@@ -243,6 +243,17 @@ fn parse(out: &str, submodules: bool) -> Result<Vec<RawEntry>> {
 /// input (it holds a newline or a NUL, or ends in a carriage return): sent as
 /// it is, it would name another object or shift every later reply.
 pub fn cat_blobs<'a>(repo: &Path, ids: &[&'a str]) -> Result<HashMap<&'a str, Option<String>>> {
+    let text = |blob: Option<Vec<u8>>| String::from_utf8(blob?).ok();
+    let blobs = cat_blob_bytes(repo, ids)?;
+    Ok(blobs.into_iter().map(|(id, b)| (id, text(b))).collect())
+}
+
+/// [`cat_blobs`], with each blob as it is: `None` only if it is missing, not a
+/// blob, or has a name git can't read back.
+pub(crate) fn cat_blob_bytes<'a>(
+    repo: &Path,
+    ids: &[&'a str],
+) -> Result<HashMap<&'a str, Option<Vec<u8>>>> {
     let mut map = HashMap::with_capacity(ids.len());
     let mut sent = Vec::with_capacity(ids.len());
     for &id in ids {
@@ -303,10 +314,7 @@ pub fn cat_blobs<'a>(repo: &Path, ids: &[&'a str]) -> Result<HashMap<&'a str, Op
         }
         let body = &rest[..size];
         rest = &rest[size + 1..];
-        let text = (kind == "blob")
-            .then(|| std::str::from_utf8(body).ok().map(str::to_string))
-            .flatten();
-        map.insert(id, text);
+        map.insert(id, (kind == "blob").then(|| body.to_vec()));
     }
     Ok(map)
 }
@@ -324,7 +332,7 @@ pub struct TreeFiles<'a> {
 }
 
 /// The `git` arguments that list every path of `rev`'s tree, NUL-terminated.
-fn list_tree_args(rev: &str) -> [&str; 7] {
+pub(crate) fn list_tree_args(rev: &str) -> [&str; 7] {
     [
         "ls-tree",
         "-r",
@@ -337,7 +345,7 @@ fn list_tree_args(rev: &str) -> [&str; 7] {
 }
 
 /// The paths in the output of [`list_tree_args`] whose file name is in `names`.
-fn paths_named(tree: &str, names: &[String]) -> Vec<String> {
+pub(crate) fn paths_named(tree: &str, names: &[String]) -> Vec<String> {
     tree.split_terminator('\0')
         .filter(|p| {
             let file = p.rsplit('/').next().unwrap_or(p);

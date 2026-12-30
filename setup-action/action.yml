@@ -5,15 +5,15 @@ branding:
   icon: git-merge
   color: purple
 
-# Usage: `- uses: kaiserarg/yonk/setup-action@v0`. Docs: setup-action/README.md.
+# Usage: `- uses: kaiserarg/yonk/setup-action@main`. Docs: setup-action/README.md.
 # All logic lives in setup-yonk.sh; inputs reach it through env, never through
 # `${{ }}` interpolated into shell code.
 
 inputs:
   version:
-    description: Yonk version to install, e.g. 0.1.0 or v0.1.0. `latest` resolves the newest release.
+    description: Yonk release to install, or `latest` (the newest stable release; betas are skipped).
     required: false
-    default: latest
+    default: "0.0.1-beta.1"
   setup-driver:
     description: When `true`, run `yonk setup` in the working directory to register the merge driver for that git repository.
     required: false

@@ -477,30 +477,6 @@ fn limits_are_as_documented() {
             ),
             missed: "tests/test_fx.py",
         },
-        Case {
-            name: "parse-error",
-            files: &[
-                ("package.json", "{\"devDependencies\":{\"vitest\":\"*\"}}\n"),
-                ("src/dep.ts", "export function f() { return 1 }\n"),
-                ("src/server.ts", "import { f } from './dep'\nexport class S<in out T> { run() { return f() } }\n"),
-                ("src/s.test.ts", "import { S } from './server'\ntest('s', () => new S().run())\n"),
-                ("src/dep.test.ts", "import { f } from './dep'\ntest('f', () => f())\n"),
-            ],
-            edit: ("src/dep.ts", Some("export function f() { return 2 }\n")),
-            missed: "src/s.test.ts",
-        },
-        Case {
-            name: "java-deleted-class",
-            files: &[
-                ("pom.xml", "<project/>\n"),
-                ("src/main/java/a/Gone.java", "package a;\nclass Gone {\n  static int r() { return 2; }\n}\nclass Other {}\n"),
-                ("src/main/java/a/User.java", "package a;\npublic class User {\n  static int r() { return Gone.r(); }\n}\n"),
-                ("src/test/java/a/UserTest.java", "package a;\nimport org.junit.jupiter.api.Test;\nclass UserTest {\n  @Test void t() { User.r(); }\n}\n"),
-                ("src/test/java/a/OtherTest.java", "package a;\nimport org.junit.jupiter.api.Test;\nclass OtherTest {\n  @Test void t() { new Other(); }\n}\n"),
-            ],
-            edit: ("src/main/java/a/Gone.java", Some("package a;\nclass Other {}\n")),
-            missed: "src/test/java/a/UserTest.java",
-        },
     ];
     for case in cases {
         let report = select(case.name, case.files, &[case.edit]);
@@ -512,4 +488,34 @@ fn limits_are_as_documented() {
             case.name
         );
     }
+}
+
+/// A deleted class breaks the classes of its package that name it, with no
+/// import to say so.
+#[test]
+fn a_deleted_java_class_selects_its_package() {
+    let user = "package a;\npublic class User {\n  static int r() { return Gone.r(); }\n}\n";
+    let test = |name: &str, body: &str| {
+        format!("package a;\nimport org.junit.jupiter.api.Test;\nclass {name} {{\n  @Test void t() {{ {body} }}\n}}\n")
+    };
+    let report = select(
+        "java-deleted-class",
+        &[
+            ("pom.xml", "<project/>\n"),
+            (
+                "src/main/java/a/Gone.java",
+                "package a;\nclass Gone {\n  static int r() { return 2; }\n}\nclass Other {}\n",
+            ),
+            ("src/main/java/a/User.java", user),
+            ("src/test/java/a/DirectTest.java", &test("DirectTest", "Gone.r();")),
+            ("src/test/java/a/FreeTest.java", &test("FreeTest", "assert true;")),
+            ("src/test/java/a/UserTest.java", &test("UserTest", "User.r();")),
+        ],
+        &[("src/main/java/a/Gone.java", Some("package a;\nclass Other {}\n"))],
+    );
+    assert_eq!(report["mode"], "selected", "{report}");
+    assert_eq!(
+        selected(&report),
+        ["src/test/java/a/DirectTest.java", "src/test/java/a/UserTest.java"]
+    );
 }

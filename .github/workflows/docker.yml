@@ -20,6 +20,8 @@ on:
     # Not on every crate change: runner-image.yml builds yonk in a container on main.
     paths:
       - "packaging/docker/**"
+      - ".github/scripts/third_party_licences.py"
+      - ".github/scripts/licence-texts/**"
       - ".github/workflows/docker.yml"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -69,7 +71,9 @@ jobs:
           mkdir -p dist stage
           cp target/release/yonk stage/
           chmod +x stage/yonk
-          tar -C stage -czf dist/yonk-x86_64-unknown-linux-gnu.tar.gz yonk
+          cp LICENSE stage/
+          python3 .github/scripts/third_party_licences.py --out stage/THIRD_PARTY_LICENSES.txt
+          tar -C stage -czf dist/yonk-x86_64-unknown-linux-gnu.tar.gz yonk LICENSE THIRD_PARTY_LICENSES.txt
           (cd dist && sha256sum yonk-*.tar.gz > SHA256SUMS && cat SHA256SUMS)
 
       - name: Build the image
@@ -86,6 +90,8 @@ jobs:
           echo "$got"
           [ "$got" = "yonk $want" ] || { echo "::error::expected 'yonk $want', got '$got'"; exit 1; }
           docker run --rm --entrypoint git yonk:pr --version
+          docker run --rm --entrypoint sh yonk:pr -c \
+            'test -s /usr/share/doc/yonk/LICENSE && test -s /usr/share/doc/yonk/THIRD_PARTY_LICENSES.txt'
           # The documented usage: the current directory mounted at /repo.
           git init -q mounted
           docker run --rm -v "$PWD/mounted:/repo" --entrypoint git yonk:pr status --short

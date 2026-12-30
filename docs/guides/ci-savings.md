@@ -74,6 +74,51 @@ shorter, and the saving smaller.
 If a workflow is a required check, remove it from the branch rules first. Pull
 requests would wait for it forever.
 
+## For each pull request that landed
+
+The second part counts what one landing takes, the number a merge queue should
+bring down. It reads the pull requests merged into the default branch in the
+period and gives, for each of them, the runs and billed minutes
+
+- before landing: on its commits and its branch;
+- on merge queue branches (`gh-readonly-queue/` and `yonk-queue/`);
+- on the main branch after it: pushes of the commit it landed as.
+
+For each it prints the median, the mean and `slow 10%`, the value that 9 in 10
+pull requests are at or under. Then the time from a pull request's last push to
+its landing (told by the first run of its last commit), how many runs were
+started again on the same commit (a re-run, or another run of the workflow for
+the same event, commit and branch, so a workflow that also starts on a label
+counts), how many runs of pushes to main failed, and how many runs match no
+landed pull request: direct pushes and schedules on main, queue branches, and
+work that is open, closed or landed before the period.
+
+From version 0.0.1-beta.2: to see what a change such as a merge queue did,
+split the period at its day:
+
+```bash
+yonk ci savings --days 60 --before 2026-12-01
+```
+
+<!-- needs 0.0.1-beta.2 -->
+
+Both sides are printed side by side. With fewer than 20 landed pull requests on
+a side, it says that they are too few to compare. A difference is not proof that
+the change caused it.
+
+Read these numbers with their limits:
+
+- Runs older than the period are not read, so a pull request opened before it is
+  missing some. The output says how many.
+- When a queue lands several pull requests with one push, its runs on main count
+  for the last one, and a `yonk-queue/` run counts for the pull request whose
+  landed commit it tested, else for none.
+- A run that was started again shows only how its last attempt ended, so a main
+  run that failed and then passed is not counted as failed.
+- Pull requests closed without merging are not landings, also when a bot put
+  their commits on main.
+- A history saved by an older version has no pull requests: save it again.
+
 ## How exact the numbers are
 
 - Every run in the period that passed, failed or was cancelled is counted

@@ -41,7 +41,7 @@
 //! |---|---|---|
 //! | `package.json` dependencies | npm ranges (`^`, `~`, `=`, bare) | resolved, [`pick_higher_npm_range`] |
 //! | `package.json` own `version` | one exact semver | conflict: a range there is malformed |
-//! | `package-lock.json` project version | one exact semver | conflict (plain semver only) |
+//! | `package-lock.json`, `bun.lock` project version | one exact semver | conflict (plain semver only) |
 //! | `Cargo.lock`, `uv.lock`, `poetry.lock` | resolved exact versions | conflict: no operators in a lockfile |
 //! | `requirements*.txt` | `==` pins only (PEP 440) | conflict: `~=` and others are not pins, the merge defers |
 //! | `.pre-commit-config.yaml` `rev:` | tags; `v` is spelling, not a range | conflict |

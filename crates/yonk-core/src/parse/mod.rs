@@ -57,6 +57,9 @@ macro_rules! language_packs {
 // `pub(super) const PACKS: &[&dyn LanguagePack]`. Keep it sorted so parallel
 // additions land on different lines.
 language_packs! {
+    // Not in what we ship until it is measured on real merges.
+    #[cfg(any(test, feature = "csharp"))]
+    csharp,
     ecma,
     go,
     java,

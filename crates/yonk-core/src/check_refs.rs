@@ -43,6 +43,9 @@ use crate::merge::merge_files_report;
 use crate::structured::changelog::{with_side_order, SideOrder};
 use crate::{MergeOptions, MergeOutcome};
 
+mod merged;
+pub use merged::check_merged;
+
 /// What `yonk check` found.
 #[derive(Debug, Default)]
 pub struct Report {
@@ -670,20 +673,20 @@ mod tests {
     }
 
     /// A fixture repo with isolated git config.
-    struct Repo(TempDir);
+    pub(super) struct Repo(TempDir);
 
     impl Repo {
-        fn new(tag: &str) -> Repo {
+        pub(super) fn new(tag: &str) -> Repo {
             let r = Repo(TempDir::new(tag));
             r.git(&["init", "-q", "-b", "main"]);
             r
         }
 
-        fn path(&self) -> &Path {
+        pub(super) fn path(&self) -> &Path {
             &self.0 .0
         }
 
-        fn git(&self, args: &[&str]) -> String {
+        pub(super) fn git(&self, args: &[&str]) -> String {
             let out = Command::new("git")
                 .arg("-C")
                 .arg(self.path())
@@ -703,7 +706,7 @@ mod tests {
         }
 
         /// Write files (empty content deletes) and commit everything.
-        fn commit(&self, msg: &str, files: &[(&str, &str)]) {
+        pub(super) fn commit(&self, msg: &str, files: &[(&str, &str)]) {
             for (p, text) in files {
                 let full = self.path().join(p);
                 if text.is_empty() {
@@ -718,7 +721,7 @@ mod tests {
         }
 
         /// Write one file's raw bytes (`None` deletes it) and commit.
-        fn commit_bytes(&self, msg: &str, path: &str, bytes: Option<&[u8]>) {
+        pub(super) fn commit_bytes(&self, msg: &str, path: &str, bytes: Option<&[u8]>) {
             let full = self.path().join(path);
             match bytes {
                 Some(b) => std::fs::write(&full, b).unwrap(),

@@ -16,9 +16,11 @@ use anyhow::{bail, Context, Result};
 use clap::Args;
 use serde_json::{json, Value};
 use yonk_core::claims::now_secs;
-use yonk_core::failure::Stage;
+use yonk_core::failure::{ReasonKind, Stage};
+use yonk_core::queue::ci_files::CI_FILES;
 use yonk_core::queue::engine::{Event, State, LOG_LIMIT, QUICK_FAILED};
 use yonk_core::queue::git::Git;
+use yonk_core::queue::policy::REFUSED;
 use yonk_core::queue::state::{self, QUEUE_REF};
 
 use crate::json_out;
@@ -269,20 +271,26 @@ enum Cause {
     Check,
     Quick,
     Tests,
+    /// It changes the files that say how it is tested (`--ci-changes`).
+    CiFiles,
     /// It could not be tried: already on main, or its head is missing.
     Other,
     Unknown,
+    /// Refused by the repository's policy.
+    Policy,
 }
 
 impl Cause {
     /// Every cause, with its JSON key and its row.
-    const ALL: [(Cause, &'static str, &'static str); 6] = [
+    const ALL: [(Cause, &'static str, &'static str); 8] = [
         (Cause::Conflict, "conflict", "merge conflict"),
         (Cause::Check, "check", "yonk check"),
         (Cause::Quick, "quick", "quick check"),
         (Cause::Tests, "tests", "tests"),
+        (Cause::CiFiles, "ci_files", "changed CI files"),
         (Cause::Other, "other", "could not be tried"),
         (Cause::Unknown, "unknown", "cause not stored"),
+        (Cause::Policy, "policy", "policy"),
     ];
 
     /// The cause the queue's own reasons name; `None` for any other text.
@@ -300,8 +308,12 @@ impl Cause {
             || reason.starts_with("tests timed out after")
         {
             Some(Cause::Tests)
+        } else if reason.starts_with(REFUSED) {
+            Some(Cause::Policy)
         } else if reason.starts_with("yonk check: ") {
             Some(Cause::Check)
+        } else if reason.starts_with(CI_FILES) {
+            Some(Cause::CiFiles)
         } else if conflict().is_some() {
             Some(Cause::Conflict)
         } else if missing || untried.contains(&reason) {
@@ -319,6 +331,7 @@ impl Cause {
         }
         let failures = state::load_failures(git, id).unwrap_or_default();
         match failures.iter().rfind(|f| f.pr == pr) {
+            Some(failure) if failure.report.kind() == Some(ReasonKind::Policy) => Cause::Policy,
             Some(failure) => match failure.report.stage() {
                 Stage::Conflict => Cause::Conflict,
                 Stage::SemanticCheck => Cause::Check,
@@ -791,8 +804,8 @@ impl Report {
         let causes: Vec<_> = Cause::ALL
             .iter()
             .map(|(cause, _, label)| (*cause, format!("  {label}"), self.sent_back(*cause)))
-            // The last two are rare.
-            .filter(|(cause, _, n)| *cause < Cause::Other || *n > 0)
+            // The last four show only when there are any.
+            .filter(|(cause, _, n)| *cause < Cause::CiFiles || *n > 0)
             .collect();
         rows.extend(causes.iter().map(|(_, row, n)| (&**row, n.to_string())));
         let held = duration(self.main_held.secs);
@@ -896,10 +909,15 @@ mod tests {
                 "yonk check: 1 finding(s), first: PR #5 conflicts with x",
                 Some(Cause::Check),
             ),
+            (
+                "CI files changed: `.github/workflows/ci.yml`. A person",
+                Some(Cause::CiFiles),
+            ),
             ("already on main", Some(Cause::Other)),
             ("no common history with main", Some(Cause::Other)),
             ("head 0123abcd not found", Some(Cause::Other)),
             ("PR # conflicts with main", None),
+            ("policy: a.py: denied by rule r", Some(Cause::Policy)),
             ("flaked", None),
             ("", None),
         ] {

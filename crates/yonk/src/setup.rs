@@ -1002,7 +1002,9 @@ mod tests {
         let start = doc.find("### 0. Git calls the driver").expect("step 0");
         let step0 = &doc[start..];
         let step0 = &step0[..step0[1..].find("\n### ").map_or(step0.len(), |i| i + 1)];
-        for lang in yonk_core::Language::all() {
+        // Only tests have the C# pack (feature `csharp`): what ships has not.
+        let shipped = yonk_core::Language::all().filter(|l| l.name() != "csharp");
+        for lang in shipped {
             for ext in lang.extensions() {
                 assert!(step0.contains(&format!("`*.{ext}`")), "{lang} {ext}");
             }

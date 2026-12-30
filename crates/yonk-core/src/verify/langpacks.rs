@@ -47,9 +47,8 @@
 //! Java fully qualified names that start with an uppercase segment
 //! (`Acme.tools.Hammer`, read as a class's member, not as a package).
 //!
-//! One blind spot misses tests: when a top-level Java class is deleted and
-//! its file stays, the classes of its own package that still name it without
-//! an import are not reached.
+//! The users of a top-level Java type that is gone while its file stays, which
+//! no reference in the new sources leads to, are found in `java_types.rs`.
 
 use super::ecma::{join, normalize, parent};
 use super::scan::{top_symbol, FileScan, Import, ImportScan, MODULE};
@@ -675,7 +674,7 @@ fn is_test_attribute(attr: &str) -> bool {
             .any(|w| w == "test")
 }
 
-fn squash(s: &str) -> String {
+pub(super) fn squash(s: &str) -> String {
     s.split_whitespace().collect()
 }
 
@@ -1288,7 +1287,7 @@ const TEST_ANNOTATIONS: &[&str] = &[
     "TestTemplate",
 ];
 
-fn in_test_tree(path: &str) -> bool {
+pub(super) fn in_test_tree(path: &str) -> bool {
     path.starts_with("src/test/") || path.contains("/src/test/")
 }
 
@@ -1525,7 +1524,11 @@ fn java_qualified_names(root: Node, src: &str, out: &mut ImportScan) {
 /// annotations. `None` if it starts at anything but a name (`a.b.C.m().x`,
 /// `a.b.C<T>.In`): that start is pushed on `stack`, to be searched for names
 /// of its own, and so are the annotations.
-fn dotted_name<'t>(node: Node<'t>, src: &str, stack: &mut Vec<Node<'t>>) -> Option<String> {
+pub(super) fn dotted_name<'t>(
+    node: Node<'t>,
+    src: &str,
+    stack: &mut Vec<Node<'t>>,
+) -> Option<String> {
     let mut segs = Vec::new();
     let mut head = node;
     while matches!(

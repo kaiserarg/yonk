@@ -6,6 +6,8 @@
 
 #[path = "support/yonk_snapshot.rs"]
 mod yonk_snapshot;
+#[path = "../src/test_support.rs"]
+mod test_support;
 use yonk_snapshot::{enospc, YonkSnapshot};
 
 use std::path::PathBuf;
@@ -282,6 +284,97 @@ fn hanging_driver_times_out_as_a_driver_error() {
     assert_eq!(v["driver_errors"][0]["kind"], "timeout");
 }
 
+/// A repo with one conflicted merge of one `.py` file.
+fn one_conflict(name: &str) -> Sandbox {
+    let mut sb = Sandbox::new(name);
+    sb.write_commit(&[("m.py", F)], "base");
+    sb.conflict(
+        "add",
+        &[("m.py", &format!("{F}\n\ndef b():\n    return 2\n"))],
+        &[("m.py", &format!("{F}\n\ndef c():\n    return 3\n"))],
+        &[("m.py", F)],
+    );
+    sb
+}
+
+/// Mergiraf past its own `--timeout` exits 1 with git's line merge and a
+/// warning: that is a timeout, not a conflict of Mergiraf's. Without the
+/// warning, or from another tool, exit 1 is a plain conflict.
+#[test]
+fn mergiraf_giving_up_is_a_timeout_not_a_conflict() {
+    let warn = "echo \"WARN - structured merge of 'm.py' took too long, falling back to Git\" >&2";
+    for (i, (tool, body, errors)) in [
+        ("mergiraf", format!("{warn}; exit 1"), 1),
+        ("mergiraf", "echo 'some other warning' >&2; exit 1".into(), 0),
+        // git's line merge was clean: that result stands.
+        ("mergiraf", format!("{warn}; exit 0"), 0),
+        ("othertool", format!("{warn}; exit 1"), 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sb = one_conflict(&format!("gaveup{i}"));
+        let drv = sb.driver(tool, &body);
+        let cmd = format!("{drv} %O %A %B --timeout 60000");
+        let v = sb.bench_json(&["--driver", &cmd, "--driver-timeout", "90"]);
+        assert_eq!(v["summary"]["driver_errors"], errors, "{tool} {body}: {v:#}");
+        if errors == 1 {
+            assert_eq!(v["driver_errors"][0]["kind"], "timeout");
+        }
+        assert_eq!(v["driver_timeout_secs"], 90);
+        if tool == "mergiraf" {
+            assert_eq!(v["tool_timeout_ms"], 60000);
+        } else {
+            assert!(v.get("tool_timeout_ms").is_none(), "{v:#}");
+        }
+    }
+}
+
+#[test]
+fn a_driver_timeout_shorter_than_mergirafs_is_refused() {
+    let sb = one_conflict("short-outer");
+    let drv = sb.driver("mergiraf", "exit 0");
+    let run = |flag: &str| {
+        let mut c = sb.yonk.command();
+        c.current_dir(sb.repo())
+            .args(["bench", "--jobs", "1", "--driver"])
+            .arg(format!("{drv} %O %A %B {flag}"));
+        sb.env(&mut c);
+        enospc::output_ok(c.output(), "running yonk bench")
+    };
+    for flag in ["--timeout 60000", "--timeout=60000", "-t 30000"] {
+        let out = run(flag);
+        assert!(!out.status.success(), "{flag}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("must be longer than"), "{flag}: {err}");
+    }
+    // 0 is no limit of Mergiraf's own: the outer one applies.
+    let out = run("--timeout 0");
+    assert!(out.status.success(), "{out:?}");
+}
+
+/// bench/tools.sh gives Mergiraf a fixed limit, and `yonk bench` a longer one.
+#[test]
+fn tools_sh_limits_mergiraf_below_the_bench_timeout() {
+    let sb = one_conflict("tools-sh");
+    let fake = sb.driver("mergiraf", "exit 0");
+    let script = test_support::manifest_dir().join("../../bench/tools.sh");
+    let run = |cmd: &str| {
+        let out = Command::new("bash")
+            .args([script.to_str().unwrap(), cmd, "mergiraf", "--mergiraf", &fake])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let line = run("driver");
+    let (_, ms) = line.split_once(" --timeout ").expect("a --timeout");
+    let ms: u64 = ms.parse().unwrap();
+    assert_eq!(ms, 60_000);
+    let outer: u64 = run("driver-timeout").parse().unwrap();
+    assert!(outer * 1000 > ms, "{outer} s is not longer than {ms} ms");
+}
+
 #[test]
 fn without_driver_output_is_unchanged() {
     let sb = two_merges("plain");
@@ -298,6 +391,7 @@ fn without_driver_output_is_unchanged() {
     let mut wrapped = sb.bench_json(&["--driver", &format!("{yonk} merge %O %A %B %P")]);
     assert_eq!(wrapped["tool"], "yonk");
     let obj = wrapped.as_object_mut().unwrap();
+    assert_eq!(obj.remove("driver_timeout_secs"), Some(30.into()));
     obj.remove("tool");
     obj.remove("driver_errors");
     obj["summary"]

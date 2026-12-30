@@ -6,7 +6,11 @@
 #
 #   PR                  pull request number
 #   STATE               `queued`, `landed` or `sent back`; the last one also
-#                       for a PR that was taken out of the queue or refused
+#                       for a PR that was taken out of the queue or refused.
+#                       `trial` after a trial (`watch-only`): only the comment.
+#                       `tried` changes nothing: it prints the head and the
+#                       commit of main in the comment that a trial left, or
+#                       nothing if the comment is not a trial's
 #   BODY_FILE           Markdown file with the comment's text
 #   LANDED_HEAD         with `landed`, the head that is on main as a squash
 #                       commit: the pull request is closed if it is still its
@@ -92,7 +96,7 @@ if ! [[ "$pr" =~ ^[1-9][0-9]{0,8}$ ]]; then
   exit 0
 fi
 case "$state" in
-  queued | landed | 'sent back') ;;
+  queued | landed | 'sent back' | trial | tried) ;;
   *)
     warn "STATE is '$state', not queued, landed or sent back"
     exit 0
@@ -113,7 +117,9 @@ fi
 
 # Without a text there is no comment, but `sent back` still removes the label.
 text=''
-if [ -f "$file" ] && [ -r "$file" ]; then
+if [ "$state" = tried ]; then
+  : # only reads
+elif [ -f "$file" ] && [ -r "$file" ]; then
   { text="$(<"$file")"; } 2>/dev/null
   clean text "$text"
   [ -n "$text" ] || warn 'BODY_FILE is empty: no comment'
@@ -161,6 +167,16 @@ while :; do
   fi
   json cursor "$next"
 done
+
+# Only on the line after the marker: the text below it can quote a test log.
+if [ "$state" = tried ]; then
+  mark="${old#*$'\n'}"
+  mark="${mark%%$'\n'*}"
+  if [[ "${mark%$'\r'}" =~ ^'<!-- yonk-queue-trial '([0-9a-f]{40,64}\ [0-9a-f]{40,64})' -->'$ ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  fi
+  exit 0
+fi
 
 # Set once the pull request has our comment, with the text of this run.
 said=''
