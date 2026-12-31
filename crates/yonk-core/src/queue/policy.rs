@@ -12,7 +12,9 @@
 //! - Both run once more before the candidate lands. What fails then lands
 //!   nothing.
 //!
-//! A `review` verdict rejects the PR too: there is no way to approve one yet.
+//! A `review` verdict lets the PR land if a person has approved its head.
+//! With [`PolicyBackend::with_reviews`], a PR without that waits in its place
+//! ([`Backend::waiting`]). Without, nothing can tell, and the PR is rejected.
 //! Submodules count as changed paths. A policy that can't be read is an error,
 //! so nothing lands. Without a policy file nothing changes.
 
@@ -21,12 +23,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use super::engine::{Backend, Build, Entry, Ticket, Verdict};
+use super::engine::{Backend, Blamed, Build, Ended, Entry, Ticket, Verdict, Waiting};
 use super::error::{bail, Context};
 use super::git::{GitBackend, QuickBackend};
+use super::reviews::Reviews;
 use super::Result;
 use crate::failure::Report;
-use crate::gitread::diff_raw_and_submodules;
 use crate::policy::{Action, ActorKind, Change, Effect, Policy, PolicyConfig, Request};
 use crate::policy_git::{changes_between, committed_policy, POLICY_PATH};
 
@@ -108,6 +110,8 @@ struct Refusal {
     reason: String,
     /// Every finding, one per line.
     findings: String,
+    /// The head that only needs an approval; `None` if the PR is sent back.
+    waits: Option<String>,
 }
 
 /// A candidate this backend built.
@@ -130,6 +134,9 @@ pub struct PolicyBackend<B> {
     built: BTreeMap<String, Built>,
     /// The findings behind each reason, for the report.
     refused: BTreeMap<String, String>,
+    /// What is known of the PRs' approvals; `None` if nothing can be.
+    reviews: Option<Reviews>,
+    waiting: Vec<Waiting>,
 }
 
 impl<B: GitQueue> PolicyBackend<B> {
@@ -141,12 +148,21 @@ impl<B: GitQueue> PolicyBackend<B> {
             tip: None,
             built: BTreeMap::new(),
             refused: BTreeMap::new(),
+            reviews: None,
+            waiting: Vec::new(),
         }
     }
 
     /// Note in `applied` which rules applied to each PR.
     pub fn note_rules(mut self, applied: Applied) -> PolicyBackend<B> {
         self.applied = Some(applied);
+        self
+    }
+
+    /// Let a PR that a `review` rule matches land once `reviews` has a
+    /// person's approval of its head, and wait until then.
+    pub fn with_reviews(mut self, reviews: Reviews) -> PolicyBackend<B> {
+        self.reviews = Some(reviews);
         self
     }
 
@@ -178,18 +194,11 @@ impl<B: GitQueue> PolicyBackend<B> {
         Ok(Some(Rules { policy, named }))
     }
 
-    /// The changes from `from` to `to`, submodules included.
+    /// The changes from `from` to `to`.
     fn changes(&self, from: &str, to: &str) -> Result<Vec<Change>> {
         let root = self.root()?;
         let what = || format!("reading what changed from {from} to {to}");
-        let mut changes = changes_between(&root, from, to).with_context(what)?;
-        let (_, submodules) = diff_raw_and_submodules(&root, from, to).with_context(what)?;
-        for path in submodules {
-            if !changes.iter().any(|c| c.path == path) {
-                changes.push(Change::path(path));
-            }
-        }
-        Ok(changes)
+        changes_between(&root, from, to).with_context(what)
     }
 
     /// What `entry` changed since it forked from the target; `None` if it
@@ -209,8 +218,9 @@ impl<B: GitQueue> PolicyBackend<B> {
         self.changes(fork.trim(), &entry.head).map(Some)
     }
 
-    /// Why `rules` refuse `changes` of `pr`, if they do.
-    fn refusal(&self, rules: &Rules, pr: u64, changes: &[Change]) -> Option<Refusal> {
+    /// Why `rules` refuse `changes` of `entry`, if they do.
+    fn refusal(&self, rules: &Rules, entry: &Entry, changes: &[Change]) -> Option<Refusal> {
+        let pr = entry.pr;
         let request = Request {
             actor: self.actors.of(pr),
             action: Action::Merge,
@@ -228,15 +238,25 @@ impl<B: GitQueue> PolicyBackend<B> {
             .iter()
             .find(|v| v.effect == decision.verdict)?;
         let line = |text: String| text.replace(char::is_control, " ");
-        let mut reason = format!("{REFUSED}{}", line(worst.to_string()));
+        let mut reason = line(worst.to_string());
         let more = decision.violations.len() - 1;
         if more > 0 {
             reason.push_str(&format!(" and {more} more"));
         }
+        let mut waits = None;
         if decision.verdict == Effect::Review {
-            reason.push_str(
-                ": a person has to approve it, and this queue can't take an approval yet",
-            );
+            if let Some(reviews) = &self.reviews {
+                reason.push_str(&format!(": {}", reviews.missing(entry)?));
+                waits = Some(entry.head.clone());
+            } else {
+                reason.push_str(
+                    ": a person has to approve it, and only the queue's GitHub Action can read \
+                     an approval",
+                );
+            }
+        }
+        if waits.is_none() {
+            reason.insert_str(0, REFUSED);
         }
         let findings: Vec<String> = decision
             .violations
@@ -247,28 +267,35 @@ impl<B: GitQueue> PolicyBackend<B> {
             pr,
             reason,
             findings: findings.join("\n"),
+            waits,
         })
     }
 
-    /// Judge each PR of `entries` on its own, as built on `base`.
+    /// Judge each PR of `entries` on its own, as built on `base`: those that
+    /// have to wait, up to the first one that is refused, which comes last.
     fn judge_own(
         &self,
         policy: &Rules,
         base: &str,
         entries: &[&Entry],
-    ) -> Result<(Option<Refusal>, Vec<u64>)> {
+    ) -> Result<(Vec<Refusal>, Vec<u64>)> {
+        let mut refusals = Vec::new();
         let mut unknown = Vec::new();
         for entry in entries {
             match self.own_changes(base, entry)? {
                 Some(changes) => {
-                    if let Some(refusal) = self.refusal(policy, entry.pr, &changes) {
-                        return Ok((Some(refusal), unknown));
+                    if let Some(refusal) = self.refusal(policy, entry, &changes) {
+                        let refused = refusal.waits.is_none();
+                        refusals.push(refusal);
+                        if refused {
+                            break;
+                        }
                     }
                 }
                 None => unknown.push(entry.pr),
             }
         }
-        Ok((None, unknown))
+        Ok((refusals, unknown))
     }
 
     /// Judge what each PR adds in `candidate`, the merge of `entries` onto
@@ -293,7 +320,7 @@ impl<B: GitQueue> PolicyBackend<B> {
             previous = commit;
             match i.checked_sub(before).map(|at| entries[at]) {
                 Some(entry) => {
-                    if let Some(refusal) = self.refusal(policy, entry.pr, &changes) {
+                    if let Some(refusal) = self.refusal(policy, entry, &changes) {
                         return Ok(Some(refusal));
                     }
                 }
@@ -305,9 +332,23 @@ impl<B: GitQueue> PolicyBackend<B> {
         Ok(None)
     }
 
+    /// [`Build::Reject`] also for a PR that has to wait: see
+    /// [`Backend::waiting`].
     fn reject(&mut self, refusal: Refusal) -> Build {
-        self.refused
-            .insert(refusal.reason.clone(), refusal.findings);
+        match refusal.waits {
+            Some(head) => {
+                self.waiting.retain(|w| w.pr != refusal.pr);
+                self.waiting.push(Waiting {
+                    pr: refusal.pr,
+                    head,
+                    reason: refusal.reason.clone(),
+                });
+            }
+            None => {
+                self.refused
+                    .insert(refusal.reason.clone(), refusal.findings);
+            }
+        }
         Build::Reject {
             pr: refusal.pr,
             reason: refusal.reason,
@@ -328,9 +369,14 @@ impl<B: GitQueue> PolicyBackend<B> {
         let policy = self.policy(&policy_at)?;
         let mut unknown = Vec::new();
         if let Some(policy) = &policy {
-            let (refusal, not_judged) = self.judge_own(policy, base, batch)?;
-            if let Some(refusal) = refusal {
-                return Ok((self.reject(refusal), batch.len()));
+            let (refusals, not_judged) = self.judge_own(policy, base, batch)?;
+            // All that wait are noted at once; a refused one is the last.
+            let mut rejected = None;
+            for refusal in refusals {
+                rejected = Some(self.reject(refusal));
+            }
+            if let Some(reject) = rejected {
+                return Ok((reject, batch.len()));
             }
             unknown = not_judged;
         }
@@ -365,6 +411,16 @@ impl<B: GitQueue> PolicyBackend<B> {
 impl<B: GitQueue> Backend for PolicyBackend<B> {
     fn tip(&mut self) -> Result<String> {
         let tip = self.inner.tip()?;
+        // New rules may need no approval: judge those that wait again.
+        if let Some(old) = self.tip.as_ref().filter(|old| **old != tip) {
+            if !self.waiting.is_empty() {
+                let root = self.root()?;
+                let rules = |at: &str| committed_policy(&root, at).ok();
+                if rules(old) != rules(&tip) {
+                    self.waiting.clear();
+                }
+            }
+        }
         self.tip = Some(tip.clone());
         Ok(tip)
     }
@@ -436,6 +492,20 @@ impl<B: GitQueue> Backend for PolicyBackend<B> {
         self.inner.explain_build(tip, entry, build)
     }
 
+    fn blame(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<Vec<Blamed>> {
+        self.inner.blame(tip, candidate, batch, timeout)
+    }
+
+    fn waiting(&self) -> Vec<Waiting> {
+        self.waiting.clone()
+    }
+
     fn parallel_limit(&self) -> usize {
         self.inner.parallel_limit()
     }
@@ -450,7 +520,7 @@ impl<B: GitQueue> Backend for PolicyBackend<B> {
         self.inner.start_test(base, candidate, batch, timeout)
     }
 
-    fn next_result(&mut self) -> Result<(Ticket, Verdict, Option<Report>)> {
+    fn next_result(&mut self) -> Result<Ended> {
         self.inner.next_result()
     }
 
@@ -470,7 +540,7 @@ impl<B: GitQueue> Backend for PolicyBackend<B> {
             };
             let entries: Vec<&Entry> = built.entries.iter().collect();
             let (own, unknown) = self.judge_own(&policy, tip, &entries)?;
-            let refusal = match own {
+            let refusal = match own.into_iter().next_back() {
                 Some(refusal) => Some(refusal),
                 None if !unknown.is_empty() => {
                     bail!("can't tell what #{} changes, so nothing lands", unknown[0])

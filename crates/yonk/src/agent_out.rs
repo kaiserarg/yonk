@@ -1,7 +1,7 @@
 //! Agent output mode (bead yonk-5ns.1): one place that decides how every yonk
 //! command talks to an agent, so no command reinvents it.
 //!
-//! - [`OutputMode`]: `human`, `agent` or `json`, resolved once in `main` by
+//! - [`OutputMode`]: `human`, `agent` or `json`, resolved once at the start by
 //!   [`parse`] from the global `--output-mode` flag, the environment and
 //!   whether stdout is a terminal ([`detect`], a pure function).
 //! - Agent and JSON mode are *lean*: no color (`NO_COLOR` is set for the
@@ -25,7 +25,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::OnceLock;
 
 use anyhow::{bail, Context, Result};
-use clap::{ArgMatches, Args, ColorChoice, CommandFactory, FromArgMatches, ValueEnum};
+use clap::{ArgMatches, Args, ColorChoice, FromArgMatches, ValueEnum};
 
 /// How yonk formats what it prints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +130,7 @@ pub fn detect(
 
 static MODE: OnceLock<OutputMode> = OnceLock::new();
 
-/// The mode `main` resolved (human before that, e.g. in unit tests).
+/// The mode [`parse`] resolved (human before that, e.g. in unit tests).
 pub fn mode() -> OutputMode {
     MODE.get().copied().unwrap_or(OutputMode::Human)
 }
@@ -171,25 +171,21 @@ pub struct Session {
     cursor: Option<String>,
 }
 
-/// Parse the CLI (clap colors off when the environment already says agent),
+/// Parse the command line with `cmd` (clap colors off when the environment already says agent),
 /// resolve the mode and set the lean environment. A usage error (or
 /// `--help`/`--version`) comes back as the clap error for the caller to report.
-pub fn parse<T: CommandFactory + FromArgMatches>(
-    out: impl Fn(&T) -> &OutArgs,
-) -> Result<(T, Session), clap::Error> {
+pub fn parse(mut cmd: clap::Command) -> Result<(ArgMatches, Session), clap::Error> {
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let argv: Vec<OsString> = std::env::args_os().collect();
     let tty = std::io::stdout().is_terminal();
     let child = std::env::var_os(PAGE_CHILD).is_some_and(|v| v == "1");
     let forced = if child { page_mode(&env) } else { None };
     let early = detect(forced.unwrap_or(early_choice(&argv)), false, tty, &env);
-    let mut cmd = T::command();
     if early.is_lean() {
         cmd = cmd.color(ColorChoice::Never);
     }
     let matches = cmd.try_get_matches_from(&argv)?;
-    let cli = T::from_arg_matches(&matches)?;
-    let args = out(&cli);
+    let args = OutArgs::from_arg_matches(&matches)?;
     let choice = forced.unwrap_or(args.output_mode);
     let mode = detect(choice, wants_json(&matches), tty, &env);
     let _ = MODE.set(mode);
@@ -211,9 +207,9 @@ pub fn parse<T: CommandFactory + FromArgMatches>(
     let session = Session {
         mode,
         budget: if child { None } else { args.budget },
-        cursor: if child { None } else { args.cursor.clone() },
+        cursor: if child { None } else { args.cursor },
     };
-    Ok((cli, session))
+    Ok((matches, session))
 }
 
 /// The mode a paging parent passed its child in `YONK_PAGE_MODE`, if any.

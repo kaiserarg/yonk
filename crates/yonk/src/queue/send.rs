@@ -4,16 +4,23 @@
 //! Only commit ids, pull request numbers, times and fixed words are sent. A
 //! report is a note: whatever goes wrong with it is a warning, never an error,
 //! and it is sent after the queue has acted, so it decides nothing.
+//!
+//! A trial (`--watch-only`) reports what would have become of each batch,
+//! marked as such, and why a PR would be sent back: a word of three, and the
+//! numbers of the PRs it clashes with. Never the reason's text: it can quote
+//! code.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
-use yonk_core::failure::Report;
-use yonk_core::queue::engine::{Backend, Build, Entry, Step, Ticket, Verdict};
+use yonk_core::failure::{ReasonKind, Report, Stage};
+use yonk_core::queue::engine::{
+    Backend, Blamed, Build, Ended, Entry, Step, Ticket, Verdict, Waiting,
+};
 use yonk_core::queue::Result;
 
 /// The longest one report may take, the token included.
@@ -69,13 +76,17 @@ pub struct Sender {
     /// Set by [`Sender::start`]; without it a report starts when its batch
     /// was built.
     started_at: Option<u64>,
+    /// A trial: each report says so.
+    watch_only: bool,
+    /// The server keeps no trial of this repository: nothing more is sent.
+    refused: Cell<bool>,
 }
 
 impl Sender {
     /// A sender for `url`, or none, with a warning, if nothing can be sent
     /// there. Removes the variables that make OIDC tokens from the
     /// environment, so the test commands don't get them.
-    pub fn new(url: &str) -> Option<Sender> {
+    pub fn new(url: &str, watch_only: bool) -> Option<Sender> {
         let oidc = (std::env::var(REQUEST_URL), std::env::var(REQUEST_TOKEN));
         std::env::remove_var(REQUEST_URL);
         std::env::remove_var(REQUEST_TOKEN);
@@ -89,6 +100,8 @@ impl Sender {
                 oidc: (from, token),
                 built: Rc::default(),
                 started_at: None,
+                watch_only,
+                refused: Cell::new(false),
             }),
             _ => {
                 warn(
@@ -119,16 +132,19 @@ impl Sender {
         self.built.borrow_mut().head = prs;
     }
 
-    /// Report a step that the queue has acted on.
-    pub fn step(&self, step: &Step) {
+    /// Report a step that the queue has acted on, or would have. `report` is
+    /// that of an ejected PR; only a trial sends anything of it.
+    pub fn step(&self, step: &Step, report: Option<&Report>) {
         let built = self.built.borrow();
         match step {
             Step::Idle => {}
             Step::Landed { prs, commit, base } => {
                 let batch = built.find(|b| b.candidate.as_deref() == Some(commit));
-                self.send("landed", base, Some(commit), prs, batch);
+                self.send("landed", base, Some(commit), prs, batch, None);
             }
-            Step::Ejected { pr, head, .. } => self.one("ejected", built.holding(*pr), *pr, head),
+            Step::Ejected { pr, head, .. } => {
+                self.one("ejected", built.holding(*pr), *pr, head, report);
+            }
             Step::Split { left, right, .. } => {
                 let prs: Vec<u64> = left.iter().chain(right).copied().collect();
                 self.batch("split", built.of(&prs));
@@ -144,7 +160,7 @@ impl Sender {
             return;
         };
         if let Some((_, head)) = batch.batch.iter().find(|(p, _)| *p == pr) {
-            self.one("held", Some(batch), pr, head);
+            self.one("held", Some(batch), pr, head, None);
         }
     }
 
@@ -156,17 +172,25 @@ impl Sender {
 
     /// A report about one PR of `batch`; its candidate only if that held this
     /// PR alone.
-    fn one(&self, result: &str, batch: Option<&Batch>, pr: u64, head: &str) {
+    fn one(
+        &self,
+        result: &str,
+        batch: Option<&Batch>,
+        pr: u64,
+        head: &str,
+        report: Option<&Report>,
+    ) {
         let alone = |b: &&Batch| matches!(&b.batch[..], [(p, _)] if *p == pr);
         let candidate = batch.filter(alone).and_then(|b| b.candidate.as_deref());
         let base = batch.map_or("", |b| b.base.as_str());
-        self.send(result, base, candidate, &[(pr, head.to_string())], batch);
+        let prs = [(pr, head.to_string())];
+        self.send(result, base, candidate, &prs, batch, report);
     }
 
     fn batch(&self, result: &str, batch: Option<&Batch>) {
         if let Some(b) = batch.filter(|b| !b.batch.is_empty()) {
             let candidate = b.candidate.as_deref();
-            self.send(result, &b.base, candidate, &b.batch, batch);
+            self.send(result, &b.base, candidate, &b.batch, batch, None);
         }
     }
 
@@ -177,10 +201,14 @@ impl Sender {
         candidate: Option<&str>,
         prs: &[(u64, String)],
         batch: Option<&Batch>,
+        report: Option<&Report>,
     ) {
+        if self.refused.get() {
+            return;
+        }
         let built_at = batch.map(|b| b.built_at);
         let started_at = self.started_at.or(built_at).unwrap_or_else(now);
-        let body = body(
+        let mut body = body(
             result,
             base,
             candidate,
@@ -188,14 +216,28 @@ impl Sender {
             started_at,
             now().max(started_at),
         );
-        if let Err(why) = self.post(&body.to_string()) {
-            warn(&format!("the report of a batch was not delivered: {why}"));
+        if self.watch_only {
+            mark_trial(&mut body, prs, report);
+        }
+        match self.post(&body.to_string()) {
+            Ok(200..=299) => {}
+            // No failure: a trial there ends, or was never started.
+            Ok(409) if self.watch_only => {
+                self.refused.set(true);
+                super::watch::say(
+                    true,
+                    "the server of `--report-url` has no running trial of this repository: \
+                     it kept no result, and gets no more from this run",
+                );
+            }
+            Ok(status) => undelivered(&format!("the server answered HTTP {status}")),
+            Err(why) => undelivered(&why),
         }
     }
 
-    /// Get a token for the address and post `body` with it, within [`LIMIT`].
-    /// The error names no address and no token.
-    fn post(&self, body: &str) -> std::result::Result<(), String> {
+    /// Get a token for the address and post `body` with it, within [`LIMIT`];
+    /// the status of the answer. The error names no address and no token.
+    fn post(&self, body: &str) -> std::result::Result<u16, String> {
         let deadline = Instant::now() + LIMIT;
         let (from, request) = &self.oidc;
         let join = if from.contains('?') { '&' } else { '?' };
@@ -206,10 +248,7 @@ impl Sender {
             .and_then(|v| v["value"].as_str().map(str::to_string))
             .filter(|t| status == 200 && is_token(t))
             .ok_or_else(|| format!("GitHub gave no OIDC token (HTTP {status})"))?;
-        match curl(deadline, &self.url, &token, Some(body))? {
-            (200..=299, _) => Ok(()),
-            (status, _) => Err(format!("the server answered HTTP {status}")),
-        }
+        curl(deadline, &self.url, &token, Some(body)).map(|(status, _)| status)
     }
 }
 
@@ -235,6 +274,28 @@ fn body(
         "started_at": started_at,
         "finished_at": finished_at,
     })
+}
+
+/// Say in `body`, the report on `prs`, that it is of a trial, and why the PR
+/// would be sent back if `report` tells.
+fn mark_trial(body: &mut Value, prs: &[(u64, String)], report: Option<&Report>) {
+    body["watch_only"] = json!(true);
+    // The policy is none of the three reasons.
+    let Some(report) = report.filter(|r| r.kind() != Some(ReasonKind::Policy)) else {
+        return;
+    };
+    body["reason"] = json!(match report.stage() {
+        Stage::Conflict => "conflict",
+        Stage::SemanticCheck => "check",
+        Stage::Quick | Stage::Tests | Stage::Timeout => "tests",
+    });
+    // The number is read from a commit message, so it can be anything.
+    let clash = report.clash().and_then(|c| c.pr()).filter(|pr| {
+        (1..=u64::from(u32::MAX)).contains(pr) && prs.iter().all(|(own, _)| own != pr)
+    });
+    if let Some(pr) = clash {
+        body["clashes_with"] = json!([pr]);
+    }
 }
 
 /// GET `url`, or POST `body` to it, with `token`; the status and the answer.
@@ -339,6 +400,10 @@ fn now() -> u64 {
     since.map_or(0, |d| d.as_secs())
 }
 
+fn undelivered(why: &str) {
+    warn(&format!("the report of a batch was not delivered: {why}"));
+}
+
 fn warn(why: &str) {
     eprintln!("yonk: warning: {why}");
 }
@@ -441,6 +506,20 @@ impl Backend for Recorder<'_> {
         self.inner.explain_build(tip, entry, build)
     }
 
+    fn blame(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<Vec<Blamed>> {
+        self.inner.blame(tip, candidate, batch, timeout)
+    }
+
+    fn waiting(&self) -> Vec<Waiting> {
+        self.inner.waiting()
+    }
+
     fn parallel_limit(&self) -> usize {
         self.inner.parallel_limit()
     }
@@ -455,7 +534,7 @@ impl Backend for Recorder<'_> {
         self.inner.start_test(base, candidate, batch, timeout)
     }
 
-    fn next_result(&mut self) -> Result<(Ticket, Verdict, Option<Report>)> {
+    fn next_result(&mut self) -> Result<Ended> {
         self.inner.next_result()
     }
 
@@ -530,5 +609,45 @@ mod tests {
             body("error", &a, None, &prs, 1, 2)["candidate"],
             Value::Null
         );
+    }
+
+    #[test]
+    fn a_trial_says_why_in_one_word_and_names_only_other_pull_requests() {
+        let head = "b".repeat(40);
+        let prs = [(7, head.clone())];
+        let marked = |report: Option<&Report>| {
+            let mut value = body("ejected", &head, None, &prs, 1, 2);
+            mark_trial(&mut value, &prs, report);
+            assert_eq!(value["watch_only"], json!(true));
+            (value["reason"].clone(), value["clashes_with"].clone())
+        };
+        for (stage, word) in [
+            (Stage::Conflict, "conflict"),
+            (Stage::SemanticCheck, "check"),
+            (Stage::Quick, "tests"),
+            (Stage::Tests, "tests"),
+            (Stage::Timeout, "tests"),
+        ] {
+            assert_eq!(
+                marked(Some(&Report::new(stage))),
+                (json!(word), Value::Null)
+            );
+        }
+        let max = u64::from(u32::MAX);
+        for (pr, named) in [
+            (3, json!([3])),
+            (max, json!([max])),
+            (7, Value::Null),
+            (0, Value::Null),
+            (max + 1, Value::Null),
+        ] {
+            let mut report = Report::new(Stage::Conflict);
+            report.set_clash(Some(pr), Some("secret.py::name"));
+            report.set_log("secret.py");
+            assert_eq!(marked(Some(&report)), (json!("conflict"), named));
+        }
+        // Refused by the policy, or nothing is known.
+        assert_eq!(marked(Some(&Report::policy())), (Value::Null, Value::Null));
+        assert_eq!(marked(None), (Value::Null, Value::Null));
     }
 }

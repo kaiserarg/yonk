@@ -23,8 +23,39 @@ impl LanguagePack for Python {
     fn grammar(&self) -> tree_sitter::Language {
         tree_sitter_python::LANGUAGE.into()
     }
+    fn missed_error(&self, root: Node) -> bool {
+        empty_suite(root)
+    }
     fn collect(&self, root: Node, src: &str, items: &mut Vec<Item>) {
         collect(root, src, items);
+    }
+}
+
+/// Whether the tree has a suite without a statement (`def f():` with no
+/// body, an `if x:` right before its `else:`), which Python rejects but the
+/// grammar takes as an empty `block`. A comment alone is no body either.
+/// Only statements that can hold a suite are entered, never expressions.
+fn empty_suite(root: Node) -> bool {
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        let enter = match node.kind() {
+            "block" if node.child_count() == 0 => return true,
+            "module" | "block" | "decorated_definition" | "function_definition"
+            | "class_definition" | "if_statement" | "elif_clause" | "else_clause"
+            | "for_statement" | "while_statement" | "try_statement" | "except_clause"
+            | "except_group_clause" | "finally_clause" | "with_statement" | "match_statement"
+            | "case_clause" => true,
+            _ => false,
+        };
+        if enter && cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return false;
+            }
+        }
     }
 }
 

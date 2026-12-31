@@ -4,7 +4,7 @@
 //! Only a key that is certainly one constant counts: a name, an attribute or
 //! an f-string may have another value each time, and a `**spread` has no key.
 
-use super::{Entry, Key, Role, Rules};
+use super::{value, Entry, Key, Rules};
 use crate::parse::named_children;
 use tree_sitter::Node;
 
@@ -35,7 +35,7 @@ fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
     Some(
         named_children(node)
             .into_iter()
-            .filter_map(|e| Some((key(e, src)?, Role::Value)))
+            .filter_map(|e| Some(value(key(e, src)?)))
             .collect(),
     )
 }

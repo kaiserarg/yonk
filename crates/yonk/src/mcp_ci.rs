@@ -1182,7 +1182,7 @@ fn policy_facts(
     let policy = Policy::from_json(&text)
         .with_context(|| format!("invalid {POLICY_PATH} on the base commit"))?;
     let mut changes = branch_changes(root, base, head)?;
-    // `branch_changes` leaves submodules out; the touches have them.
+    // Judge a path that only the touches list, too.
     let touches = touches.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
     let known: BTreeSet<String> = changes.iter().map(|c| c.path.clone()).collect();
     let missed: BTreeSet<&str> = touches

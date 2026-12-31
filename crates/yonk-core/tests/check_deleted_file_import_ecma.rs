@@ -99,7 +99,7 @@ fn util_deleted(importer: &str) -> [File<'_>; 2] {
 
 /// The merges with one finding: a name, the deleted file and its text, the
 /// importer and its text, and the path in the import.
-const POSITIVES: [(&str, &str, &str, &str, &str, &str); 22] = [
+const POSITIVES: [(&str, &str, &str, &str, &str, &str); 23] = [
     ("case 1: default import", "src/util.ts", UTIL, "src/a.ts", USE, "./util"),
     (
         "case 2: side effects only",
@@ -118,6 +118,14 @@ const POSITIVES: [(&str, &str, &str, &str, &str, &str); 22] = [
         "./data.json",
     ),
     ("export star", "src/util.ts", UTIL, "src/a.ts", "export * from './util';\n", "./util"),
+    (
+        "an import type as a type argument",
+        "src/util.ts",
+        UTIL,
+        "src/a.ts",
+        "export const used = load<typeof import('./util')>();\n",
+        "./util",
+    ),
     (
         "export from",
         "src/util.ts",

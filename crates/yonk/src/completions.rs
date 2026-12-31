@@ -12,7 +12,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use clap::{Args, CommandFactory, ValueEnum};
+use clap::{Args, ValueEnum};
 use clap_complete::Shell as ClapShell;
 
 /// A shell yonk can print completions for.
@@ -45,8 +45,8 @@ pub struct CompletionsArgs {
 
 /// Write the completion script for `shell` to `out`.
 pub fn generate(shell: Shell, out: &mut dyn Write) {
-    let mut cmd = crate::Cli::command();
-    clap_complete::generate(shell.generator(), &mut cmd, "yonk", out);
+    let program = crate::extend::program();
+    clap_complete::generate(shell.generator(), &mut program.cli(), program.name, out);
 }
 
 pub fn run(args: CompletionsArgs) -> Result<ExitCode> {

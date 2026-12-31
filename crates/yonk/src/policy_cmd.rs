@@ -3,9 +3,9 @@
 //!
 //! The changes are what `head` did since it forked from `base` (the diff
 //! from `merge-base(base, head)` to `head`, renames as delete plus add, so
-//! moving a file out of a protected directory still touches it). Each
-//! changed path carries the entities changed in it
-//! ([`yonk_core::policy_git::branch_changes`]); when they can't be told (an
+//! moving a file out of a protected directory still touches it; a submodule
+//! moved to another commit is a changed path). Each changed path carries the
+//! entities changed in it ([`yonk_core::policy_git::branch_changes`]); when they can't be told (an
 //! unsupported language, a parse error, a binary) the list is empty and
 //! entity rules on that path still match, so the gate fails closed.
 //!

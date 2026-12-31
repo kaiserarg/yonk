@@ -941,6 +941,22 @@ fn is_negation(l: &str) -> bool {
     l.trim_start().starts_with('!')
 }
 
+/// Whether `text`, a clean merge of `sides`, lists a package more often than
+/// each of them does: pip refuses a package that is required twice.
+pub(super) fn required_twice(sides: [&str; 3], text: &str) -> bool {
+    let count = |v: &str| {
+        let mut names: HashMap<String, usize> = HashMap::new();
+        for (name, _) in v.lines().filter_map(requirement) {
+            *names.entry(name).or_default() += 1;
+        }
+        names
+    };
+    let sides = sides.map(count);
+    count(text)
+        .iter()
+        .any(|(name, n)| *n > 1 && sides.iter().all(|s| s.get(name).copied().unwrap_or(0) < *n))
+}
+
 /// A requirement line as (normalized package name, specifier without spaces
 /// or comment), or `None` for blank lines, comments and options (`-r`, `-e`,
 /// `--index-url`, ...).

@@ -69,7 +69,10 @@ language_packs! {
     toy,
 }
 
+mod computed_name;
+mod import_type;
 mod jsx_text;
+mod member_spelling;
 
 #[cfg(test)]
 pub(crate) mod conformance;
@@ -77,7 +80,13 @@ pub(crate) mod conformance;
 mod tests;
 
 use crate::{Entity, EntityKind, Language};
+pub(crate) use computed_name::{canonical_name, computed_expression, known_name, unescape};
 pub(crate) use ecma::{dotted_must_stay_whole, DottedWhole};
+pub(crate) use import_type::is_import;
+pub(crate) use member_spelling::written_key;
+pub use member_spelling::{
+    canonical, is_ecma, last_part, member_key, member_patterns, names_key, same_name,
+};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -122,6 +131,16 @@ pub(crate) trait LanguagePack: Sync {
     /// (tree-sitter-go, for `type`, `const` and `var`). Such a source is
     /// parsed as if it ended with one; the tree still fits the source.
     fn needs_final_newline(&self) -> bool {
+        false
+    }
+
+    /// Whether the tree rooted at `root` has a syntax error that the grammar
+    /// let pass, so [`Node::has_error`] is false (tree-sitter-python takes a
+    /// `def` without a body). Asked of whole files only, by [`missed_error`]:
+    /// a single unit, such as a class header without its members, may look
+    /// the same. Defaults to none.
+    fn missed_error(&self, root: Node) -> bool {
+        let _ = root;
         false
     }
 
@@ -671,6 +690,12 @@ pub(crate) fn parse_for_merge(
     ))
 }
 
+/// Whether one of the three parsed versions of a file has a syntax error that
+/// the grammar let pass ([`LanguagePack::missed_error`]).
+pub(crate) fn missed_error(lang: Language, parses: [&Parsed; 3]) -> bool {
+    pack(lang).is_some_and(|p| parses.iter().any(|v| p.missed_error(v.tree.root_node())))
+}
+
 /// [`parse_for_merge`] on every source in `srcs`, on helper threads when
 /// they are big enough (see [`parse_entities_many`]).
 pub(crate) fn parse_for_merge_many<const N: usize>(
@@ -803,11 +828,19 @@ fn with_tree(lang: Language, grammar: Grammar, src: &str) -> Result<(Tree, Vec<I
     if padded.is_some() {
         drop_added_newline(&mut tree, src);
     }
+    let mut masked = None;
+    if let Some((better, copy)) = import_type::reparse(lang, grammar, &tree, src) {
+        tree = better;
+        masked = Some(copy);
+    }
     if tree.root_node().has_error() {
-        tree = jsx_text::reparse(lang, grammar, &tree, src).ok_or_else(|| ParseError::Syntax {
-            lang,
-            offset: first_error(tree.root_node()).unwrap_or(0),
-        })?;
+        let input = masked.as_ref().map_or(src, |m| m.src.as_str());
+        tree = jsx_text::reparse(lang, grammar, &tree, input)
+            .filter(|tree| masked.as_ref().map_or(true, |m| m.fits(tree)))
+            .ok_or_else(|| ParseError::Syntax {
+                lang,
+                offset: first_error(tree.root_node()).unwrap_or(0),
+            })?;
     }
     let root = tree.root_node();
     let mut items = Vec::new();

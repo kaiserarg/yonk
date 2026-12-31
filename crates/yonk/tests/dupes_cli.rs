@@ -950,3 +950,21 @@ fn dupes_check_json_marks_every_group_here_without_a_base_ref() {
     assert_eq!(g["fails_check"], false, "{g:#}");
     assert_eq!(here_member(g)["added_here"], false, "{g:#}");
 }
+
+/// `--similar-to` takes a method in any spelling of its name, and the method
+/// is not similar to itself.
+#[test]
+fn dupes_similar_to_finds_a_quoted_method() {
+    let f = Fixture::new("similar-quoted");
+    let method = CHUNK.replacen("export function chunk", "'chunk'", 1);
+    assert_ne!(method, CHUNK);
+    f.write("main", "src/c.ts", &format!("class C {{\n{method}}}\n"));
+    f.commit("main", "class");
+    for name in ["C.chunk", "C.'chunk'", "C[\"chunk\"]"] {
+        let (c, v) = f.json("main", &["--similar-to", &format!("src/c.ts::{name}")]);
+        assert_eq!(c, 0, "{name}: {v}");
+        assert_eq!(v["target"]["name"], "C.chunk");
+        let m = v["matches"].as_array().unwrap();
+        assert!(m.iter().all(|m| m["name"] != "C.chunk"), "{name}: {v}");
+    }
+}

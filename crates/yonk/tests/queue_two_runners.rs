@@ -537,3 +537,36 @@ fn both_build_the_same_commit() {
     // Not asserted: `log.landed(1) == 1`. Git calls B's push of the commit that
     // is main already "up to date", so B records the landing a second time.
 }
+
+/// The queue is paused while both test: neither lands, whichever ends first,
+/// and nothing is lost for the runs after the resume.
+#[test]
+fn a_pause_stops_both() {
+    let mut w = World::new("pause");
+    w.good(1);
+    w.good(2);
+    let (mut a, mut b) = w.both_testing("1 2", &[]);
+    w.yonk_queue(&["pause", "--reason", "incident"]);
+    assert_eq!(b.go(), At::Exited);
+    assert_eq!(a.go(), At::Exited);
+    for runner in [&a, &b] {
+        let out = runner.out();
+        assert!(out.contains("the queue is paused by "), "{out}");
+        assert!(!out.contains("landed"), "{out}");
+    }
+    assert_eq!(git(&w.dir("remote.git"), &["rev-parse", "main"]), w.init);
+
+    w.yonk_queue(&["resume"]);
+    drop((a, b));
+    for gate in 1..=2 {
+        for name in ["A", "B"] {
+            for what in ["at", "go"] {
+                let _ = fs::remove_file(w.dir("ctl").join(format!("{name}.{gate}.{what}")));
+            }
+        }
+    }
+    let (mut a, mut b) = w.both_testing("1 2", &[]);
+    assert_eq!(a.go(), At::Exited);
+    assert_eq!(b.go(), At::Exited);
+    w.check_all();
+}

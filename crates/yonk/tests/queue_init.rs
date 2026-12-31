@@ -698,3 +698,274 @@ fn queue_init_test_command_fails_when_an_install_fails() {
         assert_eq!(out.status.success(), passes, "{npm}: {}", text(&out));
     }
 }
+
+const CI: &str = ".github/workflows/ci.yml";
+const READY: &str = "on:\n  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch:\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n";
+
+#[test]
+fn test_workflow_writes_a_run_job_that_runs_no_pull_request_code() {
+    // No tests that yonk can find: the workflow is what tests.
+    let dir = repo(&[(CI, READY), ("package.json", JEST)]);
+    let wf = workflow(&dir, &["--test-workflow", "ci.yml"]);
+    assert_eq!(wf.at(&["permissions", "actions"]).str(), "write");
+    assert_eq!(wf.at(&["permissions", "checks"]).str(), "read");
+    assert_eq!(wf.at(&["permissions", "contents"]).str(), "write");
+    assert_eq!(wf.at(&["permissions", "pull-requests"]).str(), "write");
+    let run = steps(&wf, "run");
+    let used: Vec<&str> = run.iter().map(|s| s.at(&["uses"]).str()).collect();
+    assert_eq!(used, ["actions/checkout@v4", ACTION]);
+    assert!(run.iter().all(|s| s.get("run").is_none()), "{run:?}");
+    assert_eq!(run[0].at(&["with", "fetch-depth"]).str(), "0");
+    let with = run[1].at(&["with"]);
+    assert_eq!(with.at(&["test-workflow"]).str(), "ci.yml");
+    assert_eq!(with.at(&["strict-check"]).str(), "true");
+    assert_eq!(with.get("test-command"), None);
+    assert_eq!(read(&dir, CI), READY, "the team's file is only read");
+
+    // Everything else is the workflow of the plain form, which
+    // `queue_init_matches_the_example_of_the_action` holds to the example.
+    let plain = repo(&[(CI, READY)]);
+    let other = workflow(&plain, &["--test-cmd", "true"]);
+    for key in ["actions", "checks"] {
+        assert_eq!(other.at(&["permissions"]).get(key), None, "{key}");
+    }
+    assert_eq!(wf.at(&["on"]), other.at(&["on"]));
+    assert_eq!(wf.at(&["jobs", "entry"]), other.at(&["jobs", "entry"]));
+    for key in ["needs", "if", "runs-on", "concurrency"] {
+        assert_eq!(
+            wf.at(&["jobs", "run", key]),
+            other.at(&["jobs", "run", key]),
+            "{key}"
+        );
+    }
+
+    // The path form names the same file.
+    let dir = repo(&[(CI, READY)]);
+    let wf = workflow(&dir, &["--test-workflow", CI]);
+    assert_eq!(queue_steps(&wf)[2].at(&["test-workflow"]).str(), "ci.yml");
+}
+
+#[test]
+fn test_workflow_dry_run_prints_what_a_real_run_writes() {
+    let dir = repo(&[(CI, READY)]);
+    let before = tree(&dir);
+    let out = init(&dir, &["--test-workflow", "ci.yml", "--dry-run"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(tree(&dir), before);
+    let printed = String::from_utf8(out.stdout).unwrap();
+    assert!(init(&dir, &["--test-workflow", "ci.yml"]).status.success());
+    assert_eq!(read(&dir, WORKFLOW), printed);
+}
+
+#[test]
+fn test_workflow_quotes_a_main_with_an_odd_name() {
+    let dir = repo(&[(CI, READY)]);
+    git(&dir, &["checkout", "-q", "-b", "rel+\"1\"#x"]);
+    let wf = workflow(
+        &dir,
+        &["--main", "rel+\"1\"#x", "--test-workflow", "ci.yml"],
+    );
+    let (filter, inputs) = mains(&wf);
+    assert_eq!(filter, "rel\\+\"1\"#x");
+    assert_eq!(inputs, ["rel+\"1\"#x"; 3]);
+}
+
+/// A refusal writes nothing and says why.
+fn refused(files: &[(&str, &str)], extra: &[&str]) -> String {
+    let dir = repo(files);
+    let mut said = String::new();
+    for dry in [&["--dry-run"][..], &[]] {
+        let before = tree(&dir);
+        let out = init(&dir, &[extra, dry].concat());
+        assert!(!out.status.success(), "{extra:?}: {}", text(&out));
+        assert!(out.stdout.is_empty(), "{}", text(&out));
+        assert_eq!(tree(&dir), before, "{extra:?}");
+        said = text(&out);
+    }
+    said
+}
+
+#[test]
+fn test_workflow_refuses_what_the_queue_could_not_start() {
+    let ci: &[(&str, &str)] = &[(CI, READY), ("ci.yml", READY), ("a b.yml", READY)];
+    for (extra, why) in [
+        (&["--test-workflow", "no.yml"][..], "there is no .github/workflows/no.yml"),
+        (&["--test-workflow", "./ci.yml"], "is not in .github/workflows/"),
+        (&["--test-workflow", "../ci.yml"], "is not in .github/workflows/"),
+        (&["--test-workflow", "a b.yml"], "is not a name the queue takes"),
+        (&["--test-workflow", "ci.txt"], "is not a name the queue takes"),
+        (&["--test-workflow", "yonk-queue.yml"], "the queue's own workflow"),
+        (&["--test-workflow", "ci.yml", "--test-cmd", "true"], "cannot be used with"),
+    ] {
+        let said = refused(ci, extra);
+        assert!(said.contains(why), "{extra:?}: {said}");
+    }
+}
+
+#[test]
+fn test_workflow_prints_the_trigger_to_add_for_each_form_of_on() {
+    for (on, add) in [
+        ("on: push\n", "Replace `on: push` with:\n\non:\n  push:\n  workflow_dispatch:"),
+        ("on: [push, pull_request]\n", "on: [push, pull_request, workflow_dispatch]"),
+        ("on:\n  - push\n", "Add under `on:`:\n\n  - workflow_dispatch"),
+        ("on: {push: {}}\n", "Add `workflow_dispatch: {}` inside the braces"),
+        ("on:\n  push:\n    branches: [main]\n", "Add under `on:`:\n\n  workflow_dispatch:"),
+        ("name: x\n", "Add:\n\non:\n  workflow_dispatch:"),
+    ] {
+        let said = refused(&[(CI, on)], &["--test-workflow", "ci.yml"]);
+        assert!(said.contains("has no `workflow_dispatch` trigger"), "{said}");
+        assert!(said.contains(add), "{on:?}: {said}");
+    }
+}
+
+#[test]
+fn test_workflow_takes_each_form_of_on() {
+    for on in [
+        "on: workflow_dispatch\n",
+        "on: [push, workflow_dispatch]\n",
+        "on:\n  - workflow_dispatch\n",
+        "on: {workflow_dispatch: {}}\n",
+        "\"on\":\n  workflow_dispatch:\n",
+    ] {
+        let dir = repo(&[(CI, on)]);
+        let out = init(&dir, &["--test-workflow", "ci.yml"]);
+        assert!(out.status.success(), "{on:?}: {}", text(&out));
+    }
+}
+
+#[test]
+fn test_workflow_warns_about_skipped_jobs_and_an_open_push() {
+    let ci = "on: [push, pull_request, workflow_dispatch]\njobs:\n  lint:\n    if: github.event_name == 'pull_request'\n  test:\n    runs-on: ubuntu-latest\n";
+    let dir = repo(&[(CI, ci)]);
+    let said = text(&init(&dir, &["--test-workflow", "ci.yml"]));
+    assert!(said.contains("warning: job `lint`"), "{said}");
+    assert!(!said.contains("job `test`"), "{said}");
+    assert!(said.contains("isn't limited to branches"), "{said}");
+
+    let dir = repo(&[(CI, READY)]);
+    let out = init(&dir, &["--test-workflow", "ci.yml"]);
+    assert!(!text(&out).contains("warning:"), "{}", text(&out));
+}
+
+const APP: &[&str] = &["--test-workflow", "ci.yml", "--app-client-id", "Iv23liAbC.1"];
+
+#[test]
+fn app_client_id_lands_as_the_app_with_no_stored_key() {
+    let dir = repo(&[(CI, READY)]);
+    let wf = workflow(&dir, APP);
+    let run = steps(&wf, "run");
+    let used: Vec<&str> = run.iter().map(|s| s.at(&["uses"]).str()).collect();
+    let [token, "actions/checkout@v4", ACTION] = used[..] else {
+        panic!("{used:?}");
+    };
+    // Pinned to a commit, not to a tag that can move.
+    let commit = token.strip_prefix("actions/create-github-app-token@").expect(token);
+    assert!(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()), "{token}");
+    assert!(run.iter().all(|s| s.get("run").is_none()), "{run:?}");
+
+    // The client ID and one permission, nothing else.
+    let scalar = |s: &str| Yaml::Scalar(s.into());
+    assert_eq!(
+        run[0].at(&["with"]),
+        &Yaml::Map(vec![
+            ("client-id".into(), scalar("Iv23liAbC.1")),
+            ("permission-contents".into(), scalar("write")),
+        ])
+    );
+    let id = run[0].at(&["id"]).str();
+    let want = format!("${{{{ steps.{id}.outputs.token }}}}");
+    assert_eq!(run[1].at(&["with", "token"]).str(), want);
+
+    // The right to ask for the token is the `run` job's alone.
+    let written = read(&dir, WORKFLOW);
+    assert_eq!(written.matches("id-token").count(), 1, "{written}");
+    assert_eq!(wf.at(&["jobs", "run", "permissions", "id-token"]).str(), "write");
+    for (key, want) in [("contents", "read"), ("pull-requests", "write"), ("actions", "write")] {
+        assert_eq!(wf.at(&["jobs", "run", "permissions", key]).str(), want, "{key}");
+    }
+    for word in ["secret", "private-key"] {
+        assert!(!written.to_lowercase().contains(word), "{word}: {written}");
+    }
+}
+
+/// Without the lines for the App, the file is the one that is written without
+/// the flag, which has nothing of the App in it.
+#[test]
+fn app_client_id_only_adds_to_the_workflow() {
+    let dir = repo(&[(CI, READY)]);
+    let plain = init(&dir, &["--test-workflow", "ci.yml", "--dry-run"]).stdout;
+    let plain = String::from_utf8(plain).unwrap();
+    let app = String::from_utf8(init(&dir, &[APP, &["--dry-run"]].concat()).stdout).unwrap();
+    for word in ["id-token", "app-token", "client-id"] {
+        assert!(!plain.contains(word), "{word}: {plain}");
+        assert!(app.contains(word), "{word}: {app}");
+    }
+    let mut left = app.lines();
+    for line in plain.lines() {
+        assert!(left.any(|l| l == line), "{line:?} is gone or moved:\n{app}");
+    }
+    assert!(init(&dir, APP).status.success());
+    assert_eq!(read(&dir, WORKFLOW), app);
+}
+
+#[test]
+fn app_client_id_is_refused_where_pull_request_code_could_get_the_token() {
+    let files: &[(&str, &str)] = &[(CI, READY), ("package.json", JEST)];
+    for (extra, why) in [
+        (&["--app-client-id", "Iv23li"][..], "--app-client-id needs --test-workflow"),
+        (&["--app-client-id", "Iv23li", "--test-cmd", "true"], "--app-client-id needs --test-workflow"),
+        (&["--test-workflow", "ci.yml", "--app-client-id", "123456"], "numeric App ID"),
+        (&["--test-workflow", "ci.yml", "--app-client-id", ""], "is not a Client ID"),
+        (&["--test-workflow", "ci.yml", "--app-client-id", "${{ x }}"], "is not a Client ID"),
+        (&["--test-workflow", "ci.yml", "--app-client-id", "Iv1\n  x: y"], "is not a Client ID"),
+    ] {
+        let said = refused(files, extra);
+        assert!(said.contains(why), "{extra:?}: {said}");
+    }
+}
+
+#[test]
+fn app_client_id_says_what_to_do_in_github() {
+    let dir = repo(&[(CI, READY)]);
+    let out = init(&dir, APP);
+    let said = String::from_utf8(out.stderr).unwrap();
+    for want in [
+        "Contents: Read and write",
+        "Workflows: Read and write",
+        "Install the App on this repository",
+        "Workload federation",
+        WORKFLOW,
+        "default branch",
+        "pull_request_target, push and workflow_dispatch",
+        "bypass actor",
+        "one hour",
+        "from a fork",
+    ] {
+        assert!(said.contains(want), "no {want:?} in {said}");
+    }
+    assert!(!said.contains("as a secret"), "{said}");
+    let plain = init(&dir, &["--test-workflow", "ci.yml", "--dry-run"]);
+    assert!(!text(&plain).contains("Workload federation"));
+}
+
+#[test]
+fn without_the_flag_a_pull_request_workflow_gets_one_line_about_it() {
+    let dir = repo(&[(CI, READY)]);
+    let out = init(&dir, &["--test-cmd", "true", "--dry-run"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.contains("--test-workflow"))
+        .collect();
+    assert!(
+        matches!(lines[..], [line] if line.ends_with("--test-workflow ci.yml")),
+        "{stderr}"
+    );
+    // The workflow itself is the same as without that file.
+    let bare = repo(&[]);
+    git(&bare, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    let other = init(&bare, &["--test-cmd", "true", "--dry-run"]);
+    assert_eq!(out.stdout, other.stdout);
+    let stderr = String::from_utf8_lossy(&other.stderr);
+    assert!(!stderr.contains("--test-workflow"), "{stderr}");
+}

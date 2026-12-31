@@ -174,7 +174,8 @@ exit 1"#;
 
     let mut ended = Vec::new();
     for _ in 0..2 {
-        let (ticket, verdict, _) = backend.next_result().unwrap();
+        let (ticket, tested) = backend.next_result().unwrap();
+        let (verdict, _) = tested.unwrap();
         assert_eq!(verdict, Verdict::Pass);
         ended.push(ticket);
     }
@@ -204,7 +205,7 @@ fn cancel_kills_the_group_and_frees_the_slot() {
     let next = start(&f, &mut backend, 2, None).unwrap();
     let again = start(&f, &mut backend, 3, None).unwrap();
     for _ in 0..2 {
-        let (ticket, _, _) = backend.next_result().unwrap();
+        let (ticket, _) = backend.next_result().unwrap();
         assert!(ticket == next || ticket == again);
     }
     assert!(backend.next_result().is_err());
@@ -216,7 +217,8 @@ fn a_run_past_its_time_limit_is_killed_with_all_it_started() {
     let f = Fixture::new("slots-timeout");
     let mut backend = f.backend(&format!("echo started\n{HANGS}"), 2);
     let ticket = start(&f, &mut backend, 1, Some(Duration::from_secs(2))).unwrap();
-    let (ended, verdict, report) = backend.next_result().unwrap();
+    let (ended, tested) = backend.next_result().unwrap();
+    let (verdict, report) = tested.unwrap();
     assert_eq!(ended, ticket);
     assert_eq!(verdict, Verdict::Fail("tests timed out after 2 s".into()));
     assert!(report.is_some());
@@ -291,7 +293,8 @@ exit 1"#,
         .unwrap();
     assert_eq!(verdict, Verdict::Pass);
     assert_eq!(f.read("quick-slot"), "1");
-    let (ticket, verdict, _) = backend.next_result().unwrap();
+    let (ticket, tested) = backend.next_result().unwrap();
+        let (verdict, _) = tested.unwrap();
     assert_eq!(ticket, hung);
     assert_eq!(verdict, Verdict::Fail("tests timed out after 3 s".into()));
 }

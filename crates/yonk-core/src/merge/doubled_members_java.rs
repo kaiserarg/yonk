@@ -20,8 +20,8 @@
 //! explain. It can only refuse a clean result, never make one, and text that
 //! doesn't parse is not judged.
 //!
-//! Methods never count: overloads share a name on purpose, and so may a field
-//! and a method. The constants of an `enum` are not checked yet.
+//! Methods never count (`doubled_methods` looks at those): overloads share a
+//! name on purpose, and so may a field and a method. The constants of an `enum` are not checked yet.
 
 use super::local_cases_java;
 use crate::parse::{named_children, parse_with_tree};
@@ -61,7 +61,7 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
 
 /// Words that a name can follow without being declared: `return n;`,
 /// `throws A, B`.
-const NOT_A_TYPE: [&str; 15] = [
+pub(super) const NOT_A_TYPE: [&str; 15] = [
     "assert",
     "break",
     "case",
@@ -182,7 +182,7 @@ fn after_name(mut rest: &str) -> Option<&str> {
 /// Takes the next token off `rest`, past space and comments: a word or number,
 /// `->`, `==`, `...`, the opening quote of a literal, or one character. It is
 /// empty at the end, and `None` if a literal or comment can't be read.
-fn next_token<'a>(rest: &mut &'a str) -> Option<&'a str> {
+pub(super) fn next_token<'a>(rest: &mut &'a str) -> Option<&'a str> {
     loop {
         *rest = rest.trim_start();
         if let Some(comment) = rest.strip_prefix("//") {

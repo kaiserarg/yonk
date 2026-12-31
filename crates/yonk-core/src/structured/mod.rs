@@ -21,6 +21,9 @@
 //!   places) is kept as a whole-file conflict whose opening marker names the
 //!   key, also where the key-level merge cannot read the file, since a
 //!   parser would silently drop one side's value.
+//!   A member that one side moved into another object and the other side
+//!   deleted where it was is left to the line merge, in `package.json` too:
+//!   by key it looks deleted on both sides, and the moved copy would stay.
 //!   Files the strict JSON merge can't read, with `//` or `/* */` comments
 //!   or trailing commas (JSONC, as `tsconfig.json` allows), go to the
 //!   private `jsonc` module: the same rules on the shared `keyed` core,
@@ -163,6 +166,31 @@
 //! operator, a version it cannot parse), the same value changed on both
 //! sides is a [`Structured::Conflict`].
 //!
+//! Git's clean text: where a structured merge is clean, git's line merge is
+//! clean too and the texts differ, git's text is the result
+//! ([`MergeReport::git_text_taken`]), as in [`crate::merge`]. Unless a check
+//! finds it broken: a key, package or name repeated that no side repeats, a
+//! TOML key in a table where neither side has it, a Docker Compose edit lost,
+//! or a file that can't be read though every version can. Then the structured
+//! text stands if the same check finds nothing in it, else the whole file
+//! conflicts. One difference stays by the owner's decision: a comma after the
+//! last member that makes a JSON file invalid is dropped, also where a side
+//! wrote it. These formats keep their own rule, because a clean line merge is
+//! known to be wrong for them:
+//!
+//! - **`go.sum`, `go.work.sum`**: a sorted set. Git keeps a line both sides
+//!   added at different places twice, and two hashes of one module version side
+//!   by side.
+//! - **`package-lock.json`, `npm-shrinkwrap.json`**: many entries share the
+//!   same lines (`"dev": true`, `}`), so git can line up two different packages
+//!   and give one the other's lines.
+//! - **`pnpm-lock.yaml`, `yarn.lock`, `bun.lock`**: git sees no references, so
+//!   an entry one side removed can still be what the other side's new entry
+//!   points at.
+//! - **`Cargo.lock`, `uv.lock`, `poetry.lock`**: both of these, for
+//!   `[[package]]` blocks; git also repeats a block that both sides added at
+//!   different places.
+//!
 //! Fallback is sacred: every format returns [`Structured::Unsupported`] on
 //! anything it does not fully understand (a parse error, a layout it cannot
 //! reproduce byte for byte, duplicate keys other than the old JSON ones
@@ -218,6 +246,7 @@ mod yaml_side_by_side;
 pub mod yarn_lock;
 
 use crate::line;
+use crate::merge::git_text::whole_lines;
 use crate::merge::{FallbackReason, MergeOptions, MergeOutcome, MergeReport, MergeStrategy};
 use std::path::Path;
 
@@ -516,9 +545,11 @@ pub fn merge_with(
     // Check after the JSONC fallback so it cannot undo this decision.
     if matches!(result, Structured::Clean(_))
         && match format {
-            Format::Json | Format::JsonConfig | Format::NpmLock => {
+            Format::Json | Format::JsonConfig => {
                 json::version_parts_split(base, ours, theirs)
+                    || jsonc::moved_and_deleted(base, ours, theirs, format == Format::Json)
             }
+            Format::NpmLock => json::version_parts_split(base, ours, theirs),
             Format::Toml => toml::version_parts_split(base, ours, theirs),
             _ => false,
         }
@@ -634,6 +665,187 @@ pub(crate) fn merge_report(
     theirs: &str,
     opts: &MergeOptions,
 ) -> Option<MergeReport> {
+    let bumps = resolved_bumps();
+    let r = structured_report(path, base, ours, theirs, opts)?;
+    let own = matches!(r.strategy, MergeStrategy::Entity);
+    let (MergeOutcome::Clean(text), true, false) = (&r.outcome, own, keeps_own_rule(path)) else {
+        return Some(r);
+    };
+    // Git's clean text wins over another clean text.
+    let lm = whole_lines(base, ours, theirs, &opts.line);
+    let line_conflicts = Some(lm.conflicts);
+    let git = git_texts(lm, base, ours, theirs, &opts.line);
+    let sides = [base, ours, theirs];
+    let git = match git.first() {
+        Some(first) if !git.contains(text) => first,
+        _ => {
+            return Some(MergeReport {
+                line_conflicts,
+                ..r
+            })
+        }
+    };
+    let json = matches!(format_for(path), Some(Format::Json | Format::JsonConfig));
+    if json && json::only_drops_commas(git, text) {
+        return Some(MergeReport {
+            line_conflicts,
+            ..r
+        });
+    }
+    let wrong = |text: &str| git_text_wrong(path, sides, text);
+    if wrong(git) && !wrong(text) {
+        return Some(MergeReport {
+            line_conflicts,
+            ..r
+        });
+    }
+    // Yonk's own text, with the bumps it resolved, is not the result.
+    forget_bumps(bumps);
+    if wrong(git) {
+        let labels = line::Labels::default();
+        return Some(MergeReport {
+            outcome: MergeOutcome::Conflict {
+                merged: whole_file_conflict(base, ours, theirs, &labels, &opts.line),
+                conflicts: 1,
+            },
+            line_conflicts,
+            refused_clean: true,
+            ..r
+        });
+    }
+    Some(MergeReport {
+        outcome: MergeOutcome::Clean(git.clone()),
+        strategy: MergeStrategy::GitIdentical,
+        line_conflicts,
+        git_text_taken: true,
+        ..r
+    })
+}
+
+/// The clean texts git gives: the line merge `lm` that ran with `opts`, and
+/// for a caller with another line diff than `git merge`'s, the histogram one.
+fn git_texts(
+    lm: line::LineMerge,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &line::MergeOptions,
+) -> Vec<String> {
+    let mut texts = Vec::new();
+    if lm.is_clean() {
+        texts.push(lm.text);
+    }
+    if opts.diff_algorithm != line::DiffAlgorithm::Histogram {
+        let histogram = line::MergeOptions {
+            diff_algorithm: line::DiffAlgorithm::Histogram,
+            ..*opts
+        };
+        let h = whole_lines(base, ours, theirs, &histogram);
+        if h.is_clean() {
+            texts.push(h.text);
+        }
+    }
+    texts
+}
+
+/// Whether git's clean text is not asked for a file of this format, since a
+/// line merge is known to be wrong for it (see the module docs, "Git's clean
+/// text").
+fn keeps_own_rule(path: &Path) -> bool {
+    matches!(
+        format_for(path),
+        Some(
+            Format::NpmLock
+                | Format::PnpmLock
+                | Format::GoSum
+                | Format::TomlLock(_)
+                | Format::YarnLock
+                | Format::BunLock
+        )
+    )
+}
+
+/// Whether a check finds `text`, a clean merge of `sides` (base, ours and
+/// theirs), broken for its format: it repeats a key, a package or a name that
+/// no side repeats, puts a TOML key where neither side has it, loses a Docker
+/// Compose edit, or can't be read although every side can (a JSON file with
+/// the comma after its last member left in, say).
+fn git_text_wrong(path: &Path, sides: [&str; 3], text: &str) -> bool {
+    let [base, ours, theirs] = sides;
+    // Every version reads as a file of the format, but the merge does not:
+    // each of these merges refuses a file it can't read or that has a key
+    // twice, also when all three versions are the same.
+    let unread = |merge: fn(&str, &str, &str) -> Structured| {
+        let reads = |v: &str| matches!(merge(v, v, v), Structured::Clean(_));
+        sides.iter().all(|v| reads(v)) && !reads(text)
+    };
+    match format_for(path) {
+        Some(Format::Json | Format::JsonConfig) => {
+            jsonc::introduced_repeat(base, ours, theirs, text).is_some()
+                || !json::reads_like(sides, text)
+        }
+        Some(Format::Toml) => {
+            toml::introduced_clash(ours, theirs, text).is_some()
+                || toml::relocated_key(ours, theirs, text).is_some()
+                || toml::restored_deletion(base, ours, theirs, text).is_some()
+        }
+        Some(Format::GoMod) => unread(go_mod::merge),
+        Some(Format::XmlDeps) => unread(xml_deps::merge),
+        Some(Format::PreCommit) => {
+            unread(precommit::merge) || yaml::added_twice(sides, text).is_some()
+        }
+        Some(Format::GhaPins | Format::YamlSideBySide) => yaml::added_twice(sides, text).is_some(),
+        Some(Format::YamlConfig) => {
+            yaml::added_twice(sides, text).is_some()
+                || !yaml::compose_fallback_ok(base, ours, theirs, text)
+        }
+        Some(Format::LineSet(line_set::Flavor::Requirements)) => {
+            line_set::required_twice(sides, text)
+        }
+        Some(Format::PrismaFields) => added_twice_prisma::added_twice(sides, text).is_some(),
+        // An ignore file may repeat a pattern, and these are asked only where
+        // git's line merge conflicts.
+        Some(
+            Format::LineSet(line_set::Flavor::Ignore)
+            | Format::Changelog
+            | Format::Markdown
+            | Format::HeadedList,
+        ) => false,
+        // These keep their own rule (`keeps_own_rule`).
+        Some(
+            Format::NpmLock
+            | Format::PnpmLock
+            | Format::GoSum
+            | Format::TomlLock(_)
+            | Format::YarnLock
+            | Format::BunLock,
+        )
+        | None => false,
+    }
+}
+
+/// How many resolved bumps the caller's scope holds.
+fn resolved_bumps() -> usize {
+    bump::SCOPE.with(|s| s.borrow().resolved.as_ref().map_or(0, Vec::len))
+}
+
+/// Drop the bumps recorded after the first `keep`.
+fn forget_bumps(keep: usize) {
+    bump::SCOPE.with(|s| {
+        if let Some(v) = s.borrow_mut().resolved.as_mut() {
+            v.truncate(keep);
+        }
+    });
+}
+
+/// [`merge_report`], before git's clean text is compared with a clean result.
+fn structured_report(
+    path: &Path,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+) -> Option<MergeReport> {
     let format = format_for(path);
     let limit = opts.max_file_bytes.saturating_mul(8);
     if [base, ours, theirs].iter().any(|s| s.len() > limit) {
@@ -684,7 +896,7 @@ pub(crate) fn merge_report(
     let mut config_break = None;
     let (outcome, line_conflicts) = match structured {
         Structured::Unsupported if matches!(format, Format::JsonConfig | Format::Toml) => {
-            let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
+            let lm = whole_lines(base, ours, theirs, &opts.line);
             if let Some(key) = toml_break(&lm) {
                 breaks = 1;
                 config_break = Some(key.clone());
@@ -713,7 +925,7 @@ pub(crate) fn merge_report(
         Structured::Unsupported => return None,
         Structured::Clean(text) => (MergeOutcome::Clean(text), None),
         Structured::Conflict(key) => {
-            let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
+            let lm = whole_lines(base, ours, theirs, &opts.line);
             if let Some(key) = toml_break(&lm) {
                 breaks = 1;
                 config_break = Some(key.clone());
@@ -771,6 +983,7 @@ pub(crate) fn merge_report(
         refused_clean,
         config_clash: None,
         config_break,
+        git_text_taken: false,
     })
 }
 
@@ -784,14 +997,10 @@ fn merge_in_scope(
     theirs: &str,
     opts: &MergeOptions,
 ) -> Structured {
-    let before = bump::SCOPE.with(|s| s.borrow().resolved.as_ref().map_or(0, Vec::len));
+    let before = resolved_bumps();
     let structured = merge_with(format, base, ours, theirs, opts.line.diff_algorithm);
     if !matches!(structured, Structured::Clean(_)) {
-        bump::SCOPE.with(|s| {
-            if let Some(v) = s.borrow_mut().resolved.as_mut() {
-                v.truncate(before);
-            }
-        });
+        forget_bumps(before);
     }
     structured
 }
@@ -878,7 +1087,7 @@ fn plain_yaml_report(
 ) -> Option<MergeReport> {
     let sides = [base, ours, theirs];
     let mut labels = line::Labels::default();
-    let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
+    let lm = whole_lines(base, ours, theirs, &opts.line);
     let twice = lm
         .is_clean()
         .then(|| yaml::added_twice(sides, &lm.text))
@@ -907,6 +1116,7 @@ fn plain_yaml_report(
         refused_clean,
         config_clash: None,
         config_break: None,
+        git_text_taken: false,
     })
 }
 
@@ -919,8 +1129,7 @@ fn text_list_report(
     theirs: &str,
     opts: &MergeOptions,
 ) -> Option<MergeReport> {
-    let labels = line::Labels::default();
-    let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
+    let lm = whole_lines(base, ours, theirs, &opts.line);
     if lm.is_clean() {
         return line_kept(path, lm, None);
     }
@@ -937,6 +1146,7 @@ fn text_list_report(
         refused_clean: false,
         config_clash: None,
         config_break: None,
+        git_text_taken: false,
     })
 }
 
@@ -1005,7 +1215,7 @@ fn checked_line_report(
     added_twice: impl FnOnce([&str; 3], &str) -> Option<String>,
 ) -> Option<MergeReport> {
     let mut labels = line::Labels::default();
-    let lm = line::merge_lines_with_options(base, ours, theirs, &labels, &opts.line);
+    let lm = whole_lines(base, ours, theirs, &opts.line);
     let twice = lm
         .is_clean()
         .then(|| added_twice([base, ours, theirs], &lm.text))
@@ -1027,6 +1237,7 @@ fn checked_line_report(
         refused_clean: true,
         config_clash: None,
         config_break: None,
+        git_text_taken: false,
     })
 }
 
@@ -1063,6 +1274,7 @@ fn line_kept(
         refused_clean: false,
         config_clash,
         config_break: None,
+        git_text_taken: false,
     })
 }
 
@@ -2039,11 +2251,12 @@ mod tests {
         let git_merge = lines(Histogram, case);
         assert!(git_merge.is_clean());
         let r = run(Histogram, case);
-        assert_eq!(r.outcome, MergeOutcome::Clean(git_merge.text));
+        assert_eq!(r.outcome, MergeOutcome::Clean(git_merge.text.clone()));
         assert!(matches!(r.strategy, MergeStrategy::Line(_)), "{r:?}");
+        // `git merge` is clean here, so its text wins over the union.
         let r = run(Myers, case);
-        assert_eq!(r.strategy, MergeStrategy::Entity);
-        assert!(matches!(r.outcome, MergeOutcome::Clean(_)), "{r:?}");
+        assert_eq!(r.outcome, MergeOutcome::Clean(git_merge.text));
+        assert!(r.git_text_taken, "{r:?}");
 
         let case = changelog::tests::UNION_ONLY_UNDER_HISTOGRAM;
         let r = run(Histogram, case);

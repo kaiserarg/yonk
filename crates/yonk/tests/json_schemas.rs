@@ -542,6 +542,7 @@ impl Repo {
 
     fn yonk(&self, args: &[&str]) -> Output {
         self.cmd(env!("CARGO_BIN_EXE_yonk"))
+            .env("YONK_QUEUE_OUTAGE_WAIT", "0")
             .args(args)
             .output()
             .expect("run yonk")
@@ -1301,12 +1302,39 @@ fn json_outputs_match_schemas() {
     let o = repo.yonk(&["queue", "run", "--test-cmd", "false"]);
     assert_eq!(o.status.code(), Some(3), "{o:?}");
     run(&status);
+    // The tests can't run: `outage` is an object too.
+    let o = repo.yonk(&["queue", "run", "--once", "--test-cmd", "exit 78"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let o = repo.yonk(&["queue", "run", "--once", "--test-cmd", "exit 75"]);
+    assert_eq!(o.status.code(), Some(4), "{o:?}");
+    run(&status);
     run(&case("queue-stats", &["queue", "stats", "--json"], &[0]));
     run(&case(
         "queue-wait",
         &["queue", "wait", "--pr", "7", "--timeout", "1", "--json"],
         &[3],
     ));
+    // Paused: `pause` is an object in both.
+    for drain in [&[][..], &["--drain"]] {
+        let pause = ["queue", "pause", "--reason", "freeze"];
+        let o = repo.yonk(&[&pause[..], drain].concat());
+        assert!(o.status.success(), "{o:?}");
+        run(&status);
+        run(&case(
+            "queue-wait",
+            &["queue", "wait", "--pr", "7", "--timeout", "1", "--json"],
+            &[3],
+        ));
+    }
+    let o = repo.yonk(&["queue", "resume"]);
+    assert!(o.status.success(), "{o:?}");
+    // With a flaky landing: `flaky` names a test.
+    let flaky =
+        "test -e .git/ran || { touch .git/ran; echo '--- FAIL: TestFlaky (0.00s)'; exit 1; }";
+    let flaky = flaky.replace(".git/ran", &repo.0.join(".git/ran").display().to_string());
+    let o = repo.yonk(&["queue", "run", "--test-cmd", &flaky]);
+    assert!(o.status.success(), "{o:?}");
+    run(&case("queue-stats", &["queue", "stats", "--json"], &[0]));
     // Conflict packets (bead yonk-dff.3.2): the driver leaves `total` in
     // conflict for m/conf.py, whose work-tree copy keeps the markers.
     repo.write("m/c-base.py", APP);
@@ -1671,6 +1699,52 @@ fn undo_json_matches_schema() {
     assert_eq!(o.status.code(), Some(2));
     let err: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(err["schema"], "yonk/error");
+}
+
+// ---------------------------------------------------------------------------
+// `queue status --pr <n> --json`, before and after `--fix-command` tried to
+// repair the pull request.
+
+/// `pr_status` of PR 1, after the whole document passed its schema.
+fn pr_status_doc(repo: &Repo) -> Value {
+    let args = ["queue", "--remote", ".", "status", "--pr", "1", "--json"];
+    let o = repo.yonk(&args);
+    assert_eq!(o.status.code(), Some(0), "yonk {args:?}: {o:?}");
+    let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let errs = errors(&schemas()["queue-status"], &doc);
+    assert!(
+        errs.is_empty(),
+        "yonk {args:?} does not match schemas/queue-status.schema.json:\n  {}\n{doc:#}",
+        errs.join("\n  ")
+    );
+    doc["pr_status"].clone()
+}
+
+#[test]
+fn queue_status_of_a_repaired_pr_matches_schema() {
+    let r = Repo::named("queue-repair");
+    r.write("a.txt", "a\n");
+    r.commit("base");
+    r.git(&["checkout", "-q", "-b", "pr-1"]);
+    r.write("broken", "x\n");
+    r.commit("broken");
+    r.git(&["checkout", "-q", "main"]);
+    // The repository is its own remote.
+    let queue = |args: &[&str]| {
+        let o = r.yonk(&[&["queue", "--remote", "."], args].concat());
+        assert!(o.status.success(), "{args:?}: {o:?}");
+    };
+
+    queue(&["enqueue", "--pr", "1", "--head", "pr-1"]);
+    let queued = pr_status_doc(&r);
+    assert!(queued.get("repair").is_none(), "{queued}");
+
+    // The fix command changes nothing, so the note says that.
+    let tests = "test ! -f broken";
+    queue(&["run", "--test-cmd", tests, "--fix-command", "true"]);
+    let repaired = pr_status_doc(&r);
+    let note = repaired["repair"].as_str().unwrap_or_default();
+    assert!(note.starts_with("Nothing was pushed: "), "{repaired}");
 }
 
 // ---------------------------------------------------------------------------

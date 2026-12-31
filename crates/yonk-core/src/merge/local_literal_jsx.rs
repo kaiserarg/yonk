@@ -15,7 +15,7 @@
 //! doesn't compile either. A namespaced name is compared as written, so `a:b`
 //! next to `a : b` is missed.
 
-use super::{ecma, Entry, Key, Role, Rules};
+use super::{ecma, value, Entry, Key, Rules};
 use crate::parse::named_children;
 use tree_sitter::Node;
 
@@ -38,7 +38,7 @@ fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
     Some(
         named_children(node)
             .into_iter()
-            .filter_map(|a| Some((attribute(a, src)?, Role::Value)))
+            .filter_map(|a| Some(value(attribute(a, src)?)))
             .collect(),
     )
 }

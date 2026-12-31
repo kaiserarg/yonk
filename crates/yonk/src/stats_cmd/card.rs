@@ -166,6 +166,7 @@ fn display_name(key: &str) -> String {
         "go" => "Go",
         "rust" => "Rust",
         "java" => "Java",
+        "csharp" => "C#",
         "ruby" => "Ruby",
         _ => "",
     };

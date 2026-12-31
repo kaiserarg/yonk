@@ -149,14 +149,26 @@ impl Repo {
 
     /// Save `text` as the queue's state at `time`, on top of the one before.
     fn save(&self, time: i64, text: &str) {
-        let blob = git_in(&self.dir, &["hash-object", "-w", "--stdin"], text.as_bytes());
+        self.save_as(time, "run", text);
+    }
+
+    /// [`Repo::save`] with the message of the commit.
+    fn save_as(&self, time: i64, message: &str, text: &str) {
+        let blob = git_in(
+            &self.dir,
+            &["hash-object", "-w", "--stdin"],
+            text.as_bytes(),
+        );
         let tree = format!("100644 blob {blob}\tqueue.json\n");
         let tree = git_in(&self.dir, &["mktree"], tree.as_bytes());
-        let old = git(&self.dir, &["for-each-ref", "--format=%(objectname)", QUEUE_REF]);
+        let old = git(
+            &self.dir,
+            &["for-each-ref", "--format=%(objectname)", QUEUE_REF],
+        );
         let mut cmd = Command::new("git");
         hermetic(cmd.arg("-C").arg(&self.dir))
             .env("GIT_COMMITTER_DATE", format!("@{time} +0000"))
-            .args(["commit-tree", "-m", "run", &tree]);
+            .args(["commit-tree", "-m", message, &tree]);
         if !old.is_empty() {
             cmd.args(["-p", &old]);
         }
@@ -208,12 +220,18 @@ fn every_number_of_a_busy_queue() {
     enqueue(25, "3", "three.txt", "3\n");
     expect(run(35, "true"), "landed #2 #3 as");
     enqueue(40, "4", "four.txt", "bad\n");
-    expect(run(50, "! grep -q bad four.txt"), "ejected #4: tests failed");
+    expect(
+        run(50, "! grep -q bad four.txt"),
+        "ejected #4: tests failed",
+    );
     enqueue(60, "5", "notes.txt", "one\nfive\n");
     expect(run(70, "true"), "ejected #5: PR #5 conflicts with main");
     enqueue(80, "6", "six.txt", "6\n");
     let mark = base.join("ran-once");
-    let flaky = format!("test -e '{0}' || {{ touch '{0}'; exit 1; }}", mark.display());
+    let flaky = format!(
+        "test -e '{0}' || {{ touch '{0}'; exit 1; }}",
+        mark.display()
+    );
     expect(run(90, &flaky), "flaky");
     enqueue(100, "4", "four.txt", "good\n");
     expect(run(120, "! grep -q bad four.txt"), "landed #4 as");
@@ -243,9 +261,16 @@ fn every_number_of_a_busy_queue() {
             "ci_files": 0,
             "other": 0, "unknown": 0, "policy": 0,
         },
+        "could_not_test": 0,
         "main_held": {"seconds": 1800, "at_least": false},
         "queued_to_landed": {"median_seconds": 750, "longest_seconds": 2400, "unknown": 0},
     });
+    // The flaky run printed no test names.
+    let flaky = got.as_object_mut().unwrap().remove("flaky").unwrap();
+    assert_eq!(flaky["failures"], 1, "{flaky}");
+    assert_eq!(flaky["names_unknown"], 1, "{flaky}");
+    assert_eq!(flaky["tests"], json!([]), "{flaky}");
+    assert_eq!(flaky["first_runs"]["unknown"], 0, "{flaky}");
     assert_eq!(got, want);
 
     let text = ok(queue(&fresh, &["--remote", "origin", "stats"])
@@ -264,6 +289,8 @@ merge queue, last 7d
   main held as broken        30m
   queued to landed, median   12m 30s
   queued to landed, longest  40m
+flaky tests: 1 failure passed on a retry; test time of the first runs: 0s
+    1x  test names unknown
 ";
     assert_eq!(table, want);
     assert!(notes.starts_with("the queue's history starts "), "{text}");
@@ -333,9 +360,15 @@ fn a_cause_that_is_not_stored_is_said_to_be_unknown() {
     r.save(r.start + 60, &state(&[], &[ejected]));
     let got = stats(&r.dir, &[]);
     assert_eq!(sent_back(&got), json!({"total": 1, "unknown": 1}));
-    assert!(has_note(&got, "why the queue sent back 1 pull request"), "{got}");
+    assert!(
+        has_note(&got, "why the queue sent back 1 pull request"),
+        "{got}"
+    );
     let text = ok(queue(&r.dir, &["stats"]).output().unwrap());
-    assert!(text.contains("\n    cause not stored         1\n"), "{text}");
+    assert!(
+        text.contains("\n    cause not stored         1\n"),
+        "{text}"
+    );
     let _ = std::fs::remove_dir_all(&r.dir);
 }
 
@@ -410,7 +443,10 @@ fn an_empty_queue_and_no_queue() {
     assert_eq!(got["history"], Value::Null);
     assert!(has_note(&got, "has no merge queue"), "{got}");
     let text = ok(queue(&r.dir, &["stats"]).output().unwrap());
-    assert!(text.contains("note: this repository has no merge queue"), "{text}");
+    assert!(
+        text.contains("note: this repository has no merge queue"),
+        "{text}"
+    );
 
     r.branch("pr1", "main", "one.txt", "1\n");
     r.enqueue(0, "1", "pr1");
@@ -445,13 +481,111 @@ fn a_shallow_history_says_what_it_does_not_know() {
     let starts = r.start + 20 * 60;
     let want = json!({"covers_period": false, "starts": starts, "shallow": true});
     assert_eq!(got["history"], want);
-    for note in ["--unshallow", "history starts", "joined the queue isn't stored"] {
+    for note in [
+        "--unshallow",
+        "history starts",
+        "joined the queue isn't stored",
+    ] {
         assert!(has_note(&got, note), "{note}: {got}");
     }
     // The whole history knows both.
     let got = stats(&r.dir, &[]);
     let want = json!({"median_seconds": 600, "longest_seconds": 600, "unknown": 0});
     assert_eq!(got["queued_to_landed"], want);
+    let _ = std::fs::remove_dir_all(&r.dir);
+}
+
+/// A test command whose first run fails and names `tests`; later runs pass.
+fn flaky_once(mark: &Path, tests: &[&str]) -> String {
+    let named: String = tests
+        .iter()
+        .map(|t| format!("echo '--- FAIL: {t} (0.00s)'; "))
+        .collect();
+    let mark = mark.display();
+    format!("test -e '{mark}' || {{ touch '{mark}'; {named}exit 1; }}")
+}
+
+#[test]
+fn flaky_tests_are_named_with_how_often_and_for_which_pull_requests() {
+    let r = Repo::new(scratch("flaky"));
+    let day = 24 * 60;
+    let land = |minute: i64, pr: &str, tests: &[&str]| {
+        r.branch(&format!("pr{pr}"), "main", &format!("{pr}.txt"), "x\n");
+        r.enqueue(minute, pr, &format!("pr{pr}"));
+        let cmd = flaky_once(&r.dir.join(format!(".git/ran-{pr}")), tests);
+        let out = r.run(minute + 5, &["--test-cmd", &cmd]);
+        assert!(out.contains("(flaky: "), "{out}");
+    };
+    // Six days ago, so a period of five days leaves it out.
+    land(0, "1", &["TestOld"]);
+    land(2 * day, "2", &["TestLogin"]);
+    land(3 * day, "3", &["TestLogin", "TestSave"]);
+    // No test name in what it printed.
+    land(4 * day, "4", &[]);
+    // Failed twice: it is sent back, and no test of it is flaky.
+    r.branch("pr5", "main", "bad.txt", "x\n");
+    r.enqueue(5 * day, "5", "pr5");
+    let out = r.run(
+        5 * day + 5,
+        &[
+            "--test-cmd",
+            "! test -e bad.txt || { echo '--- FAIL: TestBroken (0.00s)'; exit 1; }",
+        ],
+    );
+    assert!(out.contains("ejected #5"), "{out}");
+
+    let got = stats(&r.dir, &["--since", "5d"]);
+    let flaky = &got["flaky"];
+    assert_eq!(flaky["failures"], 3, "{got}");
+    assert_eq!(flaky["names_unknown"], 1, "{got}");
+    assert_eq!(flaky["tests_omitted"], 0, "{got}");
+    assert_eq!(flaky["first_runs"]["unknown"], 0, "{got}");
+    assert!(flaky["first_runs"]["seconds"].is_u64(), "{got}");
+    let last = |day_: i64| r.start + (day_ * day + 5) * 60;
+    assert_eq!(
+        flaky["tests"],
+        json!([
+            {"name": "TestLogin", "failures": 2, "pull_requests": [2, 3], "last": last(3)},
+            {"name": "TestSave", "failures": 1, "pull_requests": [3], "last": last(3)},
+        ]),
+    );
+    let text = ok(queue(&r.dir, &["stats", "--since", "5d"]).output().unwrap());
+    for part in [
+        "flaky tests: 3 failures passed on a retry",
+        "\n    2x  TestLogin  (#2, #3; last 2d",
+        "\n    1x  test names unknown\n",
+    ] {
+        assert!(text.contains(part), "{part:?}: {text}");
+    }
+    assert!(
+        !text.contains("TestOld") && !text.contains("TestBroken"),
+        "{text}"
+    );
+    // All of it in a longer period.
+    assert_eq!(stats(&r.dir, &["--since", "7d"])["flaky"]["failures"], 4);
+    let _ = std::fs::remove_dir_all(&r.dir);
+}
+
+#[test]
+fn a_flaky_landing_saved_without_names_or_time_is_unknown() {
+    let r = Repo::new(scratch("flaky-old"));
+    r.save(r.start, &state(&[9], &[]));
+    r.save_as(
+        r.start + 60,
+        "run\n\nYonk-Flaky: c9 tests failed (exit status: 1)",
+        &state(&[], &[landed(9)]),
+    );
+    let got = stats(&r.dir, &[]);
+    assert_eq!(
+        got["flaky"],
+        json!({"failures": 1, "tests": [], "names_unknown": 1, "tests_omitted": 0,
+               "first_runs": {"seconds": null, "unknown": 1}}),
+    );
+    let text = ok(queue(&r.dir, &["stats"]).output().unwrap());
+    assert!(
+        text.contains("test time of the first runs: unknown\n"),
+        "{text}"
+    );
     let _ = std::fs::remove_dir_all(&r.dir);
 }
 
@@ -482,7 +616,9 @@ fn a_short_period_does_not_read_the_whole_history() {
     assert_eq!(got["queued_to_landed"]["median_seconds"], DAY);
     assert_eq!(got["history"]["covers_period"], true);
 
-    let out = queue(&r.dir, &["stats", "--since", "20w"]).output().unwrap();
+    let out = queue(&r.dir, &["stats", "--since", "20w"])
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("reading the queue state saved in"), "{err}");

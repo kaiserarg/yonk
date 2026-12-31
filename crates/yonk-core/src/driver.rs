@@ -352,6 +352,7 @@ fn git_line_report([base, ours, theirs]: [&str; 3], opts: &MergeOptions) -> Merg
         refused_clean: false,
         config_clash: None,
         config_break: None,
+        git_text_taken: false,
     }
 }
 

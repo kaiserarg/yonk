@@ -579,3 +579,31 @@ fn dry_run_refuses_fixes_that_only_clash_together_like_a_real_run() {
     assert_eq!(w[1]["status"], "refused");
     assert_eq!(w[1]["reasons"], v[1]["reasons"]);
 }
+
+/// A member in conflict is named by its key or as the source spells it.
+#[test]
+fn a_quoted_member_is_resolved_in_any_spelling() {
+    let r = Repo::conflicted("quoted");
+    r.git(&["merge", "--abort"]);
+    r.write(".gitattributes", "*.ts merge=yonk\n");
+    let base = "class C {\n  'k'() {\n    return 0;\n  }\n}\n";
+    r.write("a.ts", base);
+    r.git(&["add", "."]);
+    r.git(&["commit", "-qm", "ts"]);
+    r.git(&["checkout", "-qb", "side"]);
+    r.write("a.ts", &base.replace('0', "1"));
+    r.git(&["commit", "-qam", "one"]);
+    r.git(&["checkout", "-q", "main"]);
+    r.write("a.ts", &base.replace('0', "2"));
+    r.git(&["commit", "-qam", "two"]);
+    for name in ["C.k", "C.'k'", "C[\"k\"]"] {
+        assert!(!r.git(&["merge", "-q", "side"]).status.success());
+        let other = r.yonk(&["resolve", "a.ts::C.'j'", "--take", "theirs"]);
+        assert!(!other.status.success());
+        let out = r.yonk(&["resolve", &format!("a.ts::{name}"), "--take", "theirs"]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name}: {err}");
+        assert_eq!(r.read("a.ts"), base.replace('0', "1"), "{name}");
+        r.git(&["reset", "-q", "--hard"]);
+    }
+}

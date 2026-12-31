@@ -307,6 +307,22 @@ fn a_doubled_list_item_in_a_unit_conflicts() {
     check(&TS, units, ["item_a"; 2], true);
 }
 
+/// The same in a list that only `array_fields` reads, in a function.
+#[test]
+fn a_revived_item_of_a_local_list_conflicts_in_its_unit() {
+    let list = |items: &[&str]| {
+        let rows: String = items.iter().map(|i| format!("\t\t{i},\n")).collect();
+        go_func(&format!("\tuse([]string{{}})\n\tx := []string{{\n{rows}\t}}\n\tuse(x)\n"))
+    };
+    let units = [
+        list(&["\"item_gone\"", "\"item_b\"", "\"item_c\""]),
+        list(&["\"item_b\"", "\"item_c\""]),
+        list(&["\"item_b\"", "\"item_c\"", "\"item_gone\""]),
+    ];
+    let units = units.each_ref().map(String::as_str);
+    check(&GO, units, ["item_gone"; 2], true);
+}
+
 #[test]
 fn list_items_added_apart_in_a_unit_merge() {
     let [a, b, c, d, e] = ["'item_a'", "'item_b'", "'item_c'", "'item_d'", "'item_e'"];

@@ -1,0 +1,890 @@
+{
+"repo": "jellyfin/jellyfin",
+"tool": "weave",
+"skipped": 0,
+"merges": [
+{
+"commit": "b85bcb0504aa7d726a8ecdd9d865bc2299d4d9ae"
+},
+{
+"commit": "87d40a82b2402a64824b85ad9d39b263f57bfc9e"
+},
+{
+"commit": "f05afaecc02afbdd254d8777a4dcc3f91e8a1ba9"
+},
+{
+"commit": "fb3e72be6f8a4542894d431806b0e74ea43616a4"
+},
+{
+"commit": "59f9204b97a17bd77375e411ae707b0aeaf0b7cb"
+},
+{
+"commit": "70d1eafe18f6caec6c649b2c27dfd0e8aa4233ca"
+},
+{
+"commit": "c8635f98cac37ff11f35db4792d554e54716acd2"
+},
+{
+"commit": "46d41e848cf4404d56235f396a02fa903f312610"
+},
+{
+"commit": "1f5a040b3f399f6e09dd06e0964b2b0dd0948136"
+},
+{
+"commit": "15b947ce8d090f04e6b44d5ed643ab286dbb85de"
+},
+{
+"commit": "ca841e118ded659294b78b2ccb1bbac773c3762d"
+},
+{
+"commit": "e5e10753cddcbd8deea945fd6de2f72ba6ad3086"
+},
+{
+"commit": "90f8b5cf2d2b566df32570ad760b942d017399e9"
+},
+{
+"commit": "d1da8bb96029f73a5c8bd7f7fb9675d434de06ba"
+},
+{
+"commit": "00d8050bf661f6f9050a8de6e55585a8fe6d8beb"
+},
+{
+"commit": "8ae05ce9dcd08b870d543d8ef4f10f3c609d63df"
+},
+{
+"commit": "92dd250d8f713c86d24ad8f62eb9758e242bcf23"
+},
+{
+"commit": "b3713b370f80b09b79ef7c0a2ed297742d15e1f7",
+"clean_diffs": [
+{
+"path": "Jellyfin.Server.Implementations/Item/ItemCountService.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "66d36f77811519d14814cacba53d9df8fe631d81"
+},
+{
+"commit": "d95c2e1425d0d902e8191260ba9151f686aa2650",
+"git_conflicted_files": [
+"Jellyfin.Server/Migrations/Routines/20260915120000_MigrateRatingLevels.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Server/Migrations/Routines/20260915120000_MigrateRatingLevels.cs"
+]
+},
+{
+"commit": "c33ec08e46bb2a44b3c794086879859a5d481e1d"
+},
+{
+"commit": "34feb3c04a605437e1b2a2310a24446c39bad476"
+},
+{
+"commit": "edb6cd11da0c3772ff897757a8364b309e6f7e1a",
+"git_conflicted_files": [
+"Jellyfin.Server/Migrations/JellyfinMigrationService.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Server/Migrations/JellyfinMigrationService.cs"
+]
+},
+{
+"commit": "7c463f5fba1d1aefa7505144a22b6526de540319"
+},
+{
+"commit": "ffd61de4f356a5764c69fdd34a50214fa0912919"
+},
+{
+"commit": "c80f05fad100433077c3011baeebb52271939823"
+},
+{
+"commit": "80324b19fb6be5fc92526a8495a7a772ab9d6bbd"
+},
+{
+"commit": "420d44f638c44b942b43303c3165c2e8795b9020"
+},
+{
+"commit": "9fe5a53e47526ae84b246ec3ae8f861056b52eca"
+},
+{
+"commit": "4207e89a7dcad107a211d49ed2c467ed15ed7e26"
+},
+{
+"commit": "f682c22b08fd842e5642e4c19be6f0a9dd32f588"
+},
+{
+"commit": "e79e2cba276dac1998880869015326a750d38f67"
+},
+{
+"commit": "1cc698a30b7e17285441f8407d4e904ec7cd4584"
+},
+{
+"commit": "284c6f00dbd44d59c19849ec1397d0e80a1e9069",
+"git_conflicted_files": [
+"MediaBrowser.Providers/Manager/MetadataService.cs"
+],
+"yonk_conflicted_files": [
+"MediaBrowser.Providers/Manager/MetadataService.cs"
+]
+},
+{
+"commit": "e1af8dce0589b7ef9abc7889993a3c3fbb8b5f52"
+},
+{
+"commit": "7ad5ff6aa7804855e6805495f6c9ebcf6d459a11",
+"git_conflicted_files": [
+"src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs"
+],
+"yonk_conflicted_files": [
+"src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs"
+]
+},
+{
+"commit": "bd085665d687b55298fde7b9ef6d7124a5f94701"
+},
+{
+"commit": "2a8d168796907f3946098d90d7cebc8bbac45ca8"
+},
+{
+"commit": "c210ea87f26248e256ac1b88b1a00fd854642c5e"
+},
+{
+"commit": "0b77a520fa7fc2114ceed5625a770bc703842dd9"
+},
+{
+"commit": "b2485af6e9b29c8a6491deb934569e591b4858d2",
+"git_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/BaseItemRepository.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/BaseItemRepository.cs"
+]
+},
+{
+"commit": "27db9c886735e278f2b8b75e3213f28a4666247d",
+"git_conflicted_files": [
+"tests/Jellyfin.Model.Tests/Dlna/StreamBuilderTests.cs"
+],
+"yonk_conflicted_files": [
+"tests/Jellyfin.Model.Tests/Dlna/StreamBuilderTests.cs"
+]
+},
+{
+"commit": "80445347740955f0121fec5d1bf649212da3c63b"
+},
+{
+"commit": "24022092adfb5fa1c7d4e93ffa8027f893249886"
+},
+{
+"commit": "45b8f6c4c8337058f451e20be1f6398671a8e6ca"
+},
+{
+"commit": "044f6512997f24f7f9fc92df7e77bd0e98e5be25"
+},
+{
+"commit": "f865910a908ba36c5adfd7d6b394ec239077c31e"
+},
+{
+"commit": "705368ee495cfb8967d3f1651318fbdb85ad89e6",
+"git_conflicted_files": [
+"src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs"
+],
+"yonk_conflicted_files": [
+"src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs"
+]
+},
+{
+"commit": "b94ba9d409abd48b9e01bee8c039e85d951505ab",
+"git_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/BaseItemRepository.QueryBuilding.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/BaseItemRepository.QueryBuilding.cs"
+]
+},
+{
+"commit": "e816870f679f74164ecedccd98b8d8244ffb9593",
+"git_conflicted_files": [
+"src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs"
+],
+"yonk_conflicted_files": [
+"src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs"
+]
+},
+{
+"commit": "e5c68e12578706418e17ffe9bdd74e3c0a03fd4b"
+},
+{
+"commit": "02d8e7d8288028763aa23b5a2c67b3d66a0f652c"
+},
+{
+"commit": "7f26bd109171041f9e27a51f7cd3969fb2e8546d"
+},
+{
+"commit": "ebb66f6ca3051ca04f150d60a3e8f52a5b105261"
+},
+{
+"commit": "526f4051e963548d7ab66dc8b30933a8ab260363"
+},
+{
+"commit": "635fd0433d7eb3d6b145a2e41b17785a300eff05"
+},
+{
+"commit": "65836cc844e6ef3d4b25b875668c4d32105a4dae"
+},
+{
+"commit": "b99703301f43927f632bbc49d040a32824d43cb3",
+"git_conflicted_files": [
+"Jellyfin.Api/Controllers/HlsSegmentController.cs",
+"Jellyfin.Api/Controllers/PluginsController.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Api/Controllers/HlsSegmentController.cs",
+"Jellyfin.Api/Controllers/PluginsController.cs"
+]
+},
+{
+"commit": "bdf263d8677ee87078c680a355a91a8048b8308b"
+},
+{
+"commit": "0f88fe3c7f95f0b0d5a864dfbb2b9f23e59ff7ea"
+},
+{
+"commit": "c222d370cedcc4452a7246baff3494b29875a708"
+},
+{
+"commit": "23fa02eb59519cdc4c2b15b9778ef006b5e85341"
+},
+{
+"commit": "bea016c9625c4e2cfa90d02bbace95c6fbeb4e37"
+},
+{
+"commit": "f2b9c6896960e98ddbd88f2aabd1459315fec86c"
+},
+{
+"commit": "4f19ed5730830c31334a923298882ab90933d437"
+},
+{
+"commit": "aead9c0e229534296c7cc61d0b1850e602189178"
+},
+{
+"commit": "2fd747432a2d08e2c067c86ade19c0bf2453663e"
+},
+{
+"commit": "9b5f830462ed389d5df4dd75965af4668b8dc47e"
+},
+{
+"commit": "6e728b009f0c622415a11d392198c1d8d61ff91f"
+},
+{
+"commit": "75d71cb73cb0b1e64b893b72afec1d59963e7e56",
+"git_conflicted_files": [
+"Emby.Server.Implementations/ScheduledTasks/Tasks/PeopleValidationTask.cs"
+],
+"yonk_conflicted_files": [
+"Emby.Server.Implementations/ScheduledTasks/Tasks/PeopleValidationTask.cs"
+]
+},
+{
+"commit": "3741d7196506cb5061116447c7a7f930587e5c7c"
+},
+{
+"commit": "1ea525a4083dbdc929605eb0eb5c6add93bc8392",
+"git_conflicted_files": [
+"src/Jellyfin.LiveTv/Guide/GuideManager.cs"
+],
+"yonk_conflicted_files": [
+"src/Jellyfin.LiveTv/Guide/GuideManager.cs"
+]
+},
+{
+"commit": "95de28cddad3344df85a452992bdc591b11552f7",
+"git_conflicted_files": [
+"Emby.Server.Implementations/Library/MediaSourceManager.cs"
+],
+"yonk_conflicted_files": [
+"Emby.Server.Implementations/Library/MediaSourceManager.cs"
+]
+},
+{
+"commit": "007515eb73be321550160abf688490301181028c"
+},
+{
+"commit": "4459147788c0a11d3039723644708f8c8f7cdf2d"
+},
+{
+"commit": "003f01a99aa7765c5380ff8cff0955addb72d083"
+},
+{
+"commit": "ec43ea156e11705227eccbe760e2510a28d774a4"
+},
+{
+"commit": "a96824f25759a21635157e6a97f364161fadcefa",
+"git_conflicted_files": [
+"MediaBrowser.MediaEncoding/Subtitles/SubtitleEncoder.cs"
+],
+"yonk_conflicted_files": [
+"MediaBrowser.MediaEncoding/Subtitles/SubtitleEncoder.cs"
+]
+},
+{
+"commit": "54463929d0d63ec42a1246565ddbe896a1393e55"
+},
+{
+"commit": "a2bab98c23b2ca8214d6d53650c6a0cfef45e581",
+"git_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/BaseItemRepository.ByName.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/BaseItemRepository.ByName.cs"
+]
+},
+{
+"commit": "a479e145dc1b31c0babd27994122dde0dbc6e9cb",
+"git_conflicted_files": [
+"Emby.Server.Implementations/Library/LibraryManager.cs",
+"Jellyfin.Server.Implementations/Item/PeopleRepository.cs",
+"MediaBrowser.Controller/Library/ILibraryManager.cs",
+"MediaBrowser.Controller/Persistence/IPeopleRepository.cs"
+],
+"yonk_conflicted_files": [
+"Emby.Server.Implementations/Library/LibraryManager.cs",
+"MediaBrowser.Controller/Library/ILibraryManager.cs"
+],
+"removed_vs_human": [
+{
+"path": "Jellyfin.Server.Implementations/Item/PeopleRepository.cs",
+"matches_human": false
+},
+{
+"path": "MediaBrowser.Controller/Persistence/IPeopleRepository.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "2f17516d4bd8700e4a66f609b9c5fac835020407"
+},
+{
+"commit": "11758461200c7b369dd23db5ac7c9f232a87cf21"
+},
+{
+"commit": "ea8f6c51fd1013b6c841fb74a7fcde532d57d8da",
+"git_conflicted_files": [
+"Emby.Server.Implementations/ApplicationHost.cs",
+"MediaBrowser.Model/Configuration/MetadataPluginType.cs"
+],
+"yonk_conflicted_files": [
+"Emby.Server.Implementations/ApplicationHost.cs",
+"MediaBrowser.Model/Configuration/MetadataPluginType.cs"
+]
+},
+{
+"commit": "9d420271ad4d9468683fda79d906bcd348f4979c"
+},
+{
+"commit": "31889c0215c694cb8779c0f680ea64c1a094bed9"
+},
+{
+"commit": "8e602f982f79201cc316f64baf018a5a536d38f6"
+},
+{
+"commit": "8f7c54ee5ef8647bc049499819606ad7946378ec",
+"git_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/BaseItemRepository.ByName.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/BaseItemRepository.ByName.cs"
+]
+},
+{
+"commit": "27a3ccb7e4d045e59428bf91ca7a8b9d3b040b14"
+},
+{
+"commit": "4dd19b990ba953d9b16d1cbd0a575ceed7374445"
+},
+{
+"commit": "de64a69c7a84b3944389bb7a457b67530030e9fd"
+},
+{
+"commit": "33ed52b8ee25e1fae4763a26337b838dc9782b26",
+"git_conflicted_files": [
+"Emby.Server.Implementations/Library/Resolvers/TV/SeasonResolver.cs"
+],
+"removed_vs_human": [
+{
+"path": "Emby.Server.Implementations/Library/Resolvers/TV/SeasonResolver.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "d1ab428476f961426841a0561036c59c3b93878e"
+},
+{
+"commit": "142b89eab533215b0005a99574b7855e73c537bd"
+},
+{
+"commit": "1bbbc1c8239494b1825343feced908f49e66a8f3"
+},
+{
+"commit": "e50aeb914acdd1fcb5e48f9260459811bcb343b9"
+},
+{
+"commit": "d87e9f96228ef8863426e2544cada67235186a18"
+},
+{
+"commit": "d359d2f7a865329ba10915dbd68dc1ab54450ffa"
+},
+{
+"commit": "ba268cc3fbb9b2cde2bfb3e5d6074474b6904a0f"
+},
+{
+"commit": "dcba6c36595e7cb74a83e1fca872274e4cabcf93"
+},
+{
+"commit": "57821e4cded8cfc4a5fdcca7c15b12d1ecccaaf3"
+},
+{
+"commit": "4464b2e2ed9d8cc3f4c520ee76dfedac3557cf0d"
+},
+{
+"commit": "d68d0fa96267ad96eaa5a0ba37e072f59a71442a"
+},
+{
+"commit": "68ab58589444091925c15ad20d36f935b7bc2e21",
+"git_conflicted_files": [
+"Jellyfin.Api/Controllers/LiveTvController.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Api/Controllers/LiveTvController.cs"
+]
+},
+{
+"commit": "a183fce142a47db3b2b9faa1e0f2863f0d56e5a1"
+},
+{
+"commit": "b717754ed87200a95e62dfb209b41e9556a8fc49"
+},
+{
+"commit": "e71bb7e9047748a0dca48c83c16c7a104545840e",
+"git_conflicted_files": [
+"Emby.Server.Implementations/Library/Validators/ArtistsValidator.cs",
+"src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/SqliteDatabaseProvider.cs"
+],
+"yonk_conflicted_files": [
+"Emby.Server.Implementations/Library/Validators/ArtistsValidator.cs",
+"src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/SqliteDatabaseProvider.cs"
+]
+},
+{
+"commit": "96269ff177f6851041f15d7df365587f1f4a9ce8"
+},
+{
+"commit": "a2eff41d6617bed7a7c5518d00f227a2406a8421",
+"git_conflicted_files": [
+"MediaBrowser.Providers/MediaInfo/SubtitleScheduledTask.cs"
+],
+"yonk_conflicted_files": [
+"MediaBrowser.Providers/MediaInfo/SubtitleScheduledTask.cs"
+]
+},
+{
+"commit": "5a1eec690f412100e0ce770b6b1e431faa02d893"
+},
+{
+"commit": "6a85961816d02670819c639a4a8c9dc439d91574"
+},
+{
+"commit": "e0f50f504afe5713f64d644a464f39e903d9ef6b"
+},
+{
+"commit": "046023b9ddbfa3cec30acded1cb547ee7a0628af"
+},
+{
+"commit": "24a0df9a39f16143ce7ae61f3a07dbe7756d4124",
+"git_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/PeopleRepository.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/PeopleRepository.cs"
+]
+},
+{
+"commit": "cf9b8161ef0a497fcd13c37c03620322b7090f35"
+},
+{
+"commit": "a2dcaa9521b4454f59002912df22e8a48befbe21"
+},
+{
+"commit": "6a20f948f48f4e97a98af5581142ed82d66d5f23"
+},
+{
+"commit": "0ba41754d8ef67d1932270cb43760a6168f4d8f8"
+},
+{
+"commit": "bcd5c33ecdc0d90d79a344754b1d8e7862618f23",
+"git_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/BaseItemRepository.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Server.Implementations/Item/BaseItemRepository.cs"
+]
+},
+{
+"commit": "bd6bf6ee3c33c8f322740de019f78dee998cca0f"
+},
+{
+"commit": "ff0a64ecb9dd4960478c97150e566c8953c447bf"
+},
+{
+"commit": "340bcafd3dba2c0761d62e8e7b7f16a2c9f69a05"
+},
+{
+"commit": "29582ed461b693368ec56567c2e40cfa20ef4bf5",
+"git_conflicted_files": [
+"Emby.Server.Implementations/Playlists/PlaylistManager.cs"
+],
+"yonk_conflicted_files": [
+"Emby.Server.Implementations/Playlists/PlaylistManager.cs"
+]
+},
+{
+"commit": "3b6985986709473c69ba785460c702c6bbe3771d"
+},
+{
+"commit": "00dd84035ee39b36da343e0d98d7dc83246c5f89"
+},
+{
+"commit": "a650148dfd9920986e11d414a71df5b1a7f604e8"
+},
+{
+"commit": "360b6bcce1fc3f353ec23fa82ca415c3035b5710"
+},
+{
+"commit": "da3bff3edf6418bfa12b1237a8ed3ec2e258b561"
+},
+{
+"commit": "19c232809ed3b2f0a740239a863b66bebe41e32f"
+},
+{
+"commit": "3b5bdc6bc2b778e02af1f0c246976012329d25e7"
+},
+{
+"commit": "bd94ca30711e551c834d10c5c3de6fb6a7795bc7"
+},
+{
+"commit": "4b6fb6c4bb2478badad068ce18aabe0c2955db48"
+},
+{
+"commit": "a52a23077872262454308a89f6d5f4b2856a549b"
+},
+{
+"commit": "a537c66da155ddc7d570d316754664d5cee970dd"
+},
+{
+"commit": "c2cc27a8a9dc1555b6ccc5d24671ef3792a05589"
+},
+{
+"commit": "547b8cafb124baf0afab9a84fc93bb76f1dd2cd9"
+},
+{
+"commit": "f35b8dd33d97309e91bafb58db937352e47e4300"
+},
+{
+"commit": "7d705249cac50ab878f41b180b822488158c5900"
+},
+{
+"commit": "476a0d6932aa5a2ffee9b5849dc9d042684b39cc"
+},
+{
+"commit": "d848faeb75f0109b5616f1f8405fa85cf734f860"
+},
+{
+"commit": "850f1c79f1319de56a300c1d62565c9b2793b7d8"
+},
+{
+"commit": "86801707066122f7ebc1e17d757b69ab92ab9475"
+},
+{
+"commit": "8a6d1402d2a9fab88da37c69c708dffae7346e0b"
+},
+{
+"commit": "79437f85c5033d965eab1282362e455f6e2c2a01"
+},
+{
+"commit": "a5f3d942f691b914b67b098f7a64406bea569aad",
+"git_conflicted_files": [
+"MediaBrowser.Providers/MediaInfo/AudioFileProber.cs"
+],
+"yonk_conflicted_files": [
+"MediaBrowser.Providers/MediaInfo/AudioFileProber.cs"
+]
+},
+{
+"commit": "6331de2e13d617bdc3248998ff400c1ec52832ec"
+},
+{
+"commit": "feea5af2f3f138c731ae46ca92b67039f6ab96f6",
+"git_conflicted_files": [
+"src/Jellyfin.Database/Jellyfin.Database.Implementations/JellyfinDbContext.cs"
+],
+"yonk_conflicted_files": [
+"src/Jellyfin.Database/Jellyfin.Database.Implementations/JellyfinDbContext.cs"
+]
+},
+{
+"commit": "8c0b0d910229d7691b638d2aee5aa5a8aa07fe17"
+},
+{
+"commit": "d8030147ffea8bd6b2753ac52e56b92fb15a1b47",
+"git_conflicted_files": [
+"Jellyfin.Database/Jellyfin.Database.Providers.SqLite/Migrations/20250214031148_ChannelIdGuid.Designer.cs",
+"Jellyfin.Database/Jellyfin.Database.Providers.SqLite/Migrations/20250214031148_ChannelIdGuid.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Database/Jellyfin.Database.Providers.SqLite/Migrations/20250214031148_ChannelIdGuid.Designer.cs",
+"Jellyfin.Database/Jellyfin.Database.Providers.SqLite/Migrations/20250214031148_ChannelIdGuid.cs"
+]
+},
+{
+"commit": "66e571cd9761bea26ce3c7d4626150aac09ef7af"
+},
+{
+"commit": "dfdef511a5b855ee4e4f079236ff43cb508958d5",
+"git_conflicted_files": [
+"Jellyfin.Database/Jellyfin.Database.Providers.SqLite/Migrations/20250204092455_MakeStartEndDateNullable.Designer.cs",
+"Jellyfin.Database/Jellyfin.Database.Providers.SqLite/Migrations/20250204092455_MakeStartEndDateNullable.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Database/Jellyfin.Database.Providers.SqLite/Migrations/20250204092455_MakeStartEndDateNullable.Designer.cs",
+"Jellyfin.Database/Jellyfin.Database.Providers.SqLite/Migrations/20250204092455_MakeStartEndDateNullable.cs"
+]
+},
+{
+"commit": "e8cbcde02ebd930a5eeb6c95e0875a9e30acb3e8",
+"git_conflicted_files": [
+"MediaBrowser.Providers/MediaInfo/AudioFileProber.cs"
+],
+"yonk_conflicted_files": [
+"MediaBrowser.Providers/MediaInfo/AudioFileProber.cs"
+]
+},
+{
+"commit": "17003f4d76c7c5e80c5b4d20ba19ade84803fea1",
+"git_conflicted_files": [
+"Jellyfin.Server/Migrations/Routines/MigrateLibraryDb.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Server/Migrations/Routines/MigrateLibraryDb.cs"
+]
+},
+{
+"commit": "973489232205755abe16762c1e3446f2236349f2"
+},
+{
+"commit": "bcdffa74a80972f8493837fa911c9628598f7fa3"
+},
+{
+"commit": "ab124bec886d90ae46c08d47922e3f080f9bd217"
+},
+{
+"commit": "93b8eade617dbce16979bbada63b7faf44c5ce82"
+},
+{
+"commit": "1c3196dd5f07d152b5c0ab4614ab0ca01557375d"
+},
+{
+"commit": "fe1aab034e01c3837c6afcd552d8d7eb884e822d"
+},
+{
+"commit": "0dd6dacc4f40a9530b359b3e389f0851e57983e0",
+"git_conflicted_files": [
+"Jellyfin.Server.Implementations/MediaSegments/MediaSegmentManager.cs",
+"Jellyfin.Server/Migrations/MigrationRunner.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Server.Implementations/MediaSegments/MediaSegmentManager.cs",
+"Jellyfin.Server/Migrations/MigrationRunner.cs"
+]
+},
+{
+"commit": "427359deee0a029a36ed92f2668968b5976eb4a9",
+"git_conflicted_files": [
+"MediaBrowser.Providers/Manager/ProviderManager.cs"
+],
+"removed_vs_human": [
+{
+"path": "MediaBrowser.Providers/Manager/ProviderManager.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "e8be7ab01192465735793c98bf9bbab9fca9cb8d"
+},
+{
+"commit": "d3a3d9fce3b891eb0be274a0cdc45a989e557652",
+"git_conflicted_files": [
+"Emby.Server.Implementations/Data/SqliteItemRepository.cs"
+],
+"yonk_conflicted_files": [
+"Emby.Server.Implementations/Data/SqliteItemRepository.cs"
+],
+"clean_diffs": [
+{
+"path": "Jellyfin.Server.Implementations/Migrations/JellyfinDbModelSnapshot.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "2b492ed8cd82651453f7d58321dc50753f2cf961"
+},
+{
+"commit": "ccfd8fa66c1b6ae0d5d99db50cafbd00ece07832"
+},
+{
+"commit": "737a1b8a37e95bb4ed5e622d53209fa498239084"
+},
+{
+"commit": "72077490447d3ff588563cc7f8aa705e1a7e9ecc"
+},
+{
+"commit": "8c3f3c503b4b0606e2987ed58e5228d72669afeb"
+},
+{
+"commit": "6281cd707dae40a26c419c0069fd22f494d50f7f"
+},
+{
+"commit": "f7846d01413c36d6e9c5f17d96eea269bd4bac7b"
+},
+{
+"commit": "2aa9cf4007c0217a8b4868f90f9295a395637277",
+"git_conflicted_files": [
+"MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs"
+],
+"yonk_conflicted_files": [
+"MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs"
+]
+},
+{
+"commit": "095d4d4d15825e948c4894361487c7dced0ca03f"
+},
+{
+"commit": "00088c295445fe2710cae468e1b09f98a32e40a5",
+"git_conflicted_files": [
+"Emby.Server.Implementations/Data/SqliteItemRepository.cs"
+],
+"yonk_conflicted_files": [
+"Emby.Server.Implementations/Data/SqliteItemRepository.cs"
+]
+},
+{
+"commit": "d5cf0ad2c87f4bb7a5c0295b053695f623cae56b"
+},
+{
+"commit": "4239de1ee78ee5e739c926918fca75f2ced8c1b4"
+},
+{
+"commit": "c2074040891b525edeb5abe6f79103e15e217288"
+},
+{
+"commit": "9653cf46fb64c1173392c12350efc40b772a9a0d"
+},
+{
+"commit": "92dcf0c13bdf3c0f77e9d5b8f7b01d3370f46eb0"
+},
+{
+"commit": "ec2fa95bf36f54edbe6404a968c23868f2279b70"
+},
+{
+"commit": "37d301ebd40520bb3719baa14420d98c168dd8da"
+},
+{
+"commit": "9818456d9ea13dc196b287cb2bddbe41fa688fef"
+},
+{
+"commit": "833bc06eb4e49d86ac8e5140f9a1cd4ef8dce9f5"
+},
+{
+"commit": "b6d130ae2d337294904f6d46d943e9f82c162978"
+},
+{
+"commit": "a92de9b2e3ea2759d5fba33fb28ee7013e975a6a"
+},
+{
+"commit": "f3c333f4d5bb272b5ffcff29af337ca31e8c374b",
+"git_conflicted_files": [
+"MediaBrowser.Providers/MediaInfo/AudioFileProber.cs"
+],
+"removed_vs_human": [
+{
+"path": "MediaBrowser.Providers/MediaInfo/AudioFileProber.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "54eb81395ef8d3d4cb064b56361ce94fc72b38b5"
+},
+{
+"commit": "f5c55c832f46f0b03b0b48debccd34713e4ed21b"
+},
+{
+"commit": "f888ee3dfc4bed47286d3eadaed00ac70794f041"
+},
+{
+"commit": "20f05f8103c2f5447c3d2ebd319c9ad31857d42e"
+},
+{
+"commit": "ccfc85af11462c2df2514d34f76d1e0aa4f7da6e"
+},
+{
+"commit": "f26fc7dfb263765837dab7a0e4f661ff6bcd6597",
+"git_conflicted_files": [
+"MediaBrowser.MediaEncoding/Subtitles/SubtitleEncoder.cs"
+],
+"removed_vs_human": [
+{
+"path": "MediaBrowser.MediaEncoding/Subtitles/SubtitleEncoder.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "3fa86a45595c604a0211ba9ffbc4c7f78f9de881"
+},
+{
+"commit": "4399b51dca80e45d70a06d86994a7c2338ae4f1f",
+"git_conflicted_files": [
+"src/Jellyfin.LiveTv/LiveTvManager.cs"
+],
+"yonk_conflicted_files": [
+"src/Jellyfin.LiveTv/LiveTvManager.cs"
+]
+},
+{
+"commit": "053c3392f4b7583e5b6955738001661f1d0aee36"
+},
+{
+"commit": "ce45b73c8b957a9ca885063982d85397f0bc9cc2"
+},
+{
+"commit": "eb2bcc91c5e8182bddf1ab5d6ee2a951da66e9c6"
+},
+{
+"commit": "892973a9e372000ad7babe2381e4e83b39591951",
+"git_conflicted_files": [
+"Jellyfin.Api/Controllers/YearsController.cs"
+],
+"yonk_conflicted_files": [
+"Jellyfin.Api/Controllers/YearsController.cs"
+]
+}
+]
+}

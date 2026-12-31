@@ -1,0 +1,1129 @@
+{
+"repo": "ppy/osu",
+"tool": "weave",
+"skipped": 0,
+"merges": [
+{
+"commit": "f74a21c1e1661d133689dc105e70fcf8f3b1160e",
+"yonk_conflicted_files": [
+"osu.Game/Screens/Select/BeatmapLeaderboardScore.cs"
+]
+},
+{
+"commit": "487347dac633670fd138e84486a588f6762ed4f5"
+},
+{
+"commit": "42302c45ecb0aa8b367d6f5e47a458f0821d32c6",
+"git_conflicted_files": [
+"osu.Game/Graphics/UserInterfaceV2/FormDropdown.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Graphics/UserInterfaceV2/FormDropdown.cs"
+]
+},
+{
+"commit": "e1bde264bcd5734069fdec44bc0148eed2ad5863"
+},
+{
+"commit": "363b7cf3cb89c20987b12d72669f36e9dbb47844",
+"git_conflicted_files": [
+"osu.Game/Screens/SelectV2/SongSelect.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/SelectV2/SongSelect.cs"
+]
+},
+{
+"commit": "b15b4e70a59bc72d2afa1d8c2ccff7e206e1a049",
+"git_conflicted_files": [
+"osu.Game/Localisation/NotificationsStrings.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Localisation/NotificationsStrings.cs"
+]
+},
+{
+"commit": "40d8fb6316c4edf211057f116083808bbe11a649",
+"git_conflicted_files": [
+"osu.Game/Localisation/NotificationsStrings.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Localisation/NotificationsStrings.cs"
+]
+},
+{
+"commit": "0e8a29440024db73cecc96b50e1f574968e75b90"
+},
+{
+"commit": "6bf25d700ca09a924adad3ef1491be72a9c9a9c6"
+},
+{
+"commit": "36de88f39986598bbaebc5c7db7153afeda75c94"
+},
+{
+"commit": "dbcc7cc09d6f2af65af7204485884e2ef330aef5",
+"git_conflicted_files": [
+"osu.Game/Graphics/UserInterfaceV2/FormSliderBar.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Graphics/UserInterfaceV2/FormSliderBar.cs"
+]
+},
+{
+"commit": "1de97712f1376f9197810a9254428495c3ba7ba3"
+},
+{
+"commit": "61bf68f33638889d3120530cbf0b1fe13a958261"
+},
+{
+"commit": "67e0348fa8751a9cd095ea9cb453120775ebde95"
+},
+{
+"commit": "0b06acb29dd074a1b44c8b2f84a4f5601d707d5b"
+},
+{
+"commit": "07ea9fe2a4eea4aad2ac85f420cc38944ed5ef25"
+},
+{
+"commit": "9f8554cc13d678c2262a8aafe289889e6c807a76"
+},
+{
+"commit": "5d3997152a33d02d460ca3834d35421a3161e451"
+},
+{
+"commit": "e99b9984d01f9b2079ed5e3fc9494e8938c7d2e6"
+},
+{
+"commit": "721ba8aeba576539e97c3b2fb8cf7e48db12653c"
+},
+{
+"commit": "a30f08be8010f77920906772962b5c94d0b46560",
+"git_conflicted_files": [
+"osu.Game/Screens/Footer/ScreenStackFooter.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/Footer/ScreenStackFooter.cs"
+]
+},
+{
+"commit": "43ca046f9b9aab5eb950b9c15c5a46bcc3da3126",
+"git_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Matchmaking/Match/PlayerPanel.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Matchmaking/Match/PlayerPanel.cs"
+]
+},
+{
+"commit": "e8db35a5c9fdd50295acd39caffb0a0c625d39d7",
+"git_conflicted_files": [
+"osu.Game/Online/Multiplayer/MultiplayerClient.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Online/Multiplayer/MultiplayerClient.cs"
+]
+},
+{
+"commit": "9a393f912be2aedce8ef4b348812bab93e4e69ff"
+},
+{
+"commit": "7203f419a2c2f6e0b436ab9ec93c774638f4a307",
+"git_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Matchmaking/Match/Results/SubScreenResults.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Matchmaking/Match/Results/SubScreenResults.cs"
+]
+},
+{
+"commit": "5da132cc2f5a9fe07dab68ae73295951392a64ca"
+},
+{
+"commit": "fadcb9882c8c73bb1289d8df941e92cd46487027",
+"git_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Matchmaking/Match/PlayerPanel.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Matchmaking/Match/PlayerPanel.cs"
+]
+},
+{
+"commit": "763739e877b1e6dca571910d7368af1655c2715d",
+"git_conflicted_files": [
+"osu.Game/Screens/SelectV2/BeatmapCarousel.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/SelectV2/BeatmapCarousel.cs"
+]
+},
+{
+"commit": "5a38e1537b6d230928fb618e8973400b96555ce8"
+},
+{
+"commit": "4f478db0561fb8cbac8e3c13c36328a1c99cb42c"
+},
+{
+"commit": "d062c9966644163c48ceff80184fb62890081dc9",
+"git_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Matchmaking/Match/ScreenMatchmaking.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Matchmaking/Match/ScreenMatchmaking.cs"
+]
+},
+{
+"commit": "60544bf595cd9cb8a8ac81f649aa3d9c95d8152f"
+},
+{
+"commit": "533c61e71920995bddd003e39a943258c6be743a"
+},
+{
+"commit": "8a450563fd8f1d139bd7a1d69822b50f9ee5e164",
+"git_conflicted_files": [
+"osu.Game/Screens/SelectV2/BeatmapCarousel.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/SelectV2/BeatmapCarousel.cs"
+]
+},
+{
+"commit": "b980183e982cd923be5658d1b8139a4613245d7a"
+},
+{
+"commit": "345ae29770b322343dc99a949c7f8562d2388e95"
+},
+{
+"commit": "03455ba683f35228fc4a58120892675922f52fc6",
+"git_conflicted_files": [
+"osu.Game/Screens/SelectV2/BeatmapCarousel.cs",
+"osu.Game/Screens/SelectV2/BeatmapCarouselFilterGrouping.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/SelectV2/BeatmapCarouselFilterGrouping.cs"
+],
+"removed_vs_human": [
+{
+"path": "osu.Game/Screens/SelectV2/BeatmapCarousel.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "5ab40e4b733d959ad6f0154de31d55d1daa6ad3d"
+},
+{
+"commit": "9860bba2f3fc2f25c729a5e3d84043c8fac4fd56"
+},
+{
+"commit": "b1bc5cae878f1427fcf321130a03575b2c472225",
+"git_conflicted_files": [
+"osu.Game.Tests/Skins/SkinDeserialisationTest.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Skins/SkinDeserialisationTest.cs"
+]
+},
+{
+"commit": "f1d06f796a5fa82453874ef90daa32fa2d85da99"
+},
+{
+"commit": "dac534e22ab3be234a6dcb5ab793c464a8f0df8c",
+"git_conflicted_files": [
+"osu.Game.Tests/Skins/SkinDeserialisationTest.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Skins/SkinDeserialisationTest.cs"
+]
+},
+{
+"commit": "1ba403753c4e2eee2f7c9f7efa18b9d0915f5099",
+"git_conflicted_files": [
+"osu.Game/Screens/SelectV2/PanelBeatmap.cs",
+"osu.Game/Screens/SelectV2/PanelBeatmapStandalone.cs",
+"osu.Game/Screens/SelectV2/SongSelect.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/SelectV2/PanelBeatmap.cs",
+"osu.Game/Screens/SelectV2/PanelBeatmapStandalone.cs",
+"osu.Game/Screens/SelectV2/SongSelect.cs"
+]
+},
+{
+"commit": "566562240e2aa7c88f81bb8a3539b8ce4e853ae0"
+},
+{
+"commit": "51ed19cb99177dc4f0f5f7624a4b916ebe562b59"
+},
+{
+"commit": "973c4c831979d015972af7be25c2914ef98b906a",
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/Settings/TestSceneTabletSettings.cs"
+],
+"caught_break_files": [
+"osu.Game.Tests/Visual/Settings/TestSceneTabletSettings.cs"
+]
+},
+{
+"commit": "b1296b0c8374b983ea1128f4d396db3e393cabe6"
+},
+{
+"commit": "7d1c54f045abaa7e88df9c18c592b696b44f2b8a",
+"git_conflicted_files": [
+"osu.Game/Overlays/Settings/Sections/Input/TabletSettings.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Overlays/Settings/Sections/Input/TabletSettings.cs"
+]
+},
+{
+"commit": "174114267390c484dfd4885d5b6c914d340348d6"
+},
+{
+"commit": "347d62143709d1eeebf2faf87153d66d59e07564"
+},
+{
+"commit": "734dea1be474eb5de53d6b66ed458a40ffe6e266"
+},
+{
+"commit": "2ff8393603844677b7f5bf40a78ba5e041fa4120"
+},
+{
+"commit": "5a9c8da6c2d642dffe5eca2f66da3cd542ae426f"
+},
+{
+"commit": "98acd9ee11e8a0f2db04d4b88fa43f22e4c3ef7b"
+},
+{
+"commit": "2298e891fccf86e6794e6ab69e083379b2e68d6c",
+"git_conflicted_files": [
+"osu.Game/Screens/SelectV2/FilterControl.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/SelectV2/FilterControl.cs"
+]
+},
+{
+"commit": "094f703c0205a2259121e8750a550554eb4f5672"
+},
+{
+"commit": "40f06af357ba5e2716e295f3e5035b05de5144e5"
+},
+{
+"commit": "2dde5b1eafebdb499cc27e52ec95b0a75f369631"
+},
+{
+"commit": "6936533522cc87d65ae7495b13ec38b6c09d9849",
+"git_conflicted_files": [
+"osu.Game/Screens/SelectV2/BeatmapDetailsArea_Header.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/SelectV2/BeatmapDetailsArea_Header.cs"
+]
+},
+{
+"commit": "62c926928ad14e4720a08b73b393adde5d1aec14"
+},
+{
+"commit": "c620d58bc218dc2a9e5416282043fd388587ce8c"
+},
+{
+"commit": "4b73afd1957a9161e2956fc4191c8114d9958372",
+"git_conflicted_files": [
+"osu.Game/Screens/SelectV2/PanelBeatmapSet.cs"
+],
+"removed_vs_human": [
+{
+"path": "osu.Game/Screens/SelectV2/PanelBeatmapSet.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "9f6b156d0ceb6a10ad6244cbcb552eae9923c460"
+},
+{
+"commit": "b08ba3c9e43aee3d960c166e0e67a2f8ed9a8346",
+"git_conflicted_files": [
+"osu.Game/Database/RealmAccess.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Database/RealmAccess.cs"
+]
+},
+{
+"commit": "b4466aa7a249a9f66ad76e9b4ec4854ab1ee77c5"
+},
+{
+"commit": "ca7eedaf6e31891aed1ce195fff7cac0f8789bbf"
+},
+{
+"commit": "0065331659eb1bc70f72ad96748de487824d62d4"
+},
+{
+"commit": "8ff210056084982c3dc1fe161121e08a39df4b5b"
+},
+{
+"commit": "6fc5fa74cda828a7f39c54f20f0a75ac22d56dbc",
+"git_conflicted_files": [
+"osu.Game/Screens/Select/Filter/GroupMode.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/Select/Filter/GroupMode.cs"
+]
+},
+{
+"commit": "f2dcf2024aa6545eef4205fb286563f00ca0af06"
+},
+{
+"commit": "3406303060923661dd1947247d8e772e604384ed"
+},
+{
+"commit": "bffd3c23ce5e801cc927472ca6ce9132861e7fab",
+"git_conflicted_files": [
+"osu.Game/Screens/Menu/MenuTipDisplay.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/Menu/MenuTipDisplay.cs"
+]
+},
+{
+"commit": "e270be6e7a01f780a64f0ed31f60875bfa6c98d6"
+},
+{
+"commit": "368850967bd660664fffa5081fcb3a57f61e4b29",
+"yonk_conflicted_files": [
+"osu.Game/Localisation/EditorStrings.cs"
+]
+},
+{
+"commit": "a797c46d750c0d2fea8d65953d01e72b484a26be"
+},
+{
+"commit": "6057c6c4d4ba9b9111c79fde1d23447e74110a53"
+},
+{
+"commit": "0e34752e5fc32a6c0f946178ff62c5b983349582"
+},
+{
+"commit": "267a6a0ac7ce63c40c630cd025b55702aedf381e"
+},
+{
+"commit": "1ba702b7ad919d3983a615d6f18c9327889d615e"
+},
+{
+"commit": "a5ad09385fa1e539fe62c7fa6cdf36c76990649a"
+},
+{
+"commit": "f183496d19f273af164dfa4258eaf3bdcae35243"
+},
+{
+"commit": "278a372a907c22f04fe28289c305ef47d5bcef45"
+},
+{
+"commit": "3624c251a2e2978dc974821df3a10e25a051bb5c"
+},
+{
+"commit": "6f9179ed53d151cb6cf6141ff31ca5d84b7066b9"
+},
+{
+"commit": "42ab6fbcb35aaa5f2349ea9ac619dfcd5284b77c"
+},
+{
+"commit": "bd4e95eb6493edcb0f203397449750c44c8a1184"
+},
+{
+"commit": "737ec8b2a850b433f6cf7a746a0209a633c7b85a"
+},
+{
+"commit": "735244fb8dcdfd432083cc4306e347b4cdedbe51"
+},
+{
+"commit": "559ddd1ec90b3b827fb068cdb0575331bb36a7b5"
+},
+{
+"commit": "8cea1e2e1da205100df2066114251ea63e8dc825"
+},
+{
+"commit": "74c7d6603c5e450a3279bd94ce2a45aba852d702"
+},
+{
+"commit": "e4cd8bcc59ea7167398618e3706a0e2dcc84d1ee"
+},
+{
+"commit": "4915e4d266020b9080e0c4fba888cad2364ed59a"
+},
+{
+"commit": "9e6d657ec8277d36e6acb037c376a0eb1d617173"
+},
+{
+"commit": "f1b6814ff39863897d92a428fd88da296c3a55e8"
+},
+{
+"commit": "bbeb1be29537675c15778414323e2695f7a4ab77",
+"git_conflicted_files": [
+"osu.Game.Tests/Visual/SongSelectV2/BeatmapCarouselTestScene.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/SongSelectV2/BeatmapCarouselTestScene.cs"
+]
+},
+{
+"commit": "0b527ce14ba249b9476bda370caa0283bbdb0090",
+"git_conflicted_files": [
+"osu.Game.Tests/Visual/SongSelectV2/BeatmapCarouselTestScene.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/SongSelectV2/BeatmapCarouselTestScene.cs"
+]
+},
+{
+"commit": "d9d74696dfd708109eed8610ea57793492c14574"
+},
+{
+"commit": "13f0f6d7bfc847d8fe5705bb69a16865f423ca13"
+},
+{
+"commit": "7926a26b0b303b5df96542fe61bb32987e7d13cb"
+},
+{
+"commit": "e5ba517f9cbcfba8f09d8b3e1b2321b26df0b9c9"
+},
+{
+"commit": "790a2f8f37abfc88e5b51faa15d7db20875ceaf8"
+},
+{
+"commit": "f34980ba54fe753057bb468b2fd2eb372f9c90a1"
+},
+{
+"commit": "5af3921dde92ef461aa2bf5477cdcba7360574e3"
+},
+{
+"commit": "c6954fd55d552dfa2bb57fd17e6cdb44796a5a5a",
+"git_conflicted_files": [
+"osu.Game.Tests/Visual/SongSelectV2/TestScenePanelGroup.cs",
+"osu.Game/Screens/SelectV2/PanelGroupStarDifficulty.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/SongSelectV2/TestScenePanelGroup.cs"
+],
+"removed_vs_human": [
+{
+"path": "osu.Game/Screens/SelectV2/PanelGroupStarDifficulty.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "0a5fbb35c598b9d625b00d02d6273b6a15da9aff"
+},
+{
+"commit": "9bee290063437c30cf693fe3d48f2e74298c1854"
+},
+{
+"commit": "ea55fa2703201926efcfecdfc9e28853e71c60bd",
+"git_conflicted_files": [
+"osu.Game/Screens/SelectV2/SongSelect.cs"
+],
+"removed_vs_human": [
+{
+"path": "osu.Game/Screens/SelectV2/SongSelect.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "0132b78eec4e84b26d86002add8c1636559f70f6"
+},
+{
+"commit": "a57ca72ccf8cd0afaa463ea1b518414301bf895d"
+},
+{
+"commit": "93fda7306232b19b21fa61b8c70fe2d7c2675de6"
+},
+{
+"commit": "413687e9b74e0326109f424a774e1bcaf4f484b4"
+},
+{
+"commit": "724176458fb97515e9f5008f3a4604d13dd13d5b"
+},
+{
+"commit": "5b61761bbd6d55bb16ba9261ce9043681e7b569b",
+"git_conflicted_files": [
+"osu.Game/Screens/Play/HUD/DrawableGameplayLeaderboard.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/Play/HUD/DrawableGameplayLeaderboard.cs"
+]
+},
+{
+"commit": "e03617b4b2869eb4be85b0056c93f24db517cffa"
+},
+{
+"commit": "44627fab1cf3f813a6d557da1485c78e58b4cb44"
+},
+{
+"commit": "468c28581d037227b3511eb07bb4fafa27449ad8",
+"git_conflicted_files": [
+"osu.Game/Screens/Play/HUD/DrawableGameplayLeaderboard.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/Play/HUD/DrawableGameplayLeaderboard.cs"
+]
+},
+{
+"commit": "4ad86685e092d9689c0c4b142e3158fe7f3319c6",
+"git_conflicted_files": [
+"osu.Game/Skinning/TrianglesSkin.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Skinning/TrianglesSkin.cs"
+]
+},
+{
+"commit": "6da4e09717058f54bcf3eba06056302fb584d92f"
+},
+{
+"commit": "3ba3f3ace7f7bd7bd908292bf1cb1cf3186760e1"
+},
+{
+"commit": "61eaa3e197775e1dd1e87ed9a9d8e39df0d7fe8d",
+"git_conflicted_files": [
+"osu.Game.Tests/Visual/Gameplay/TestSceneSoloGameplayLeaderboard.cs",
+"osu.Game/Screens/Play/HUD/SoloGameplayLeaderboard.cs",
+"osu.Game/Screens/Play/ReplayPlayer.cs",
+"osu.Game/Screens/Play/SoloPlayer.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/Gameplay/TestSceneSoloGameplayLeaderboard.cs",
+"osu.Game/Screens/Play/HUD/SoloGameplayLeaderboard.cs"
+],
+"removed_vs_human": [
+{
+"path": "osu.Game/Screens/Play/ReplayPlayer.cs",
+"matches_human": true
+},
+{
+"path": "osu.Game/Screens/Play/SoloPlayer.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "6b0567e88239c3d69a6ba56d0b3f1cfccc572152",
+"git_conflicted_files": [
+"osu.Game/Online/Leaderboards/LeaderboardManager.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Online/Leaderboards/LeaderboardManager.cs"
+]
+},
+{
+"commit": "2eb3bfa2329cb578ab9acfb5f8d2d6170d404ef0"
+},
+{
+"commit": "57a81658f874810e8631e704f29de460d978aa6b"
+},
+{
+"commit": "cd3aa18213e2b4f342a90e8b2cecf1e12e5f29ee"
+},
+{
+"commit": "8672435afa254cf11754cc8054748816902f6f8b"
+},
+{
+"commit": "0b51cec77c7957b7076fc8404a1ba4f431cdfeb3",
+"git_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Multiplayer/MultiplayerMatchSubScreen.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Multiplayer/MultiplayerMatchSubScreen.cs"
+]
+},
+{
+"commit": "1c060f986c2e2352a0b3490cd3ad324eef7c2e88"
+},
+{
+"commit": "ad334b2bf4e19441d81993ef5cfde9c4ab5f2efa",
+"git_conflicted_files": [
+"osu.Game.Tests/Visual/Ranking/TestSceneUserTagControl.cs",
+"osu.Game/Screens/Ranking/UserTagControl.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/Ranking/TestSceneUserTagControl.cs",
+"osu.Game/Screens/Ranking/UserTagControl.cs"
+]
+},
+{
+"commit": "b414ed0e42806e8dba01cf61d7d9ee4ba1e06fc9"
+},
+{
+"commit": "e0bb88b49c30e8c0deb4ee71f002335d392fa2e1"
+},
+{
+"commit": "914c425fa76eec52fc92911a53a997eba1591077"
+},
+{
+"commit": "43d652bc3ed8acd4eac67f3f57f781d76c6c8e08"
+},
+{
+"commit": "c631e7a1c5c0f9dd4121719077b06dff7155c228",
+"git_conflicted_files": [
+"osu.Game.Tests/Visual/Ranking/TestSceneOverallRanking.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/Ranking/TestSceneOverallRanking.cs"
+]
+},
+{
+"commit": "fdcf40d4a62a578eca70a80cf14e103408b0e895"
+},
+{
+"commit": "05366c2397e82ab00c25d05a908d7908695ea7a1"
+},
+{
+"commit": "80c896a8957cde5cb893e8a0dea46f6f34e56538"
+},
+{
+"commit": "d9f7d1389488d52d6ab26e1488796e9f2cd740bf"
+},
+{
+"commit": "083979e2995793a25654fefd78fbfb3f309ce140"
+},
+{
+"commit": "e3f2e7d63e7f1eb75404d3ccb06fe8d7ad991dba"
+},
+{
+"commit": "4709ebd59303401768c8f8fba11816b01801203d",
+"git_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Lounge/LoungeSubScreen.cs",
+"osu.Game/Screens/OnlinePlay/Playlists/PlaylistsRoomSubScreen.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Lounge/LoungeSubScreen.cs",
+"osu.Game/Screens/OnlinePlay/Playlists/PlaylistsRoomSubScreen.cs"
+]
+},
+{
+"commit": "d9162daac26a51acda7050e7bd3708aca19f4769"
+},
+{
+"commit": "28be0e31c298e8b4440953df8384b4183b84064e"
+},
+{
+"commit": "cf3664349d1c55465513bb10b355e20dd79ae429",
+"git_conflicted_files": [
+"osu.Game.Tests/Visual/Multiplayer/TestSceneLoungeRoomsContainer.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/Multiplayer/TestSceneLoungeRoomsContainer.cs"
+]
+},
+{
+"commit": "c9a492a6eb1311d68ba2f2205caf2c27e1ee858d"
+},
+{
+"commit": "3fe92fb83ca1bf20dad82438de6ee5d2897f9967"
+},
+{
+"commit": "446718f92964b5d2a77f77f077ef3dc9574a47d9"
+},
+{
+"commit": "58a671decb99f1ddfbe75de1398047c83be4e688"
+},
+{
+"commit": "a33aff9bbd93bb5493f2a76634f7ddf822decd04"
+},
+{
+"commit": "40cae4f0a5622cc81529417faf4d8da5ebc115d5"
+},
+{
+"commit": "bf3d0ff818ffccee8a4977f218f48721d5a0b0fd",
+"git_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Playlists/PlaylistsRoomSubScreen.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Playlists/PlaylistsRoomSubScreen.cs"
+]
+},
+{
+"commit": "74eae3cda352ba3a2d5d36c5fb3fcb923b78e1c1",
+"git_conflicted_files": [
+"osu.iOS/OsuGameIOS.cs"
+],
+"yonk_conflicted_files": [
+"osu.iOS/OsuGameIOS.cs"
+]
+},
+{
+"commit": "071a4ba9b00483147bad007a995c9ca7a0b36bdd"
+},
+{
+"commit": "de9362dae5a597548100ed2e2f7c75bafec06ef2",
+"git_conflicted_files": [
+"osu.Game/Screens/Edit/Editor.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/Edit/Editor.cs"
+]
+},
+{
+"commit": "38cd4fa56a5fd16a96c3740eabe147b0bada5ba0"
+},
+{
+"commit": "18965fe0a27cfe10f18ab530c644609c66ba31a2",
+"git_conflicted_files": [
+"osu.Game/Collections/DrawableCollectionListItem.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Collections/DrawableCollectionListItem.cs"
+]
+},
+{
+"commit": "d8f3dbf9885aaeb66df2aa6eb890f56d647c4a89",
+"git_conflicted_files": [
+"osu.Game.Tests/Visual/SongSelect/TestSceneBeatmapCarouselV2DifficultyGrouping.cs",
+"osu.Game.Tests/Visual/SongSelect/TestSceneBeatmapCarouselV2NoGrouping.cs",
+"osu.Game/Screens/SelectV2/BeatmapCarousel.cs",
+"osu.Game/Screens/SelectV2/BeatmapPanel.cs",
+"osu.Game/Screens/SelectV2/BeatmapSetPanel.cs",
+"osu.Game/Screens/SelectV2/GroupPanel.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/SongSelect/TestSceneBeatmapCarouselV2DifficultyGrouping.cs",
+"osu.Game.Tests/Visual/SongSelect/TestSceneBeatmapCarouselV2NoGrouping.cs",
+"osu.Game/Screens/SelectV2/BeatmapPanel.cs",
+"osu.Game/Screens/SelectV2/BeatmapSetPanel.cs",
+"osu.Game/Screens/SelectV2/GroupPanel.cs"
+],
+"removed_vs_human": [
+{
+"path": "osu.Game/Screens/SelectV2/BeatmapCarousel.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "a068d88b84b72ea0be78a26fa80a42ef833f0b76"
+},
+{
+"commit": "ae179c8feb541dab5b03ae94427b4d866716d3d3"
+},
+{
+"commit": "6335228fb09dc694b5349f0207173eb3cd531f71"
+},
+{
+"commit": "1cf375e329b1410bb09b26926836af322a24b1f5",
+"git_conflicted_files": [
+"osu.Game.Tests/Visual/SongSelect/TestSceneBeatmapCarouselV2NoGrouping.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/SongSelect/TestSceneBeatmapCarouselV2DifficultyGrouping.cs",
+"osu.Game.Tests/Visual/SongSelect/TestSceneBeatmapCarouselV2NoGrouping.cs"
+]
+},
+{
+"commit": "91bc23e39eb1048d7b75acf669bd46e9ef9a4f9e"
+},
+{
+"commit": "33035f0206c983b9f43c7163f998f2651bfc17c7"
+},
+{
+"commit": "f4bb3bc422a3cf72cacfc2b62c4df68c37739488"
+},
+{
+"commit": "070d402ac29344b8181f0139520cd6c19dd2e214"
+},
+{
+"commit": "13fa49d5b5021d6442bc1b60ecc464ba3f731a55"
+},
+{
+"commit": "a93dabd33f30198be57db05979fdf8454ca688a5"
+},
+{
+"commit": "6e59cab9287c378acc06c1bcc714ed862c4f611a"
+},
+{
+"commit": "cf3a379b1cb138e221a5e8749d01bcd584b5db3d"
+},
+{
+"commit": "9db8e0b7ac5ff87fa772527bdd86cf7f1cea74f0",
+"git_conflicted_files": [
+"osu.Game/Online/FriendPresenceNotifier.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Online/FriendPresenceNotifier.cs"
+]
+},
+{
+"commit": "7845c5cfb7502bbb7b4c61b36681bc2e00e23472"
+},
+{
+"commit": "56a611b47ef44e83b0cd2c21b2e88c91c9f2e6f2"
+},
+{
+"commit": "bf23c6760367a3a14482274b2f397ef915b71f2b"
+},
+{
+"commit": "8f8246278a1090c492e3780a3f3a91c88f16accf"
+},
+{
+"commit": "c68a0bc7e37ac243a0f1c30d1caa87cf4557de49"
+},
+{
+"commit": "a8456ce9ac659d107c56274af78fa248c612e72a"
+},
+{
+"commit": "66a72bffa8e065ec5d8f6fa05ebc454de668227d",
+"git_conflicted_files": [
+"osu.Game/Overlays/Dashboard/CurrentlyOnlineDisplay.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Overlays/Dashboard/CurrentlyOnlineDisplay.cs"
+]
+},
+{
+"commit": "fe5b807e7d30bf895856857f9435036cbd2d8aa9"
+},
+{
+"commit": "0c548537107544736d36a975bb348fbd3792a93f",
+"git_conflicted_files": [
+"osu.Game.Tests/Visual/Gameplay/TestSceneSpectatorList.cs",
+"osu.Game/Screens/Play/HUD/SpectatorList.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/Gameplay/TestSceneSpectatorList.cs",
+"osu.Game/Screens/Play/HUD/SpectatorList.cs"
+]
+},
+{
+"commit": "42e5cb58b747a9541ffd81f55b285a7dec71f137",
+"git_conflicted_files": [
+"osu.Android/OsuGameActivity.cs"
+],
+"yonk_conflicted_files": [
+"osu.Android/OsuGameActivity.cs"
+]
+},
+{
+"commit": "ef7982fbfafdcd9dc3f2ab425c3afb31be868a12"
+},
+{
+"commit": "3523a2fe61f817d75b8c207aee91d101b5bc5712"
+},
+{
+"commit": "f2b7984e5a9e0bbb97dd2905d51e2f6d88b87d76"
+},
+{
+"commit": "b4d054fdc093b7d0a231b21f72e661e51ef39de5"
+},
+{
+"commit": "92cc45dc05cbb799b5c14e3d2b62a999209b3586",
+"git_conflicted_files": [
+"osu.Game/Graphics/UserInterface/OsuNumberBox.cs",
+"osu.Game/Graphics/UserInterface/OsuPasswordTextBox.cs"
+],
+"removed_vs_human": [
+{
+"path": "osu.Game/Graphics/UserInterface/OsuNumberBox.cs",
+"matches_human": false
+},
+{
+"path": "osu.Game/Graphics/UserInterface/OsuPasswordTextBox.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "8968ab19d9984639b4d05bdd9c5eea6818d54d21"
+},
+{
+"commit": "f121b03a781c6f35e9339c05a802ac45caa2438e"
+},
+{
+"commit": "dc23534a57218a0b7280f1bfee89e2e6df96442c",
+"git_conflicted_files": [
+"osu.Desktop/Windows/WindowsAssociationManager.cs"
+],
+"yonk_conflicted_files": [
+"osu.Desktop/Windows/WindowsAssociationManager.cs"
+]
+},
+{
+"commit": "bcd35c8899cd5ba65bd834035f853b465f967095",
+"git_conflicted_files": [
+"osu.Game/Screens/Edit/Editor.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/Edit/Editor.cs"
+]
+},
+{
+"commit": "d9f0f0d729dc428d02cd30dc290471854b59e472",
+"git_conflicted_files": [
+"osu.Game/Configuration/OsuConfigManager.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Configuration/OsuConfigManager.cs"
+]
+},
+{
+"commit": "18ff25bc6d76668904726ec57f7264ba736bfd2e",
+"git_conflicted_files": [
+"osu.Game/Localisation/NotificationsStrings.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Database/RealmResetEmptySet.cs"
+],
+"removed_vs_human": [
+{
+"path": "osu.Game/Localisation/NotificationsStrings.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "62e536baf6e9f464e8a355d9491f2ac84b21b7b0"
+},
+{
+"commit": "df3b300fff3ed4bf48db4b00d136bfa24f288a30"
+},
+{
+"commit": "85f52348802596566b8421f5375a6516fc9cbcf8"
+},
+{
+"commit": "e62b329d4a386e2ec6066da13a40129790dfc58a"
+},
+{
+"commit": "c16bfa010b970d52c93a312630b600ce45e08759",
+"git_conflicted_files": [
+"osu.Game/Screens/Menu/MainMenu.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/Menu/MainMenu.cs"
+]
+},
+{
+"commit": "55dff1f0ef75b22c0a07f0d93b50bf5be1f20788"
+},
+{
+"commit": "35c70ceb18a8fa6b7e5a14d88937580623da872b"
+},
+{
+"commit": "62a1a5883a104a8b9407f0b46e0108c6a923aabd",
+"git_conflicted_files": [
+"osu.Game/Beatmaps/DifficultyRecommender.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Beatmaps/DifficultyRecommender.cs"
+]
+},
+{
+"commit": "09d55ed3069f52719c51a482a3ce0df0be5f9fff",
+"git_conflicted_files": [
+"osu.Game/Localisation/EditorStrings.cs",
+"osu.Game/Screens/Edit/Editor.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Localisation/EditorStrings.cs",
+"osu.Game/Screens/Edit/Editor.cs"
+]
+},
+{
+"commit": "a3998fbd521bc7612f05a64090bfd385b8b8c857",
+"git_conflicted_files": [
+"osu.Game.Tests/Visual/Playlists/TestScenePlaylistsRoomSubScreen.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Visual/Playlists/TestScenePlaylistsRoomSubScreen.cs"
+]
+},
+{
+"commit": "2a4f596f9081907a3b0ef5abd67f1650698d7463"
+},
+{
+"commit": "89e3c551ffe1a0513fb0e08c3a3d75bc07083cc2"
+},
+{
+"commit": "7ec2d91e1443ed4df828fe9abfba627ebee17ac7"
+},
+{
+"commit": "8d0e1f9d187b122c216553d2d1f8c25f0954b452"
+},
+{
+"commit": "d92ea910cf5b6fe5d6bb32d03be75707df67bba6"
+},
+{
+"commit": "791416c8f1b0ffed9ebf0055840926f50c64f915"
+},
+{
+"commit": "60d91bada8df59aa488adbc3b71ef8030446ec4d",
+"git_conflicted_files": [
+"osu.Game/Screens/Edit/Setup/ResourcesSection.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Screens/Edit/Setup/ResourcesSection.cs"
+]
+},
+{
+"commit": "6c0ccc5ebea843c75a24d863c3c1d68cb694c2a4"
+},
+{
+"commit": "5b2558cec280171ce3570cfc480cb623cf38d860"
+},
+{
+"commit": "fa3c95c296877c2e0536e523bc1e7cf4fe3c2b5c",
+"git_conflicted_files": [
+"osu.Game/Overlays/Chat/ChannelList/ChannelList.cs",
+"osu.Game/Tests/Visual/Spectator/TestSpectatorClient.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game/Overlays/Chat/ChannelList/ChannelList.cs",
+"osu.Game/Tests/Visual/Spectator/TestSpectatorClient.cs"
+]
+},
+{
+"commit": "2e6f43a75d8e7472db9529a8a4a4f4423aaf5bfb",
+"git_conflicted_files": [
+"osu.Game/Screens/OnlinePlay/Playlists/PlaylistsRoomSubScreen.cs"
+],
+"removed_vs_human": [
+{
+"path": "osu.Game/Screens/OnlinePlay/Playlists/PlaylistsRoomSubScreen.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "e0fdcaf52391a884872bde5a145c47f766f436c9"
+},
+{
+"commit": "cf905d0f5c67e3fcff9b2d55b32cf19b5fe49bbb",
+"git_conflicted_files": [
+"osu.Game.Tests/Beatmaps/Formats/LegacyBeatmapDecoderTest.cs",
+"osu.Game/Beatmaps/BeatmapInfo.cs",
+"osu.Game/Beatmaps/Formats/LegacyBeatmapDecoder.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Tests/Beatmaps/Formats/LegacyBeatmapDecoderTest.cs",
+"osu.Game/Beatmaps/BeatmapInfo.cs",
+"osu.Game/Beatmaps/Formats/LegacyBeatmapDecoder.cs"
+]
+},
+{
+"commit": "086a34f5c0540982297c48ac757e08f8234f995e",
+"git_conflicted_files": [
+"osu.Game.Rulesets.Mania/Edit/Setup/ManiaDifficultySection.cs",
+"osu.Game.Rulesets.Osu.Tests/Editor/TestSceneOsuEditorGrids.cs",
+"osu.Game.Rulesets.Osu/Edit/Setup/OsuDifficultySection.cs",
+"osu.Game/Database/RealmAccess.cs",
+"osu.Game/Screens/Edit/Setup/DesignSection.cs"
+],
+"yonk_conflicted_files": [
+"osu.Game.Rulesets.Mania/Edit/Setup/ManiaDifficultySection.cs",
+"osu.Game.Rulesets.Osu.Tests/Editor/TestSceneOsuEditorGrids.cs",
+"osu.Game.Rulesets.Osu/Edit/Setup/OsuDifficultySection.cs",
+"osu.Game/Database/RealmAccess.cs",
+"osu.Game/Screens/Edit/Setup/DesignSection.cs"
+]
+}
+]
+}

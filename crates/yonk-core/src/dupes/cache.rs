@@ -34,7 +34,8 @@ pub const FILE_NAME: &str = "dupes-cache.v1";
 pub const MAX_ENTRIES: usize = 20_000;
 
 const MAGIC: &[u8; 8] = b"YONKDUPC";
-const FORMAT: u32 = 2;
+/// 3: a TS/JS member spelled `'k'` is named `C.k`.
+const FORMAT: u32 = 3;
 
 /// One function of a cached blob.
 #[derive(Debug, Clone, PartialEq, Eq)]

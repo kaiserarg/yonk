@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
-use super::engine::{BrokenMain, Entry, Event, State, Step, Touch};
+use super::engine::{BrokenMain, Entry, Event, Flaky, State, Step, Touch, Waiting};
 use super::error::{bail, Context, Result};
 use super::git::{one_line, Git};
+use super::pause::{self, Pause};
 use crate::failure::Report;
 use crate::policy::ActorKind;
 
@@ -26,6 +27,9 @@ const VERSION: u64 = 1;
 /// Written only while a PR is urgent, so that an older yonk, which would let
 /// split batches go first and forget the mark, stops with an error instead.
 const URGENT_VERSION: u64 = 2;
+/// Written only while the queue is paused, for the same reason: an older yonk
+/// would land in the pause.
+const PAUSED_VERSION: u64 = 3;
 /// The file next to it that says why PRs failed.
 const FAILURES_FILE: &str = "failures.json";
 const FAILURES_VERSION: u64 = 1;
@@ -43,6 +47,9 @@ pub struct Failure {
 pub struct Stored {
     pub state: State,
     pub commit: Option<String>,
+    /// Set while the queue is paused. It is not in [`State`]: a save keeps it,
+    /// and only [`set_pause`] changes it.
+    pub pause: Option<Pause>,
 }
 
 /// The id of the ref called exactly `name` in `listed`, lines of
@@ -78,19 +85,27 @@ pub fn load(git: &Git, remote: Option<&str>) -> Result<Stored> {
             exact_ref(&listed, QUEUE_REF).map(str::to_string)
         }
     };
-    let state = match &commit {
-        None => State::default(),
-        Some(c) => {
-            let text = git.run(&["cat-file", "blob", &format!("{c}:{FILE}")])?;
-            from_json(&text).with_context(|| format!("reading the queue state in {QUEUE_REF}"))?
-        }
+    let (state, pause) = match &commit {
+        None => Default::default(),
+        Some(c) => read(git, c)?,
     };
-    Ok(Stored { state, commit })
+    Ok(Stored {
+        state,
+        commit,
+        pause,
+    })
+}
+
+/// The queue in the state commit `at`.
+fn read(git: &Git, at: &str) -> Result<(State, Option<Pause>)> {
+    let text = git.run(&["cat-file", "blob", &format!("{at}:{FILE}")])?;
+    parse(&text).with_context(|| format!("reading the queue state in {QUEUE_REF}"))
 }
 
 /// Save `state` over `stored.commit`. Fails if the queue ref moved since it
 /// was loaded (another queue process wrote it): reload and retry. The stored
-/// failures stay as they are; [`save_step`] updates them.
+/// failures and the pause stay as they are; [`save_step`] and [`set_pause`]
+/// change them.
 pub fn save(
     git: &Git,
     remote: Option<&str>,
@@ -98,12 +113,45 @@ pub fn save(
     state: &State,
     why: &str,
 ) -> Result<String> {
-    // Dropped if it can't be read, as in `save_step`. Reading it also fetches
-    // it in a partial clone: `git mktree` refuses an object that is not there.
-    let failures = old
-        .and_then(|old| failures_blob(git, old).ok().flatten())
-        .filter(|blob| git.run(&["cat-file", "-e", blob]).is_ok());
-    save_with(git, remote, old, state, why, failures)
+    let failures = old.and_then(|old| kept_failures(git, old));
+    let pause = kept_pause(git, old)?;
+    save_with(git, remote, old, state, why, failures, pause.as_ref())
+}
+
+/// The failures file of `old`, to save again. Dropped if it can't be read, as
+/// in [`save_step`]. Reading it also fetches it in a partial clone: `git
+/// mktree` refuses an object that is not there.
+fn kept_failures(git: &Git, old: &str) -> Option<String> {
+    let blob = failures_blob(git, old).ok().flatten()?;
+    git.run(&["cat-file", "-e", &blob]).is_ok().then_some(blob)
+}
+
+/// The pause in `old`, to save again. Never dropped: an error saves nothing.
+fn kept_pause(git: &Git, old: Option<&str>) -> Result<Option<Pause>> {
+    match old {
+        Some(old) => Ok(read(git, old)?.1),
+        None => Ok(None),
+    }
+}
+
+/// Like [`save`], but pause the queue (or, with `None`, resume it). Once this
+/// has returned, no [`GitBackend`](super::git::GitBackend) lands what the pause
+/// forbids, not even one that was about to push: see [`super::pause`]. After an
+/// error the pause may be saved; do it again.
+pub fn set_pause(
+    git: &Git,
+    remote: Option<&str>,
+    old: Option<&str>,
+    state: &State,
+    why: &str,
+    pause: Option<&Pause>,
+) -> Result<String> {
+    let failures = old.and_then(|old| kept_failures(git, old));
+    let commit = save_with(git, remote, old, state, why, failures, pause)?;
+    if let (Some(remote), Some(_)) = (remote, pause) {
+        pause::stop_landings(git, remote, &commit)?;
+    }
+    Ok(commit)
 }
 
 /// Like [`save`], for the state after `step`: an ejected PR's `report`
@@ -142,7 +190,8 @@ pub fn save_step(
         true => None,
         false => Some(write_blob(git, &failures_text(&failures)?)?),
     };
-    save_with(git, remote, old, state, why, blob)
+    let pause = kept_pause(git, old)?;
+    save_with(git, remote, old, state, why, blob, pause.as_ref())
 }
 
 /// The failures stored in the state commit `commit`, newest last.
@@ -206,11 +255,10 @@ fn save_with(
     state: &State,
     why: &str,
     failures: Option<String>,
+    pause: Option<&Pause>,
 ) -> Result<String> {
-    let mut files = format!(
-        "100644 blob {}\t{FILE}\n",
-        write_blob(git, &to_text(state)?)?
-    );
+    let text = file_text(state, pause)?;
+    let mut files = format!("100644 blob {}\t{FILE}\n", write_blob(git, &text)?);
     if let Some(blob) = failures {
         files.push_str(&format!("100644 blob {blob}\t{FAILURES_FILE}\n"));
     }
@@ -254,33 +302,93 @@ fn save_with(
 /// Marks a flaky landing in the message of the commit that saved it. The
 /// state file has no place for it: older versions of yonk must still read it.
 const FLAKY: &str = "Yonk-Flaky: ";
+/// Follows [`FLAKY`] with what the first run is known by. An older yonk skips it.
+const FLAKY_TESTS: &str = "Yonk-Flaky-Tests: ";
+/// The most test names saved for one failure.
+pub const FLAKY_TEST_LIMIT: usize = 20;
 
 /// The message to [`save`] a flaky landing with: `commit` became main after a
-/// retry, and its first run failed with `reason`.
-pub fn flaky_message(commit: &str, reason: &str) -> String {
-    let reason = reason.replace(char::is_control, " ");
-    format!("run\n\n{FLAKY}{commit} {reason}")
+/// retry of `flaky`'s first run.
+pub fn flaky_message(commit: &str, flaky: &Flaky) -> String {
+    let reason = flaky.reason.replace(char::is_control, " ");
+    let tests = &flaky.tests[..flaky.tests.len().min(FLAKY_TEST_LIMIT)];
+    let omitted = flaky.tests_omitted + (flaky.tests.len() - tests.len());
+    // JSON escapes what would end the line.
+    let first = json!({"tests": tests, "omitted": omitted, "secs": flaky.secs});
+    format!("run\n\n{FLAKY}{commit} {reason}\n{FLAKY_TESTS}{commit} {first}")
+}
+
+/// One flaky landing, as its message says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FlakyLanding {
+    /// The commit that landed.
+    pub commit: String,
+    /// Why its first run failed.
+    pub reason: String,
+    /// When it was saved, in seconds since 1970.
+    pub time: i64,
+    /// The failing tests of the first run; empty if none were stored.
+    pub tests: Vec<String>,
+    /// Failing tests that were counted but not named.
+    pub tests_omitted: u64,
+    /// How long the first run took, if stored.
+    pub secs: Option<u64>,
 }
 
 /// The latest flaky landings recorded up to the state commit `at`, newest
 /// first: the commit that landed and why its first run failed.
 pub fn flaky_landings(git: &Git, at: &str) -> Result<Vec<(String, String)>> {
+    let found = flaky_records(git, at)?;
+    Ok(found.into_iter().map(|f| (f.commit, f.reason)).collect())
+}
+
+/// Like [`flaky_landings`], with all that is stored about each.
+pub fn flaky_records(git: &Git, at: &str) -> Result<Vec<FlakyLanding>> {
     let grep = format!("--grep={FLAKY}");
     let messages = git.run(&[
         "log",
+        "-z",
+        "--no-show-signature",
         "--fixed-strings",
         &grep,
         "-n",
         "100",
-        "--format=%B",
+        "--format=%ct%n%B",
         at,
         "--",
     ])?;
-    Ok(messages
-        .lines()
-        .filter_map(|line| line.strip_prefix(FLAKY)?.split_once(' '))
-        .map(|(commit, reason)| (commit.to_string(), reason.to_string()))
-        .collect())
+    Ok(messages.split('\0').flat_map(flaky_in).collect())
+}
+
+/// The flaky landings of one commit: its time, then its message.
+fn flaky_in(text: &str) -> Vec<FlakyLanding> {
+    let (time, message) = text.split_once('\n').unwrap_or_default();
+    let time = time.trim().parse().unwrap_or(0);
+    let lines = |mark: &'static str| {
+        let marked = message.lines().filter_map(move |l| l.strip_prefix(mark));
+        marked.filter_map(|l| l.split_once(' '))
+    };
+    lines(FLAKY)
+        .map(|(commit, reason)| {
+            let first = lines(FLAKY_TESTS)
+                .find(|(c, _)| *c == commit)
+                .and_then(|(_, text)| serde_json::from_str::<Value>(text).ok())
+                .unwrap_or_default();
+            let tests = first["tests"].as_array().into_iter().flatten();
+            FlakyLanding {
+                commit: commit.to_string(),
+                reason: reason.to_string(),
+                time,
+                tests: tests
+                    .filter_map(Value::as_str)
+                    .take(FLAKY_TEST_LIMIT)
+                    .map(str::to_string)
+                    .collect(),
+                tests_omitted: first["omitted"].as_u64().unwrap_or(0),
+                secs: first["secs"].as_u64(),
+            }
+        })
+        .collect()
 }
 
 /// Marks, like [`FLAKY`], what a test of main itself found.
@@ -367,6 +475,66 @@ fn parse_main(line: &str) -> Option<Option<BrokenMain>> {
     }))
 }
 
+/// Marks, like [`FLAKY`], a batch that could not be tested:
+/// `<since, Unix seconds> <pr>,<pr>... <reason>`, with `-` for no PR.
+const OUTAGE: &str = "Yonk-Outage: ";
+
+/// The tests can't run, through no fault of a PR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outage {
+    /// When they could not run for the first time, in Unix seconds.
+    pub since: u64,
+    /// The PRs that were to be tested the last time.
+    pub prs: Vec<u64>,
+    pub reason: String,
+}
+
+/// The message to [`save`] a batch that could not be tested with. The state
+/// stays as it is.
+pub fn outage_message(outage: &Outage) -> String {
+    let prs: Vec<String> = outage.prs.iter().map(u64::to_string).collect();
+    let prs = match prs.is_empty() {
+        true => "-".into(),
+        false => prs.join(","),
+    };
+    let reason = outage.reason.replace(char::is_control, " ");
+    format!("could not test\n\n{OUTAGE}{} {prs} {reason}", outage.since)
+}
+
+/// The outage that the message of a saved state records, if any.
+pub fn outage_in(message: &str) -> Option<Outage> {
+    message.lines().find_map(|line| {
+        let mut words = line.strip_prefix(OUTAGE)?.splitn(3, ' ');
+        Some(Outage {
+            since: words.next()?.parse().ok()?,
+            prs: words
+                .next()?
+                .split(',')
+                .filter_map(|pr| pr.parse().ok())
+                .collect(),
+            reason: words.next()?.to_string(),
+        })
+    })
+}
+
+/// The outage that goes on at the state commit `at`: `None` once a batch had
+/// an outcome since, whose message starts with the line `run`.
+pub fn last_outage(git: &Git, at: &str) -> Result<Option<Outage>> {
+    let message = git.run(&[
+        "log",
+        "--first-parent",
+        "--basic-regexp",
+        "--grep=^run$",
+        &format!("--grep=^{OUTAGE}"),
+        "-n",
+        "1",
+        "--format=%B",
+        at,
+        "--",
+    ])?;
+    Ok(outage_in(&message))
+}
+
 /// Marks, like [`FLAKY`], that a landed PR changed CI files:
 /// `#<pr> <commit it landed as> <note>`.
 const CI: &str = "Yonk-Ci: ";
@@ -400,6 +568,55 @@ pub fn ci_note(git: &Git, at: &str, pr: u64, commit: &str) -> Result<Option<Stri
     ])?;
     let note = messages.lines().find_map(|l| l.strip_prefix(&trailer));
     Ok(note.map(str::to_string))
+}
+
+/// Marks, like [`FLAKY`], what a queued PR waits for: `#<pr> <head> <reason>`,
+/// with [`APPROVED`] as the reason once it no longer does.
+const WAIT: &str = "Yonk-Wait: ";
+const APPROVED: &str = "-";
+
+/// The message to [`save`] what `waiting` PRs wait for with. The PRs `done`,
+/// at these heads, no longer do.
+pub fn wait_message(waiting: &[Waiting], done: &[(u64, String)]) -> String {
+    let waiting = waiting.iter().map(|w| (w.pr, &w.head, w.reason.as_str()));
+    let done = done.iter().map(|(pr, head)| (*pr, head, APPROVED));
+    let lines: Vec<String> = waiting
+        .chain(done)
+        .map(|(pr, head, reason)| {
+            let reason = reason.replace(char::is_control, " ");
+            format!("{WAIT}#{pr} {head} {reason}")
+        })
+        .collect();
+    format!("wait\n\n{}", lines.join("\n"))
+}
+
+/// The PRs queued in `state` that waited when a run looked at them last, as
+/// recorded up to the state commit `at`.
+pub fn waiting(git: &Git, at: &str, state: &State) -> Result<Vec<Waiting>> {
+    let grep = format!("--grep={WAIT}");
+    let args = ["log", "--fixed-strings", &grep, "-n", "100"];
+    let messages = git.run(&[&args[..], &["--format=%B", at, "--"]].concat())?;
+    // The newest line about each PR counts.
+    let mut last: BTreeMap<u64, Waiting> = BTreeMap::new();
+    for line in messages.lines() {
+        let Some(line) = line.strip_prefix(WAIT) else {
+            continue;
+        };
+        let mut words = line.splitn(3, ' ');
+        let pr = words.next().and_then(|w| w.strip_prefix('#')?.parse().ok());
+        if let (Some(pr), Some(head), Some(reason)) = (pr, words.next(), words.next()) {
+            last.entry(pr).or_insert_with(|| Waiting {
+                pr,
+                head: head.to_string(),
+                reason: reason.to_string(),
+            });
+        }
+    }
+    let queued = state.entries.iter().filter_map(|e| {
+        let waiting = last.remove(&e.pr)?;
+        (waiting.head == e.head && waiting.reason != APPROVED).then_some(waiting)
+    });
+    Ok(queued.collect())
 }
 
 /// Marks, like [`FLAKY`], what became of a repair of an ejected PR
@@ -498,8 +715,13 @@ pub fn requested_since(git: &Git, from: &str, to: &str, pr: u64) -> Result<bool>
 /// The exact text of the state file. Other clones read this file, so its bytes
 /// must not depend on the build: a [`Value`] orders its keys by whether some
 /// crate enables serde_json's `preserve_order`, while these structs always
-/// write their fields in declaration order.
+/// write their fields in declaration order. A pause is not part of `state`, so
+/// the text has none.
 pub fn to_text(state: &State) -> Result<String> {
+    file_text(state, None)
+}
+
+fn file_text(state: &State, pause: Option<&Pause>) -> Result<String> {
     #[derive(Serialize)]
     struct File<'a> {
         version: u64,
@@ -512,6 +734,8 @@ pub fn to_text(state: &State) -> Result<String> {
         titles: &'a BTreeMap<u64, String>,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         actors: &'a BTreeMap<u64, ActorKind>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pause: Option<&'a Pause>,
     }
     #[derive(Serialize)]
     struct FileEntry<'a> {
@@ -555,13 +779,17 @@ pub fn to_text(state: &State) -> Result<String> {
         Event::Ejected { pr, reason } => FileEvent::Ejected { pr: *pr, reason },
     });
     let file = File {
-        version: version_of(state),
+        version: match pause {
+            Some(_) => PAUSED_VERSION,
+            None => version_of(state),
+        },
         entries: entries.collect(),
         splits: &state.splits,
         log: log.collect(),
         urgent: &state.urgent,
         titles: &state.titles,
         actors: &state.actors,
+        pause,
     };
     let text = serde_json::to_string_pretty(&file).context("writing the queue state")?;
     Ok(text + "\n")
@@ -621,19 +849,28 @@ pub fn to_json(state: &State) -> Value {
 
 /// Parse the text of a state file. [`to_text`] writes every field, so a
 /// missing one is an error: an entry whose touches got lost must not read as
-/// one that touches nothing.
+/// one that touches nothing. [`load`] also returns the pause.
 pub fn from_json(text: &str) -> Result<State> {
+    Ok(parse(text)?.0)
+}
+
+fn parse(text: &str) -> Result<(State, Option<Pause>)> {
     let v: Value = serde_json::from_str(text).context("queue state is not JSON")?;
     let obj = v.as_object().context("queue state is not an object")?;
     let version = obj.get("version").and_then(Value::as_u64).unwrap_or(0);
-    if version != VERSION && version != URGENT_VERSION {
+    if !(VERSION..=PAUSED_VERSION).contains(&version) {
         bail!(
             "unsupported queue state version {version} \
-             (this yonk reads {VERSION} and {URGENT_VERSION})"
+             (this yonk reads {VERSION} to {PAUSED_VERSION})"
         );
     }
+    let pause = match obj.get("pause") {
+        Some(pause) => Some(Pause::deserialize(pause).context("`pause` can't be read")?),
+        None if version == PAUSED_VERSION => bail!("`pause` is missing"),
+        None => None,
+    };
     let mut state = State::default();
-    if version == URGENT_VERSION {
+    if version == URGENT_VERSION || (pause.is_some() && obj.contains_key("urgent")) {
         state.urgent = array(obj, "urgent")?
             .iter()
             .map(|p| p.as_u64().context("urgent PR is not a number"))
@@ -700,7 +937,7 @@ pub fn from_json(text: &str) -> Result<State> {
                 other => bail!("unknown queue event {other:?}"),
             });
     }
-    Ok(state)
+    Ok((state, pause))
 }
 
 fn array<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a [Value]> {
@@ -1147,7 +1384,7 @@ mod tests {
             r#"{"version": 1, "failures": [{"pr": 1}]}"#,
         ] {
             let blob = write_blob(&git, text).unwrap();
-            let bad = save_with(&git, None, None, &state_with(7), "bad", Some(blob)).unwrap();
+            let bad = save_with(&git, None, None, &state_with(7), "bad", Some(blob), None).unwrap();
             assert!(load_failures(&git, &bad).is_err(), "{text:?}");
             assert_eq!(load(&git, None).unwrap().state, state_with(7));
             let kept = save(&git, None, Some(&bad), &state_with(8), "enqueue").unwrap();
@@ -1179,5 +1416,100 @@ mod tests {
         let repaired = save(&repair_message("requeue #10", 10, "It was repaired."));
         assert_eq!(by(&repaired, 10), None);
         assert_eq!(enqueue_message(3, Some(" ")), "enqueue #3");
+    }
+
+    #[test]
+    fn only_a_test_result_ends_an_outage() {
+        let (_dir, git) = init("queue-outage-ends", false);
+        let mut at: Option<String> = None;
+        let mut outage_after = |why: &str| {
+            let new = save(&git, None, at.as_deref(), &state_with(1), why).unwrap();
+            let found = last_outage(&git, &new).unwrap();
+            at = Some(new);
+            found
+        };
+        let outage = Outage {
+            since: 5,
+            prs: vec![1],
+            reason: "CI is down".into(),
+        };
+        let waits = [Waiting {
+            pr: 1,
+            head: "h1".into(),
+            reason: "needs an approval".into(),
+        }];
+        let main = BrokenMain {
+            commit: "c1".into(),
+            reason: "tests failed".into(),
+        };
+        let hold = Hold {
+            main,
+            tests: "abc".into(),
+            held: vec![(1, "h1".into())],
+        };
+        let results = [
+            "run".to_string(),
+            hold_message(&hold),
+            main_message("c1", None),
+        ];
+        for result in results {
+            assert_eq!(outage_after(&outage_message(&outage)), Some(outage.clone()));
+            let others = [
+                wait_message(&waits, &[]),
+                wait_message(&[], &[(1, "h1".into())]),
+                enqueue_message(2, None),
+            ];
+            for why in others {
+                assert_eq!(outage_after(&why), Some(outage.clone()), "{why}");
+            }
+            assert_eq!(outage_after(&result), None, "{result}");
+            // It stays over.
+            assert_eq!(outage_after(&wait_message(&waits, &[])), None);
+        }
+    }
+
+    /// Files from before the pause read as not paused; one with a pause has a
+    /// version that older versions refuse, and never reads as not paused.
+    #[test]
+    fn a_pause_is_kept_by_every_save_and_refused_by_older_versions() {
+        let (_dir, git) = init("queue-state-pause", false);
+        let mut state = state_with(1);
+        state.enqueue_front(state_with(2).entries.remove(0));
+        for text in [to_text(&state_with(1)).unwrap(), to_text(&state).unwrap()] {
+            assert_eq!(parse(&text).unwrap().1, None);
+            assert!(!text.contains("pause"), "{text}");
+        }
+        let first = save(&git, None, None, &state, "enqueue").unwrap();
+        let pause = Pause::new("al\nice", 7, " a \n b ").draining(&state_with(1));
+        assert_eq!((&*pause.by, &*pause.reason), ("al ice", "a b"));
+        let old = set_pause(&git, None, Some(&first), &state, "pause", Some(&pause)).unwrap();
+        let old = save(&git, None, Some(&old), &state, "enqueue").unwrap();
+        let step = Step::Ejected {
+            pr: 1,
+            head: "abc".into(),
+            reason: "r".into(),
+        };
+        let old = save_step(&git, None, Some(&old), &state, "run", &step, None).unwrap();
+        let stored = load(&git, None).unwrap();
+        assert_eq!(stored.pause.as_ref(), Some(&pause));
+        assert_eq!(stored.state, state, "urgent PRs too");
+
+        let text = git
+            .run(&["cat-file", "blob", &format!("{old}:{FILE}")])
+            .unwrap();
+        assert!(text.contains("\n  \"version\": 3,\n"), "{text}");
+        let start = text.find(",\n  \"pause\"").unwrap();
+        for bad in [
+            format!("{}\n}}\n", &text[..start]),
+            text.replace("\"reason\": \"a b\"", "\"reason\": 1"),
+            text.replace("\"version\": 3", "\"version\": 4"),
+        ] {
+            assert!(parse(&bad).is_err(), "{bad}");
+        }
+
+        let old = set_pause(&git, None, Some(&old), &state, "resume", None).unwrap();
+        assert_eq!(load(&git, None).unwrap().pause, None);
+        // A save over a state that can't be read could lose a pause.
+        assert!(save(&git, None, Some(&"0".repeat(old.len())), &state, "x").is_err());
     }
 }

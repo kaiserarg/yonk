@@ -255,3 +255,16 @@ fn blame_skips_a_merge_that_takes_one_side() {
     assert!(!out.contains(&merge), "{out}");
     assert!(out.lines().next().unwrap().starts_with(&main), "{out}");
 }
+
+/// A member is found in every spelling of its name that the source may have.
+#[test]
+fn blame_finds_a_quoted_member() {
+    let r = Repo::new("quoted");
+    let c1 = r.commit("a.ts", "class C {\n  'k'() { return 1; }\n}\n", "add k");
+    let c2 = r.commit("a.ts", "class C {\n  \"k\"() { return 2; }\n}\n", "edit k");
+    for name in ["C.k", "C.'k'", "C.\"k\"", "C['k']"] {
+        let out = r.ok(&["blame", &format!("a.ts::{name}")]);
+        assert!(out.contains(&c1) && out.contains(&c2), "{name}: {out}");
+    }
+    assert!(!r.yonk(&["blame", "a.ts::C.'j'"]).status.success());
+}

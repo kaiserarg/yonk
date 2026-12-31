@@ -10,7 +10,7 @@ use std::{
 };
 use yonk_core::queue::{
     self,
-    engine::{Backend, Build, Entry, Verdict},
+    engine::{Backend, Build, Entry, Verdict, Waiting},
     git::Git,
     Error,
 };
@@ -51,6 +51,9 @@ impl<B: Backend, E: Environment> Backend for EnvChecked<B, E> {
     }
     fn build_prefix(&mut self, tip: &str, batch: &[&Entry]) -> queue::Result<(Build, usize)> {
         self.inner.build_prefix(tip, batch)
+    }
+    fn waiting(&self) -> Vec<Waiting> {
+        self.inner.waiting()
     }
     fn land(&mut self, tip: &str, candidate: &str) -> queue::Result<bool> {
         self.inner.land(tip, candidate)

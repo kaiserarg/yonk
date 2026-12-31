@@ -1965,3 +1965,360 @@ fn odd_lookups_do_not_panic() {
         assert!(found.is_empty(), "{found:?}");
     }
 }
+
+// Task check-through-index-file: `T` is imported through index files that the
+// merge did not change.
+
+/// The merged tree: `files` are those the merge did not change.
+struct MergedTree<'a> {
+    files: &'a [(&'a str, &'a str)],
+    changed: Vec<&'a str>,
+    /// Listed, but can't be read.
+    unreadable: &'a [&'a str],
+}
+
+impl RepoFiles for MergedTree<'_> {
+    fn in_merged_tree(&self, paths: &[String]) -> Option<Vec<String>> {
+        let there = |p: &&String| {
+            self.files.iter().any(|(path, _)| path == p)
+                || self.changed.contains(&p.as_str())
+                || self.unreadable.contains(&p.as_str())
+        };
+        Some(paths.iter().filter(there).cloned().collect())
+    }
+
+    fn read(&self, paths: &[String]) -> Vec<Option<String>> {
+        let text = |p: &String| self.files.iter().find(|(path, _)| path == p);
+        paths
+            .iter()
+            .map(|p| text(p).map(|(_, text)| text.to_string()))
+            .collect()
+    }
+}
+
+/// The findings in both orders.
+fn check_tree(
+    files: &[File],
+    unchanged: &[(&str, &str)],
+    unreadable: &[&str],
+) -> [Vec<Finding>; 2] {
+    SIDES.map(|side| {
+        let sides: Vec<_> = files.iter().map(|f| f.sides(side)).collect();
+        let versions: Vec<FileVersions> = files
+            .iter()
+            .zip(&sides)
+            .map(|(f, (ours, theirs, merged))| FileVersions {
+                path: f.path,
+                base: &f.base,
+                ours,
+                theirs,
+                merged,
+            })
+            .collect();
+        let tree = MergedTree {
+            files: unchanged,
+            changed: files.iter().map(|f| f.path).collect(),
+            unreadable,
+        };
+        check_merge_in(&versions, &tree)
+    })
+}
+
+/// `types/k.d.ts` loses `T['b']`; `app/u.ts` adds a use of it.
+fn through(import: &str) -> Vec<File> {
+    vec![
+        object("types/k.d.ts", T_AB, T_A, ""),
+        user("app/u.ts", &format!("{import}\n"), T_USE),
+    ]
+}
+
+fn assert_followed(what: &str, files: &[File], unchanged: &[(&str, &str)]) {
+    for found in check_tree(files, unchanged, &[]) {
+        assert_eq!(found.len(), 1, "{what}: {found:?}");
+        assert_eq!(found[0].kind, FindingKind::BrokenReference, "{what}");
+        assert_eq!(found[0].symbol, "b", "{what}");
+        assert_eq!(found[0].path.as_deref(), Some("app/u.ts"), "{what}");
+    }
+}
+
+fn assert_not_followed(what: &str, files: &[File], unchanged: &[(&str, &str)]) {
+    for found in check_tree(files, unchanged, &[]) {
+        assert!(found.is_empty(), "{what}: {found:?}");
+    }
+}
+
+const FROM_T: &str = "import type { T } from '../types';";
+const FROM_X: &str = "import type { X as T } from '../types';";
+const INDEX: &str = "types/index.ts";
+const STAR_K: &str = "export * from './k';\n";
+
+#[test]
+fn a_lookup_through_unchanged_index_files_is_reported() {
+    for (import, unchanged) in [
+        (FROM_T, vec![(INDEX, "export { T } from './k';\n")]),
+        (FROM_X, vec![(INDEX, "export { T as X } from './k';\n")]),
+        (FROM_X, vec![(INDEX, "export type { T as X } from './k';\n")]),
+        (FROM_T, vec![(INDEX, STAR_K)]),
+        (FROM_T, vec![("types/index.d.ts", STAR_K)]),
+        // Import, then export.
+        (
+            FROM_T,
+            vec![(INDEX, "import { T } from './k';\nexport { T };\n")],
+        ),
+        (
+            FROM_X,
+            vec![(INDEX, "import type { T as X } from './k';\nexport type { X };\n")],
+        ),
+        (
+            FROM_X,
+            vec![(INDEX, "import { T as Y } from './k';\nexport { Y as X };\n")],
+        ),
+        // Two steps.
+        (
+            FROM_X,
+            vec![
+                (INDEX, "export { Y as X } from './two';\n"),
+                ("types/two.ts", "export { T as Y } from './k';\n"),
+            ],
+        ),
+        (
+            FROM_T,
+            vec![(INDEX, "export * from './two';\n"), ("types/two.ts", STAR_K)],
+        ),
+        // The other `*` has no such name.
+        (
+            FROM_T,
+            vec![
+                (INDEX, "export * from './k';\nexport * from './other';\n"),
+                ("types/other.ts", "export interface Other {}\n"),
+            ],
+        ),
+        // A named export goes before a `*`.
+        (
+            FROM_T,
+            vec![
+                (INDEX, "export * from './other';\nexport { T } from './k';\n"),
+                ("types/other.ts", "export interface T { b: 1 }\n"),
+            ],
+        ),
+        // The index file declares other things too.
+        (
+            FROM_X,
+            vec![(
+                INDEX,
+                "import type { T as X } from './k';\nexport interface A extends X {}\nexport type { X };\n",
+            )],
+        ),
+    ] {
+        assert_followed(&format!("{unchanged:?}"), &through(import), &unchanged);
+    }
+}
+
+#[test]
+fn a_lookup_through_index_files_that_are_not_certain_is_silent() {
+    let long: Vec<(String, String)> = (0..6)
+        .map(|i| {
+            let path = match i {
+                0 => INDEX.to_string(),
+                i => format!("types/s{i}.ts"),
+            };
+            let next = if i == 5 { "k".into() } else { format!("s{}", i + 1) };
+            (path, format!("export * from './{next}';\n"))
+        })
+        .collect();
+    let long: Vec<(&str, &str)> = long.iter().map(|(p, t)| (&p[..], &t[..])).collect();
+    // One file less is followed.
+    let mut short = long.clone();
+    short.remove(5);
+    short[4].1 = STAR_K;
+    assert_followed("five steps", &through(FROM_T), &short);
+
+    let own_t = "export interface T { b: 1 }\n";
+    let two = "export * from './k';\nexport * from './two';\n";
+    for (what, unchanged) in [
+        ("no such file", vec![]),
+        ("six steps", long),
+        (
+            "a loop",
+            vec![
+                (INDEX, "export * from './two';\n"),
+                ("types/two.ts", "export * from './index';\n"),
+            ],
+        ),
+        (
+            "a loop beside it",
+            vec![(INDEX, two), ("types/two.ts", "export * from '.';\n")],
+        ),
+        ("a loop by itself", vec![(INDEX, "export { T } from '.';\n")]),
+        ("two give it", vec![(INDEX, two), ("types/two.ts", own_t)]),
+        (
+            "two lead to it",
+            vec![(INDEX, two), ("types/two.ts", STAR_K)],
+        ),
+        ("one of two is missing", vec![(INDEX, two)]),
+        (
+            "one of two is a package",
+            vec![(INDEX, "export * from './k';\nexport * from 'k';\n")],
+        ),
+        ("its own", vec![(INDEX, own_t)]),
+        (
+            "its own, exported below",
+            vec![(INDEX, "interface T { b: 1 }\nexport { T };\n")],
+        ),
+        ("another name", vec![(INDEX, "export { A as T } from './k';\n")]),
+        ("not exported", vec![(INDEX, "import { T } from './k';\n")]),
+        ("a namespace", vec![(INDEX, "export * as T from './k';\n")]),
+        (
+            "a syntax error",
+            vec![(INDEX, "export * from './k';\nexport {{ = ;\n")],
+        ),
+        (
+            "more members",
+            vec![(
+                INDEX,
+                "export { T } from './k';\ndeclare module './k' { interface T { b: 1 } }\n",
+            )],
+        ),
+        (
+            "another file with the name of the folder",
+            vec![(INDEX, STAR_K), ("types.ts", own_t)],
+        ),
+        (
+            "a package.json",
+            vec![(INDEX, STAR_K), ("types/package.json", "{}")],
+        ),
+    ] {
+        assert_not_followed(what, &through(FROM_T), &unchanged);
+    }
+    for import in [
+        "import T from '../types';",
+        "import * as T from '../types';",
+        "import { default as T } from '../types';",
+        "import { T } from 'types';",
+    ] {
+        assert_not_followed(import, &through(import), &[(INDEX, STAR_K)]);
+    }
+    for found in check_tree(&through(FROM_T), &[], &[INDEX]) {
+        assert!(found.is_empty(), "unreadable: {found:?}");
+    }
+    let half = [(INDEX, two)];
+    for found in check_tree(&through(FROM_T), &half, &["types/two.ts"]) {
+        assert!(found.is_empty(), "unreadable, second: {found:?}");
+    }
+    // Without the merged tree's list of files, as in the merge driver.
+    for side in SIDES {
+        let (found, _) = check_in(&through(FROM_T), &[(INDEX, STAR_K)], side, None);
+        assert!(found.is_empty(), "no list: {found:?}");
+    }
+}
+
+#[test]
+fn an_index_file_that_leads_to_a_file_of_the_merge() {
+    // Beside `T`, a changed file without a `T`, and one with its own.
+    let index = [(INDEX, "export * from './k';\nexport * from './two';\n")];
+    let mut files = through(FROM_T);
+    files.push(object("types/two.ts", "one();\n", "two();\n", ""));
+    assert_followed("no T", &files, &index);
+    files.pop();
+    let own = "export class T { b = 1 }\n";
+    files.push(object("types/two.ts", own, &own.replace('1', "2"), ""));
+    assert_not_followed("own T", &files, &index);
+    // A changed file on the way is not followed.
+    let mut files = through(FROM_T);
+    files.push(object("types/two.ts", STAR_K, &format!("one();\n{STAR_K}"), ""));
+    let index = [(INDEX, "export * from './two';\n")];
+    assert_not_followed("changed", &files, &index);
+    // The type still has the member, or never had it.
+    let mut files = through(FROM_T);
+    files[0] = object("types/k.d.ts", T_AB, &format!("{T_AB}one();\n"), "");
+    assert_not_followed("kept", &files, &[(INDEX, STAR_K)]);
+}
+
+#[test]
+fn a_tsconfig_path_to_an_index_file_is_followed() {
+    const CONFIG: &str = r##"{"compilerOptions": {"paths": {"#t": ["./types"], "#x/*": ["./types/*"]}}}"##;
+    let star = (INDEX, STAR_K);
+    let files = |source: &str| through(&format!("import {{ T }} from '{source}';"));
+    let config = ("tsconfig.json", CONFIG);
+    assert_followed("exact", &files("#t"), &[star, config]);
+    assert_followed("wildcard", &files("#x/index"), &[star, config]);
+    let extends = ("app/tsconfig.json", r#"{"extends": "../tsconfig.json"}"#);
+    assert_followed("extends", &files("#t"), &[star, config, extends]);
+
+    let package = ("app/tsconfig.json", r#"{"extends": "@a/config/x.json"}"#);
+    let near = ("app/tsconfig.json", "{}");
+    for (what, unchanged) in [
+        ("no config", vec![star]),
+        ("a config nearer by", vec![star, config, near]),
+        ("an unknown config", vec![star, config, package]),
+        ("not JSON", vec![star, ("tsconfig.json", "{")]),
+        ("no index", vec![config]),
+    ] {
+        assert_not_followed(what, &files("#t"), &unchanged);
+    }
+    assert_not_followed("no such path", &files("#other"), &[star, config]);
+    let mut changed = files("#t");
+    changed.push(object("tsconfig.json", CONFIG, &format!("{CONFIG} "), ""));
+    assert_not_followed("a changed config", &changed, &[star]);
+}
+
+/// supabase's `platform.d.ts` is over the 1 MiB that the other checks read.
+#[test]
+fn a_member_lost_by_a_large_types_file_is_reported() {
+    let pad = format!("export type Pad = {{\n{}}};\n", "  a: string;\n".repeat(90_000));
+    let shown = "platformComponents['schemas']['AnalyticsResponse']";
+    let (before, after) = (api("AnalyticsResponse"), api("AnalyticsResponse_Output"));
+    let large = |after: &str| {
+        // As in the real case, the merge is below the limit.
+        vec![
+            object(API, &format!("{before}{pad}"), after, ""),
+            user(API_USER, API_IMPORT, API_USE),
+        ]
+    };
+    assert_lookup("large", &large(&after), API_USER, "AnalyticsResponse", shown);
+    // It still names the member somewhere, or can't be read.
+    for text in ["type Old = AnalyticsResponse;\n", "type = {{ ;\n"] {
+        assert_silent(text, &large(&format!("{after}{text}")));
+    }
+}
+
+/// The real test file has `importOriginal<typeof import('common')>()`, which
+/// the parser reads on a second try.
+#[test]
+fn a_lookup_in_a_file_with_an_import_type_as_an_argument_is_reported() {
+    let shown = "platformComponents['schemas']['AnalyticsResponse']";
+    let with = |line: &str| {
+        let mut files = real_case();
+        let added = format!("{API_USE}\n{line}");
+        files[1] = user(API_USER, API_IMPORT, &added);
+        files
+    };
+    for line in [
+        "const a = await f<typeof import('common')>();",
+        "const a = f<typeof import(\n  \"common\"\n)>();",
+        "const é = [f<typeof import('a')>(), f<typeof import('é')>()];",
+        "const a = f<typeof import('common').b>();",
+    ] {
+        assert_lookup(line, &with(line), API_USER, "AnalyticsResponse", shown);
+    }
+    for line in [
+        // Not valid TypeScript.
+        "const a = f<typeof import(common)>();",
+        "const a = f<typeof import('common')>(;",
+        "const a = f<typeof import(",
+        // Read, and it has the member.
+        "f<typeof import('a')>();\ntype P = { schemas: { AnalyticsResponse: 1 } };",
+    ] {
+        assert_silent(line, &with(line));
+    }
+    // Other files like it don't hide the finding, but one that has a lookup on
+    // the removing side does.
+    let mut files = real_case();
+    let other = "const a = f<typeof import('common')>();\n";
+    files.push(object("a.ts", other, &format!("{other}one();\n"), ""));
+    assert_lookup("other", &files, API_USER, "AnalyticsResponse", shown);
+    files.pop();
+    let kept = format!("{other}type R = X['schemas']['AnalyticsResponse'];\n");
+    files.push(object("a.ts", other, &kept, ""));
+    assert_silent("kept", &files);
+}

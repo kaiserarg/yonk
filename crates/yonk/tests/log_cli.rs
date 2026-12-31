@@ -342,3 +342,15 @@ fn bad_input_is_an_error_not_a_panic() {
     }
     assert_eq!(f.repo.ok(&["log", "-n", "0"]).trim(), "no commits");
 }
+
+/// `-- path::entity` takes a member as the source spells it.
+#[test]
+fn log_finds_a_quoted_member() {
+    let r = Repo::new("quoted");
+    r.write("a.ts", "class C {\n  'k'() { return 1; }\n}\n");
+    let c1 = r.commit("add k");
+    for name in ["C.k", "C.'k'", "C[\"k\"]"] {
+        let out = r.ok(&["log", "--", &format!("a.ts::{name}")]);
+        assert!(out.contains(&c1), "{name}: {out}");
+    }
+}

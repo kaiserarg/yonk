@@ -99,6 +99,12 @@ fn render(t: &Totals) -> String {
             t.clean_merges_refused
         ));
     }
+    if t.git_text_taken > 0 {
+        s.push_str(&format!(
+            "git's text taken:   {} (git and yonk both merged clean, with different texts)\n",
+            t.git_text_taken
+        ));
+    }
     if t.views > 0 {
         s.push_str(&format!(
             "tokens saved:       ~{} ({} agent view{}: {} bytes printed, ~{} for the git equivalent; 1 token ~ {} bytes)\n",
@@ -172,7 +178,8 @@ pub fn record_merge(logical: &Path, report: &MergeReport, line_conflicts: impl F
     )
     .with_entities(report.entities)
     .with_breaks(report.breaks)
-    .with_refused_clean(report.refused_clean);
+    .with_refused_clean(report.refused_clean)
+    .with_git_text_taken(report.git_text_taken);
     let _ = stats::append(&stats::stats_path(&dir), &rec);
 }
 
@@ -393,5 +400,11 @@ mod tests {
         let v = crate::json_out::stats(&t);
         assert_eq!(v["breaks_caught"], 1);
         assert_eq!(v["clean_merges_refused"], 2);
+        assert!(!out.contains("git's text taken"), "{out}");
+
+        let taken = r#"{"outcome":"clean","language":"go","strategy":"git-identical","git_text_taken":true}"#;
+        let t = stats::aggregate(taken);
+        assert!(render(&t).contains("git's text taken:   1 ("));
+        assert_eq!(crate::json_out::stats(&t)["git_text_taken"], 1);
     }
 }

@@ -330,7 +330,7 @@ impl ShortName {
         if short == name {
             return ShortName::Same;
         }
-        match show::lookup(all, short) {
+        match show::lookup(None, all, short) {
             Lookup::Found(i) if i.name == name => ShortName::Unique,
             Lookup::Found(_) => ShortName::Other,
             Lookup::Ambiguous(_) => ShortName::Ambiguous,

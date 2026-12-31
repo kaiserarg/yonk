@@ -333,6 +333,91 @@ fn a_real_pr_in_the_queue_is_kept() {
     f.assert_clean();
 }
 
+const POLICY: &str = r#"{ "rules": [
+  { "name": "no-agent-payments", "effect": "deny", "actors": ["agent"], "paths": ["payments/"] },
+  { "name": "auth-review", "effect": "review", "paths": ["auth/"] }
+] }"#;
+
+/// A pipeline of the queue step alone, with [`POLICY`] on `main`, and `feature`
+/// checked out with `files`.
+fn under_policy(files: &[(&str, &str)]) -> Fixture {
+    let f = Fixture::new(&pipeline(&[QUEUE]));
+    f.write(".yonk/policy.json", POLICY);
+    f.commit("policy");
+    f.feature(files);
+    f
+}
+
+/// Queue a branch off `main` that adds `path` as #`pr`; its head.
+fn queue_pr(f: &Fixture, pr: u64, path: &str, extra: &[&str]) -> String {
+    let name = format!("pr{pr}");
+    f.git(&["checkout", "-q", "-b", &name, "main"]);
+    f.write(path, "X = 1\n");
+    f.commit(&name);
+    f.git(&["checkout", "-q", "feature"]);
+    let args = ["queue", "enqueue", "--pr", &pr.to_string(), "--head", &name];
+    let out = f.yonk(&[&args[..], extra].concat());
+    assert!(out.status.success(), "{}", text(&out));
+    f.rev(&name)
+}
+
+#[test]
+fn a_pr_queued_earlier_that_the_policy_denies_does_not_land() {
+    let f = under_policy(&[("calc.py", GOOD)]);
+    let denied = queue_pr(&f, 1, "payments/agent.py", &[]);
+    let allowed = queue_pr(&f, 2, "other.py", &[]);
+    let person = queue_pr(&f, 3, "payments/person.py", &["--actor", "human"]);
+    let unread = queue_pr(&f, 4, "auth/login.py", &["--actor", "human"]);
+
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 0, "{report}");
+    assert!(!f.is_on_main(&denied), "{report}");
+    assert!(!f.is_on_main(&unread), "{report}");
+    for landed in [&allowed, &person, &f.rev("feature")] {
+        assert!(f.is_on_main(landed), "{report}");
+    }
+    for (pr, rule) in [("1", "no-agent-payments"), ("4", "auth-review")] {
+        let status = text(&f.yonk(&["queue", "status", "--pr", pr]));
+        assert!(status.contains("policy: "), "{status}");
+        assert!(status.contains(rule), "{status}");
+    }
+    f.assert_clean();
+}
+
+#[test]
+fn the_queue_step_judges_its_own_change_by_its_actor() {
+    // (path, --actor, the rule that keeps it out)
+    let cases = [
+        ("payments/a.py", "agent", Some("no-agent-payments")),
+        ("payments/a.py", "human", None),
+        ("auth/a.py", "human", Some("auth-review")),
+    ];
+    for (path, actor, rule) in cases {
+        let f = under_policy(&[(path, "X = 1\n")]);
+        let (code, report) = f.run(&["--actor", actor]);
+        assert_eq!(code, i32::from(rule.is_some()), "{path} {actor}: {report}");
+        assert_eq!(f.is_on_main(&f.rev("feature")), rule.is_none(), "{report}");
+        if let Some(rule) = rule {
+            assert!(detail(&report, 0).contains(rule), "{report}");
+        }
+        f.assert_clean();
+    }
+}
+
+#[test]
+fn a_policy_that_cannot_be_read_lands_nothing_and_ejects_nobody() {
+    let f = under_policy(&[("calc.py", GOOD)]);
+    f.advance_main(&[(".yonk/policy.json", "{")]);
+    queue_pr(&f, 1, "other.py", &[]);
+    let before = f.rev("main");
+
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 1, "{report}");
+    assert!(detail(&report, 0).contains("invalid policy"), "{report}");
+    assert_eq!(f.rev("main"), before);
+    assert_eq!(f.queued(), [1]);
+}
+
 #[test]
 fn lands_on_the_remote() {
     let f = Fixture::new(&format!("remote = \"origin\"\n{}", pipeline(&[QUEUE])));

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use clap::Args;
@@ -32,6 +32,12 @@ const PAGE: u64 = 100;
 const DAYS: std::ops::RangeInclusive<u64> = 1..=90;
 /// Requests at a time.
 const PARALLEL: usize = 8;
+/// The waits before a request that GitHub's server failed is sent again.
+const WAITS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
 
 #[derive(Args, Debug)]
 pub struct SavingsArgs {
@@ -291,22 +297,35 @@ fn file(repo: &str, path: &str) -> Option<String> {
     String::from_utf8(text).ok()
 }
 
-/// The output of `gh api <args>`.
+/// The output of `gh api <args>`, which only reads. An error of GitHub's server
+/// passes most of the time, so that request is sent again a few times.
 fn gh(args: &[&str]) -> Result<Vec<u8>> {
-    let out = Command::new("gh")
-        .arg("api")
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .context("running `gh` (https://cli.github.com; sign in with `gh auth login`)")?;
-    if !out.status.success() {
-        bail!(
-            "gh api {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+    let mut waits = WAITS.iter();
+    loop {
+        let out = Command::new("gh")
+            .arg("api")
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .context("running `gh` (https://cli.github.com; sign in with `gh auth login`)")?;
+        if out.status.success() {
+            return Ok(out.stdout);
+        }
+        let err = String::from_utf8_lossy(&out.stderr);
+        match waits.next() {
+            Some(wait) if server_error(&err) => std::thread::sleep(*wait),
+            _ => bail!("gh api {}: {}", args.join(" "), err.trim()),
+        }
     }
-    Ok(out.stdout)
+}
+
+/// Whether `gh` says that GitHub answered with a 5xx status: it writes
+/// `gh: Server Error (HTTP 502)`, or `gh: HTTP 502` without a message.
+fn server_error(err: &str) -> bool {
+    err.split("HTTP ").skip(1).any(|rest| {
+        let status: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        status.len() == 3 && status.starts_with('5')
+    })
 }
 
 /// One page of the runs created in a span: how many there are, and these.
@@ -620,6 +639,24 @@ mod tests {
         }
         assert_eq!(slug("https://gitlab.com/a/b"), None);
         assert!(!is_slug("a/../b") && !is_slug("a/b?x=1") && !is_slug("a/.."));
+    }
+
+    #[test]
+    fn only_errors_of_the_server_are_worth_another_try() {
+        for (err, again) in [
+            ("gh: Server Error (HTTP 502)", true),
+            ("gh: HTTP 503\n", true),
+            ("gh: Not Found (HTTP 404)", false),
+            ("gh: API rate limit exceeded (HTTP 403)", false),
+            ("gh: HTTP 50", false),
+            (
+                "To get started with GitHub CLI, please run:  gh auth login",
+                false,
+            ),
+            ("", false),
+        ] {
+            assert_eq!(server_error(err), again, "{err}");
+        }
     }
 
     #[test]

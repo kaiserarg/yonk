@@ -32,7 +32,7 @@ use serde::Serialize;
 
 use crate::claims::{Board, Claim, Target};
 use crate::claims_sync;
-use crate::parse::parse_entities;
+use crate::parse::{canonical, parse_entities};
 use crate::{EntityKind, Language};
 
 /// Version of the JSON report (`yonk radar --json`).
@@ -296,13 +296,14 @@ pub fn entity_changes(
         }
         map
     };
+    let symbol = symbol.map(|s| canonical(path, s));
     let base_map = index(&base_src, &base_ents);
     let their_map = index(&their_src, &their_ents);
 
     let keys: BTreeSet<&(&'static str, String)> = base_map.keys().chain(their_map.keys()).collect();
     let mut out = Vec::new();
     for key in keys {
-        if symbol.is_some_and(|s| !covers(s, &key.1)) {
+        if symbol.as_deref().is_some_and(|s| !covers(s, &key.1)) {
             continue;
         }
         let (b, t) = (base_map.get(key), their_map.get(key));
@@ -958,6 +959,21 @@ mod tests {
         );
         assert!(got.is_empty());
         assert!(covers("A", "A.m") && !covers("A", "AB.m") && !covers("A.m", "A"));
+    }
+
+    #[test]
+    fn a_member_is_asked_for_in_any_spelling() {
+        let base = "class A {\n  'm'() { return 1; }\n  n() { return 2; }\n}\n";
+        let theirs = base.replace("return 1", "return 3");
+        for symbol in ["A.m", "A.'m'", "A[\"m\"]", "A.'n'"] {
+            let got = entity_changes(
+                "a.ts",
+                Some(base.as_bytes()),
+                Some(theirs.as_bytes()),
+                Some(symbol),
+            );
+            assert_eq!(got.len(), usize::from(symbol != "A.'n'"), "{symbol}");
+        }
     }
 
     #[test]

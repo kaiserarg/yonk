@@ -25,7 +25,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::parse::parse_entities;
+use crate::parse::{last_part, member_key, names_key, parse_entities};
 use crate::{EntityKind, Language};
 
 /// Version of the JSON plan (`yonk plan --json`).
@@ -268,7 +268,7 @@ impl EntityIndex {
                 continue;
             }
             let i = self.entities.len();
-            let last = e.name.rsplit('.').next().unwrap_or(&e.name).to_string();
+            let last = last_segment(&e.name).to_string();
             if last != e.name {
                 self.by_name.entry(last).or_default().push(i);
             }
@@ -289,13 +289,22 @@ impl EntityIndex {
         self.entities.is_empty()
     }
 
-    /// Entities a symbol may name: exact name or last segment.
+    /// Entities a symbol may name: exact name or last segment. A TS/JS member
+    /// also answers to the other spellings of its name (`C['k']` for `C.k`).
     fn lookup(&self, symbol: &str) -> impl Iterator<Item = &EntityRef> {
-        self.by_name
-            .get(symbol)
-            .into_iter()
-            .flatten()
-            .map(|&i| &self.entities[i])
+        let named = |name: &str| self.by_name.get(name).into_iter().flatten();
+        let key = match self.by_name.contains_key(symbol) {
+            true => None,
+            false => member_key(Language::TypeScript, symbol),
+        };
+        let spelled = key.into_iter().flat_map(move |key| {
+            named(&key).filter(move |&&i| {
+                let e = &self.entities[i];
+                last_segment(&e.name) != e.name && names_key(&e.path, &key, symbol)
+            })
+        });
+        let hits: Vec<usize> = named(symbol).chain(spelled).copied().collect();
+        hits.into_iter().map(|i| &self.entities[i])
     }
 }
 
@@ -379,6 +388,15 @@ fn covers(outer: &str, inner: &str) -> bool {
         || (inner.len() > outer.len()
             && inner.starts_with(outer)
             && inner.as_bytes()[outer.len()] == b'/')
+}
+
+/// `C.k` -> `k`, `C.'a.b'` -> `'a.b'`.
+fn last_segment(name: &str) -> &str {
+    if name.ends_with(['\'', '"']) {
+        last_part(name)
+    } else {
+        name.rsplit('.').next().unwrap_or(name)
+    }
 }
 
 /// Two entity names of one file overlap when equal or one is a class and
@@ -761,6 +779,25 @@ mod tests {
         for (name, a, b, want) in cases {
             let p = run(vec![a.clone(), b.clone()]);
             assert_eq!(!p.serialize.is_empty(), *want, "{name}: {p:#?}");
+        }
+    }
+
+    #[test]
+    fn a_member_is_named_in_any_spelling() {
+        let src = "class C {\n  'k'() {}\n  \"a.b\"() {}\n}\nfunction f() {}\n";
+        let idx = EntityIndex::from_sources([("a.ts", src), ("b.py", "class C:\n    k = 1\n")]);
+        for (symbol, want) in [
+            ("C.'k'", &["C.k"][..]),
+            ("C[\"k\"]", &["C.k"]),
+            ("'k'", &["C.k"]),
+            ("\"a.b\"", &["C.'a.b'"]),
+            ("C['a.b']", &["C.'a.b'"]),
+            ("'f'", &[]),
+            ("'j'", &[]),
+        ] {
+            let got: Vec<&str> = idx.lookup(symbol).map(|e| e.name.as_str()).collect();
+            assert_eq!(got, want, "{symbol}");
+            assert!(idx.lookup(symbol).all(|e| e.path == "a.ts"), "{symbol}");
         }
     }
 

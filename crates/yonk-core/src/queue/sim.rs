@@ -9,8 +9,9 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::Duration;
 
 use super::engine::{
-    apply, batch, step, step_holding, step_reported, step_with, Backend, BrokenMain, Build, Entry,
-    Event, Flaky, MainWatch, Options, Outcome, Progress, State, Step, Touch, Verdict, QUICK_FAILED,
+    apply, batch, step, step_holding, step_reported, step_with, Backend, Blamed, BrokenMain, Build,
+    Entry, Event, Flaky, MainWatch, Options, Outcome, Progress, State, Step, Touch, Verdict,
+    QUICK_FAILED,
 };
 use super::error::{bail, Result};
 use crate::failure::{Report, Stage};
@@ -64,6 +65,10 @@ impl World {
     }
 }
 
+/// Names who broke the last of these commits, built from the batch on the first.
+pub(super) type Culprits =
+    Box<dyn FnMut(&World, &BTreeSet<String>, &[&Entry]) -> Result<Vec<Blamed>>>;
+
 /// A fake Git + CI. A commit is the set of PR heads it contains.
 pub(super) struct Fake {
     pub(super) world: World,
@@ -84,10 +89,14 @@ pub(super) struct Fake {
     pub(super) main_tests: usize,
     /// The PRs of each quick check; empty for main itself.
     pub(super) quick_runs: Vec<Vec<u64>>,
+    /// `None` for a backend that can't tell who broke a batch.
+    pub(super) culprits: Option<Culprits>,
+    /// The batches it was asked about.
+    pub(super) asked: Vec<Vec<u64>>,
 }
 
 impl Fake {
-    fn new(world: World, seed: u64, interference: u64) -> Fake {
+    pub(super) fn new(world: World, seed: u64, interference: u64) -> Fake {
         let mut commits = HashMap::new();
         commits.insert("c0".to_string(), BTreeSet::new());
         Fake {
@@ -104,6 +113,8 @@ impl Fake {
             tests_run: 0,
             main_tests: 0,
             quick_runs: Vec::new(),
+            culprits: None,
+            asked: Vec::new(),
         }
     }
 
@@ -186,6 +197,26 @@ impl Backend for Fake {
 
     fn quick_test_main(&mut self, tip: &str, _: Option<Duration>) -> Result<Option<Verdict>> {
         Ok(Some(self.quick_verdict(tip, &[])))
+    }
+
+    fn blame(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        _: Option<Duration>,
+    ) -> Result<Vec<Blamed>> {
+        // Not `bail!`: an error only means that nobody can tell.
+        assert!(batch.len() > 1, "asked about a lone PR");
+        assert_eq!(self.built.get(candidate).map(String::as_str), Some(tip));
+        let mut heads = self.commits[tip].clone();
+        heads.extend(batch.iter().map(|e| e.head.clone()));
+        assert_eq!(heads, self.commits[candidate]);
+        let Some(culprits) = &mut self.culprits else {
+            return Ok(Vec::new());
+        };
+        self.asked.push(batch.iter().map(|e| e.pr).collect());
+        culprits(&self.world, &self.commits[tip], batch)
     }
 
     fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
@@ -652,7 +683,7 @@ fn retries(retries: u32) -> Options {
 }
 
 /// `n` queued PRs that don't overlap.
-fn queued(n: u64) -> State {
+pub(super) fn queued(n: u64) -> State {
     let mut state = State::default();
     for pr in 1..=n {
         state.enqueue(Entry {
@@ -679,7 +710,10 @@ fn a_flaky_pr_lands_the_commit_it_was_tested_as() {
             },
             flaky: Some(Flaky {
                 pr: 1,
-                reason: "first".into()
+                reason: "first".into(),
+                tests: Vec::new(),
+                tests_omitted: 0,
+                secs: Some(0),
             }),
         }
     );
@@ -894,7 +928,11 @@ fn an_impossible_batch_length_is_an_error() {
 }
 
 /// Step until the queue is empty or stopped; what each step did, in words.
-fn drain(state: &mut State, fake: &mut Fake, watch: &mut MainWatch) -> Vec<String> {
+pub(super) fn drain(
+    state: &mut State,
+    fake: &mut dyn Backend,
+    watch: &mut MainWatch,
+) -> Vec<String> {
     let mut seen = Vec::new();
     for _ in 0..100 {
         let before = state.clone();
@@ -1245,6 +1283,87 @@ fn an_error_testing_main_leaves_the_state_alone() {
     step_holding(&mut state, &mut fake, 8, &retries(1), &mut watch).unwrap();
     assert_eq!((fake.main_tests, watch.passed()), (3, Some("tip")));
     assert!(state.entries.is_empty());
+}
+
+fn down() -> Result<Verdict> {
+    Err(super::Error::untested("CI is down", &[]))
+}
+
+/// One step that can't test: nothing changes.
+#[track_caller]
+fn stays(state: &mut State, fake: &mut Scripted, options: &Options, watch: &mut MainWatch) {
+    let before = state.clone();
+    let err = step_holding(state, fake, 8, options, watch).unwrap_err();
+    assert!(err.is_untested(), "{err}");
+    assert_eq!(*state, before);
+    assert_eq!(watch.broken(), None);
+    assert!(watch.held().is_empty());
+}
+
+#[test]
+fn an_outage_in_the_first_batch_starts_the_same_batch_again() {
+    // Three in a row, then CI is back.
+    let mut fake = Scripted::new([down(), down(), down(), Ok(Verdict::Pass)]);
+    let (mut state, mut watch) = (queued(4), MainWatch::default());
+    for _ in 0..3 {
+        stays(&mut state, &mut fake, &retries(1), &mut watch);
+        assert_eq!(state.next_batch(8), [1, 2, 3, 4]);
+    }
+    step_holding(&mut state, &mut fake, 8, &retries(1), &mut watch).unwrap();
+    assert_eq!(fake.landed.as_deref(), Some("c4"));
+    assert!(state.entries.is_empty());
+}
+
+#[test]
+fn an_outage_during_a_split_keeps_the_halves() {
+    let mut fake = Scripted::new([fail("red"), down(), Ok(Verdict::Pass)]);
+    let (mut state, mut watch) = (queued(4), MainWatch::default());
+    step_holding(&mut state, &mut fake, 8, &retries(1), &mut watch).unwrap();
+    assert_eq!(state.splits, [[1, 2], [3, 4]]);
+    stays(&mut state, &mut fake, &retries(1), &mut watch);
+    step_holding(&mut state, &mut fake, 8, &retries(1), &mut watch).unwrap();
+    assert_eq!(state.splits, [[3, 4]]);
+}
+
+#[test]
+fn an_outage_uses_up_no_retry() {
+    // One retry each time: the failure before the outage doesn't count.
+    let mut fake = Scripted::new([fail("a"), down(), fail("b"), Ok(Verdict::Pass)]);
+    let (mut state, mut watch) = (queued(1), MainWatch::default());
+    stays(&mut state, &mut fake, &retries(1), &mut watch);
+    step_holding(&mut state, &mut fake, 8, &retries(1), &mut watch).unwrap();
+    assert_eq!(fake.landed.as_deref(), Some("c2"));
+}
+
+#[test]
+fn an_outage_in_the_test_of_main_blames_nobody() {
+    let mut fake = Scripted::new([fail("pr"), fail("pr")]);
+    fake.main = [down(), Ok(Verdict::Pass)].into();
+    let (mut state, mut watch) = (queued(1), MainWatch::default());
+    let err = step_holding(&mut state, &mut fake, 8, &retries(0), &mut watch).unwrap_err();
+    // The PR that waits for main is named.
+    let super::Error::Untested { reason, prs } = err else {
+        panic!("{err}");
+    };
+    assert_eq!((&*reason, &prs[..]), ("CI is down", &[1][..]));
+    assert_eq!(state, queued(1));
+    // Only once main has passed is the PR to blame.
+    step_holding(&mut state, &mut fake, 8, &retries(0), &mut watch).unwrap();
+    assert!(state.entries.is_empty());
+}
+
+#[test]
+fn an_outage_in_the_quick_check_changes_nothing() {
+    // Alone, the other alone, then the batch.
+    for before in 0..3 {
+        let passes = (0..before).map(|_| Ok(Verdict::Pass));
+        let quick = passes.chain([down()]).collect::<Vec<_>>();
+        let mut fake = Quicked::new(Scripted::new([]), quick);
+        let (mut state, mut watch) = (queued(2), MainWatch::default());
+        let result = step_holding(&mut state, &mut fake, 8, &retries(1), &mut watch);
+        assert!(result.unwrap_err().is_untested(), "{before}");
+        assert_eq!(state, queued(2));
+    }
 }
 
 #[test]

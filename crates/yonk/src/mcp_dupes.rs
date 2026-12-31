@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use yonk_core::dupes::scan::{build_index, ScanOptions};
 use yonk_core::dupes::{fingerprint_source, DupesOptions, FnPrint, DEFAULT_THRESHOLD};
+use yonk_core::parse::names_key;
 
 use crate::dupes_hook::{describe, language, percent, similar_in};
 use crate::mcp::Tool;
@@ -85,7 +86,10 @@ fn similar_tool(args: &Value) -> ToolResult {
     };
     let prints: Vec<FnPrint> = match &wanted {
         Some(name) => {
-            let one: Vec<FnPrint> = prints.into_iter().filter(|f| &f.name == name).collect();
+            let one: Vec<FnPrint> = prints
+                .into_iter()
+                .filter(|f| names_key(&path, &f.name, name))
+                .collect();
             if one.is_empty() {
                 return Err(format!(
                     "no function `{name}` of at least {} tokens in {path}: drift radar skips \
@@ -211,5 +215,27 @@ mod tests {
         assert!(t
             .description
             .contains("Call it before writing a new helper"));
+    }
+
+    /// `target` takes a method as the source spells it.
+    #[test]
+    fn a_quoted_method_is_a_target() {
+        let dir = crate::test_support::TempDir::new("mcp-dupes-quoted");
+        let git = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status();
+        assert!(git.unwrap().success());
+        let body = "    const out = [];\n    for (let i = 0; i < xs.length; i += n) {\n      const part = xs.slice(i, i + n);\n      if (part.length > 0) {\n        out.push(part);\n      }\n    }\n    return out;\n";
+        let src = format!("class C {{\n  'k'(xs, n) {{\n{body}  }}\n}}\n");
+        let file = dir.path().join("a.ts");
+        std::fs::write(&file, src).unwrap();
+        for name in ["C.k", "C.'k'", "C[\"k\"]"] {
+            let target = format!("{}::{name}", file.display());
+            let out = similar_tool(&json!({ "target": target }));
+            assert!(out.is_ok(), "{name}: {out:?}");
+        }
+        let target = format!("{}::C.'j'", file.display());
+        assert!(similar_tool(&json!({ "target": target })).is_err());
     }
 }

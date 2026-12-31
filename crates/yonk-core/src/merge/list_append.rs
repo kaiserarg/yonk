@@ -21,7 +21,8 @@
 //! side moves an item and the other removes it or moves it elsewhere, the
 //! item comes back or is there twice. [`misplaced`] finds that in a merged
 //! unit and [`clashes`] in the line merges git may make; both make the unit
-//! a conflict (bead yonk-f9izb).
+//! a conflict (bead yonk-f9izb). `array_fields` asks the same of the arrays in
+//! Java and C# fields.
 
 use super::object_keys::{literal, merge3, Item, ItemName, Literal, Shape};
 use crate::line::{self, DiffAlgorithm};
@@ -150,37 +151,53 @@ pub(super) fn clashes(lang: Language, base: &str, ours: &str, theirs: &str) -> b
         })
 }
 
+/// [`wanted`] for the list literal in three units. `None` when a version isn't
+/// a plain list.
+fn expected(lang: Language, [base, ours, theirs]: [&str; 3]) -> Option<Counts> {
+    let base = counts(lang, base)?;
+    let (ours, theirs) = (counts(lang, ours)?, counts(lang, theirs)?);
+    Some(wanted([&base, &ours, &theirs]))
+}
+
+/// How often a list holds each item, whose text is without whitespace.
+pub(super) type Counts = HashMap<String, usize>;
+
 /// How often a right merge holds each base item: once if both sides kept it,
 /// else never. Only items that are once in base and at most once in each side
-/// are judged; copies can't be told apart. `None` when a version isn't a
-/// plain list.
-fn expected(lang: Language, [base, ours, theirs]: [&str; 3]) -> Option<HashMap<String, usize>> {
-    let mut want = counts(lang, base)?;
-    let (o, t) = (counts(lang, ours)?, counts(lang, theirs)?);
-    want.retain(|item, n| {
-        let [in_o, in_t] = [&o, &t].map(|side| side.get(item).copied().unwrap_or(0));
-        let judged = *n == 1 && in_o <= 1 && in_t <= 1;
-        *n = in_o.min(in_t);
-        judged
-    });
-    Some(want)
+/// are judged; copies can't be told apart.
+pub(super) fn wanted([base, ours, theirs]: [&Counts; 3]) -> Counts {
+    let in_side = |side: &Counts, item: &String| side.get(item).copied().unwrap_or(0);
+    base.iter()
+        .filter(|&(_, &n)| n == 1)
+        .map(|(item, _)| (item, in_side(ours, item), in_side(theirs, item)))
+        .filter(|&(_, o, t)| o <= 1 && t <= 1)
+        .map(|(item, o, t)| (item.clone(), o.min(t)))
+        .collect()
+}
+
+/// Whether a list with the items `got` lost, revived or doubled one of `want`
+/// (see [`wanted`]).
+pub(super) fn differs(want: &Counts, got: &Counts) -> bool {
+    want.iter()
+        .any(|(item, n)| got.get(item).copied().unwrap_or(0) != *n)
+}
+
+/// The key of an item in [`Counts`].
+pub(super) fn item_key(text: &str) -> String {
+    text.split_ascii_whitespace().collect()
 }
 
 /// Whether the list in `merged` differs from `want` (see [`expected`]).
-fn breaks(lang: Language, want: &HashMap<String, usize>, merged: &str) -> bool {
-    counts(lang, merged).map_or(true, |got| {
-        want.iter()
-            .any(|(item, n)| got.get(item).copied().unwrap_or(0) != *n)
-    })
+fn breaks(lang: Language, want: &Counts, merged: &str) -> bool {
+    counts(lang, merged).map_or(true, |got| differs(want, &got))
 }
 
 /// How often each item is in the list literal in `unit`. Items are compared
 /// without whitespace, so one that was only re-spaced is still the same.
-fn counts(lang: Language, unit: &str) -> Option<HashMap<String, usize>> {
-    let mut out = HashMap::new();
+fn counts(lang: Language, unit: &str) -> Option<Counts> {
+    let mut out = Counts::new();
     for item in literal(lang, unit, Shape::List)?.items {
-        let key = item.text.split_ascii_whitespace().collect();
-        *out.entry(key).or_default() += 1;
+        *out.entry(item_key(item.text)).or_default() += 1;
     }
     Some(out)
 }

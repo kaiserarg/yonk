@@ -2,10 +2,11 @@
 //! the three grammars agree on every node kind it looks at.
 
 use super::{
-    block_scope, field_text, in_block, leading_start, named_children, owns_lines, push_class,
-    push_class_nested, push_statement, statement_key, text, Item, LanguagePack, BLOCK_SEP,
-    CALLEE_GROUP, MAX_BLOCK_DEPTH, MAX_CLASS_NESTING,
+    block_scope, canonical_name, field_text, in_block, leading_start, named_children, owns_lines,
+    push_class, push_class_nested, push_statement, statement_key, text, Item, LanguagePack,
+    BLOCK_SEP, CALLEE_GROUP, MAX_BLOCK_DEPTH, MAX_CLASS_NESTING,
 };
+use crate::merge::known_member_name;
 use crate::{Entity, EntityKind, Language};
 use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
@@ -546,17 +547,60 @@ fn push_type_members(
     true
 }
 
+/// The key of the name in `member`'s field `field`: one for all spellings of
+/// a name that is surely known. `k`, `'k'`, `"k"` and `['k']` are `k`, `[1]`
+/// and `0x1` are `1`, and a name with any other character is in single quotes:
+/// `'a-b'`. Any other name is as it is written, but one for all spellings of a
+/// computed name ([`canonical_name`]): `[ KEY ]` is `[KEY]`.
+fn name_key(member: Node, field: &str, src: &str) -> Option<String> {
+    let name = member.child_by_field_name(field)?;
+    let canonical = || Some(canonical_name(name, src).into_owned());
+    let is_computed = name.kind() == "computed_property_name";
+    // Most names are plain. One with an escape stays apart: `'\x6b'` and `k`
+    // added at two places are two overloads (tests/doubled_members_ecma.rs).
+    // In brackets it doesn't: `['\x6b']` and `['k']` are one canonical name.
+    if name.kind() == "property_identifier" || !is_computed && text(name, src).contains('\\') {
+        return canonical();
+    }
+    let Some(known) = known_member_name(name, src) else {
+        return canonical();
+    };
+    // In a class, `'constructor'() {}` is the constructor, but
+    // `['constructor']() {}` a method.
+    let is_method = known == "constructor"
+        && is_computed
+        && member.parent().is_some_and(|p| p.kind() == "class_body");
+    // Between bare quotes these would read as an escape, or break the line.
+    let needs_escape = |c: char| c == '\\' || c.is_control() && c != '\t';
+    if is_method || known.contains(needs_escape) {
+        return canonical();
+    }
+    let in_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let is_word = !known.is_empty() && known.chars().all(in_word);
+    Some(if is_word {
+        known.into_owned()
+    } else {
+        format!("'{known}'")
+    })
+}
+
 /// The name of an interface, object type or enum member
 /// ([`push_type_members`]), `None` for a node that is not one, or for an
 /// enum member without an initializer. Signatures without a name get a stable synthetic one: `()`
 /// for a call signature, `new()` for a construct signature, `[K]` for an
 /// index signature with key type `K` (`[mapped]` for a mapped type clause).
+/// `[A['b']]`, whose key is `[A.b]`, is written without a dot, so it still
+/// splits its type: with the dot, a key separator, written `%2E`.
 fn type_member_name(member: Node, src: &str) -> Option<String> {
+    let undotted = |key: String| match field_text(member, "name", src) {
+        Some(written) if !written.contains('.') => key.replace('.', "%2E"),
+        _ => key,
+    };
     match member.kind() {
         "property_signature" => dotted_name(member, src)
             .filter(|_| !DottedWhole::active())
-            .or_else(|| field_text(member, "name", src).map(str::to_string)),
-        "method_signature" => member_name(member, src),
+            .or_else(|| name_key(member, "name", src).map(undotted)),
+        "method_signature" => member_name(member, src).map(undotted),
         "call_signature" => Some("()".to_string()),
         "construct_signature" => Some("new()".to_string()),
         "index_signature" => {
@@ -569,7 +613,7 @@ fn type_member_name(member: Node, src: &str) -> Option<String> {
                 },
             ))
         }
-        "enum_assignment" => field_text(member, "name", src).map(str::to_string),
+        "enum_assignment" => name_key(member, "name", src).map(undotted),
         _ => None,
     }
 }
@@ -905,8 +949,8 @@ fn test_call_label(text: &str) -> Option<&'static str> {
 /// the whole name unescapes. `None` for any other entity or a name with
 /// nothing escaped.
 fn display_name(label: &str, name: &str) -> Option<String> {
-    // A dotted member of a type ([`dotted_name`]).
-    if matches!(label, "field" | "member") && name.contains("%2E") {
+    // A dotted member of a type ([`dotted_name`], [`type_member_name`]).
+    if matches!(label, "field" | "member" | "method") && name.contains("%2E") {
         return Some(name.replace("%2E", "."));
     }
     if !matches!(label, "suite" | "case" | "stmt") || !name.contains('%') {
@@ -984,8 +1028,8 @@ fn member_name(member: Node, src: &str) -> Option<String> {
     match member.kind() {
         "method_definition" | "method_signature" | "abstract_method_signature" => {}
         // TypeScript `public_field_definition`, JavaScript `field_definition`.
-        "public_field_definition" => return field_text(member, "name", src).map(str::to_string),
-        "field_definition" => return field_text(member, "property", src).map(str::to_string),
+        "public_field_definition" => return name_key(member, "name", src),
+        "field_definition" => return name_key(member, "property", src),
         _ => return None,
     }
     let name = field_text(member, "name", src)?;
@@ -995,9 +1039,10 @@ fn member_name(member: Node, src: &str) -> Option<String> {
         .take_while(|c| c.kind() != "property_identifier" && text(*c, src) != name)
         .find(|c| matches!(c.kind(), "get" | "set"))
         .map(|c| c.kind());
+    let key = name_key(member, "name", src)?;
     Some(match accessor {
-        Some(a) => format!("{a} {name}"),
-        None => name.to_string(),
+        Some(a) => format!("{a} {key}"),
+        None => key,
     })
 }
 
@@ -1384,7 +1429,7 @@ function f() {}
                 (Class, "Api"),
                 (Method, "Api.id"),
                 (Method, "Api.name"),
-                (Method, "Api.'quoted'"),
+                (Method, "Api.quoted"),
                 (Method, "Api.fetch"),
                 (Method, "Api.fetch#2"),
                 (Method, "Api.get size"),
@@ -1403,6 +1448,64 @@ function f() {}
         };
         assert_eq!(text("Api.id"), "  // The id.\n  id: string;\n");
         assert_eq!(text("Api.name"), "  name?: string,\n");
+    }
+
+    #[test]
+    fn one_name_has_one_key() {
+        // What each name is in a class and in an interface.
+        for (written, class, interface) in [
+            ("k", "k", "k"),
+            ("'k'", "k", "k"),
+            ("\"k\"", "k", "k"),
+            ("['k']", "k", "k"),
+            ("[1]", "1", "1"),
+            ("0x1", "1", "1"),
+            ("'01'", "01", "01"),
+            ("\"a-b\"", "'a-b'", "'a-b'"),
+            ("''", "''", "''"),
+            ("'()'", "'()'", "'()'"),
+            ("'get k'", "'get k'", "'get k'"),
+            ("'#k'", "'#k'", ""),
+            // Not surely known, or with an escape: as written.
+            (r"'\x6b'", r"'\x6b'", r"'\x6b'"),
+            (r"\u006b", r"\u006b", r"\u006b"),
+            ("[k]", "[k]", "[k]"),
+            (r"'a\nb'", r"'a\nb'", r"'a\nb'"),
+            // Only the first two are the constructor of a class.
+            ("constructor", "constructor", "constructor"),
+            ("'constructor'", "constructor", "constructor"),
+            ("['constructor']", "['constructor']", "constructor"),
+            ("[ 'constructor' ]", "['constructor']", "constructor"),
+            ("[\"constructor\"]", "['constructor']", "constructor"),
+            ("[`constructor`]", "['constructor']", "constructor"),
+            // In brackets, spacing, quotes, comments, parentheses, type
+            // assertions and escapes don't count.
+            ("[ 'k' ]", "k", "k"),
+            ("[`k`]", "k", "k"),
+            ("[('k' as const)]", "k", "k"),
+            ("['k' /* \\ */]", "k", "k"),
+            (r"['\x6b']", "k", "k"),
+            ("[ 0x1 ]", "1", "1"),
+            ("[ \"a-b\" ]", "'a-b'", "'a-b'"),
+            ("[ k ]", "[k]", "[k]"),
+            ("[(k)]", "[k]", "[k]"),
+            ("[k!]", "[k]", "[k]"),
+            ("[k /* c */]", "[k]", "[k]"),
+            // Not the key of `'a\b'`, which holds no backslash.
+            (r"['a\\b']", r"['a\\b']", r"['a\\b']"),
+            (r"[`a\nb`]", r"['a\u{a}b']", r"['a\u{a}b']"),
+        ] {
+            let key = |src: String, prefix: &str| {
+                let found = parse_entities(TS, &src).unwrap();
+                let mut keys = found.iter().filter_map(|e| e.name.strip_prefix(prefix));
+                keys.next().unwrap_or_default().to_string()
+            };
+            let of = |body: &str| key(format!("class C {{\n  {body}\n}}\n"), "C.");
+            assert_eq!(of(&format!("{written}() {{}}")), class, "{written}");
+            let of = |body: &str| key(format!("interface I {{\n  {body}\n}}\n"), "I.");
+            assert_eq!(of(&format!("{written}(): 1;")), interface, "{written}");
+            assert_eq!(of(&format!("{written}: 1;")), interface, "{written}");
+        }
     }
 
     #[test]

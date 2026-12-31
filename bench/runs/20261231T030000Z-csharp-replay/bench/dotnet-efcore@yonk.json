@@ -1,0 +1,1691 @@
+{
+"repo": "dotnet/efcore",
+"tool": "yonk",
+"skipped": 0,
+"merges": [
+{
+"commit": "0aa33259f6860f6a08b601a10289aed713c4788b",
+"git_conflicted_files": [
+"src/EFCore/Query/Internal/NavigationExpandingExpressionVisitor.cs",
+"src/Microsoft.Data.Sqlite.Core/SqliteDataRecord.cs",
+"test/EFCore.InMemory.FunctionalTests/Query/NorthwindSelectQueryInMemoryTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/NorthwindSetOperationsQuerySqlServerTest.cs",
+"test/Microsoft.Data.Sqlite.Tests/SqliteCommandTest.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/Query/Internal/NavigationExpandingExpressionVisitor.cs",
+"src/Microsoft.Data.Sqlite.Core/SqliteDataRecord.cs",
+"test/EFCore.InMemory.FunctionalTests/Query/NorthwindSelectQueryInMemoryTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/NorthwindSetOperationsQuerySqlServerTest.cs",
+"test/Microsoft.Data.Sqlite.Tests/SqliteCommandTest.cs"
+],
+"why": [
+{
+"path": "src/EFCore/Query/Internal/NavigationExpandingExpressionVisitor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/Microsoft.Data.Sqlite.Core/SqliteDataRecord.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.InMemory.FunctionalTests/Query/NorthwindSelectQueryInMemoryTest.cs",
+"reason": "same_entity_both_sides",
+"detail": "nested_insert"
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/NorthwindSetOperationsQuerySqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/Microsoft.Data.Sqlite.Tests/SqliteCommandTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "8e5d0464dab6cf0c7bf6abfcd6e3293a0c7898c3"
+},
+{
+"commit": "c709ad676f185d896d41fe95ff0639b355b76bab",
+"git_conflicted_files": [
+"src/EFCore/Query/QueryContext.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/Query/QueryContext.cs"
+],
+"why": [
+{
+"path": "src/EFCore/Query/QueryContext.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "46a6dca7e82d9f758e9cb1eda8cf9b0b2617f964",
+"git_conflicted_files": [
+"src/EFCore.Relational/Query/Internal/SqlExpressionSimplifyingExpressionVisitor.cs",
+"src/EFCore.Relational/Query/QuerySqlGenerator.cs",
+"src/EFCore.Relational/Query/RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.cs",
+"src/EFCore.Relational/Query/SqlExpressions/SelectExpression.cs",
+"src/EFCore.Relational/Query/SqlNullabilityProcessor.cs",
+"src/EFCore.Relational/Scaffolding/Internal/ScaffoldingTypeMapper.cs",
+"src/EFCore.Relational/Scaffolding/Internal/TypeScaffoldingInfo.cs",
+"src/EFCore.SqlServer/Query/Internal/SqlServerJsonPostprocessor.cs",
+"src/EFCore.SqlServer/Query/Internal/SqlServerQueryableMethodTranslatingExpressionVisitor.cs",
+"test/EFCore.Cosmos.FunctionalTests/Query/Associations/ComplexProperties/ComplexPropertiesStructuralEqualityCosmosTest.cs",
+"test/EFCore.Relational.Specification.Tests/Query/AdHocMiscellaneousQueryRelationalTestBase.cs",
+"test/EFCore.Relational.Specification.Tests/Query/AdHocQuerySplittingQueryTestBase.cs",
+"test/EFCore.Relational.Specification.Tests/Query/Associations/ComplexJson/ComplexJsonMiscellaneousRelationalTestBase.cs",
+"test/EFCore.Relational.Specification.Tests/Query/PrimitiveCollectionsQueryRelationalTestBase.cs",
+"test/EFCore.Relational.Tests/Query/Internal/QuerySqlGeneratorTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonMiscellaneousSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Update/ComplexCollectionJsonUpdateSqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonMiscellaneousSqliteTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Update/ComplexCollectionJsonUpdateSqliteTest.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Query/Internal/SqlExpressionSimplifyingExpressionVisitor.cs",
+"src/EFCore.Relational/Query/QuerySqlGenerator.cs",
+"src/EFCore.Relational/Query/RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.cs",
+"src/EFCore.Relational/Query/SqlExpressions/SelectExpression.cs",
+"src/EFCore.Relational/Query/SqlNullabilityProcessor.cs",
+"src/EFCore.Relational/Scaffolding/Internal/ScaffoldingTypeMapper.cs",
+"src/EFCore.Relational/Scaffolding/Internal/TypeScaffoldingInfo.cs",
+"src/EFCore.SqlServer/Query/Internal/SqlServerJsonPostprocessor.cs",
+"src/EFCore.SqlServer/Query/Internal/SqlServerQueryableMethodTranslatingExpressionVisitor.cs",
+"test/EFCore.Cosmos.FunctionalTests/Query/Associations/ComplexProperties/ComplexPropertiesStructuralEqualityCosmosTest.cs",
+"test/EFCore.Relational.Specification.Tests/Query/PrimitiveCollectionsQueryRelationalTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.Relational.Specification.Tests/Query/AdHocMiscellaneousQueryRelationalTestBase.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.Relational.Specification.Tests/Query/AdHocQuerySplittingQueryTestBase.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.Relational.Specification.Tests/Query/Associations/ComplexJson/ComplexJsonMiscellaneousRelationalTestBase.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.Relational.Tests/Query/Internal/QuerySqlGeneratorTest.cs",
+"matches_human": false
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonMiscellaneousSqlServerTest.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Update/ComplexCollectionJsonUpdateSqlServerTest.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonMiscellaneousSqliteTest.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Update/ComplexCollectionJsonUpdateSqliteTest.cs",
+"matches_human": true
+}
+],
+"clean_diffs": [
+{
+"path": "test/EFCore.Relational.Specification.Tests/Update/ComplexCollectionJsonUpdateTestBase.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/AdHocQuerySplittingQuerySqlServerTest.cs",
+"git_matches_human": false,
+"yonk_matches_human": true
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/AdHocMiscellaneousQuerySqliteTest.cs",
+"git_matches_human": false,
+"yonk_matches_human": true
+}
+],
+"crossfile_flagged_files": [
+"test/EFCore.Relational.Tests/Query/Internal/QuerySqlGeneratorTest.cs"
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Query/Internal/SqlExpressionSimplifyingExpressionVisitor.cs",
+"reason": "delete_vs_edit",
+"detail": null
+},
+{
+"path": "src/EFCore.Relational/Query/QuerySqlGenerator.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.Relational/Query/RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.Relational/Query/SqlExpressions/SelectExpression.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.Relational/Query/SqlNullabilityProcessor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.Relational/Scaffolding/Internal/ScaffoldingTypeMapper.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.Relational/Scaffolding/Internal/TypeScaffoldingInfo.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.SqlServer/Query/Internal/SqlServerJsonPostprocessor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.SqlServer/Query/Internal/SqlServerQueryableMethodTranslatingExpressionVisitor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Cosmos.FunctionalTests/Query/Associations/ComplexProperties/ComplexPropertiesStructuralEqualityCosmosTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Relational.Specification.Tests/Query/PrimitiveCollectionsQueryRelationalTestBase.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs",
+"reason": "same_entity_both_sides",
+"detail": "nested_insert"
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": "nested_insert"
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs",
+"reason": "same_entity_both_sides",
+"detail": "nested_insert"
+}
+]
+},
+{
+"commit": "928c2945812bfd63a9b9364533e83c16d8b5604f",
+"git_conflicted_files": [
+"src/EFCore.Relational/Query/SqlExpressions/SelectExpression.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/AdHocQuerySplittingQuerySqlServerTest.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Query/SqlExpressions/SelectExpression.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/AdHocQuerySplittingQuerySqlServerTest.cs",
+"matches_human": false
+}
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Query/SqlExpressions/SelectExpression.cs",
+"reason": "delete_vs_edit",
+"detail": null
+}
+]
+},
+{
+"commit": "7ea98d77ca43c22d35cd9e9bd90c748d6eb22f54"
+},
+{
+"commit": "4068e245130629a640f41787e581629746911b9b",
+"git_conflicted_files": [
+"src/EFCore.SqlServer/Query/Internal/SqlServerJsonPostprocessor.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/JsonQueryJsonTypeSqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonProjectionSqliteTest.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.SqlServer/Query/Internal/SqlServerJsonPostprocessor.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/JsonQueryJsonTypeSqlServerTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonProjectionSqliteTest.cs",
+"matches_human": true
+}
+],
+"why": [
+{
+"path": "src/EFCore.SqlServer/Query/Internal/SqlServerJsonPostprocessor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/JsonQueryJsonTypeSqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "4346e9eab31ceec81986f6f67c858bd30ef1f6af"
+},
+{
+"commit": "f1941f9cf733c9b549e565fbe12000a815fd42ca",
+"git_conflicted_files": [
+"src/EFCore.SqlServer/Query/Internal/SqlServerJsonPostprocessor.cs",
+"src/EFCore.SqlServer/Query/Internal/SqlServerQuerySqlGenerator.cs",
+"src/EFCore.SqlServer/Query/Internal/SqlServerQueryTranslationPostprocessor.cs",
+"test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/AdHocJsonQuerySqlServerJsonTypeTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/AdHocJsonQuerySqlServerTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/JsonQueryJsonTypeSqlServerTest.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.SqlServer/Query/Internal/SqlServerJsonPostprocessor.cs",
+"src/EFCore.SqlServer/Query/Internal/SqlServerQueryTranslationPostprocessor.cs",
+"test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/AdHocJsonQuerySqlServerJsonTypeTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/AdHocJsonQuerySqlServerTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/JsonQueryJsonTypeSqlServerTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/EFCore.SqlServer/Query/Internal/SqlServerQuerySqlGenerator.cs",
+"matches_human": true
+}
+],
+"why": [
+{
+"path": "src/EFCore.SqlServer/Query/Internal/SqlServerJsonPostprocessor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.SqlServer/Query/Internal/SqlServerQueryTranslationPostprocessor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/AdHocJsonQuerySqlServerJsonTypeTest.cs",
+"reason": "delete_vs_change",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/AdHocJsonQuerySqlServerTestBase.cs",
+"reason": "delete_vs_change",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/JsonQueryJsonTypeSqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "c28b5d45b32d34249e5422b12f676783372d57bd",
+"git_conflicted_files": [
+"test/EFCore.Relational.Specification.Tests/Update/ComplexCollectionJsonUpdateTestBase.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.Relational.Specification.Tests/Update/ComplexCollectionJsonUpdateTestBase.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "f32466fc37e7935f0c5aa749bcaca104555288e6",
+"git_conflicted_files": [
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"yonk_conflicted_files": [
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"why": [
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "c8769512ca46ddd91d614908fcac95490646f942",
+"git_conflicted_files": [
+"src/EFCore.Relational/Query/SqlExpressionFactory.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Query/SqlExpressionFactory.cs"
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Query/SqlExpressionFactory.cs",
+"reason": "delete_vs_edit",
+"detail": null
+}
+]
+},
+{
+"commit": "ed9aa2ec50b1f97d9894815426ea21fcb0c97286"
+},
+{
+"commit": "655f102fc981e6228963816e8c238cd045a93b53",
+"git_conflicted_files": [
+"test/EFCore.Relational.Specification.Tests/Query/NorthwindGroupByQueryRelationalTestBase.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/NorthwindGroupByQuerySqliteTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.Relational.Specification.Tests/Query/NorthwindGroupByQueryRelationalTestBase.cs",
+"matches_human": false
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/NorthwindGroupByQuerySqliteTest.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "80f1aaf4f9a98b373beb0b0fee6d29d050fee729"
+},
+{
+"commit": "7d6a4f7c9537228359f342d0f917a7cf9bdf94f2",
+"git_conflicted_files": [
+"test/EFCore.Relational.Specification.Tests/CommandInterceptionTestBase.cs"
+],
+"yonk_conflicted_files": [
+"test/EFCore.Relational.Specification.Tests/CommandInterceptionTestBase.cs"
+],
+"why": [
+{
+"path": "test/EFCore.Relational.Specification.Tests/CommandInterceptionTestBase.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "88bbc46b171f45601d5520aff3daad22ceb36385"
+},
+{
+"commit": "8365c7fb1e979199f80729ce425a6fc978f654d7",
+"git_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs",
+"src/EFCore/Query/Internal/QueryableMethodNormalizingExpressionVisitor.cs",
+"test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs",
+"src/EFCore/Query/Internal/QueryableMethodNormalizingExpressionVisitor.cs",
+"test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs"
+],
+"why": [
+{
+"path": "src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore/Query/Internal/QueryableMethodNormalizingExpressionVisitor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"reason": "delete_vs_change",
+"detail": null
+}
+]
+},
+{
+"commit": "659db4f4281ae0dbd873bdbff5287b3f1f18eab8"
+},
+{
+"commit": "d746f600ca04c56e4a6e051a0cdfaf57341cfd76"
+},
+{
+"commit": "26bf07a979426ca69124a088baf94aceb0487c32"
+},
+{
+"commit": "b61f0f82ff3837a9f5b3f40c979441642e97002c",
+"git_conflicted_files": [
+"test/EFCore.SqlServer.FunctionalTests/Query/ComplexTypeQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/ComplexTypeQuerySqliteTest.cs"
+],
+"yonk_conflicted_files": [
+"test/EFCore.SqlServer.FunctionalTests/Query/ComplexTypeQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/ComplexTypeQuerySqliteTest.cs"
+],
+"why": [
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/ComplexTypeQuerySqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/ComplexTypeQuerySqliteTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "61075e98d502cb93d40cb7ebdaea24cccde3ed7e",
+"git_conflicted_files": [
+"test/EFCore.Relational.Specification.Tests/Query/AdHocQueryFiltersQueryRelationalTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/AdHocQueryFiltersQuerySqlServerTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.Relational.Specification.Tests/Query/AdHocQueryFiltersQueryRelationalTestBase.cs",
+"matches_human": false
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/AdHocQueryFiltersQuerySqlServerTest.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "91a8abba34f654eba31c018a239f638302b4e321",
+"git_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs",
+"test/EFCore.Relational.Specification.Tests/Update/ComplexCollectionJsonUpdateTestBase.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs",
+"test/EFCore.Relational.Specification.Tests/Update/ComplexCollectionJsonUpdateTestBase.cs"
+],
+"why": [
+{
+"path": "src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Relational.Specification.Tests/Update/ComplexCollectionJsonUpdateTestBase.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "81bf74ca674d1a760bbe8516d7380c3b00d7ef4a"
+},
+{
+"commit": "6b19644dbbf9d82d5a2f359702007ff757fd44bf",
+"git_conflicted_files": [
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"yonk_conflicted_files": [
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"why": [
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "b6afc517272657fa73d68a45378baca7f0806888",
+"git_conflicted_files": [
+"test/EFCore.Relational.Specification.Tests/Query/AdHocJsonQueryRelationalTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/AdHocJsonQuerySqlServerTestBase.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.Relational.Specification.Tests/Query/AdHocJsonQueryRelationalTestBase.cs",
+"matches_human": false
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/AdHocJsonQuerySqlServerTestBase.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "2568c371858a16f5f657bb0926f15ced4c51f6c6",
+"git_conflicted_files": [
+"src/Microsoft.Data.Sqlite.Core/Properties/InternalsVisibleTo.cs",
+"test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"test/Microsoft.Data.Sqlite.Tests/TestUtilities/SqliteTestFramework.cs"
+],
+"yonk_conflicted_files": [
+"src/Microsoft.Data.Sqlite.Core/Properties/InternalsVisibleTo.cs",
+"test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQueryOldSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs",
+"test/Microsoft.Data.Sqlite.Tests/TestUtilities/SqliteTestFramework.cs"
+],
+"refused_clean_files": [
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQueryOldSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"why": [
+{
+"path": "src/Microsoft.Data.Sqlite.Core/Properties/InternalsVisibleTo.cs",
+"reason": "delete_vs_edit",
+"detail": null
+},
+{
+"path": "test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQueryOldSqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"reason": "delete_vs_change",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/Microsoft.Data.Sqlite.Tests/TestUtilities/SqliteTestFramework.cs",
+"reason": "delete_vs_change",
+"detail": null
+}
+]
+},
+{
+"commit": "71c2e66b50252f8a0f328e448c15b141208c6a93",
+"git_conflicted_files": [
+"test/EFCore.Specification.Tests/Query/NorthwindAggregateOperatorsQueryTestBase.cs"
+],
+"yonk_conflicted_files": [
+"test/EFCore.Specification.Tests/Query/NorthwindAggregateOperatorsQueryTestBase.cs"
+],
+"why": [
+{
+"path": "test/EFCore.Specification.Tests/Query/NorthwindAggregateOperatorsQueryTestBase.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "0895e669b1374b0b8f50d9b9e5a4615075a28f09",
+"git_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "07ab797a9cb4f9a974d6243831b15e40e494d443"
+},
+{
+"commit": "e6a6b797b696d6a7c7c8e9d659c7ffb02de34425",
+"git_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/ChangeDetector.cs",
+"src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs",
+"test/EFCore.Specification.Tests/Query/AdHocComplexTypeQueryTestBase.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/ChangeDetector.cs",
+"src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs",
+"test/EFCore.Specification.Tests/Query/AdHocComplexTypeQueryTestBase.cs"
+],
+"why": [
+{
+"path": "src/EFCore/ChangeTracking/Internal/ChangeDetector.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs",
+"reason": "delete_vs_edit",
+"detail": null
+},
+{
+"path": "test/EFCore.Specification.Tests/Query/AdHocComplexTypeQueryTestBase.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "e5143c60a342cce42848fb27fa21714711c2a3d6",
+"git_conflicted_files": [
+"test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"test/EFCore.Relational.Specification.Tests/Query/NonSharedPrimitiveCollectionsQueryRelationalTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/NonSharedPrimitiveCollectionsQuerySqlServerTest.cs"
+],
+"yonk_conflicted_files": [
+"test/EFCore.Relational.Specification.Tests/Query/NonSharedPrimitiveCollectionsQueryRelationalTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/NonSharedPrimitiveCollectionsQuerySqlServerTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"matches_human": true
+}
+],
+"why": [
+{
+"path": "test/EFCore.Relational.Specification.Tests/Query/NonSharedPrimitiveCollectionsQueryRelationalTestBase.cs",
+"reason": "delete_vs_change",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/NonSharedPrimitiveCollectionsQuerySqlServerTest.cs",
+"reason": "delete_vs_change",
+"detail": null
+}
+]
+},
+{
+"commit": "3044af007ca2d58e39bcf8a0821e6c085aa57d65",
+"git_conflicted_files": [
+"src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs"
+],
+"why": [
+{
+"path": "src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "63f2f8ea4f1ec5dcb66b61840fc466ba53e30570",
+"git_conflicted_files": [
+"src/EFCore.Relational/Query/RelationalSqlTranslatingExpressionVisitor.StructuralEquality.cs",
+"src/EFCore/ChangeTracking/Internal/ChangeDetector.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Query/RelationalSqlTranslatingExpressionVisitor.StructuralEquality.cs",
+"src/EFCore/ChangeTracking/Internal/ChangeDetector.cs"
+],
+"clean_diffs": [
+{
+"path": "test/EFCore.Specification.Tests/ComplexTypesTrackingTestBase.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Query/RelationalSqlTranslatingExpressionVisitor.StructuralEquality.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore/ChangeTracking/Internal/ChangeDetector.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "71468823ff53173edb1aaf9102328920c9e3a52a",
+"git_conflicted_files": [
+"src/EFCore/Query/Internal/StructuralTypeMaterializerSource.cs",
+"test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/EFCore/Query/Internal/StructuralTypeMaterializerSource.cs",
+"matches_human": false
+},
+{
+"path": "test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "984471ecd5752335bd0b45f2173fdb77050926cd",
+"git_conflicted_files": [
+"test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "80af57a84a538f7309cfba37a23e383f8052857b",
+"git_conflicted_files": [
+"test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "262817573eb9ed9e11777870487ad1bc60a72156",
+"git_conflicted_files": [
+"src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs",
+"src/EFCore/Query/Internal/NavigationExpandingExpressionVisitor.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs",
+"src/EFCore/Query/Internal/NavigationExpandingExpressionVisitor.cs"
+],
+"why": [
+{
+"path": "src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore/Query/Internal/NavigationExpandingExpressionVisitor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "185afbd57d9dcd666029aebbbd95a302f55eb94b",
+"git_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/ArrayPropertyValues.cs",
+"test/EFCore.Tests/ChangeTracking/Internal/PropertyValuesTest.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/ArrayPropertyValues.cs",
+"test/EFCore.Tests/ChangeTracking/Internal/PropertyValuesTest.cs"
+],
+"why": [
+{
+"path": "src/EFCore/ChangeTracking/Internal/ArrayPropertyValues.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Tests/ChangeTracking/Internal/PropertyValuesTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "68b97ddb19e344d31d0c1ef6c2575a7248bf160f",
+"git_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs"
+],
+"why": [
+{
+"path": "src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "92ac5c114cdbff12758d2598239f644a09c02da7",
+"git_conflicted_files": [
+"test/EFCore.Tests/Metadata/Internal/InternalEntityTypeBuilderTest.cs"
+],
+"yonk_conflicted_files": [
+"test/EFCore.Tests/Metadata/Internal/InternalEntityTypeBuilderTest.cs"
+],
+"why": [
+{
+"path": "test/EFCore.Tests/Metadata/Internal/InternalEntityTypeBuilderTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "614e3da87f090b9ef1852bb36808c742d5e21d1a",
+"git_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/ChangeDetector.cs",
+"test/EFCore.InMemory.FunctionalTests/ComplexTypesTrackingInMemoryTest.cs",
+"test/EFCore.Specification.Tests/ComplexTypesTrackingTestBase.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/ChangeTracking/Internal/ChangeDetector.cs",
+"test/EFCore.InMemory.FunctionalTests/ComplexTypesTrackingInMemoryTest.cs",
+"test/EFCore.Specification.Tests/ComplexTypesTrackingTestBase.cs"
+],
+"why": [
+{
+"path": "src/EFCore/ChangeTracking/Internal/ChangeDetector.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.InMemory.FunctionalTests/ComplexTypesTrackingInMemoryTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Specification.Tests/ComplexTypesTrackingTestBase.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "dff237c82bec811cb4c021ed8ef3786f4adfd1ef",
+"git_conflicted_files": [
+"src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs",
+"src/EFCore.SqlServer/Scaffolding/Internal/SqlServerDatabaseModelFactory.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.SqlServer/Scaffolding/Internal/SqlServerDatabaseModelFactory.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs",
+"matches_human": false
+}
+],
+"why": [
+{
+"path": "src/EFCore.SqlServer/Scaffolding/Internal/SqlServerDatabaseModelFactory.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "87da9f00cf44c5c28e25afb812280fa98b7fdedf",
+"git_conflicted_files": [
+"src/EFCore.SqlServer/Scaffolding/Internal/SqlServerDatabaseModelFactory.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.SqlServer/Scaffolding/Internal/SqlServerDatabaseModelFactory.cs"
+],
+"why": [
+{
+"path": "src/EFCore.SqlServer/Scaffolding/Internal/SqlServerDatabaseModelFactory.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "01c196f7215f7435782b4402b617b6440631b480",
+"git_conflicted_files": [
+"src/EFCore.Relational/Query/Internal/RelationalParameterProcessor.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Query/Internal/RelationalParameterProcessor.cs"
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Query/Internal/RelationalParameterProcessor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "739cdf5bd185c76c84c4a26c254974146f5e1bfc",
+"git_conflicted_files": [
+"test/EFCore.Relational.Tests/RelationalConnectionTest.cs"
+],
+"yonk_conflicted_files": [
+"test/EFCore.Relational.Tests/RelationalConnectionTest.cs"
+],
+"why": [
+{
+"path": "test/EFCore.Relational.Tests/RelationalConnectionTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "f5d536d65a5ab47a15e042404deb9fc692a51f7f",
+"git_conflicted_files": [
+"src/EFCore/Query/Internal/NavigationExpandingExpressionVisitor.ExpressionVisitors.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/Query/Internal/NavigationExpandingExpressionVisitor.ExpressionVisitors.cs"
+],
+"why": [
+{
+"path": "src/EFCore/Query/Internal/NavigationExpandingExpressionVisitor.ExpressionVisitors.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "6d64eb63e5fa1e787d4ad622d8e83b27538d1045"
+},
+{
+"commit": "9e359f2acc5abfbd4142216fb167fc3a61fc6681",
+"git_conflicted_files": [
+"src/EFCore.Relational/Update/ModificationCommand.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Update/ModificationCommand.cs"
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Update/ModificationCommand.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "b01bcf2ed6314bffb4872fd94134798cc3785a93"
+},
+{
+"commit": "a5534e25eff9258e3953c057d218e9ba140a5567",
+"git_conflicted_files": [
+"src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs"
+],
+"why": [
+{
+"path": "src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "1bf52f1c92b44f2040056c7ea41026f0287c65f0"
+},
+{
+"commit": "bdeac5b76b25f4e027e8043a39e0c637a9914d8a"
+},
+{
+"commit": "6d17975df47ba9c0418cc492481a59d4f1773327"
+},
+{
+"commit": "5c32bd5346eda0fa51d827bdef6da2c96a61e9a3",
+"git_conflicted_files": [
+"src/EFCore.Relational/Query/SqlNullabilityProcessor.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonBulkUpdateSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingBulkUpdateSqlServerTest.cs"
+],
+"yonk_conflicted_files": [
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonBulkUpdateSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingBulkUpdateSqlServerTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/EFCore.Relational/Query/SqlNullabilityProcessor.cs",
+"matches_human": false
+}
+],
+"why": [
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonBulkUpdateSqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingBulkUpdateSqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "fea7d0a3ed45afb21e461613d3131868fcd85ac6",
+"git_conflicted_files": [
+"src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs",
+"test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQueryOldSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQueryOldSqlServerTest.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"matches_human": true
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs",
+"matches_human": true
+}
+],
+"why": [
+{
+"path": "src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "0c929dd2c412d3d7b9308e0102c36f2154087815",
+"git_conflicted_files": [
+"src/EFCore.Design/Migrations/Design/CSharpSnapshotGenerator.cs",
+"src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs",
+"src/Microsoft.Data.Sqlite.Core/SqliteBlob.cs",
+"test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"test/EFCore.Design.Tests/Migrations/Design/CSharpMigrationsGeneratorTest.ModelSnapshot.cs",
+"test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQueryOldSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.SqlServer.Tests/Migrations/SqlServerModelDifferTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Design/Migrations/Design/CSharpSnapshotGenerator.cs",
+"src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs",
+"src/Microsoft.Data.Sqlite.Core/SqliteBlob.cs",
+"test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"test/EFCore.Design.Tests/Migrations/Design/CSharpMigrationsGeneratorTest.ModelSnapshot.cs",
+"test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQueryOldSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.SqlServer.Tests/Migrations/SqlServerModelDifferTest.cs",
+"matches_human": true
+}
+],
+"why": [
+{
+"path": "src/EFCore.Design/Migrations/Design/CSharpSnapshotGenerator.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/Microsoft.Data.Sqlite.Core/SqliteBlob.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"reason": "parse_error",
+"detail": null
+},
+{
+"path": "test/EFCore.Design.Tests/Migrations/Design/CSharpMigrationsGeneratorTest.ModelSnapshot.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQueryOldSqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "553cf029a5340fa458d3697217133b5d17748b83",
+"git_conflicted_files": [
+"src/EFCore/Query/Internal/ParameterExtractingExpressionVisitor.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/Query/Internal/ParameterExtractingExpressionVisitor.cs"
+],
+"why": [
+{
+"path": "src/EFCore/Query/Internal/ParameterExtractingExpressionVisitor.cs",
+"reason": "delete_vs_change",
+"detail": null
+}
+]
+},
+{
+"commit": "e5080b768cc0bb1af8481f02151956e2aa99dcf8",
+"yonk_conflicted_files": [
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"refused_clean_files": [
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"why": [
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "53c96812227e5a5dd94896d2be28c815b389597b"
+},
+{
+"commit": "8c33fbad29b4676419bee115407713035b1cb096",
+"git_conflicted_files": [
+"src/EFCore.Relational/Query/SqlExpressions/SelectExpression.cs",
+"src/EFCore.Relational/Query/StructuralTypeProjectionExpression.cs",
+"src/EFCore/Extensions/EntityFrameworkQueryableExtensions.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Query/SqlExpressions/SelectExpression.cs",
+"src/EFCore.Relational/Query/StructuralTypeProjectionExpression.cs",
+"src/EFCore/Extensions/EntityFrameworkQueryableExtensions.cs"
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Query/SqlExpressions/SelectExpression.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.Relational/Query/StructuralTypeProjectionExpression.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore/Extensions/EntityFrameworkQueryableExtensions.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "a6171911b46938a98e2a7bfc0c8fb54432f0b635",
+"git_conflicted_files": [
+"src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs",
+"test/EFCore.Specification.Tests/Query/AdHocComplexTypeQueryTestBase.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.Specification.Tests/Query/AdHocComplexTypeQueryTestBase.cs",
+"matches_human": true
+}
+],
+"why": [
+{
+"path": "src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs",
+"reason": "delete_vs_edit",
+"detail": null
+}
+]
+},
+{
+"commit": "89c5d0fe4c1e11f52b412c3d9185f5d8edfb2565"
+},
+{
+"commit": "6ec3ff5cebcac7d482c598a8166959f6232ee4c8",
+"git_conflicted_files": [
+"src/EFCore.Proxies/Proxies/Internal/PropertyChangedInterceptor.cs",
+"src/EFCore.Proxies/Proxies/Internal/PropertyChangingInterceptor.cs",
+"test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Proxies/Proxies/Internal/PropertyChangedInterceptor.cs",
+"src/EFCore.Proxies/Proxies/Internal/PropertyChangingInterceptor.cs",
+"test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"why": [
+{
+"path": "src/EFCore.Proxies/Proxies/Internal/PropertyChangedInterceptor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.Proxies/Proxies/Internal/PropertyChangingInterceptor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs",
+"reason": "parse_error",
+"detail": null
+},
+{
+"path": "test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "05e8861ea108432a6c55c3dfcb4e218c0ba9dff5",
+"git_conflicted_files": [
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"yonk_conflicted_files": [
+"test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs"
+],
+"why": [
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "0090fb1f565c747a1a929653d6b2c5e5dd9dd612",
+"git_conflicted_files": [
+"src/EFCore.Relational/Extensions/RelationalComplexPropertyExtensions.cs",
+"src/EFCore.Relational/Extensions/RelationalTypeBaseExtensions.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Extensions/RelationalComplexPropertyExtensions.cs",
+"src/EFCore.Relational/Extensions/RelationalTypeBaseExtensions.cs"
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Extensions/RelationalComplexPropertyExtensions.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.Relational/Extensions/RelationalTypeBaseExtensions.cs",
+"reason": "delete_vs_edit",
+"detail": null
+}
+]
+},
+{
+"commit": "6c35d5f1617910572cbd6e26c97222bc3469f9fc",
+"git_conflicted_files": [
+"src/EFCore.Relational/Query/RelationalQueryableMethodTranslatingExpressionVisitor.cs",
+"src/EFCore.SqlServer/Query/Internal/SqlServerQueryableMethodTranslatingExpressionVisitor.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Query/RelationalQueryableMethodTranslatingExpressionVisitor.cs",
+"src/EFCore.SqlServer/Query/Internal/SqlServerQueryableMethodTranslatingExpressionVisitor.cs"
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Query/RelationalQueryableMethodTranslatingExpressionVisitor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.SqlServer/Query/Internal/SqlServerQueryableMethodTranslatingExpressionVisitor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "5eb3619abfc0544260b05c77bcda765463987b33"
+},
+{
+"commit": "4a55e769411778b949e6da984572e3733e95a2ab",
+"git_conflicted_files": [
+"src/EFCore/Storage/Json/JsonConvertedValueReaderWriter.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore/Storage/Json/JsonConvertedValueReaderWriter.cs"
+],
+"why": [
+{
+"path": "src/EFCore/Storage/Json/JsonConvertedValueReaderWriter.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "c9bfc1dc59833f38c273670d77b87e1db1e6fcf5",
+"git_conflicted_files": [
+"test/EFCore.Cosmos.FunctionalTests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionCosmosTest.cs",
+"test/EFCore.Relational.Specification.Tests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingProjectionRelationalTestBase.cs",
+"test/EFCore.Specification.Tests/Query/Associations/AssociationsBulkUpdateTestBase.cs",
+"test/EFCore.Specification.Tests/Query/Associations/AssociationsModel.cs",
+"test/EFCore.Specification.Tests/Query/Associations/AssociationsProjectionTestBase.cs",
+"test/EFCore.Specification.Tests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonBulkUpdateSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonProjectionSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingBulkUpdateSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingProjectionSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/Navigations/NavigationsProjectionSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedJson/OwnedJsonProjectionSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedTableSplitting/OwnedTableSplittingProjectionSqlServerTest.cs"
+],
+"yonk_conflicted_files": [
+"test/EFCore.Cosmos.FunctionalTests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionCosmosTest.cs",
+"test/EFCore.Relational.Specification.Tests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingProjectionRelationalTestBase.cs",
+"test/EFCore.Specification.Tests/Query/Associations/AssociationsBulkUpdateTestBase.cs",
+"test/EFCore.Specification.Tests/Query/Associations/AssociationsModel.cs",
+"test/EFCore.Specification.Tests/Query/Associations/AssociationsProjectionTestBase.cs",
+"test/EFCore.Specification.Tests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonProjectionSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingBulkUpdateSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingProjectionSqlServerTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonBulkUpdateSqlServerTest.cs",
+"matches_human": false
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/Navigations/NavigationsProjectionSqlServerTest.cs",
+"matches_human": false
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedJson/OwnedJsonProjectionSqlServerTest.cs",
+"matches_human": false
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionSqlServerTest.cs",
+"matches_human": false
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedTableSplitting/OwnedTableSplittingProjectionSqlServerTest.cs",
+"matches_human": false
+}
+],
+"crossfile_caught_files": [
+"test/EFCore.Cosmos.FunctionalTests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionCosmosTest.cs",
+"test/EFCore.Specification.Tests/Query/Associations/AssociationsProjectionTestBase.cs",
+"test/EFCore.Specification.Tests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionTestBase.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonProjectionSqlServerTest.cs"
+],
+"crossfile_flagged_files": [
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonBulkUpdateSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/Navigations/NavigationsProjectionSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedJson/OwnedJsonProjectionSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionSqlServerTest.cs",
+"test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedTableSplitting/OwnedTableSplittingProjectionSqlServerTest.cs"
+],
+"why": [
+{
+"path": "test/EFCore.Cosmos.FunctionalTests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionCosmosTest.cs",
+"reason": "crossfile_kept",
+"detail": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingProjectionSqlServerTest.cs::ComplexTableSplittingProjectionSqlServerTest.Select_unmapped_associate_scalar_property"
+},
+{
+"path": "test/EFCore.Relational.Specification.Tests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingProjectionRelationalTestBase.cs",
+"reason": "delete_vs_edit",
+"detail": null
+},
+{
+"path": "test/EFCore.Specification.Tests/Query/Associations/AssociationsBulkUpdateTestBase.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Specification.Tests/Query/Associations/AssociationsModel.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.Specification.Tests/Query/Associations/AssociationsProjectionTestBase.cs",
+"reason": "crossfile_kept",
+"detail": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingProjectionSqlServerTest.cs::ComplexTableSplittingProjectionSqlServerTest.Select_unmapped_associate_scalar_property"
+},
+{
+"path": "test/EFCore.Specification.Tests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionTestBase.cs",
+"reason": "crossfile_kept",
+"detail": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingProjectionSqlServerTest.cs::ComplexTableSplittingProjectionSqlServerTest.Select_unmapped_associate_scalar_property"
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonProjectionSqlServerTest.cs",
+"reason": "crossfile_kept",
+"detail": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingProjectionSqlServerTest.cs::ComplexTableSplittingProjectionSqlServerTest.Select_unmapped_associate_scalar_property"
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingBulkUpdateSqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexTableSplitting/ComplexTableSplittingProjectionSqlServerTest.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "23199353d53940411a3de0b6875c4a2d1210a908",
+"git_conflicted_files": [
+"src/EFCore.Relational/Query/RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Query/RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.cs"
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Query/RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "121363a70d392d4359e54a88211bd05d4a09ffbf",
+"git_conflicted_files": [
+"src/EFCore.Relational/Query/RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Query/RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.cs"
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Query/RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "7dcb69ec34fadeb6acfde3d7300e076bcb05baf7"
+},
+{
+"commit": "29f0a42c7a82bc99d0f069bb09317770ea69e3a9"
+},
+{
+"commit": "10f37d8c5c6b3a7ba8c5ce32214c6c4b087c82ea",
+"git_conflicted_files": [
+"src/EFCore.Relational/Query/QuerySqlGenerator.cs",
+"src/EFCore.Sqlite.Core/Query/Internal/SqliteQuerySqlGenerator.cs"
+],
+"yonk_conflicted_files": [
+"src/EFCore.Relational/Query/QuerySqlGenerator.cs",
+"src/EFCore.Sqlite.Core/Query/Internal/SqliteQuerySqlGenerator.cs"
+],
+"why": [
+{
+"path": "src/EFCore.Relational/Query/QuerySqlGenerator.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+},
+{
+"path": "src/EFCore.Sqlite.Core/Query/Internal/SqliteQuerySqlGenerator.cs",
+"reason": "same_entity_both_sides",
+"detail": null
+}
+]
+},
+{
+"commit": "55e609c1d583e688a105434317ae2a0a0b62c7ea",
+"clean_diffs": [
+{
+"path": "src/EFCore.Relational/Query/QuerySqlGenerator.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+}
+]
+}

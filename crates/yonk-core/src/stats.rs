@@ -59,6 +59,11 @@ pub struct Record {
     /// [`crate::merge::MergeReport::refused_clean`]). Omitted when false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub refused_clean: bool,
+    /// Yonk's own merge and git's were both clean with different texts, and
+    /// git's is the result ([`crate::merge::MergeReport::git_text_taken`]).
+    /// Omitted when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub git_text_taken: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -88,6 +93,7 @@ impl Record {
             entities: None,
             breaks: 0,
             refused_clean: false,
+            git_text_taken: false,
         }
     }
 
@@ -107,6 +113,13 @@ impl Record {
     /// finding ([`crate::merge::MergeReport::refused_clean`]).
     pub fn with_refused_clean(mut self, refused: bool) -> Self {
         self.refused_clean = refused;
+        self
+    }
+
+    /// Mark a merge that took git's clean text over yonk's own
+    /// ([`crate::merge::MergeReport::git_text_taken`]).
+    pub fn with_git_text_taken(mut self, taken: bool) -> Self {
+        self.git_text_taken = taken;
         self
     }
 
@@ -462,6 +475,9 @@ pub struct Totals {
     /// `breaks_caught`: git's result there hides a conflict but is not
     /// shown broken.
     pub clean_merges_refused: u64,
+    /// Merges where yonk's own clean text differed from git's clean text and
+    /// git's was taken.
+    pub git_text_taken: u64,
     /// Agent-mode views recorded ([`ViewRecord`]).
     pub views: u64,
     /// Bytes those views printed.
@@ -513,6 +529,7 @@ impl Totals {
         }
         add_capped(&mut self.breaks_caught, r.breaks as u64);
         self.clean_merges_refused += u64::from(r.refused_clean && r.breaks == 0);
+        self.git_text_taken += u64::from(r.git_text_taken && r.is_clean());
         add_capped(&mut self.conflicts_avoided, avoided);
         add_capped(&mut self.conflicts_left, r.conflicts as u64);
         for (map, key) in [

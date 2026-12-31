@@ -21,9 +21,18 @@
 //!   PR alone on main before the batch is built, and on the batch before its
 //!   tests, so a PR that doesn't compile costs no full test run. Heads that
 //!   passed alone are kept in the messages of the queue ref until main moves.
-//!   Exit codes: 0 done, 2 error, 3 PRs are held because main is broken.
+//!   A test command that exits with 75 could not test, because CI is down:
+//!   nobody is blamed, and the run tries again a few times ([`outage`]). One
+//!   that exits with 78 is set up wrong, which is an error.
+//!   Exit codes: 0 done, 2 error, 3 PRs are held because main is broken, 4 the
+//!   tests could not run.
 //!   With `--ci-changes send-back`, a PR that changes GitHub workflows or
 //!   actions is ejected before any test ([`ci_files`]).
+//!   With `--verify-cmd`, an entry lands only if that command confirms it, when
+//!   its batch is built and again right before the push
+//!   ([`yonk_core::queue::verify`]).
+//!   With `--reviews`, a PR that a `review` rule of the policy matches waits in
+//!   its place until a person has approved it ([`yonk_core::queue::reviews`]).
 //!   With `--method squash` each PR lands as one commit instead of a merge
 //!   commit; the commits are built before the tests.
 //! - `yonk queue status` and `yonk queue dequeue --pr N`. `status --pr N` says
@@ -33,6 +42,8 @@
 //!   queues what it committed ([`fix`]).
 //!   With `--record`, each PR that lands or is sent back gets an entry in the
 //!   audit log ([`yonk_core::queue::record`]).
+//! - `yonk queue pause --reason WHY` stops all landing until `yonk queue
+//!   resume`; with `--drain`, what is queued still lands ([`pause`]).
 //! - `yonk queue stats` sums up what the queue did over a period ([`stats`]).
 //! - `yonk queue wait --pr N` ends when the PR has landed or was ejected.
 //! - `yonk queue init` writes the GitHub workflow that runs all this ([`init`]).
@@ -43,10 +54,10 @@
 //! [`yonk_core::queue`]; see [`engine`] for the invariant.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -55,16 +66,20 @@ use serde_json::json;
 use yonk_core::checks::FindingKind;
 use yonk_core::failure::{ReasonKind, Report, Stage};
 use yonk_core::policy::ActorKind;
+use yonk_core::queue::blame::FailedBatch;
 use yonk_core::queue::ci_files;
 use yonk_core::queue::engine::{
-    self, apply, BrokenMain, Entry, Event, MainWatch, Options, Outcome, Progress, Step,
+    self, apply, BrokenMain, Entry, Event, MainWatch, Options, Outcome, Progress, Step, Waiting,
 };
 use yonk_core::queue::git::{self, Check, Git, GitBackend, QuickBackend};
-use yonk_core::queue::policy::{Actors, PolicyBackend};
+use yonk_core::queue::pause::Pause;
+use yonk_core::queue::policy::{Actors, GitQueue, PolicyBackend};
 use yonk_core::queue::record::{Record, RecordBackend};
+use yonk_core::queue::reviews::Reviews;
 use yonk_core::queue::size::{self, Sizes};
 use yonk_core::queue::slots::Slots;
 use yonk_core::queue::train::{Train, Turn};
+use yonk_core::queue::verify::{Verify, VerifyBackend};
 use yonk_core::queue::{state, Error};
 
 use crate::policy_cmd::Actor;
@@ -73,6 +88,8 @@ pub mod env;
 mod fix;
 pub mod init;
 pub mod mine;
+mod outage;
+mod pause;
 pub mod send;
 pub mod stats;
 pub mod wait;
@@ -81,8 +98,15 @@ pub mod watch;
 /// `yonk queue run` stopped with PRs held because main fails its own tests.
 const MAIN_BROKEN: u8 = 3;
 
+/// `yonk queue run` stopped because the tests could not run.
+const UNTESTED: u8 = 4;
+
 /// The exit code after Ctrl-C, as a shell reports a process it ended.
 const INTERRUPTED: u8 = 130;
+
+/// A secret for `--verify-cmd` alone, such as a token. No other command that the
+/// queue starts gets it.
+const VERIFY_TOKEN: &str = "YONK_QUEUE_VERIFY_TOKEN";
 
 /// How long to give Ctrl-C to be noticed before a failure is recorded: what it
 /// ended, such as a git command, must not send a PR back.
@@ -175,6 +199,18 @@ pub enum QueueCmd {
         #[arg(long)]
         pr: u64,
     },
+    /// Stop landing, such as for a release or an incident. PRs can still join and
+    /// leave the queue and keep their order, but `run` starts no batch and lands
+    /// nothing until `yonk queue resume`, on every machine. A batch that is
+    /// being tested may finish its test; if it passes, it is tested again after
+    /// the resume.
+    Pause(pause::PauseArgs),
+    /// Let a paused queue land again. Start `yonk queue run` then: this doesn't.
+    Resume {
+        /// Who resumes it [default: Git's user.name].
+        #[arg(long, value_name = "NAME")]
+        by: Option<String>,
+    },
     /// Show the queue, the next batch and recent events.
     Status {
         /// Show only this PR, and why it failed if it was ejected: the stage,
@@ -205,19 +241,26 @@ pub enum QueueCmd {
     /// landed, 1 when it left the queue without landing, 2 on an error (such as
     /// a PR that was never queued) and 3 on `--timeout`.
     Wait(wait::WaitArgs),
-    /// Build, test and land batches until the queue is empty. Exits 0 when done,
-    /// 2 on an error and 3 when PRs are held because main fails its own tests.
+    /// Build, test and land batches until the queue is empty. Exits 0 when done
+    /// or when the queue is paused, 2 on an error, 3 when PRs are held because
+    /// main fails its own tests and 4 when the tests could not run (see
+    /// `--test-cmd`).
     Run {
         /// Shell command that tests a candidate, run in a worktree of it with
         /// `YONK_QUEUE_BASE` (the main it was built on), `YONK_QUEUE_CANDIDATE`
-        /// and `YONK_QUEUE_PRS` set [default: yonk verify --base "$YONK_QUEUE_BASE"].
+        /// and `YONK_QUEUE_PRS` set. Exit code 0 passes and any other fails, but
+        /// 75 means that it could not test, such as when CI is down: nobody is
+        /// sent back, every PR keeps its place, and the batch is tried again
+        /// after 30 s and 60 s; then the run ends with exit code 4. 78 means
+        /// that the command is set up wrong: the run stops with an error
+        /// [default: yonk verify --base "$YONK_QUEUE_BASE"].
         #[arg(long)]
         test_cmd: Option<String>,
         /// Shell command for a quick check, such as `npm run typecheck`, run
         /// like the test command: on each PR alone on main before it joins a
         /// batch, and on the batch before its tests. A PR that fails it is
-        /// ejected without a full test run. `--retries` and `--test-timeout`
-        /// apply to it too [default: no quick check].
+        /// ejected without a full test run. `--retries`, `--test-timeout` and the
+        /// exit codes 75 and 78 apply to it too [default: no quick check].
         #[arg(long, value_name = "CMD")]
         quick_cmd: Option<String>,
         /// Test a PR that failed on its own up to this many more times before
@@ -268,6 +311,27 @@ pub enum QueueCmd {
         /// also when the files can't be compared with main's.
         #[arg(long, value_enum, default_value_t = CiChanges::Allow)]
         ci_changes: CiChanges,
+        /// What GitHub answered about the reviews of the queued PRs, one JSON
+        /// object per line: the GitHub Action writes this file. A PR that a
+        /// `review` rule of `.yonk/policy.json` matches then waits in its place
+        /// until a person has approved its head, also when the file says
+        /// nothing about it [default: such a PR is ejected].
+        #[arg(long, value_name = "FILE")]
+        reviews: Option<PathBuf>,
+        /// Shell command that confirms the queued PRs, such as one that asks
+        /// GitHub: whoever can push can write the queue, so an entry alone
+        /// proves nothing. It runs when a batch is built, before any code of the
+        /// PRs, and again right before the push, with
+        /// `{"target":"main","entries":[{"pr":7,"head":"<commit>"}]}` on stdin.
+        /// It answers with the entries to eject:
+        /// `{"drop":[{"pr":7,"head":"<commit>","reason":"..."}]}`; an empty list
+        /// confirms them all. Exit code 75 means that it could not find out:
+        /// nothing lands, nobody is ejected, and the batch is tried again as for
+        /// `--test-cmd`. Any other failure or answer stops the run with an
+        /// error. `YONK_QUEUE_VERIFY_TOKEN` is passed on to this command only
+        /// [default: the queue is trusted].
+        #[arg(long, value_name = "CMD")]
+        verify_cmd: Option<String>,
         /// Eject PRs that `yonk check` finds would break main.
         #[arg(long)]
         strict_check: bool,
@@ -296,7 +360,10 @@ pub enum QueueCmd {
         /// no code or logs. It is signed with a GitHub Actions OIDC token for
         /// that audience, so it needs `id-token: write`; the test commands
         /// don't get that right. A report that fails, or takes over 10 seconds,
-        /// is a warning and changes nothing. Ignored with `--watch-only`.
+        /// is a warning and changes nothing. With `--watch-only`, it posts what
+        /// would have become of each batch, marked `watch_only`; for a PR that
+        /// would be sent back, also `conflict`, `check` or `tests`, and the
+        /// numbers of the PRs it clashes with.
         #[arg(long, value_name = "URL")]
         report_url: Option<String>,
         /// Write one entry to the audit log for each PR that lands or is sent
@@ -310,6 +377,19 @@ pub enum QueueCmd {
         #[arg(long)]
         record: bool,
     },
+}
+
+/// Names the pull requests that broke a batch; none if it can't tell.
+type Culprits = fn(&FailedBatch<'_>) -> yonk_core::queue::Result<Vec<engine::Blamed>>;
+
+static CULPRITS: OnceLock<Culprits> = OnceLock::new();
+
+/// For a program with extensions: `yonk queue run` asks `culprits` who broke a
+/// batch whose tests failed, and sends those back. When it names nobody, and
+/// without it, the batch is split in halves. Call it before
+/// [`start`](crate::start); the first call wins.
+pub fn blame_with(culprits: Culprits) {
+    let _ = CULPRITS.set(culprits);
 }
 
 pub fn run(args: QueueArgs) -> Result<ExitCode> {
@@ -355,7 +435,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             let touches = git::touches(&git, &tip, &head)?;
             let n = touches.len();
             let why = state::enqueue_message(pr, by.as_deref());
-            update(&git, remote, &why, |s| {
+            let paused = update_paused(&git, remote, &why, |s| {
                 let entry = Entry {
                     pr,
                     head: head.clone(),
@@ -378,6 +458,9 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             }
             let urgent = if front { ", urgent" } else { "" };
             println!("queued #{pr} at {} ({n} touches){urgent}", short(&head));
+            if let Some(pause) = paused {
+                println!("{}", pause::describe_for(&pause, pr, &head));
+            }
             Ok(ExitCode::SUCCESS)
         }
         QueueCmd::Dequeue { pr } => {
@@ -393,6 +476,8 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 Ok(ExitCode::from(1))
             }
         }
+        QueueCmd::Pause(ref args) => pause::pause(&git, remote, args),
+        QueueCmd::Resume { ref by } => pause::resume(&git, remote, by.as_deref()),
         QueueCmd::Status { pr, mine, json } => {
             if mine {
                 return mine::run(&git, remote, json);
@@ -409,18 +494,31 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                         backend(None, false).and_then(|mut b| Ok(engine::Backend::tip(&mut b)?));
                     tip.map_or(true, |tip| tip == main.commit)
                 });
+            // Likewise. Without queued PRs nothing waits.
+            let outage = stored
+                .commit
+                .as_deref()
+                .filter(|_| !stored.state.entries.is_empty())
+                .and_then(|at| state::last_outage(&git, at).ok().flatten());
+            let outage = outage.as_ref();
             if let Some(pr) = pr {
-                return pr_status(&git, &stored, broken.as_ref(), pr, json);
+                return pr_status(&git, &stored, broken.as_ref(), outage, pr, json);
             }
             if json {
-                let v = status_json(&stored.state, broken.as_ref());
+                let v = status_json(&stored, broken.as_ref(), outage);
                 let v = crate::json_out::stamp("queue-status", v);
                 println!("{}", serde_json::to_string_pretty(&v)?);
             } else {
+                if let Some(pause) = &stored.pause {
+                    println!("{}", pause::describe(pause));
+                }
                 if let Some(main) = &broken {
                     println!("{}", describe_broken(main));
                 }
-                let next = stored.state.next_batch(8);
+                if let Some(outage) = outage {
+                    println!("{}", outage::describe(outage));
+                }
+                let next = pause::next_batch(&stored);
                 println!(
                     "{} queued; next batch: {next:?}",
                     stored.state.entries.len()
@@ -445,6 +543,9 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                         Some(ActorKind::Agent) | None => "",
                     };
                     println!("  #{} {} {urgent}{actor}{touches}", e.pr, short(&e.head));
+                }
+                for w in stored_waiting(&git, &stored) {
+                    println!("  #{} waits: {}", w.pr, w.reason);
                 }
                 // Only a note: never fail `status` over it.
                 let flaky = stored
@@ -483,11 +584,26 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             watch_only,
             method,
             ci_changes,
+            ref reviews,
+            ref verify_cmd,
             ref fix_command,
             fix_timeout,
             ref report_url,
             record,
         } => {
+            // First of all, so that no command started below inherits it.
+            let token = std::env::var(VERIFY_TOKEN);
+            std::env::remove_var(VERIFY_TOKEN);
+            let verify = match verify_cmd {
+                Some(cmd) if cmd.trim().is_empty() => {
+                    bail!("`--verify-cmd` is blank; leave it out to trust the queue")
+                }
+                Some(cmd) => {
+                    let token = token.ok().map(|token| (VERIFY_TOKEN.to_string(), token));
+                    Some(Verify::new(cmd, token.into_iter().collect()))
+                }
+                None => None,
+            };
             let steps = if once { 1 } else { max_steps };
             let parallel = usize::try_from(parallel).unwrap_or(usize::MAX);
             // A trial is serial, and so is a single step.
@@ -529,6 +645,10 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     .context("installing the Ctrl-C handler")?;
                 real.inner.slots = Slots::new(parallel).stop_on(Arc::clone(&interrupted));
             }
+            if let Some(culprits) = CULPRITS.get() {
+                let slots = std::mem::take(&mut real.inner.slots);
+                real.inner.slots = slots.blame_with(Box::new(culprits));
+            }
             let record = (record && !watch_only).then(Record::new);
             if let Some(record) = &record {
                 let check = real.inner.strict_check.take();
@@ -537,15 +657,24 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             // The policy is outside the trial, so that it reads the tip the
             // trial would have moved main to.
             let actors = Actors::default();
+            // Read before any code of a PR runs, which could change the file.
+            let reviews = reviews.as_deref().map(read_reviews);
+            let reviews = reviews.as_ref();
             let mut backend: Box<dyn engine::Backend + '_> = match (watch_only, &record) {
-                (true, _) => Box::new(PolicyBackend::new(
-                    watch::WatchBackend::new(real, &git)?,
-                    actors.clone(),
-                )),
-                (false, None) => Box::new(PolicyBackend::new(real, actors.clone())),
+                (true, _) => {
+                    let trial = watch::WatchBackend::new(real, &git)?;
+                    let trial = VerifyBackend::new(trial, verify.clone());
+                    Box::new(judged(trial, &actors, reviews))
+                }
+                (false, None) => {
+                    let verified = VerifyBackend::new(real, verify.clone());
+                    Box::new(judged(verified, &actors, reviews))
+                }
                 (false, Some(record)) => {
                     let recorded = RecordBackend::new(real, record.clone());
-                    let policed = PolicyBackend::new(recorded, actors.clone());
+                    // Around it: recording pushes main itself.
+                    let verified = VerifyBackend::new(recorded, verify.clone());
+                    let policed = judged(verified, &actors, reviews);
                     Box::new(policed.note_rules(record.applied()))
                 }
             };
@@ -554,8 +683,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             let mut sender = report_url
                 .as_deref()
                 .filter(|url| !url.is_empty())
-                .and_then(send::Sender::new)
-                .filter(|_| !watch_only);
+                .and_then(|url| send::Sender::new(url, watch_only));
             if let Some(sender) = &sender {
                 backend = sender.watch(backend);
             }
@@ -579,24 +707,57 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 Some(id) => with_quick_passes(why, id, watch),
                 None => why,
             };
+            let mut waiter = outage::Waiter::new(&git, remote, watch_only, &interrupted)?;
             let mut watch = MainWatch::default();
-            let mut out_of_steps = true;
+            let (mut out_of_steps, mut gave_up) = (true, false);
             // A trial's queue, changed in memory only.
             let mut trial: Option<state::Stored> = None;
             let mut train = train_mode.then(|| Train::limited(steps));
             let (mut taken, mut first) = (0, true);
+            let mut noted = Vec::new();
+            let mut paused = None;
             loop {
+                // What the last step found, before the queue is loaded again.
+                note_waiting(&git, remote, watch_only, &backend.waiting(), &mut noted);
                 let done = match &train {
                     Some(train) => train.is_done(),
-                    None => taken == steps,
+                    None => taken >= steps,
                 };
-                if done || interrupted.load(Ordering::SeqCst) {
+                // Sending back who broke the last batch is part of its step.
+                if (done && !watch.sends_back()) || interrupted.load(Ordering::SeqCst) {
                     break;
                 }
                 taken += 1;
                 let stored = match trial.take() {
                     Some(stored) => stored,
-                    None => state::load(&git, remote)?,
+                    None => match state::load(&git, remote) {
+                        Ok(stored) => stored,
+                        // The queue is on the server that is down.
+                        Err(e) if waiter.going_on() => {
+                            taken -= 1;
+                            let e = anyhow::Error::from(e);
+                            if waiter.again(&format!("the queue can't be read: {e:#}"), &[]) {
+                                continue;
+                            }
+                            gave_up = true;
+                            break;
+                        }
+                        Err(e) => return Err(e.into()),
+                    },
+                };
+                let mut sizes_now = None;
+                if let Some(pause) = stored.pause.as_ref().filter(|p| p.drain.is_none()) {
+                    // Only the batch that would land next may end its test.
+                    let ending = |train: &mut Train| train.finish_head(&mut *backend);
+                    if !train.as_mut().is_some_and(ending) {
+                        paused = Some(pause.clone());
+                        break;
+                    }
+                    sizes_now = Some(Sizes { batch: 1, train: 1 });
+                }
+                let left_out = match &stored.pause {
+                    Some(pause) => pause.waiting(&stored.state),
+                    None => Vec::new(),
                 };
                 if std::mem::take(&mut first) {
                     let at = stored.commit.as_deref();
@@ -605,7 +766,16 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     let same_tests =
                         |hold: &state::Hold| tests_id().is_ok_and(|id| id == hold.tests);
                     if let Some(hold) = hold.filter(same_tests) {
-                        watch = MainWatch::resume(hold.main, hold.held, &stored.state);
+                        // One that waits is not left to try: with the others
+                        // held, the run must start over.
+                        let mut to_try = stored.state.clone();
+                        for waiting in stored_waiting(&git, &stored) {
+                            to_try.remove(waiting.pr);
+                        }
+                        for (pr, _) in &left_out {
+                            to_try.remove(*pr);
+                        }
+                        watch = MainWatch::resume(hold.main, hold.held, &to_try);
                     }
                     // Likewise.
                     let passes = at
@@ -615,6 +785,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                         watch.remember_quick(&main, &heads);
                     }
                 }
+                watch.leave_out(left_out);
                 let mut state = stored.state.clone();
                 // Before either way of stepping: it may judge a PR.
                 actors.set(&state.actors);
@@ -629,6 +800,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                         train: parallel,
                     },
                 };
+                let sizes = sizes_now.unwrap_or(sizes);
                 let stepped = match &mut train {
                     Some(train) => {
                         if let Some(sender) = &sender {
@@ -644,7 +816,8 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                         }
                     }
                     None => {
-                        if let Some(sender) = &mut sender {
+                        // Who is sent back now is of the batch before.
+                        if let Some(sender) = sender.as_mut().filter(|_| !watch.sends_back()) {
                             sender.start();
                         }
                         engine::step_reported(
@@ -676,7 +849,36 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 if let (Err(_), Some(sender)) = (&stepped, &sender) {
                     sender.error();
                 }
-                let (progress, mut report) = stepped?;
+                let (progress, mut report) = match stepped {
+                    Ok(stepped) => stepped,
+                    // No verdict: the state is as it was, and so is a trial's.
+                    Err(Error::Untested { reason, prs }) => {
+                        taken -= 1;
+                        if !waiter.again(&reason, &prs) {
+                            gave_up = true;
+                            break;
+                        }
+                        if watch_only {
+                            trial = Some(stored);
+                        }
+                        continue;
+                    }
+                    // Set during the test. While the queue drains, only this
+                    // batch may not land: go on with the others.
+                    Err(Error::Paused(pause)) if pause.drain.is_some() => {
+                        watch::say(
+                            watch_only,
+                            &format!("not landed: {}", pause::describe(&pause)),
+                        );
+                        continue;
+                    }
+                    Err(Error::Paused(pause)) => {
+                        paused = Some(*pause);
+                        break;
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+                waiter.over();
                 let Outcome { step, flaky } = match progress {
                     Progress::Done(outcome) => outcome,
                     Progress::Held { ref main, .. } | Progress::Stopped(ref main) => {
@@ -691,6 +893,10 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                         };
                         watch::say(watch_only, &line);
                         if watch_only {
+                            if let (Progress::Held { pr, .. }, Some(sender)) = (&progress, &sender)
+                            {
+                                sender.held(*pr);
+                            }
                             if matches!(progress, Progress::Stopped(_)) {
                                 out_of_steps = false;
                                 break;
@@ -698,6 +904,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                             trial = Some(state::Stored {
                                 state,
                                 commit: stored.commit,
+                                pause: stored.pause,
                             });
                             continue;
                         }
@@ -726,8 +933,29 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 }
                 let note = flaky.as_ref().map(|f| flaky_note(&f.reason));
                 let line = watch_only.then(|| watch::would(&step)).flatten();
-                let line = line.unwrap_or_else(|| describe_step(&step));
+                let waiting = match step {
+                    Step::Idle => backend.waiting(),
+                    _ => Vec::new(),
+                };
+                let still = match (&step, &stored.pause) {
+                    // Also those that wait for the resume.
+                    (Step::Idle, Some(_)) => state.entries.len(),
+                    _ => waiting.len(),
+                };
+                let called_off = verify.as_ref().is_some_and(Verify::called_off);
+                let line = line.unwrap_or_else(|| match still {
+                    0 if step == Step::MainMoved && called_off => {
+                        "a pull request changed before landing; rebuilding".into()
+                    }
+                    0 => describe_step(&step),
+                    1 => "1 pull request still queued, waiting".into(),
+                    n => format!("{n} pull requests still queued, waiting"),
+                });
+                note_waiting(&git, remote, watch_only, &waiting, &mut noted);
                 watch::say(watch_only, &(line + &note.unwrap_or_default()));
+                if let (Step::Idle, Some(pause)) = (&step, &stored.pause) {
+                    watch::say(watch_only, &pause::describe(pause));
+                }
                 // With `send-back`, nothing that lands changed any.
                 let ci_notes = match (&step, ci_changes) {
                     (Step::Landed { prs, commit, base }, CiChanges::Allow) => {
@@ -739,6 +967,9 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     watch::say(watch_only, &format!("#{pr}: {note}"));
                 }
                 if watch_only {
+                    if let Some(sender) = &sender {
+                        sender.step(&step, report.as_ref());
+                    }
                     if step == Step::Idle {
                         out_of_steps = false;
                         break;
@@ -746,6 +977,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     trial = Some(state::Stored {
                         state,
                         commit: stored.commit,
+                        pause: stored.pause,
                     });
                     continue;
                 }
@@ -756,13 +988,11 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     }
                     (Step::MainMoved, _) => {
                         if let Some(sender) = &sender {
-                            sender.step(&step);
+                            sender.step(&step, None);
                         }
                         continue;
                     }
-                    (Step::Landed { commit, .. }, Some(f)) => {
-                        state::flaky_message(commit, &f.reason)
-                    }
+                    (Step::Landed { commit, .. }, Some(f)) => state::flaky_message(commit, f),
                     // Clears a hold recorded for this same commit, unless PRs
                     // are held on it now.
                     (Step::Ejected { .. }, _) => {
@@ -788,7 +1018,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     .or_else(|_| save_again(&git, remote, &why, &step, report));
                 // Even if the queue could not be saved: main may have moved.
                 if let Some(sender) = &sender {
-                    sender.step(&step);
+                    sender.step(&step, report);
                 }
                 let saved = saved?;
                 // Before a repair queues it again.
@@ -822,9 +1052,23 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             if let Some(train) = &mut train {
                 train.cancel(&mut *backend);
             }
+            let waiting = backend.waiting();
+            note_waiting(&git, remote, watch_only, &waiting, &mut noted);
+            if let (Some(reviews), false) = (reviews, watch_only) {
+                if let Err(e) = note_approved(&git, remote, reviews, &waiting) {
+                    eprintln!("yonk: warning: can't save which PRs are approved: {e:#}");
+                }
+            }
             if interrupted.load(Ordering::SeqCst) {
                 eprintln!("yonk: interrupted; the test commands were stopped");
                 return Ok(ExitCode::from(INTERRUPTED));
+            }
+            if gave_up {
+                return Ok(ExitCode::from(UNTESTED));
+            }
+            if let Some(pause) = paused {
+                watch::say(watch_only, &pause::describe(&pause));
+                return Ok(ExitCode::SUCCESS);
             }
             if out_of_steps {
                 // Loaded again: a PR may have been queued during the last step.
@@ -849,6 +1093,100 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             })
         }
     }
+}
+
+/// `inner`, under the policy.
+fn judged<B: GitQueue>(inner: B, actors: &Actors, reviews: Option<&Reviews>) -> PolicyBackend<B> {
+    let backend = PolicyBackend::new(inner, actors.clone());
+    match reviews {
+        Some(reviews) => backend.with_reviews(reviews.clone()),
+        None => backend,
+    }
+}
+
+/// The answers in the file `path`. Without it nothing is approved, and the PRs
+/// that need that wait.
+fn read_reviews(path: &Path) -> Reviews {
+    let text = std::fs::read(path).unwrap_or_else(|e| {
+        eprintln!(
+            "yonk: warning: can't read the reviews in {}: {e}",
+            path.display()
+        );
+        Vec::new()
+    });
+    Reviews::parse(&String::from_utf8_lossy(&text))
+}
+
+/// Say which PRs wait, and save it for `status`, if it is new since `noted`.
+/// They stay queued either way, so a failure to save is only a warning.
+fn note_waiting(
+    git: &Git,
+    remote: Option<&str>,
+    trial: bool,
+    waiting: &[Waiting],
+    noted: &mut Vec<Waiting>,
+) {
+    let new = waiting.iter().filter(|w| !noted.contains(w));
+    let mut new: Vec<Waiting> = new.cloned().collect();
+    if new.is_empty() {
+        return;
+    }
+    let waits = if trial { "would wait" } else { "waits" };
+    for w in &new {
+        watch::say(trial, &format!("#{} {waits}: {}", w.pr, w.reason));
+    }
+    noted.extend(new.iter().cloned());
+    if trial {
+        return;
+    }
+    let saved = state::load(git, remote)
+        .map_err(anyhow::Error::from)
+        .and_then(|stored| {
+            // Most runs find what the last one did.
+            let known = stored_waiting(git, &stored);
+            new.retain(|w| !known.contains(w));
+            if new.is_empty() {
+                return Ok(());
+            }
+            update(git, remote, &state::wait_message(&new, &[]), |_| {})
+        });
+    if let Err(e) = saved {
+        eprintln!("yonk: warning: can't save which PRs wait: {e:#}");
+    }
+}
+
+/// Take back what earlier runs saved about PRs that `reviews` has an approval
+/// for and that are still queued, such as while main is broken.
+fn note_approved(
+    git: &Git,
+    remote: Option<&str>,
+    reviews: &Reviews,
+    waiting: &[Waiting],
+) -> Result<()> {
+    let stored = state::load(git, remote)?;
+    let known = stored_waiting(git, &stored);
+    let approved = |w: &&Waiting| {
+        let entry = stored.state.entries.iter().find(|e| e.pr == w.pr);
+        entry.is_some_and(|e| reviews.missing(e).is_none())
+            && !waiting.iter().any(|now| now.pr == w.pr)
+    };
+    let done: Vec<(u64, String)> = known
+        .iter()
+        .filter(approved)
+        .map(|w| (w.pr, w.head.clone()))
+        .collect();
+    if done.is_empty() {
+        return Ok(());
+    }
+    update(git, remote, &state::wait_message(&[], &done), |_| {})
+}
+
+/// The queued PRs that waited when a run looked at them last. Only a note:
+/// none if it can't be read.
+fn stored_waiting(git: &Git, stored: &state::Stored) -> Vec<Waiting> {
+    let at = stored.commit.as_deref();
+    at.and_then(|at| state::waiting(git, at, &stored.state).ok())
+        .unwrap_or_default()
 }
 
 /// The Git hash of `text`, to name a command by one word.
@@ -888,13 +1226,22 @@ fn last_quick_passes(git: &Git, at: &str, id: &str) -> Option<(String, Vec<Strin
 }
 
 /// What `yonk queue status --json` prints, with or without `--pr`.
-fn status_json(state: &engine::State, broken: Option<&BrokenMain>) -> serde_json::Value {
-    let mut v = state::to_json(state);
+fn status_json(
+    stored: &state::Stored,
+    broken: Option<&BrokenMain>,
+    outage: Option<&state::Outage>,
+) -> serde_json::Value {
+    let mut v = state::to_json(&stored.state);
     // The stored version only warns older yonks; this document's stays 1.
     v["version"] = json!(1);
-    v["next_batch"] = json!(state.next_batch(8));
+    v["next_batch"] = json!(pause::next_batch(stored));
+    v["pause"] = json!(stored.pause.as_ref().map(pause::to_json));
     v["main_broken"] = match broken {
         Some(BrokenMain { commit, reason }) => json!({"commit": commit, "reason": reason}),
+        None => json!(null),
+    };
+    v["outage"] = match outage {
+        Some(outage) => json!({"since": outage.since, "reason": outage.reason}),
         None => json!(null),
     };
     v
@@ -905,6 +1252,7 @@ fn pr_status(
     git: &Git,
     stored: &state::Stored,
     broken: Option<&BrokenMain>,
+    outage: Option<&state::Outage>,
     pr: u64,
     json: bool,
 ) -> Result<ExitCode> {
@@ -930,6 +1278,7 @@ fn pr_status(
         .as_deref()
         .and_then(|at| state::last_repair(git, at, pr).ok().flatten());
     // Likewise.
+    let waiting = stored_waiting(git, stored).into_iter().find(|w| w.pr == pr);
     let ci_note = match (entry, event.map(|at| &state.log[at]), &stored.commit) {
         (None, Some(Event::Landed { commit, .. }), Some(at)) => {
             state::ci_note(git, at, pr, commit).ok().flatten()
@@ -940,9 +1289,12 @@ fn pr_status(
         bail!("#{pr} is not queued, and no recent queue event names it");
     }
     if json {
-        let mut v = pr_json(state, broken, pr, event, failure);
+        let mut v = pr_json(stored, broken, outage, pr, event, failure);
         if let Some(repair) = repair {
             v["pr_status"]["repair"] = json!(repair);
+        }
+        if let Some(waiting) = waiting {
+            v["pr_status"]["waiting"] = json!(waiting.reason);
         }
         println!("{}", serde_json::to_string_pretty(&v)?);
         return Ok(ExitCode::SUCCESS);
@@ -953,13 +1305,23 @@ fn pr_status(
             false => "",
         };
         println!("#{pr} is queued at {}{urgent}", short(&entry.head));
+        if let Some(pause) = &stored.pause {
+            println!("{}", pause::pr_line(pause, entry));
+        }
         if let Some(main) = broken {
             println!("{}", describe_broken(main));
+        }
+        // One that waits for an approval doesn't wait for CI.
+        if let (Some(outage), None) = (outage, &waiting) {
+            println!("{}", outage::describe(outage));
         }
     } else if let Some(at) = event {
         println!("{}", describe(&state.log[at]));
     }
-    // Before the report: the Action's comment reads both up to the first blank line.
+    // Before the report: the Action's comment reads these up to the first blank line.
+    if let Some(waiting) = waiting {
+        println!("Waiting: {}", waiting.reason);
+    }
     if let Some(note) = ci_note {
         println!("{note}");
     }
@@ -978,17 +1340,18 @@ fn pr_status(
 /// The document of `yonk queue status --pr N --json`. `event` is the index of
 /// the PR's last event in the log.
 fn pr_json(
-    state: &engine::State,
+    stored: &state::Stored,
     broken: Option<&BrokenMain>,
+    outage: Option<&state::Outage>,
     pr: u64,
     event: Option<usize>,
     failure: Option<state::Failure>,
 ) -> serde_json::Value {
-    let mut v = status_json(state, broken);
+    let mut v = status_json(stored, broken, outage);
     let event = event.map(|at| v["log"][at].clone());
     v["pr_status"] = json!({
         "pr": pr,
-        "queued": state.entries.iter().any(|e| e.pr == pr),
+        "queued": stored.state.entries.iter().any(|e| e.pr == pr),
         "event": event,
         "failure": failure.map(|f| f.report),
     });
@@ -1010,7 +1373,7 @@ fn status_value(git: &Git, remote: &str, pr: u64, tip: &str) -> Result<serde_jso
     });
     let failures = at.and_then(|at| state::load_failures(git, at).ok());
     let failure = failures.and_then(|f| f.into_iter().rfind(|f| f.pr == pr));
-    Ok(pr_json(&stored.state, broken.as_ref(), pr, event, failure))
+    Ok(pr_json(&stored, broken.as_ref(), None, pr, event, failure))
 }
 
 /// The function each rejection by [`semantic_check`] is about, by its reason:
@@ -1126,15 +1489,25 @@ fn update(
     git: &Git,
     remote: Option<&str>,
     why: &str,
-    mut change: impl FnMut(&mut engine::State),
+    change: impl FnMut(&mut engine::State),
 ) -> Result<()> {
+    update_paused(git, remote, why, change).map(|_| ())
+}
+
+/// [`update`], and the pause that the queue is in.
+fn update_paused(
+    git: &Git,
+    remote: Option<&str>,
+    why: &str,
+    mut change: impl FnMut(&mut engine::State),
+) -> Result<Option<Pause>> {
     let mut last = None;
     for _ in 0..5 {
         let stored = state::load(git, remote)?;
         let mut state = stored.state;
         change(&mut state);
         match state::save(git, remote, stored.commit.as_deref(), &state, why) {
-            Ok(_) => return Ok(()),
+            Ok(_) => return Ok(stored.pause),
             Err(e) => last = Some(e.into()),
         }
     }
@@ -1142,7 +1515,8 @@ fn update(
 }
 
 fn short(id: &str) -> &str {
-    &id[..id.len().min(10)]
+    // Not a slice: a forged head can hold any text.
+    id.get(..10).unwrap_or(id)
 }
 
 fn flaky_note(reason: &str) -> String {
@@ -1189,4 +1563,135 @@ fn describe_stop(steps: usize, left: &[Entry]) -> String {
         prs.len(),
         prs.join(" ")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    use crate::test_support::TempDir;
+
+    /// The queue that [`culprits`] pauses when it blames PR 912.
+    static TO_PAUSE: OnceLock<PathBuf> = OnceLock::new();
+
+    /// Knows only PRs 902 and 912, so that no other test in this process is
+    /// affected.
+    fn culprits(failed: &FailedBatch<'_>) -> yonk_core::queue::Result<Vec<engine::Blamed>> {
+        if failed.batch.iter().any(|e| e.pr == 912) {
+            queue(TO_PAUSE.get().unwrap(), &["pause", "--reason", "freeze"]);
+        }
+        let guilty = failed.batch.iter().filter(|e| [902, 912].contains(&e.pr));
+        let blamed = guilty.map(|e| {
+            let mut report = Report::new(Stage::Tests);
+            report.set_log(&failed.log().unwrap_or_default());
+            engine::Blamed {
+                pr: e.pr,
+                reason: "it broke the batch".into(),
+                report,
+            }
+        });
+        Ok(blamed.collect())
+    }
+
+    /// `yonk queue` in this process, on the queue of the repository `repo`.
+    #[track_caller]
+    fn queue(repo: &Path, args: &[&str]) {
+        let argv = ["yonk", "queue", "-C", repo.to_str().unwrap()]
+            .into_iter()
+            .chain(args.iter().copied());
+        let cli = crate::Cli::try_parse_from(argv).unwrap();
+        let crate::Cmd::Queue(args) = cli.command else {
+            panic!("not a queue command");
+        };
+        assert_eq!(run(args).unwrap(), ExitCode::SUCCESS);
+    }
+
+    /// A repository with `prs` queued; each adds a file named like itself.
+    fn queue_of(name: &str, prs: &[&str]) -> (TempDir, Git) {
+        let dir = TempDir::new(name);
+        let git = Git {
+            repo: dir.path().to_path_buf(),
+        };
+        git.run(&["init", "-q", "-b", "main"]).unwrap();
+        git.run(&["commit", "-q", "--allow-empty", "-m", "init"])
+            .unwrap();
+        for pr in prs {
+            git.run(&["checkout", "-q", "--detach", "main"]).unwrap();
+            std::fs::write(dir.path().join(pr), "x\n").unwrap();
+            git.run(&["add", "-A"]).unwrap();
+            git.run(&["commit", "-q", "-m", pr]).unwrap();
+            queue(dir.path(), &["enqueue", "--pr", pr, "--head", "HEAD"]);
+        }
+        (dir, git)
+    }
+
+    /// The function a program gave to [`blame_with`] is asked by `queue run`,
+    /// and `--once` also sends back whom it names.
+    #[test]
+    fn a_program_can_name_who_broke_the_batch() {
+        blame_with(culprits);
+        let (dir, git) = queue_of("queue-blame-with", &["901", "902", "903"]);
+        let step = ["run", "--once", "--test-cmd", "echo ran; [ ! -e 902 ]"];
+
+        queue(dir.path(), &step);
+        let stored = state::load(&git, None).unwrap();
+        assert_eq!(stored.state.splits, [[901, 903]]);
+        assert_eq!(
+            stored.state.log,
+            [Event::Ejected {
+                pr: 902,
+                reason: "it broke the batch".into()
+            }]
+        );
+        let failures = state::load_failures(&git, &stored.commit.unwrap()).unwrap();
+        assert_eq!(failures.len(), 1);
+
+        queue(dir.path(), &step);
+        let state = state::load(&git, None).unwrap().state;
+        assert!(state.entries.is_empty());
+        assert!(matches!(&state.log[1], Event::Landed { prs, .. } if *prs == [901, 903]));
+    }
+
+    /// A pause after the batch was split by blame, before the blamed PR was
+    /// sent back: the run stops there. Who was blamed is forgotten, so after
+    /// the resume each part is tested again.
+    #[test]
+    fn a_pause_between_the_blame_and_the_send_back_stops_the_run() {
+        blame_with(culprits);
+        let (dir, git) = queue_of("queue-blame-pause", &["911", "912", "913"]);
+        TO_PAUSE.set(dir.path().to_path_buf()).unwrap();
+        let runs = dir.path().join(".git/runs");
+        let test = format!(
+            "echo \"${{YONK_QUEUE_PRS:-main}}\" >> '{}'; [ ! -e 912 ]",
+            runs.display()
+        );
+        let run = ["run", "--retries", "0", "--test-cmd", &test];
+        let main = git.run(&["rev-parse", "main"]).unwrap();
+        let tested = || {
+            let log = std::fs::read_to_string(&runs).unwrap();
+            std::fs::remove_file(&runs).unwrap();
+            log
+        };
+
+        queue(dir.path(), &run);
+        assert_eq!(tested(), "911 912 913\nmain\n");
+        let stored = state::load(&git, None).unwrap();
+        assert!(stored.pause.is_some());
+        let queued: Vec<u64> = stored.state.entries.iter().map(|e| e.pr).collect();
+        assert_eq!(queued, [911, 912, 913]);
+        assert_eq!(stored.state.splits, [vec![911, 913], vec![912]]);
+        assert_eq!(stored.state.log, []);
+        assert_eq!(git.run(&["rev-parse", "main"]).unwrap(), main);
+
+        queue(dir.path(), &["resume"]);
+        queue(dir.path(), &run);
+        let state = state::load(&git, None).unwrap().state;
+        assert!(state.entries.is_empty());
+        assert!(matches!(&state.log[0], Event::Landed { prs, .. } if *prs == [911, 913]));
+        assert!(matches!(&state.log[1], Event::Ejected { pr: 912, reason }
+            if reason != "it broke the batch"));
+        assert_eq!(state.log.len(), 2);
+        assert_eq!(tested(), "911 913\n912\nmain\n");
+    }
 }

@@ -5,8 +5,9 @@ name: setup-action test
 # exactly as release.yml does (yonk-<target>.tar.gz or .zip plus SHA256SUMS)
 # and points the action at those local assets with `download-url`. It checks
 # `yonk --version`, `yonk setup` (setup-driver) and that a tampered checksum
-# fails the action. When the repository has a v* tag it also installs the real
-# `latest` release through the cache path.
+# fails the action. When the repository has a v* tag it also installs that
+# release for real through the cache path: `latest`, or the newest beta while
+# there is no stable release (`latest` skips betas).
 
 on:
   pull_request:
@@ -121,22 +122,25 @@ jobs:
       - name: Is there a release yet?
         id: release
         run: |
-          if git ls-remote --exit-code --tags origin 'refs/tags/v[0-9]*' >/dev/null; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          tags=$(git ls-remote --refs --tags --sort=version:refname origin 'refs/tags/v[0-9]*' | sed 's|.*refs/tags/||')
+          if grep -qv -- - <<<"${tags:--}"; then
+            version=latest
           else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "No v* tag yet; skipping the real-release install."
+            version=$(sed -n '/-beta/p' <<<"$tags" | tail -n1)
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "real release to install: ${version:-none yet, skipped}"
 
-      - name: Run the action (latest release)
+      - name: Run the action (newest real release)
         id: latest
-        if: steps.release.outputs.exists == 'true'
+        if: steps.release.outputs.version != ''
         uses: ./setup-action
         with:
-          version: latest
+          version: ${{ steps.release.outputs.version }}
 
       - name: Check the released yonk --version
-        if: steps.release.outputs.exists == 'true'
+        if: steps.release.outputs.version != ''
         env:
           BIN: ${{ steps.latest.outputs.path }}
           GOT: ${{ steps.latest.outputs.version }}

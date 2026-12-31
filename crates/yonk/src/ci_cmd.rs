@@ -15,6 +15,10 @@
 //! | `run`    | a shell command from the config                               |
 //! | `queue`  | lands the change on main through the merge queue              |
 //!
+//! The queue step also builds and lands what others queued before the change.
+//! Like `yonk queue run`, it judges every pull request by main's
+//! `.yonk/policy.json`, with or without a `policy` step in the pipeline.
+//!
 //! `run` takes the steps from the config on main's tip, not the working
 //! tree's, so a change cannot remove or loosen its own gates. The working
 //! tree's config only says where main is; it runs as a whole when main has
@@ -42,6 +46,7 @@ use yonk_core::claims::{self, Board, Intent, Target};
 use yonk_core::policy::{Action, ActorKind, Policy, Request};
 use yonk_core::queue::engine::{self, Backend as _, Entry, Step as QueueStep};
 use yonk_core::queue::git::{self as qgit, Git, GitBackend};
+use yonk_core::queue::policy::{Actors, PolicyBackend};
 use yonk_core::queue::state;
 
 use crate::env_cmd::{Ctx as EnvCtx, DockerCli, DownArgs, UpArgs};
@@ -147,7 +152,7 @@ pub struct RunArgs {
     /// Agent id for claims (default: $YONK_AGENT_ID, else $YONK_AGENT, else the worktree path and this clone's id).
     #[arg(long)]
     pub agent: Option<String>,
-    /// Who made the change, for the policy step.
+    /// Who made the change, for the policy and queue steps.
     #[arg(long, value_enum, default_value_t = Actor::Agent)]
     pub actor: Actor,
     /// Fail the check step on any finding, a function both sides edited included.
@@ -889,7 +894,10 @@ impl QueueStepImpl<'_> {
             repo: c.root.clone(),
         };
         let remote = config.remote.as_deref();
-        let mut backend = queue_backend(&git, config)?;
+        // No reviews: nothing here can read an approval, so a change that a
+        // `review` rule matches is sent back, as in a plain `yonk queue run`.
+        let actors = Actors::default();
+        let mut backend = PolicyBackend::new(queue_backend(&git, config)?, actors.clone());
         let tip = backend.tip()?;
         if is_on(&git, &c.head, &tip) {
             return Ok(Outcome::Passed);
@@ -905,12 +913,15 @@ impl QueueStepImpl<'_> {
                 head: c.head.clone(),
                 touches: touches.clone(),
             });
+            if c.actor != ActorKind::Agent {
+                s.actors.insert(id, c.actor);
+            }
         })?;
         eprintln!("yonk ci: queue: queued #{id}");
 
         // No early return: whatever happened, only main's history says
         // whether the change landed.
-        let driven = drive(&git, remote, &mut backend, id, &c.head);
+        let driven = drive(&git, remote, &mut backend, &actors, id, &c.head);
         let landed = backend.tip().map(|tip| is_on(&git, &c.head, &tip));
         if matches!(landed, Ok(true)) {
             warn_if_checked_out(&git, config);
@@ -954,11 +965,13 @@ impl Step for QueueStepImpl<'_> {
     }
 }
 
-/// Run the queue until the entry `id` at `head` has left it.
+/// Run the queue until the entry `id` at `head` has left it. `actors` are
+/// those that `backend` judges by.
 fn drive(
     git: &Git,
     remote: Option<&str>,
-    backend: &mut GitBackend<'_>,
+    backend: &mut PolicyBackend<GitBackend<'_>>,
+    actors: &Actors,
     id: u64,
     head: &str,
 ) -> Result<()> {
@@ -968,6 +981,7 @@ fn drive(
         if !st.entries.iter().any(|e| e.pr == id && e.head == head) {
             break; // ours landed or left; don't drain the rest of the queue
         }
+        actors.set(&st.actors);
         let outcome = engine::step(&mut st, backend, MAX_BATCH)?;
         eprintln!("yonk ci: queue: {}", describe(&outcome));
         match outcome {

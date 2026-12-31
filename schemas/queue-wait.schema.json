@@ -15,6 +15,18 @@
       "description": "`landed` exits 0, `ejected` and `dequeued` (taken out without landing) exit 1, `timeout` (still queued) exits 3."
     },
     "commit": { "type": ["string", "null"], "description": "The commit on main that landed the PR; null unless `landed`." },
-    "reason": { "type": ["string", "null"], "description": "Why the PR was ejected; null unless `ejected`." }
+    "reason": { "type": ["string", "null"], "description": "Why the PR was ejected; null unless `ejected`." },
+    "pause": {
+      "type": "object",
+      "description": "Only with `timeout`, while the queue is paused: the same as `pause` in `yonk queue status --json`.",
+      "required": ["by", "since", "reason", "drain"],
+      "additionalProperties": false,
+      "properties": {
+        "by": { "type": "string" },
+        "since": { "type": "integer", "minimum": 0 },
+        "reason": { "type": "string" },
+        "drain": { "type": ["array", "null"], "items": { "type": "integer", "minimum": 0 } }
+      }
+    }
   }
 }

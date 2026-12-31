@@ -9,24 +9,33 @@
 //!
 //! One round is: [`state::load`], [`engine::step`], [`state::save`]. If the
 //! save fails because another process changed the queue, reload and
-//! [`engine::apply`] the same outcome. See [`engine`] for the invariant.
+//! [`engine::apply`] the same outcome. See [`engine`] for the invariant. While
+//! [`state::Stored::pause`] is set, start no batch; see [`pause`].
 
 pub mod audit_ref;
+pub mod blame;
 pub mod ci_files;
 pub mod engine;
 mod error;
+pub mod failing;
 pub mod fix;
 pub mod git;
 mod nothing_lost;
+pub mod outage;
+pub mod pause;
 pub mod policy;
 pub mod record;
+pub mod reviews;
 pub mod size;
 pub mod slots;
 pub mod state;
 pub mod train;
+pub mod verify;
 
 #[cfg(test)]
 mod sim;
+#[cfg(test)]
+mod sim_blame;
 #[cfg(test)]
 mod sim_train;
 

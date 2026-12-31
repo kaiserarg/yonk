@@ -45,7 +45,7 @@ required-features = ["pypi-alias"]
 [features]
 # Also build `yonk-cli`, the launcher `uvx yonk-cli` needs.
 pypi-alias = []
-# Merge C# by type and member (see yonk-core). Off until it is measured.
+# Merge C# by type and member (see yonk-core, which says why it is off).
 csharp = ["yonk-core/csharp"]
 
 [dependencies]

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::gitread::{cat_blobs, diff_raw, git, GitError, Renames, Result};
+use crate::gitread::{cat_blobs, diff_raw_and_submodules, git, GitError, Result};
 use crate::policy::Change;
 
 /// Where the policy lives in the repository.
@@ -40,9 +40,11 @@ pub fn branch_changes(repo: &Path, base: &str, head: &str) -> Result<Vec<Change>
 
 /// The changes from the commit `from` to the commit `to`: one [`Change`] per
 /// path, renames as delete plus add, with its changed entities (empty when
-/// they can't be told). Submodules are left out.
+/// they can't be told). A submodule that was added, removed or moved to another
+/// commit is a changed path without entities, also when `.gitmodules` tells
+/// `git diff` to ignore it.
 pub fn changes_between(repo: &Path, from: &str, to: &str) -> Result<Vec<Change>> {
-    let entries = diff_raw(repo, from, to, Renames::Off)?;
+    let (entries, submodules) = diff_raw_and_submodules(repo, from, to)?;
     let mut ids: Vec<&str> = entries
         .iter()
         .flat_map(|e| [e.old.as_deref(), e.new.as_deref()])
@@ -68,6 +70,10 @@ pub fn changes_between(repo: &Path, from: &str, to: &str) -> Result<Vec<Change>>
             _ => Vec::new(), // Binary or not UTF-8: entities unknown.
         };
         by_path.entry(e.path.clone()).or_default().extend(entities);
+    }
+    // A file that became a submodule, or was one, keeps the file's entities.
+    for path in submodules {
+        by_path.entry(path).or_default();
     }
     Ok(by_path
         .into_iter()

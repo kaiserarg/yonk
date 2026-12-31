@@ -12,8 +12,9 @@ keywords = ["git", "merge", "semantic-merge", "tree-sitter", "ai-agents"]
 categories = ["development-tools", "text-processing"]
 
 [features]
-# The C# language pack (parse/csharp.rs). Off until it is measured on real
-# merges: without it a `.cs` file merges by lines. Tests always have it.
+# The C# language pack (parse/csharp.rs). Off until the wrong clean merges in
+# bench/runs/20261231T030000Z-csharp-replay are fixed: without it a `.cs` file
+# merges by lines. Tests always have it.
 csharp = ["dep:tree-sitter-c-sharp"]
 
 [dependencies]

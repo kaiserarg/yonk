@@ -210,3 +210,17 @@ fn unknown_paths_and_bad_targets_are_errors() {
         assert!(!out.stderr.is_empty(), "{target}");
     }
 }
+
+/// A member may be asked for as the source spells it.
+#[test]
+fn a_quoted_member_lists_the_tests_of_its_key() {
+    let repo = Repo::new("ts");
+    let path = repo.0.join("src/math.ts");
+    let src = std::fs::read_to_string(&path).unwrap();
+    assert!(src.contains(" sum("), "{src}");
+    std::fs::write(&path, src.replacen(" sum(", " 'sum'(", 1)).unwrap();
+    for name in ["Calc.sum", "Calc.'sum'", "Calc.\"sum\"", "Calc['sum']"] {
+        let got = lines(&repo.run(&[&format!("src/math.ts::{name}")]));
+        assert_eq!(got, ["tests/calc.test.ts"], "{name}");
+    }
+}

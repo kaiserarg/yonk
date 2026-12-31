@@ -49,8 +49,12 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+
+use crate::parse::{is_ecma, member_patterns};
+use crate::Language;
 
 /// Errors from building a policy.
 #[derive(Debug, thiserror::Error)]
@@ -219,7 +223,7 @@ struct Rule {
     name: String,
     effect: Effect,
     paths: Vec<Glob>,
-    entities: Vec<Glob>,
+    entities: Vec<EntityGlob>,
     actors: Vec<ActorKind>,
     actions: Vec<Action>,
     message: Option<String>,
@@ -245,7 +249,7 @@ impl Rule {
             None => self.entities.is_empty(),
             Some(None) => true,
             Some(Some(name)) => {
-                self.entities.is_empty() || self.entities.iter().any(|g| g.matches(name))
+                self.entities.is_empty() || self.entities.iter().any(|g| g.matches(path, name))
             }
         }
     }
@@ -288,7 +292,7 @@ impl Policy {
             let entities = spec
                 .entities
                 .iter()
-                .map(|p| Glob::entity(p).map_err(bad))
+                .map(|p| EntityGlob::new(p).map_err(bad))
                 .collect::<Result<Vec<_>, _>>()?;
             rules.push(Rule {
                 name,
@@ -388,6 +392,32 @@ enum Tok {
     DoubleStar,
     /// `**/` at the start of a segment: empty, or any run ending in the separator.
     DoubleStarSlash,
+}
+
+/// A glob on entity names.
+#[derive(Debug, Clone)]
+struct EntityGlob {
+    glob: Glob,
+    /// The same with a TS/JS member spelled as its key: `C."k"` is `C.k`.
+    keyed: Vec<Glob>,
+}
+
+impl EntityGlob {
+    fn new(pattern: &str) -> Result<Self, String> {
+        Ok(EntityGlob {
+            glob: Glob::entity(pattern)?,
+            keyed: member_patterns(pattern)
+                .iter()
+                .map(|p| Glob::entity(p))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    fn matches(&self, path: &str, name: &str) -> bool {
+        let ecma = || Language::from_path(Path::new(path)).is_some_and(is_ecma);
+        self.glob.matches(name)
+            || (!self.keyed.is_empty() && ecma() && self.keyed.iter().any(|g| g.matches(name)))
+    }
 }
 
 /// A compiled glob, matched in O(pattern * text) with no backtracking.
@@ -575,6 +605,29 @@ mod tests {
                 want,
                 "{pat:?} vs {name:?}"
             );
+        }
+    }
+
+    /// A rule holds for a TS/JS member in any spelling of its name.
+    #[test]
+    fn entity_globs_on_quoted_members() {
+        for (pat, path, name, want) in [
+            ("C.'k'", "a.ts", "C.k", true),
+            ("C.\"k\"", "a.ts", "C.k", true),
+            ("*['k']", "a.js", "C.k", true),
+            ("C.\"a-*\"", "a.tsx", "C.'a-b'", true),
+            ("C.'k*'", "a.ts", "C.k1", true),
+            ("C.'k*'", "a.ts", "C.'k-1'", true),
+            ("C.'k'", "a.ts", "C.key", false),
+            ("C.'k'", "a.py", "C.k", false),
+        ] {
+            let json = format!(
+                r#"{{ "rules": [{{ "name": "r", "effect": "deny", "entities": [{}] }}] }}"#,
+                serde_json::to_string(pat).unwrap()
+            );
+            let policy = Policy::from_json(&json).unwrap();
+            let got = policy.rules[0].matches(path, Some(Some(name)));
+            assert_eq!(got, want, "{pat} vs {path}::{name}");
         }
     }
 

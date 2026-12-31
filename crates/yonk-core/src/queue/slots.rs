@@ -10,13 +10,15 @@
 //! [`Slots::stop_on`] is set: a program's answer to Ctrl-C, which these groups
 //! don't get.
 
+use std::fs::File;
 use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::engine::{Ticket, Verdict};
+use super::blame::Culprits;
+use super::engine::{Ended, Ticket, Verdict};
 use super::error::{bail, Context, Result};
 use super::git::{kill_group, log_report, outcome, TestLog, Worktree, LOG_ECHO};
 use crate::failure::Report;
@@ -31,6 +33,7 @@ pub struct Slots {
     limit: usize,
     pool: Mutex<Pool>,
     stop: Arc<AtomicBool>,
+    culprits: Option<Culprits>,
 }
 
 #[derive(Default)]
@@ -44,6 +47,26 @@ struct Pool {
     took: Vec<(Ticket, Duration)>,
     /// The logs of ended runs that were not shown yet.
     unshown: Vec<Unshown>,
+    /// The failed batches that nobody was asked about yet, oldest first.
+    failed: Vec<FailedRun>,
+}
+
+/// A batch whose full tests failed.
+pub(super) struct FailedRun {
+    candidate: String,
+    /// The time limit stopped the tests.
+    pub timed_out: bool,
+    pub log: Option<File>,
+}
+
+impl FailedRun {
+    pub fn new(candidate: &str, timed_out: bool, log: Option<&TestLog>) -> FailedRun {
+        FailedRun {
+            candidate: candidate.to_string(),
+            timed_out,
+            log: log.and_then(TestLog::reader),
+        }
+    }
 }
 
 /// A test command that runs.
@@ -62,6 +85,9 @@ pub(super) struct Run {
     pub started: Instant,
     pub timeout: Option<Duration>,
     pub want_report: bool,
+    /// Keep the log of a failure for [`Slots::take`].
+    pub keep_log: bool,
+    pub prs: Vec<u64>,
 }
 
 /// Kills the group before the fields drop, which removes the worktree.
@@ -75,8 +101,7 @@ impl Drop for Run {
 
 struct Done {
     ticket: Ticket,
-    verdict: Verdict,
-    report: Option<Report>,
+    tested: Result<(Verdict, Option<Report>)>,
 }
 
 struct Unshown {
@@ -93,6 +118,7 @@ impl Slots {
             limit,
             pool: Mutex::default(),
             stop: Arc::default(),
+            culprits: None,
         }
     }
 
@@ -101,6 +127,35 @@ impl Slots {
     pub fn stop_on(mut self, flag: Arc<AtomicBool>) -> Slots {
         self.stop = flag;
         self
+    }
+
+    /// Ask `culprits` who broke a batch of two or more PRs whose full tests
+    /// failed. Without it, such a batch is split in halves.
+    pub fn blame_with(mut self, culprits: Culprits) -> Slots {
+        self.culprits = Some(culprits);
+        self
+    }
+
+    pub(super) fn culprits(&self) -> Option<&Culprits> {
+        self.culprits.as_ref()
+    }
+
+    /// Whether to [`keep`](Slots::keep) the failed tests of this many PRs.
+    pub(super) fn keeps_log_of(&self, prs: usize) -> bool {
+        prs > 1 && self.culprits.is_some()
+    }
+
+    /// Keep a failed run until [`Slots::take`] asks for it. No more of them
+    /// than can be under way: the others were split or thrown away.
+    pub(super) fn keep(&self, run: FailedRun) {
+        self.pool().keep(run, self.limit());
+    }
+
+    /// The failed run of `candidate`. Forgets the others: what was built on it
+    /// can't land, and what it was built on has landed.
+    pub(super) fn take(&self, candidate: &str) -> Option<FailedRun> {
+        let mut failed = std::mem::take(&mut self.pool().failed).into_iter();
+        failed.find(|run| run.candidate == candidate)
     }
 
     /// Fails once the flag of [`Slots::stop_on`] is set.
@@ -139,7 +194,7 @@ impl Slots {
     /// printing anything. Call it while something else blocks, so that a time
     /// limit is still enforced.
     pub(super) fn poll(&self) -> Result<()> {
-        self.pool().poll()
+        self.pool().poll(self.limit())
     }
 
     /// Take over a started run.
@@ -156,13 +211,13 @@ impl Slots {
     }
 
     /// Wait for one run to end.
-    pub(super) fn next(&self) -> Result<(Ticket, Verdict, Option<Report>)> {
+    pub(super) fn next(&self) -> Result<Ended> {
         loop {
             let mut pause = POLL;
             self.check_stop()?;
             {
                 let mut pool = self.pool();
-                pool.poll()?;
+                pool.poll(self.limit())?;
                 pool.show();
                 // Before a result is returned, so that what the head printed
                 // until then comes before what the caller says about it.
@@ -179,7 +234,7 @@ impl Slots {
                 }
                 if !pool.done.is_empty() {
                     let done = pool.done.remove(0);
-                    return Ok((done.ticket, done.verdict, done.report));
+                    return Ok((done.ticket, done.tested));
                 }
                 if pool.running.is_empty() {
                     bail!("no test run to wait for");
@@ -207,7 +262,13 @@ impl Slots {
 }
 
 impl Pool {
-    fn poll(&mut self) -> Result<()> {
+    fn keep(&mut self, run: FailedRun, most: usize) {
+        self.failed.push(run);
+        let extra = self.failed.len().saturating_sub(most);
+        self.failed.drain(..extra);
+    }
+
+    fn poll(&mut self, limit: usize) -> Result<()> {
         let mut at = 0;
         while at < self.running.len() {
             let run = &mut self.running[at];
@@ -216,12 +277,12 @@ impl Pool {
             match status {
                 Some(status) => {
                     run.reaped = true;
-                    self.end(at, Some(status));
+                    self.end(at, Some(status), limit);
                 }
                 None if late => {
                     kill_group(&mut run.child);
                     run.reaped = true;
-                    self.end(at, None);
+                    self.end(at, None, limit);
                 }
                 None => at += 1,
             }
@@ -230,15 +291,23 @@ impl Pool {
     }
 
     /// The run at `at` ended with `status`; `None` means it timed out.
-    fn end(&mut self, at: usize, status: Option<ExitStatus>) {
+    /// At most `limit` runs go on at once.
+    fn end(&mut self, at: usize, status: Option<ExitStatus>, limit: usize) {
         let mut run = self.running.remove(at);
         let ticket = run.ticket;
         self.took.push((ticket, run.started.elapsed()));
-        let (verdict, stage) = outcome(status, false, run.timeout);
-        let report = stage.filter(|_| run.want_report).map(|stage| {
-            let text = run.log.as_ref().and_then(TestLog::text);
-            log_report(stage, text.as_deref())
+        let log = run.log.as_ref();
+        let tested = outcome(status, false, run.timeout, &run.prs, log).map(|(verdict, stage)| {
+            let report = stage.filter(|_| run.want_report).map(|stage| {
+                let text = log.and_then(TestLog::text);
+                log_report(stage, text.as_deref())
+            });
+            (verdict, report)
         });
+        if run.keep_log && matches!(tested, Ok((Verdict::Fail(_), _))) {
+            let failed = FailedRun::new(&run.candidate, status.is_none(), run.log.as_ref());
+            self.keep(failed, limit);
+        }
         if let Some(log) = run.log.take() {
             self.unshown.push(Unshown {
                 ticket,
@@ -247,11 +316,7 @@ impl Pool {
                 log,
             });
         }
-        self.done.push(Done {
-            ticket,
-            verdict,
-            report,
-        });
+        self.done.push(Done { ticket, tested });
     }
 
     /// Show the rest of the logs of the ended runs on the tip.

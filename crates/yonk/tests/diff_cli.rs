@@ -473,3 +473,28 @@ fn budgeted_view_records_the_page_printed() {
     assert!(human.status.success());
     assert_eq!(views().len(), 4);
 }
+
+/// `--entity` takes a member as the source spells it, with or without its type.
+#[test]
+fn entity_opens_a_quoted_member() {
+    let r = Repo::new("quoted");
+    let old = "class C {\n  'k'() { return 1; }\n  \"a.b\"() { return 1; }\n}\n";
+    r.write("a.ts", old);
+    r.commit("base");
+    r.write("a.ts", &old.replace('1', "2"));
+    for (names, want) in [
+        (["C.k", "C.'k'", "C[\"k\"]", "k", "'k'", "\"k\""], "C.k"),
+        (
+            ["C.'a.b'", "C.\"a.b\"", "C['a.b']", "'a.b'", "\"a.b\"", "['a.b']"],
+            "C.'a.b'",
+        ),
+    ] {
+        for name in names {
+            let text = r.yonk(&["diff", "--entity", &format!("a.ts::{name}")]);
+            let head = format!("# a.ts::{want} modified");
+            assert!(text.starts_with(&head), "{name}: {text}");
+        }
+    }
+    let out = r.run(&["diff", "--entity", "a.ts::'a'"]);
+    assert_eq!(out.status.code(), Some(1));
+}

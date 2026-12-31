@@ -338,6 +338,57 @@ fn syntax_errors_are_reported() {
     }
 }
 
+/// tree-sitter-python takes a suite without a statement as an empty block
+/// and reports no error; Python rejects it, so the merge must be told.
+#[test]
+fn python_suites_without_a_body_are_missed_errors() {
+    let missed = |src: &str| {
+        let p = parse_with_tree(Language::Python, src).unwrap();
+        missed_error(Language::Python, [&p, &p, &p])
+    };
+    let bad = [
+        "def f():\nx = 1\n",
+        "x = 1\n\n\ndef f():",
+        "def f():\n    # todo\n",
+        "async def f():\ndef g():\n    pass\n",
+        "@d\ndef f():\nx = 1\n",
+        "class A:\n\n\nx = 1\n",
+        "class A:\n    def f(self):\n\n    x = 1\n",
+        "def f():\n    def g():\n    return g\n",
+        "if x:\nelse:\n    y()\n",
+        "if x:\n    y()\nelif z:\nelse:\n    y()\n",
+        "if x:\n    y()\nelse:\n",
+        "for a in b:\nx = 1\n",
+        "while a:\nx = 1\n",
+        "with a:\nx = 1\n",
+        "try:\nexcept E:\n    pass\n",
+        "try:\n    pass\nexcept E:\nx = 1\n",
+        "try:\n    pass\nexcept* E:\nx = 1\n",
+        "try:\n    pass\nfinally:\n",
+        "match x:\n    case 1:\n    case 2:\n        pass\n",
+        "match x:\ny = 1\n",
+    ];
+    for src in bad {
+        assert!(missed(src), "{src:?}");
+    }
+    let good = [
+        "",
+        "def f(): pass\n",
+        "def f(): ...",
+        "def f():\n    \"\"\"Doc.\"\"\"\n",
+        "def f():  # a\n\n    # b\n    pass\n",
+        "def f():\n    \\\n    pass\n",
+        "class A: x = 1; y = 2\n",
+        "if x: pass\nelse: pass\n",
+        "try:\n    pass\nexcept (A, B) as e:\n    pass\nelse:\n    pass\nfinally:\n    pass\n",
+        "match x:\n    case [a, *_] if a:\n        pass\n    case _: pass\n",
+        "f = lambda: 0\nd = {1: 2}\ns = x[1:]\n",
+    ];
+    for src in good {
+        assert!(!missed(src), "{src:?}");
+    }
+}
+
 #[test]
 fn go_receivers_strip_pointers_and_type_parameters() {
     let src = "package p\n\nfunc (s *S) A() {}\nfunc (S) B() {}\nfunc (m *Map[K, V]) C() {}\n";

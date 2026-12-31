@@ -14,7 +14,7 @@ use std::process::Command;
 /// Rewrites the generated command tables (between `<!-- yonk:commands:begin -->`
 /// and `<!-- yonk:commands:end -->`) and `crates/yonk/assets/` from the CLI. The
 /// unit test it runs, `init::tests::agent_docs`, fails when they are stale.
-const REGENERATE: &str = "UPDATE_AGENT_DOCS=1 cargo test -p yonk --bin yonk agent_docs";
+const REGENERATE: &str = "UPDATE_AGENT_DOCS=1 cargo test -p yonk --lib agent_docs";
 
 fn repo_root() -> PathBuf {
     test_support::manifest_dir().join("../..")

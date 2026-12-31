@@ -141,7 +141,7 @@ fn an_enum_member_both_sides_add_is_reported_once() {
                 theirs: "  'Z' = 9,",
                 ..VALUED
             },
-            "K.'Z'",
+            "K.Z",
         ),
         (
             Case {

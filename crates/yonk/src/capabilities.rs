@@ -22,10 +22,11 @@ use std::fmt;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use clap::{Args, CommandFactory};
+use clap::Args;
 use serde_json::{json, Value};
 use yonk_core::claims::ClaimError;
 
+use crate::extend::Program;
 use crate::{json_out, Cmd};
 
 #[derive(Args, Debug)]
@@ -70,7 +71,6 @@ pub struct CommandSpec {
     /// Exit codes and their meaning, ascending.
     pub exit_codes: &'static [(u8, &'static str)],
     /// A minimal valid command line (after `yonk`), for the tests.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub example: &'static [&'static str],
 }
 
@@ -506,6 +506,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         example: &["queue", "dequeue", "--pr", "1"],
     },
     CommandSpec {
+        name: "queue pause",
+        writes: "the queue ref refs/yonk/queue (and the remote's, with --remote)",
+        dry_run: DryRun::Refused,
+        dry_run_note: "refused: `yonk queue status` shows the queue without changing it",
+        exit_codes: &[OK, ERR],
+        example: &["queue", "pause", "--reason", "release freeze"],
+    },
+    CommandSpec {
+        name: "queue resume",
+        writes: "the queue ref refs/yonk/queue (and the remote's, with --remote)",
+        dry_run: DryRun::Refused,
+        dry_run_note: "refused: `yonk queue status` shows the queue without changing it",
+        exit_codes: &[OK, ERR],
+        example: &["queue", "resume"],
+    },
+    CommandSpec {
         name: "queue status",
         writes: "",
         dry_run: DryRun::NoOp,
@@ -819,7 +835,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
 ];
 
-/// Look up a command's contract by its space-separated path.
+/// Look up a built-in command's contract by its space-separated path.
 pub fn spec(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|c| c.name == name)
 }
@@ -1027,7 +1043,7 @@ pub fn parse_error(err: clap::Error, json: bool) -> ExitCode {
 
 // --- --dry-run ----------------------------------------------------------------
 
-fn refuse(cmd: &str, alternative: &str) -> anyhow::Error {
+pub(crate) fn refuse(cmd: &str, alternative: &str) -> anyhow::Error {
     ContractError {
         code: ErrorCode::DryRunUnsupported,
         message: format!("`yonk {cmd}` has no dry run: {alternative}"),
@@ -1254,7 +1270,7 @@ fn edit_common(op: &mut crate::edit_cmd::EditOp) -> &mut crate::edit_cmd::Common
 // --- `yonk capabilities` ----------------------------------------------------
 
 pub fn run(args: CapabilitiesArgs) -> Result<ExitCode> {
-    let doc = document();
+    let doc = document(crate::extend::program());
     if args.json {
         json_out::print(&doc);
     } else {
@@ -1264,8 +1280,8 @@ pub fn run(args: CapabilitiesArgs) -> Result<ExitCode> {
 }
 
 /// The CLI with global flags propagated, as clap parses it.
-fn built_cli() -> clap::Command {
-    let mut cli = crate::Cli::command();
+fn built_cli(program: &Program) -> clap::Command {
+    let mut cli = program.cli();
     cli.build();
     cli
 }
@@ -1324,11 +1340,11 @@ fn flags(cmd: &clap::Command) -> Vec<String> {
 }
 
 /// The `yonk/capabilities` document.
-pub fn document() -> Value {
-    let cli = built_cli();
+pub fn document(program: &Program) -> Value {
+    let cli = built_cli(program);
     let mut commands = Vec::new();
     for (name, cmd) in leaves(&cli) {
-        let Some(spec) = spec(&name) else {
+        let Some(spec) = program.spec(&name) else {
             // Kept out of the document; the contract test fails instead.
             continue;
         };
@@ -1394,7 +1410,7 @@ mod tests {
 
     /// The command that rewrites the capabilities snapshot (the same one that
     /// regenerates the agent docs after a subcommand change).
-    const REGENERATE: &str = "UPDATE_AGENT_DOCS=1 cargo test -p yonk --bin yonk agent_docs";
+    const REGENERATE: &str = "UPDATE_AGENT_DOCS=1 cargo test -p yonk --lib agent_docs";
 
     fn parse(argv: &[&str]) -> crate::Cli {
         crate::Cli::try_parse_from(std::iter::once("yonk").chain(argv.iter().copied()))
@@ -1406,7 +1422,7 @@ mod tests {
     /// entry (or one that skips `--dry-run`) fails here.
     #[test]
     fn every_subcommand_has_a_contract_and_a_dry_run() {
-        let cli = built_cli();
+        let cli = built_cli(&Program::YONK);
         let names: Vec<String> = leaves(&cli).into_iter().map(|(n, _)| n).collect();
         for (name, cmd) in leaves(&cli) {
             let spec = spec(&name)
@@ -1644,7 +1660,7 @@ mod tests {
     /// Each is listed in the text and JSON forms.
     #[test]
     fn workflow_commands_are_registered() {
-        let doc = document();
+        let doc = document(&Program::YONK);
         let t = text(&doc);
         let listed: Vec<&str> = doc["commands"]
             .as_array()
@@ -1673,7 +1689,7 @@ mod tests {
     /// text and JSON forms, and `--dry-run` routes as its entry says.
     #[test]
     fn env_commands_are_registered() {
-        let doc = document();
+        let doc = document(&Program::YONK);
         let t = text(&doc);
         let listed: Vec<&str> = doc["commands"]
             .as_array()
@@ -1712,7 +1728,7 @@ mod tests {
 
     #[test]
     fn text_form_lists_every_command_and_error_code() {
-        let doc = document();
+        let doc = document(&Program::YONK);
         let t = text(&doc);
         for spec in COMMANDS {
             assert!(t.contains(&format!("yonk {}", spec.name)), "{}", spec.name);
@@ -1731,7 +1747,7 @@ mod tests {
     /// every subcommand change already needs, rewrites it too.
     #[test]
     fn agent_docs_capabilities_snapshot() {
-        let mut doc = document();
+        let mut doc = document(&Program::YONK);
         assert_eq!(doc["schema"], json!("yonk/capabilities"));
         assert_eq!(doc["schema_version"], json!(json_out::SCHEMA_VERSION));
         assert_eq!(doc["yonk_version"], json!(env!("CARGO_PKG_VERSION")));
@@ -1758,6 +1774,6 @@ mod tests {
         // Every command is present, and the printed document is one line.
         let listed = doc["commands"].as_array().unwrap().len();
         assert_eq!(listed, COMMANDS.len());
-        assert!(!document().to_string().contains('\n'));
+        assert!(!document(&Program::YONK).to_string().contains('\n'));
     }
 }

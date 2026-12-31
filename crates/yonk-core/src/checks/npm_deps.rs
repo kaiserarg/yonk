@@ -704,7 +704,7 @@ fn specifier<'a>(node: Node, src: &'a str, lang: Language) -> Option<(&'a str, b
         }
         "call_expression" => {
             let callee = node.child_by_field_name("function")?;
-            let is_import = callee.kind() == "import"
+            let is_import = crate::parse::is_import(callee, src)
                 || (callee.kind() == "identifier"
                     && src.get(callee.byte_range()) == Some("require"));
             if !is_import {
@@ -898,6 +898,31 @@ mod tests {
         assert_eq!(manifest_dir("package.json"), Some(""));
         assert_eq!(manifest_dir("pkg/a/package.json"), Some("pkg/a"));
         assert_eq!(manifest_dir("xpackage.json"), None);
+    }
+
+    /// The parser has another node for this `import` than for others.
+    #[test]
+    fn import_type_as_a_type_argument() {
+        let import = "const a = load<typeof import('lodash')>();\n";
+        let files = [
+            FileVersions {
+                path: "package.json",
+                base: "{}",
+                ours: "{}",
+                theirs: r#"{"dependencies":{"lodash":"1"}}"#,
+                merged: "{}",
+            },
+            FileVersions {
+                path: "y.ts",
+                base: "",
+                ours: "",
+                theirs: import,
+                merged: import,
+            },
+        ];
+        let found = check_merge(&files);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].symbol, "lodash");
     }
 
     /// Shrunk from `tests/property_npm_deps.rs`: a comment before the

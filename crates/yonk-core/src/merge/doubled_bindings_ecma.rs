@@ -35,7 +35,7 @@ use tree_sitter::Node;
 
 /// Code to put before and after a unit so that it parses, tried in order:
 /// those of `local_cases`.
-const WRAPS: [(&str, &str); 4] = [
+pub(super) const WRAPS: [(&str, &str); 4] = [
     ("", ""),
     // A method or a field.
     ("class Y {\n", "\n}\n"),
@@ -146,7 +146,7 @@ fn repeated(names: Vec<&str>) -> HashSet<&str> {
 }
 
 /// The names that `list` binds, in no particular order.
-fn bound<'a>(list: Node, src: &'a str) -> Vec<&'a str> {
+pub(super) fn bound<'a>(list: Node, src: &'a str) -> Vec<&'a str> {
     let mut names = Vec::new();
     let mut work = vec![list];
     while let Some(node) = work.pop() {

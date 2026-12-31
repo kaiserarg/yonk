@@ -467,7 +467,7 @@ fn key_path(path: &[&str]) -> String {
 }
 
 /// The `package.json` objects whose members are dependency versions.
-const DEPENDENCY_SECTIONS: [&str; 4] = [
+pub(super) const DEPENDENCY_SECTIONS: [&str; 4] = [
     "\"dependencies\"",
     "\"devDependencies\"",
     "\"peerDependencies\"",
@@ -1383,6 +1383,45 @@ fn parse_all<'a>(
     let (b, o, t) = (parse_doc(base)?, parse_doc(ours)?, parse_doc(theirs)?);
     let has_dups = b.has_dups || o.has_dups || t.has_dups;
     (!has_dups || old_duplicates_kept(&b.root, &o.root, &t.root)).then_some((b, o, t))
+}
+
+/// Whether every JSON parser reads `text`: no comments, no trailing commas.
+fn is_strict(text: &str) -> bool {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
+}
+
+/// Whether `text` is `git` without a comma after a last member, and that comma
+/// is what makes `git` invalid (the owner's decision of December 30, 2026:
+/// drop it, also where a side wrote it).
+pub(super) fn only_drops_commas(git: &str, text: &str) -> bool {
+    /// `text` without the commas right before a closing bracket.
+    fn dropped(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let (mut in_string, mut escaped) = (false, false);
+        for (i, c) in text.char_indices() {
+            if in_string {
+                in_string = escaped || c != '"';
+                escaped = c == '\\' && !escaped;
+            } else if c == '"' {
+                in_string = true;
+            } else if c == ',' && text[i + 1..].trim_start().starts_with(['}', ']']) {
+                continue;
+            }
+            out.push(c);
+        }
+        out
+    }
+    is_strict(text) && !is_strict(git) && dropped(git) == text
+}
+
+/// Whether `text`, a clean merge of `sides`, is JSON if they all are, else
+/// JSON with comments and trailing commas if they all are.
+pub(super) fn reads_like(sides: [&str; 3], text: &str) -> bool {
+    if sides.iter().all(|v| is_strict(v)) {
+        return is_strict(text);
+    }
+    super::jsonc::reads(text) || !sides.iter().all(|v| super::jsonc::reads(v))
 }
 
 /// Parse `text` and check it prints back byte for byte.

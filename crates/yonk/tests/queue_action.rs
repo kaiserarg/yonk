@@ -44,6 +44,7 @@ fn block(text: &str, key: &str) -> String {
 }
 
 const QUEUE: &str = "- name: yonk queue";
+const REVIEWS: &str = "- name: Read the reviews";
 const COMMENT: &str = "- name: Comment on the pull requests";
 
 /// The environment of `step` for these inputs (the others get their defaults)
@@ -56,8 +57,10 @@ fn step_env(step: &str, inputs: &[(&str, &str)], before: &str) -> Vec<(String, S
             "${{ steps.queue.outputs.before }}" | "${{ steps.mark.outputs.before }}" => {
                 return before.to_string()
             }
-            // A test that needs it sets `OUT` itself.
-            "${{ steps.queue.outputs.out }}" => return String::new(),
+            // A test that needs it sets `OUT` or `REVIEWS` itself.
+            "${{ steps.queue.outputs.out }}" | "${{ steps.reviews.outputs.file }}" => {
+                return String::new()
+            }
             _ => {}
         }
         // Only in a trial; a test of one sets them itself.
@@ -89,7 +92,7 @@ fn step_env(step: &str, inputs: &[(&str, &str)], before: &str) -> Vec<(String, S
             return v.to_string();
         }
         // By default from the event, and there is none here.
-        if ["base", "event", "title"].contains(&name) {
+        if ["base", "event", "title", "token"].contains(&name) {
             return String::new();
         }
         let input = block(&declared, &format!("{name}:"));
@@ -107,7 +110,8 @@ fn step_env(step: &str, inputs: &[(&str, &str)], before: &str) -> Vec<(String, S
 }
 
 fn hermetic(cmd: &mut Command) -> &mut Command {
-    cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+    cmd.env("YONK_QUEUE_OUTAGE_WAIT", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_AUTHOR_NAME", "t")
         .env("GIT_AUTHOR_EMAIL", "t@example.com")
@@ -160,10 +164,12 @@ impl Fixture {
         self.git(&["rev-parse", "HEAD"]).trim().to_string()
     }
 
-    /// Run the Action's queue step with these inputs.
+    /// Run the Action's queue step with these inputs. There is no GitHub to
+    /// confirm the entries: `queue_verify.rs` tests that.
     fn action(&self, inputs: &[(&str, &str)]) -> Output {
         std::fs::write(self.output_file(), "").unwrap();
-        self.step(QUEUE, inputs, "", &[])
+        let trusted = [inputs, &[("verify-entries", "false")]].concat();
+        self.step(QUEUE, &trusted, "", &[])
     }
 
     fn output_file(&self) -> PathBuf {
@@ -724,7 +730,7 @@ fn example_workflow_runs_the_right_command_for_each_event() {
     assert_eq!(
         got,
         [
-            // With the App, the label queues nothing: its dispatch does.
+            // With YONK_APP on, the label queues nothing: a dispatched run does.
             (
                 "(env.YONK_APP == 'true' && inputs.pr != '') || (env.YONK_APP != 'true' && github.event.action == 'labeled')",
                 "enqueue"
@@ -852,9 +858,55 @@ struct Pr {
     locked: bool,
     /// How often closing it was asked for.
     closes: u32,
+    /// Who opened it, and the reviews as GitHub answers them.
+    author: String,
+    reviews: Vec<Value>,
+    /// GitHub fails to answer for its reviews.
+    unread: bool,
+    /// The repository and the branch it is made from, where a push moves its
+    /// head.
+    branch: Option<(PathBuf, String)>,
 }
 
 type Prs = Arc<Mutex<BTreeMap<u64, Pr>>>;
+
+impl Pr {
+    /// What `verify.sh` asks about pull request `n`. `ann`, who can push, added
+    /// its labels.
+    fn entry(&self, n: u64) -> Value {
+        let head = self.branch.as_ref().map(|(repo, branch)| {
+            let mut git = Command::new("git");
+            git.arg("-C").arg(repo).args(["rev-parse", branch]);
+            ok(&hermetic(&mut git).output().unwrap()).trim().to_string()
+        });
+        let head = head.unwrap_or_else(|| self.head.clone());
+        let labels: Vec<Value> = self.labels.iter().map(|l| json!({"name": l})).collect();
+        let added = self.labels.iter().map(|l| {
+            let ann = json!({"__typename": "User", "login": "ann"});
+            json!({"__typename": "LabeledEvent", "label": {"name": l}, "actor": ann})
+        });
+        json!({
+            "number": n, "state": if self.closed { "CLOSED" } else { "OPEN" },
+            "headRefOid": head, "baseRefName": "main",
+            "isCrossRepository": false, "headRepository": {"id": "R_1"}, "reviewDecision": null,
+            "labels": {"nodes": labels},
+            "timelineItems": {"nodes": added.collect::<Vec<_>>()},
+            "latestOpinionatedReviews": {
+                "pageInfo": {"hasPreviousPage": false}, "nodes": self.reviews,
+            },
+        })
+    }
+}
+
+/// Answers the two REST requests of `verify.sh`: main has no rules, and `ann`
+/// can push.
+fn answer_rest(path: &str) -> Value {
+    match path {
+        "/repos/o/r/rules/branches/main?per_page=100" => json!([]),
+        "/repos/o/r/collaborators/ann/permission" => json!({"permission": "write"}),
+        _ => panic!("unexpected request: {path}"),
+    }
+}
 
 /// Answers one GraphQL request of `comment.sh`. Ids are `<kind>_<pr>_<rest>`.
 fn answer(prs: &mut BTreeMap<u64, Pr>, request: &Value) -> Value {
@@ -878,6 +930,28 @@ fn answer(prs: &mut BTreeMap<u64, Pr>, request: &Value) -> Value {
             return json!({"errors": [{"message": "Resource not accessible by integration"}]});
         }
         pr.closed = true;
+    } else if query.contains("fragment entry") {
+        // `verify.sh`: all the queued pull requests at once.
+        let numbers = query.split("pullRequest(number: ").skip(1);
+        let numbers = numbers.map(|rest| rest.split(')').next().unwrap().parse().unwrap());
+        let pulls: BTreeMap<String, Value> = numbers
+            .map(|n: u64| (format!("p{n}"), prs.get(&n).map_or(Value::Null, |pr| pr.entry(n))))
+            .collect();
+        return json!({"data": {"repository": pulls}});
+    } else if query.contains("latestOpinionatedReviews") {
+        let n = vars["pr"].as_u64().expect("a number");
+        let pr = &prs[&n];
+        if pr.unread {
+            return json!({
+                "data": {"repository": {"pullRequest": null}},
+                "errors": [{"message": "Something went wrong"}],
+            });
+        }
+        return json!({"data": {"repository": {"pullRequest": {
+            "number": n, "headRefOid": pr.head,
+            "author": {"__typename": "User", "login": pr.author},
+            "latestOpinionatedReviews": {"nodes": pr.reviews},
+        }}}});
     } else if query.contains("headRefOid") {
         let n = vars["pr"].as_u64().expect("a number");
         let pr = &prs[&n];
@@ -922,9 +996,12 @@ fn answer(prs: &mut BTreeMap<u64, Pr>, request: &Value) -> Value {
     json!({"data": {}})
 }
 
-/// Reads one HTTP request, with a counted or a chunked body.
-fn read_request(stream: &TcpStream) -> Option<Value> {
+/// Reads one HTTP request, with a counted or a chunked body: its path if it is
+/// a GET, else its body.
+fn read_request(stream: &TcpStream) -> Option<Result<String, Value>> {
     let mut r = BufReader::new(stream);
+    let mut first = String::new();
+    r.read_line(&mut first).ok()?;
     let (mut length, mut chunked, mut authorized) = (0, false, false);
     loop {
         let mut line = String::new();
@@ -942,6 +1019,9 @@ fn read_request(stream: &TcpStream) -> Option<Value> {
         }
     }
     assert!(authorized, "a request without the token");
+    if let Some(rest) = first.strip_prefix("GET ") {
+        return Some(Ok(rest.split(' ').next().unwrap().to_string()));
+    }
     let mut body = Vec::new();
     while chunked {
         let mut line = String::new();
@@ -956,12 +1036,13 @@ fn read_request(stream: &TcpStream) -> Option<Value> {
         body.resize(length, 0);
         r.read_exact(&mut body).ok()?;
     }
-    Some(serde_json::from_slice(&body).expect("valid JSON"))
+    Some(Err(serde_json::from_slice(&body).expect("valid JSON")))
 }
 
 /// The Action on a repository whose pull requests are on a fake GitHub.
 struct GitHub {
     f: Fixture,
+    api: String,
     url: String,
     prs: Prs,
 }
@@ -976,7 +1057,7 @@ impl GitHub {
             return None;
         }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/graphql", listener.local_addr().unwrap());
+        let api = format!("http://{}", listener.local_addr().unwrap());
         let prs = Prs::default();
         let shared = Arc::clone(&prs);
         std::thread::spawn(move || {
@@ -985,7 +1066,11 @@ impl GitHub {
                 let Some(request) = read_request(&stream) else {
                     continue;
                 };
-                let body = answer(&mut shared.lock().unwrap(), &request).to_string();
+                let body = match request {
+                    Ok(path) => answer_rest(&path),
+                    Err(query) => answer(&mut shared.lock().unwrap(), &query),
+                }
+                .to_string();
                 let _ = write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
@@ -995,14 +1080,35 @@ impl GitHub {
             }
         });
         let f = Fixture::new();
-        Some(GitHub { f, url, prs })
+        let url = format!("{api}/graphql");
+        Some(GitHub { f, api, url, prs })
     }
 
     /// Run the Action as the runner does: the queue step, then the comment
     /// step if its `if` holds. Returns the queue step's result and what the
     /// comment step printed.
     fn run(&self, inputs: &[(&str, &str)]) -> (Output, String) {
-        let queue = self.f.action(inputs);
+        let command = inputs.iter().find(|(k, _)| *k == "command").unwrap().1;
+        assert_eq!(
+            value(&block(&action(), REVIEWS), "if"),
+            "${{ inputs.command == 'run' }}"
+        );
+        let (file, warnings) = match command {
+            "run" => self.read_reviews(inputs),
+            _ => Default::default(),
+        };
+        std::fs::write(self.f.output_file(), "").unwrap();
+        let mut all = inputs.to_vec();
+        all.push(("token", TOKEN));
+        let env = [
+            ("REVIEWS", file.as_str()),
+            ("GITHUB_REPOSITORY", "o/r"),
+            ("GITHUB_API_URL", &self.api),
+            ("GITHUB_GRAPHQL_URL", &self.url),
+            ("NO_PROXY", "127.0.0.1"),
+            ("YONK_QUEUE_VERIFY_PAUSE", "0"),
+        ];
+        let queue = self.f.step(QUEUE, &all, "", &env);
         let (before, why) = (self.f.before(), self.f.out());
         assert_eq!(
             value(&block(&action(), COMMENT), "if"),
@@ -1011,16 +1117,32 @@ impl GitHub {
              && steps.queue.outputs.before != '') \
              || (inputs.command != 'run' && steps.queue.outputs.out != '')) }}"
         );
-        let command = inputs.iter().find(|(k, _)| *k == "command").unwrap().1;
         let comments = match command {
             "run" => !before.is_empty(),
             "enqueue" if queue.status.success() => true,
             _ => !why.is_empty(),
         };
         if !comments {
-            return (queue, String::new());
+            return (queue, warnings);
         }
-        (queue, self.comment(inputs, &before, &why))
+        (queue, warnings + &self.comment(inputs, &before, &why))
+    }
+
+    /// Run the step that reads the reviews: the file it wrote, and its log.
+    fn read_reviews(&self, inputs: &[(&str, &str)]) -> (String, String) {
+        let mut inputs = inputs.to_vec();
+        inputs.push(("token", TOKEN));
+        let env = [
+            ("GITHUB_REPOSITORY", "o/r"),
+            ("GITHUB_GRAPHQL_URL", self.url.as_str()),
+            ("NO_PROXY", "127.0.0.1"),
+            ("TMPDIR", self.f.tmp.path().to_str().unwrap()),
+        ];
+        std::fs::write(self.f.output_file(), "").unwrap();
+        let out = self.f.step(REVIEWS, &inputs, "", &env);
+        let log = ok(&out) + &stderr(&out);
+        assert!(!log.contains(TOKEN), "{log}");
+        (self.f.output("file="), log)
     }
 
     /// Run the comment step after a queue step with the outputs `before` and
@@ -1097,6 +1219,165 @@ impl GitHub {
         self.f.git(&["checkout", "-q", "--detach", "origin/main"]);
         self.f.commit(file)
     }
+}
+
+/// A repository with a rule that asks for a review of `guarded.txt`, and pull
+/// request 1 by `ann`, which adds it. Returns its head.
+fn guarded() -> Option<(GitHub, String)> {
+    let g = GitHub::new()?;
+    let policy = r#"{ "rules": [
+        { "name": "guard", "effect": "review", "paths": ["guarded.txt"], "message": "ask @sec" }
+    ] }"#;
+    g.f.git(&["checkout", "-q", "--detach", "origin/main"]);
+    std::fs::create_dir_all(g.f.clone_dir().join(".yonk")).unwrap();
+    std::fs::write(g.f.clone_dir().join(".yonk/policy.json"), policy).unwrap();
+    g.f.commit("policy.txt");
+    g.f.git(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    g.f.git(&["fetch", "-q", "origin"]);
+    let head = g.head("guarded.txt");
+    g.label(1, &head);
+    g.change(1, |pr| pr.author = "ann".into());
+    Some((g, head))
+}
+
+fn approval(login: &str, commit: &str) -> Value {
+    json!({
+        "state": "APPROVED", "authorCanPushToRepository": true, "commit": {"oid": commit},
+        "author": {"__typename": "User", "login": login},
+    })
+}
+
+impl GitHub {
+    fn change(&self, n: u64, change: impl FnOnce(&mut Pr)) {
+        change(self.prs.lock().unwrap().get_mut(&n).unwrap());
+    }
+
+    /// The `run` job; returns what the steps around the queue logged.
+    fn drain_log(&self) -> String {
+        let (out, log) = self.run(&[
+            ("command", "run"),
+            ("pr", ""),
+            ("head", ""),
+            ("test-command", "true"),
+        ]);
+        ok(&out);
+        log
+    }
+}
+
+#[test]
+fn a_review_rule_waits_for_an_approval_on_github() {
+    let Some((g, head)) = guarded() else { return };
+    // It blocks nobody.
+    g.label(2, &g.head("other.txt"));
+    ok(&g.drain("true"));
+    assert!(g.only_comment(2).contains("Landed on `main`"));
+    let comment = g.only_comment(1);
+    assert!(comment.contains("waiting for a person's approval"), "{comment}");
+    assert!(comment.contains("by rule guard"), "{comment}");
+    assert!(comment.contains(&head[..10]), "{comment}");
+    assert!(!mentions(&comment), "{comment}");
+    assert_eq!(g.pr(1).labels, ["bug", "queue"], "it stays queued");
+
+    // Approved, but the head moves on: queued again, it waits again.
+    g.change(1, |pr| pr.reviews = vec![approval("bob", &head)]);
+    g.f.git(&["checkout", "-q", "--detach", &head]);
+    let newer = g.f.commit("more.txt");
+    g.event(1, "synchronize", "main");
+    g.label(1, &newer);
+    ok(&g.drain("true"));
+    let comment = g.only_comment(1);
+    assert!(comment.contains("bob (approved another commit)"), "{comment}");
+
+    g.change(1, |pr| pr.reviews = vec![approval("bob", &newer)]);
+    ok(&g.drain("true"));
+    let comment = g.only_comment(1);
+    assert!(comment.contains("Landed on `main`"), "{comment}");
+    assert!(g.f.queued().is_empty());
+}
+
+/// CI is down as well: the comment names what the pull request waits for.
+#[test]
+fn a_missing_approval_is_told_before_an_outage() {
+    let Some((g, _)) = guarded() else { return };
+    g.label(2, &g.head("other.txt"));
+    let out = g.drain("exit 75");
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    let comment = g.only_comment(1);
+    assert!(comment.contains("waiting for a person's approval"), "{comment}");
+    assert!(!comment.contains("CI could not be reached"), "{comment}");
+    let comment = g.only_comment(2);
+    assert!(comment.contains("waiting: CI could not be reached since 20"), "{comment}");
+    assert!(!comment.contains("approval"), "{comment}");
+    assert_eq!(g.f.queued(), [1, 2]);
+}
+
+#[test]
+fn an_approval_that_does_not_count_keeps_it_waiting() {
+    let Some((g, head)) = guarded() else { return };
+    let main = g.f.main();
+    let but = |key: &str, value: Value| {
+        let mut review = approval("bob", &head);
+        review[key] = value;
+        review
+    };
+    let bot = json!({"__typename": "Bot", "login": "ci"});
+    for (review, want) in [
+        (but("state", json!("DISMISSED")), "bob (dismissed)"),
+        (but("author", bot), "ci (not a person's account)"),
+        (approval("ann", &head), "ann (opened the pull request)"),
+        (
+            but("authorCanPushToRepository", json!(false)),
+            "bob (can't push to this repository)",
+        ),
+    ] {
+        g.change(1, |pr| pr.reviews = vec![review]);
+        let log = g.drain_log();
+        assert!(!log.contains("::warning"), "{log}");
+        let comment = g.only_comment(1);
+        assert!(comment.contains(want), "{comment} has no {want:?}");
+        assert_eq!((g.f.main(), g.f.queued()), (main.clone(), vec![1]));
+    }
+}
+
+#[test]
+fn reviews_that_cannot_be_read_keep_it_waiting() {
+    let Some((g, head)) = guarded() else { return };
+    let main = g.f.main();
+    g.change(1, |pr| {
+        pr.reviews = vec![approval("bob", &head)];
+        pr.unread = true;
+    });
+    // Another pull request's answer is not lost with it.
+    let other = g.head("other.txt");
+    g.f.git(&["mv", "other.txt", "guarded.txt"]);
+    let other = g.f.commit(&other[..7]);
+    g.label(2, &other);
+    g.change(2, |pr| {
+        pr.author = "ann".into();
+        pr.reviews = vec![approval("bob", &other)];
+    });
+    let log = g.drain_log();
+    assert!(log.contains("::warning"), "{log}");
+    assert!(log.contains("Something went wrong"), "{log}");
+    let comment = g.only_comment(1);
+    assert!(comment.contains("could not be read"), "{comment}");
+    assert!(g.only_comment(2).contains("Landed on"));
+    assert_ne!(g.f.main(), main);
+    assert_eq!(g.f.queued(), [1]);
+
+    // The step itself failed: no file.
+    let main = g.f.main();
+    ok(&g.f.drain_output());
+    assert_eq!((g.f.main(), g.f.queued()), (main, vec![1]));
+}
+
+#[test]
+fn a_release_without_reviews_still_runs_the_queue() {
+    let f = Fixture::new();
+    let inputs = [("command", "run"), ("pr", ""), ("head", "")];
+    let args = yonk_args(&f, &inputs);
+    assert!(!args.iter().any(|a| a.starts_with("--reviews")), "{args:?}");
 }
 
 #[test]
@@ -1292,7 +1573,12 @@ fn a_run_comments_on_what_joined_and_not_on_what_was_taken_out() {
     g.label(1, &g.f.head);
     g.label(3, &three);
     let threes = g.only_comment(3);
-    g.prs.lock().unwrap().insert(2, Pr::default());
+    let labeled = Pr {
+        labels: vec!["queue".into()],
+        head: two.clone(),
+        ..Pr::default()
+    };
+    g.prs.lock().unwrap().insert(2, labeled);
     // The first test run is for #1 alone: `max-batch` is 1.
     let once = g.f.tmp.join("once");
     let clone = g.f.clone_dir();
@@ -1436,6 +1722,90 @@ fn hostile_branch_names_and_logs_run_nothing_and_mention_nobody() {
     assert!(!mark.exists() && !g.f.clone_dir().join("pwned").exists());
 }
 
+/// On by default: what is in the queue lands only if GitHub confirms it.
+#[test]
+fn an_entry_that_github_does_not_confirm_is_sent_back() {
+    let Some(g) = GitHub::new() else { return };
+    g.label(1, &g.f.head);
+    let env = g.f.tmp.join("env");
+    // Written to the queue by hand: another commit than the labeled one.
+    let two = g.head("two.txt");
+    g.label(2, &two);
+    let forged = g.head("forged.txt");
+    let mut enqueue = Command::new(YONK);
+    enqueue
+        .args(["queue", "--remote", "origin", "enqueue", "--pr", "2"])
+        .args(["--head", &forged])
+        .current_dir(g.f.clone_dir());
+    ok(&hermetic(&mut enqueue).output().unwrap());
+    let test = format!("test ! -e forged.txt && env > '{}'", env.display());
+    let out = g.drain(&test);
+    let said = ok(&out);
+    assert!(said.contains("landed #1 as "), "{said}");
+    assert!(g.only_comment(1).contains("Landed on `main`"));
+    let comment = g.only_comment(2);
+    let why = "not confirmed: the queued commit is not the head of the pull request";
+    assert!(comment.contains("Sent back"), "{comment}");
+    assert!(comment.contains(why), "{comment}");
+    assert_eq!(g.pr(2).labels, ["bug"]);
+    // The tests run without the token.
+    let env = std::fs::read_to_string(env).unwrap();
+    assert!(!env.contains(TOKEN) && !env.contains("VERIFY_TOKEN"), "{env}");
+
+    // Unless the team trusts the queue.
+    g.label(3, &g.head("three.txt"));
+    g.change(3, |pr| pr.labels.clear());
+    let (out, _) = g.run(&[
+        ("command", "run"),
+        ("pr", ""),
+        ("head", ""),
+        ("test-command", "true"),
+        ("verify-entries", "false"),
+    ]);
+    assert!(ok(&out).contains("landed #3"), "{out:?}");
+}
+
+#[test]
+fn verify_entries_and_forks_are_true_or_false_and_nothing_else() {
+    let Some(g) = GitHub::new() else { return };
+    g.label(1, &g.f.head);
+    let refs = g.f.remote_refs();
+    for (name, value) in [("verify-entries", "no"), ("verify-entries", ""), ("forks", "yes")] {
+        let (out, _) = g.run(&[
+            ("command", "run"),
+            ("pr", ""),
+            ("head", ""),
+            ("test-command", "true"),
+            (name, value),
+        ]);
+        assert_eq!(out.status.code(), Some(1), "{name}: {value}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("must be `true` or `false`"), "{said}");
+        assert_eq!(g.f.remote_refs(), refs);
+    }
+}
+
+/// It still runs the queue, says what is missing, and gives no token to a yonk
+/// that would pass it on to the tests.
+#[test]
+fn a_release_without_verify_cmd_warns_and_gets_no_token() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let old = f.tmp.join("old-yonk");
+    let text = "#!/bin/sh\ncase \"$*\" in *--help*) echo --max-batch ;; *) env; echo \"args: $*\" ;; esac\n";
+    std::fs::write(&old, text).unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let inputs = [("command", "run"), ("pr", ""), ("head", ""), ("token", TOKEN)];
+    let env = [("YONK", old.to_str().unwrap())];
+    std::fs::write(f.output_file(), "").unwrap();
+    let said = ok(&f.step(QUEUE, &inputs, "", &env));
+    assert!(said.contains("::warning title=yonk::this yonk release has no `--verify-cmd`"));
+    let run = said.rsplit("GITHUB_OUTPUT=").next().unwrap();
+    assert!(said.contains("args: queue --remote origin --main main run"), "{said}");
+    assert!(!said.contains("--verify-cmd bash"), "{said}");
+    assert!(!run.contains(TOKEN), "{run}");
+}
+
 /// Stands in for `gh` in `own-ci.sh`: a run of `ci.yml` fails if the commit it
 /// tests has a `bad.txt`. Prints what the script's `--jq` filters would make of
 /// GitHub's answers (`queue_own_ci.rs` tests the filters), and logs each
@@ -1481,6 +1851,8 @@ impl Fixture {
             ("token", TOKEN),
         ];
         all.extend(inputs);
+        // The fake `gh` knows only the workflow.
+        all.push(("verify-entries", "false"));
         let env = [
             ("PATH", path.as_str()),
             ("GITHUB_REPOSITORY", "o/r"),
@@ -1648,12 +2020,13 @@ fn a_squash_run_lands_one_commit_per_pr_and_comments_on_each() {
         ("1", &g.f.head, "Add one; $(touch ran)"),
         ("2", &two, "-two"),
     ] {
-        g.prs
-            .lock()
-            .unwrap()
-            .entry(n.parse().unwrap())
-            .or_default()
-            .head = head.to_string();
+        let labeled = Pr {
+            labels: vec!["queue".into()],
+            head: head.to_string(),
+            ..Pr::default()
+        };
+        let number = n.parse().unwrap();
+        g.prs.lock().unwrap().insert(number, labeled);
         let inputs = [
             ("command", "enqueue"),
             ("pr", n),
@@ -1763,6 +2136,26 @@ fn a_changed_workflow_never_tests_itself() {
 }
 
 #[test]
+fn an_outage_comments_that_it_is_nobodys_fault() {
+    let Some(g) = GitHub::new() else { return };
+    g.label(1, &g.f.head);
+    let out = g.drain("echo 'no answer from @github'; exit 75");
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("::error title=yonk::CI or GitHub could not"), "{said}");
+    let comment = g.only_comment(1);
+    let start = "In the merge queue, waiting: CI could not be reached since 20";
+    assert!(comment.contains(start), "{comment}");
+    assert!(comment.contains(" UTC. That is not the fault of this pull request"));
+    assert!(!comment.contains("github"), "no log: {comment}");
+    assert_eq!(g.pr(1).labels, ["bug", "queue"]);
+    assert_eq!(g.f.queued(), [1]);
+
+    ok(&g.drain("true"));
+    assert!(g.only_comment(1).contains("Landed on `main`"));
+}
+
+#[test]
 fn the_comment_says_what_became_of_a_repair() {
     let Some(g) = GitHub::new() else { return };
     let bad = g.head("bad.txt");
@@ -1771,6 +2164,10 @@ fn the_comment_says_what_became_of_a_repair() {
     g.f.git(&["push", "-q", "origin", "HEAD:refs/heads/stuck"]);
     g.label(1, &bad);
     g.label(2, &worse);
+    let origin = g.f.tmp.join("origin.git");
+    for (n, branch) in [(1, "fixed"), (2, "stuck")] {
+        g.change(n, |pr| pr.branch = Some((origin.clone(), branch.into())));
+    }
     // It repairs #1; on #2 it commits something that doesn't help.
     let agent = "if [ -e bad.txt ]; then git rm -q bad.txt; else git mv worse.txt still.txt \
                  && touch worse.txt && git add -A; fi && git commit -qm repair";
@@ -1882,6 +2279,8 @@ fn squash_land(g: &GitHub, change: impl FnOnce(&mut Pr)) -> String {
         ("head", ""),
         ("test-command", "true"),
         ("method", "squash"),
+        // It changed after the landing, which these requests can't tell apart.
+        ("verify-entries", "false"),
     ]);
     ok(&out);
     assert!(g.only_comment(1).contains("Landed on `main`"));
@@ -1950,6 +2349,19 @@ fn the_report_url_is_passed_on_only_when_set() {
     let on = f.action(&[&run[..], &[test, url]].concat());
     assert!(ok(&on).contains("landed #2"), "{on:?}");
     assert!(stderr(&on).contains("id-token: write"), "{on:?}");
+}
+
+/// So it does in a trial.
+#[test]
+fn a_trial_gets_the_report_url_too() {
+    let Some(g) = GitHub::new() else { return };
+    g.label(1, &g.f.head);
+    let url = ("report-url", "https://reports.invalid/batches");
+    let trial = g.trial_while(&[url], || {});
+    ok(&trial.out);
+    // No OIDC token here, so it says so and sends nothing.
+    assert!(stderr(&trial.out).contains("id-token: write"), "{:?}", trial.out);
+    g.says_trial(1, "this would have landed");
 }
 
 #[test]
@@ -2240,11 +2652,17 @@ impl Trial {
 const SAYS: &str = "echo \"tested $YONK_QUEUE_PRS\"; test ! -e bad.txt";
 
 impl GitHub {
-    /// The Action's `run` with `watch-only: true`, as the runner does it: what
-    /// is left to try, the queue step, then the comments. `between` runs while
+    /// The Action's `run` with `watch-only: true`, as the runner does it: the
+    /// reviews, what is left to try, the queue step, then the comments. `between` runs while
     /// the trial does. The remote and the labels are the same afterwards.
     fn trial_while(&self, inputs: &[(&str, &str)], between: impl FnOnce()) -> Trial {
         let action = action();
+        let steps = [REVIEWS, LEFT, QUEUE, TRIED].map(|s| action.find(s).expect(s));
+        assert!(steps.windows(2).all(|w| w[0] < w[1]), "the order of the steps: {steps:?}");
+        assert_eq!(
+            value(&block(&action, REVIEWS), "if"),
+            "${{ inputs.command == 'run' }}"
+        );
         assert_eq!(
             value(&block(&action, LEFT), "if"),
             "${{ inputs.command == 'run' && inputs.watch-only == 'true' }}"
@@ -2269,14 +2687,17 @@ impl GitHub {
         let mut env = vec![
             ("GITHUB_REPOSITORY", "o/r"),
             ("GITHUB_GRAPHQL_URL", self.url.as_str()),
+            ("GITHUB_API_URL", self.api.as_str()),
             ("NO_PROXY", "127.0.0.1"),
+            ("YONK_QUEUE_VERIFY_PAUSE", "0"),
             ("RUNNER_TEMP", temp.as_str()),
         ];
         let (refs, before) = (self.f.remote_refs(), self.prs.lock().unwrap().clone());
 
+        let (reviews, mut log) = self.read_reviews(&all);
         std::fs::write(self.f.output_file(), "").unwrap();
         let left = self.f.step(LEFT, &all, "", &env);
-        let mut log = ok(&left) + &stderr(&left);
+        log += &(ok(&left) + &stderr(&left));
         let [dir, main, prs] = ["dir=", "main=", "left="].map(|k| self.f.output(k));
         env.extend([
             ("TRIAL_DIR", dir.as_str()),
@@ -2286,7 +2707,10 @@ impl GitHub {
         std::fs::write(self.f.output_file(), "").unwrap();
         let path = self.f.fake_gh();
         let mut with_ci = env.clone();
+        with_ci.push(("REVIEWS", reviews.as_str()));
         if inputs.iter().any(|(k, _)| *k == "test-workflow") {
+            // The fake `gh` knows only the workflow.
+            all.push(("verify-entries", "false"));
             with_ci.extend([("PATH", path.as_str()), ("YONK_QUEUE_POLL", "0.05")]);
         }
         let out = self.f.step(QUEUE, &all, "", &with_ci);
@@ -2527,4 +2951,731 @@ fn a_trial_quotes_hostile_names_and_mentions_nobody() {
     assert!(text.contains("octocat"), "{text}");
     assert!(!mentions(&text), "{text}");
     assert_eq!(text.matches("~~~").count(), 2, "{text}");
+}
+
+/// `trial_while` checks after each one that no ref of the remote changed, the
+/// queue's own included.
+#[test]
+fn a_trial_waits_for_an_approval_and_then_tries_it() {
+    let Some((g, head)) = guarded() else { return };
+    g.label(2, &g.head("other.txt"));
+    let main = g.f.main();
+
+    let first = g.trial();
+    ok(&first.out);
+    assert_eq!(first.tested(), ["2"]);
+    g.says_trial(2, "this would have landed.**");
+    let text = g.says_trial(1, "this would wait for a person's approval.**");
+    assert!(text.contains("by rule guard"), "{text}");
+    assert!(text.contains(&head[..10]), "{text}");
+    assert_eq!(text.matches("~~~").count(), 2, "{text}");
+    assert!(!mentions(&text), "{text}");
+    assert!(!text.contains("yonk-queue-trial"), "marked as tried: {text}");
+    assert_eq!(g.f.queued(), [1, 2]);
+
+    // Still no approval: it waits again, and the comment stays as it is.
+    let again = g.trial();
+    ok(&again.out);
+    assert!(again.tested().is_empty(), "{:?}", again.tested());
+    assert!(!again.log.contains("#1 was tried"), "{}", again.log);
+    assert_eq!(g.only_comment(1), text);
+
+    // Approved, and main has not moved.
+    g.change(1, |pr| pr.reviews = vec![approval("bob", &head)]);
+    let approved = g.trial();
+    ok(&approved.out);
+    assert_eq!(approved.tested(), ["1"]);
+    let text = g.says_trial(1, "this would have landed.**");
+    assert!(!text.contains("approval"), "{text}");
+    assert_eq!((g.f.main(), g.f.queued()), (main, vec![1, 2]));
+
+    // Now it was tried.
+    let last = g.trial();
+    assert!(last.stdout().contains("nothing to try"), "{:?}", last.out);
+    assert!(last.log.contains("#1 was tried"), "{}", last.log);
+}
+
+/// That main is broken is no reason to call a waiting pull request tried.
+#[test]
+fn a_trial_on_a_broken_main_still_says_who_waits() {
+    let Some((g, _)) = guarded() else { return };
+    g.label(2, &g.head("other.txt"));
+    let trial = g.trial_while(&[("test-command", "false")], || {});
+    assert_eq!(trial.out.status.code(), Some(3), "{:?}", trial.out);
+    g.says_trial(2, "this would have waited in the queue,**");
+    let text = g.says_trial(1, "this would wait for a person's approval.**");
+    assert!(!text.contains("yonk-queue-trial"), "{text}");
+}
+
+/// Pausing and resuming change the comment of every queued pull request, and
+/// the first run after a pause or resume from a terminal does the same.
+#[test]
+fn a_pause_is_said_on_every_queued_pull_request() {
+    let Some(g) = GitHub::new() else { return };
+    let two = g.head("two.txt");
+    let three = g.head("three.txt");
+    g.label(1, &g.f.head);
+    g.label(2, &two);
+    let switch = |command: &str, more: &[(&str, &str)]| {
+        let inputs = [&[("command", command), ("pr", ""), ("head", "")], more].concat();
+        g.run(&inputs)
+    };
+    // The reason is text: it runs nothing, and mentions nobody.
+    let reason = "release `4.2` $(touch ran) @team";
+    let (out, log) = switch("pause", &[("reason", reason)]);
+    ok(&out);
+    assert!(!log.contains("::warning"), "{log}");
+    assert!(!g.f.clone_dir().join("ran").exists());
+    let paused = "In the merge queue, which is paused. This pull request keeps its place";
+    for n in [1, 2] {
+        let comment = g.only_comment(n);
+        assert!(comment.contains(paused), "{comment}");
+        assert!(comment.contains("\nPaused by "), "{comment}");
+        assert!(comment.contains(": release `4.2` $(touch ran) @\u{200b}team"), "{comment}");
+        assert_eq!(g.pr(n).labels, ["bug", "queue"]);
+    }
+    g.label(3, &three);
+    assert!(g.only_comment(3).contains(paused));
+    let main = g.f.main();
+    ok(&g.drain("exit 9"));
+    assert_eq!((g.f.main(), g.f.queued()), (main, vec![1, 2, 3]));
+
+    ok(&switch("resume", &[]).0);
+    for n in [1, 2, 3] {
+        let comment = g.only_comment(n);
+        assert!(comment.contains("In the merge queue. This comment changes"), "{comment}");
+    }
+
+    // Draining, from the terminal: the run says it.
+    let queue = |args: &[&str]| {
+        let mut cmd = Command::new(YONK);
+        cmd.current_dir(g.f.clone_dir()).args(["queue", "--remote", "origin"]);
+        ok(&hermetic(cmd.args(args)).output().unwrap());
+    };
+    queue(&["dequeue", "--pr", "3"]);
+    queue(&["pause", "--reason", "freeze", "--drain"]);
+    g.label(3, &three);
+    assert_eq!(g.drain("exit 75").status.code(), Some(4));
+    let comment = g.only_comment(1);
+    assert!(comment.contains("this one was queued before and still lands"), "{comment}");
+    assert!(comment.contains("\nPaused for new pull requests by "), "{comment}");
+    ok(&g.drain("true"));
+    assert!(g.only_comment(1).contains("Landed"));
+    assert!(g.only_comment(3).contains(paused));
+
+    // Resumed from the terminal: the next run says that too, also where it
+    // lands nothing.
+    queue(&["resume"]);
+    assert_eq!(g.drain("exit 75").status.code(), Some(4));
+    assert!(!g.only_comment(3).contains("paused"), "{}", g.only_comment(3));
+}
+
+#[test]
+fn a_pause_with_a_wrong_input_changes_nothing() {
+    let f = Fixture::new();
+    f.enqueue("1");
+    for inputs in [
+        [("command", "pause"), ("reason", "x"), ("drain", "yes")],
+        [("command", "pause"), ("reason", ""), ("drain", "false")],
+    ] {
+        let inputs = [&inputs[..], &[("pr", ""), ("head", "")]].concat();
+        let out = f.action(&inputs);
+        assert!(!out.status.success(), "{inputs:?}");
+    }
+    let log = f.git(&["log", "--format=%s", "refs/yonk/queue"]);
+    assert!(!log.contains("pause"), "{log}");
+}
+
+const RULES: &str = "/repos/o/r/rules/branches/main";
+const BRANCH_RULES: &str =
+    "/repos/o/r/rules/branches/yonk-queue%2F0000000000000000000000000000000000000000";
+const WORKFLOWS: &str = "/repos/o/r/contents/.github/workflows";
+const POLICIES: &str = "/repos/o/r/actions/policies";
+const QUEUE_FILE: &str = "/repos/o/r/contents/.github/workflows/yonk-queue.yml";
+const CI_FILE: &str = "/repos/o/r/contents/.github/workflows/ci.yml";
+const DOCTOR_CI: &str = "name: CI\non:\n  push:\n  workflow_dispatch:   # for the queue\njobs:\n  test:\n    name: unit tests\n    runs-on: ubuntu-latest\n    steps:\n      - name: not a job\n        run: true\n  lint:\n    runs-on: ubuntu-latest\n";
+
+/// The REST API as `doctor.sh` sees it: an answer for each path, 404 for any
+/// other, and every request that came in.
+struct Rest {
+    f: Fixture,
+    url: String,
+    answers: Arc<Mutex<BTreeMap<String, (u16, String)>>>,
+    requests: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+fn policy(enforcement: &str, path: &str, events: &[&str]) -> Value {
+    json!({
+        "enforcement": enforcement,
+        "conditions": {"workflow_path": {"include": [path], "exclude": []}},
+        "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": events}}],
+    })
+}
+
+fn required_checks(names: &[(&str, Option<u64>)]) -> Value {
+    let checks: Vec<Value> = names
+        .iter()
+        .map(|(c, id)| json!({"context": c, "integration_id": id}))
+        .collect();
+    json!([{"type": "required_status_checks", "parameters": {"required_status_checks": checks}}])
+}
+
+impl Rest {
+    /// A public repository that is set up right. None (skip) without `gh`.
+    fn new() -> Option<Rest> {
+        let f = GitHub::new()?.f;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let answers: Arc<Mutex<BTreeMap<String, (u16, String)>>> = Default::default();
+        let requests: Arc<Mutex<Vec<(String, String)>>> = Default::default();
+        let (served, seen) = (Arc::clone(&answers), Arc::clone(&requests));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+                let Some(first) = lines.next() else { continue };
+                let authorized = lines
+                    .take_while(|l| !l.is_empty())
+                    .any(|l| l.eq_ignore_ascii_case(&format!("authorization: token {TOKEN}")));
+                let mut words = first.split(' ');
+                let method = words.next().unwrap().to_string();
+                let path = words.next().unwrap().to_string();
+                let bare = path.split('?').next().unwrap().to_string();
+                seen.lock().unwrap().push((method, path));
+                let (status, body) = match served.lock().unwrap().get(&bare) {
+                    _ if !authorized => (401, r#"{"message":"Bad credentials"}"#.to_string()),
+                    Some(answer) => answer.clone(),
+                    None => (404, r#"{"message":"Not Found"}"#.to_string()),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        let rest = Rest {
+            f,
+            url,
+            answers,
+            requests,
+        };
+        rest.json("/repos/o/r", json!({"visibility": "public", "private": false}));
+        rest.json("/repos/o/r/labels/queue", json!({"name": "queue"}));
+        let file = |n: &str| json!({"name": n, "type": "file"});
+        rest.json(WORKFLOWS, json!([file("ci.yml"), file("yonk-queue.yml")]));
+        rest.set(QUEUE_FILE, 200, &example());
+        rest.set(CI_FILE, 200, DOCTOR_CI);
+        let allowed = policy(
+            "active",
+            ".github/workflows/yonk-queue.yml",
+            &["pull_request_target", "push"],
+        );
+        rest.json(POLICIES, json!({"policies": [allowed]}));
+        rest.json(RULES, json!([]));
+        rest.json(BRANCH_RULES, json!([]));
+        Some(rest)
+    }
+
+    fn set(&self, path: &str, status: u16, body: &str) {
+        let answer = (status, body.to_string());
+        self.answers
+            .lock()
+            .unwrap()
+            .insert(path.to_string(), answer);
+    }
+
+    fn json(&self, path: &str, body: Value) {
+        self.set(path, 200, &body.to_string());
+    }
+
+    fn forbid(&self, path: &str) {
+        self.set(
+            path,
+            403,
+            r#"{"message":"Resource not accessible by integration"}"#,
+        );
+    }
+
+    /// Run `command: doctor`: its exit code and what it printed, which the
+    /// step's summary repeats.
+    fn doctor(&self, inputs: &[(&str, &str)]) -> (i32, String) {
+        assert_eq!(
+            value(&block(&action(), "- name: Check the setup"), "if"),
+            "${{ inputs.command == 'doctor' }}"
+        );
+        assert_eq!(
+            value(&block(&action(), QUEUE), "if"),
+            "${{ inputs.command != 'doctor' }}"
+        );
+        let mut all = vec![("command", "doctor"), ("token", TOKEN)];
+        all.extend(inputs);
+        let summary = self.f.tmp.join("summary");
+        std::fs::write(&summary, "").unwrap();
+        let env = [
+            ("GITHUB_REPOSITORY", "o/r"),
+            ("GITHUB_API_URL", self.url.as_str()),
+            ("GITHUB_STEP_SUMMARY", summary.to_str().unwrap()),
+            ("NO_PROXY", "127.0.0.1"),
+        ];
+        let out = self.f.step("- name: Check the setup", &all, "", &env);
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(stderr(&out).is_empty(), "{out:?}");
+        assert!(!said.contains(TOKEN), "{said}");
+        let summary = std::fs::read_to_string(summary).unwrap();
+        assert_eq!(
+            summary.lines().count(),
+            said.lines().count(),
+            "{said}\n{summary}"
+        );
+        let requests = self.requests.lock().unwrap();
+        assert!(requests.iter().all(|(m, _)| m == "GET"), "{requests:?}");
+        for line in said.lines() {
+            let kinds = ["ok: ", "problem: ", "can't tell: "];
+            assert!(kinds.iter().any(|k| line.starts_with(k)), "{said}");
+        }
+        let code = out.status.code().unwrap();
+        assert_eq!(
+            code == 1,
+            said.lines().any(|l| l.starts_with("problem: ")),
+            "{said}"
+        );
+        (code, said)
+    }
+}
+
+/// The one line of `said` that holds `what`.
+#[track_caller]
+fn line<'a>(said: &'a str, what: &str) -> &'a str {
+    let found: Vec<&str> = said.lines().filter(|l| l.contains(what)).collect();
+    assert_eq!(found.len(), 1, "`{what}` in:\n{said}");
+    found[0]
+}
+
+#[test]
+fn doctor_finds_nothing_wrong_with_a_right_setup() {
+    let Some(r) = Rest::new() else { return };
+    let refs = r.f.remote_refs();
+    let (code, said) = r.doctor(&[]);
+    assert_eq!(code, 0, "{said}");
+    for ok in [
+        "the label `queue` exists",
+        "yonk-queue.yml is on the default branch",
+        "an event policy allows `pull_request_target`",
+        "no `test-workflow` is set",
+        "requires a pull request",
+        "requires status checks",
+        "restricts updates",
+        "no required check names",
+        "no `yonk-queue/` branch",
+        "(`refs/yonk/queue`) can be read",
+        "is not held as broken",
+    ] {
+        assert!(line(&said, ok).starts_with("ok: "), "{said}");
+    }
+    // Never `ok`.
+    assert!(line(&said, "classic branch protection").starts_with("can't tell: "));
+    assert_eq!(r.f.remote_refs(), refs);
+}
+
+/// Each check with one thing broken, and with one thing that can't be read.
+#[test]
+fn doctor_says_what_is_broken_and_what_it_cannot_read() {
+    // Name, inputs, what is changed, the line and something else it says.
+    type Case = (
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        fn(&Rest),
+        &'static str,
+        &'static str,
+    );
+    const NONE: &[(&str, &str)] = &[];
+    const TW: &[(&str, &str)] = &[("test-workflow", "ci.yml")];
+    let cases: &[Case] = &[
+        (
+            "no label",
+            NONE,
+            |r| r.set("/repos/o/r/labels/queue", 404, "{}"),
+            "problem: there is no label `queue`. Fix: gh label create queue",
+            "",
+        ),
+        (
+            "label forbidden",
+            NONE,
+            |r| r.forbid("/repos/o/r/labels/queue"),
+            "can't tell: whether the label `queue` exists",
+            "HTTP 403",
+        ),
+        (
+            "no workflows",
+            NONE,
+            |r| r.set(WORKFLOWS, 404, "{}"),
+            "problem: no workflow on the default branch runs the queue",
+            "yonk-queue.yml",
+        ),
+        (
+            "no queue workflow",
+            NONE,
+            |r| r.json(WORKFLOWS, json!([{"name": "ci.yml", "type": "file"}])),
+            "problem: no workflow on the default branch runs the queue",
+            "",
+        ),
+        (
+            "workflows forbidden",
+            NONE,
+            |r| r.forbid(WORKFLOWS),
+            "can't tell: whether the queue workflow is on the default branch",
+            "HTTP 403",
+        ),
+        (
+            "no policy",
+            NONE,
+            |r| r.json(POLICIES, json!({"policies": []})),
+            "problem: no active event policy allows `pull_request_target`",
+            "Public repositories",
+        ),
+        (
+            "policy for another file, or not active",
+            NONE,
+            |r| {
+                let events = ["pull_request_target"];
+                r.json(
+                    POLICIES,
+                    json!({"policies": [
+                        policy("active", ".github/workflows/other.yml", &events),
+                        policy("evaluate", ".github/workflows/yonk-queue.yml", &events),
+                        policy("disabled", ".github/workflows/*", &events),
+                    ]}),
+                );
+            },
+            "problem: no active event policy",
+            "",
+        ),
+        (
+            "policy without the event",
+            NONE,
+            |r| {
+                let p = policy("active", ".github/workflows/*.yml", &["push"]);
+                r.json(POLICIES, json!({"policies": [p]}));
+            },
+            "problem: no active event policy",
+            "",
+        ),
+        (
+            "policies that disagree",
+            NONE,
+            |r| {
+                let file = ".github/workflows/yonk-queue.yml";
+                r.json(
+                    POLICIES,
+                    json!({"policies": [
+                        policy("active", file, &["pull_request_target"]),
+                        policy("active", "~ALL", &["push"]),
+                    ]}),
+                );
+            },
+            "can't tell: one event policy",
+            "Policy insights",
+        ),
+        (
+            "policies forbidden",
+            NONE,
+            |r| r.forbid(POLICIES),
+            "can't tell: whether an event policy allows",
+            "HTTP 403",
+        ),
+        (
+            "no test workflow",
+            &[("test-workflow", "gone.yml")],
+            |_| {},
+            "problem: the `test-workflow` gone.yml is not on the default branch",
+            "workflow_dispatch",
+        ),
+        (
+            "test workflow without the trigger",
+            TW,
+            |r| {
+                r.set(
+                    CI_FILE,
+                    200,
+                    "on:\n  push:\n  # workflow_dispatch:\njobs:\n  a:\n    if: github.event_name == 'workflow_dispatch'\n",
+                )
+            },
+            "problem: ci.yml has no `workflow_dispatch` trigger",
+            "",
+        ),
+        (
+            "test workflow forbidden",
+            TW,
+            |r| r.forbid(CI_FILE),
+            "can't tell: whether ci.yml is on the default branch",
+            "HTTP 403",
+        ),
+        (
+            "not a file name",
+            &[("test-workflow", "../x.yml")],
+            |_| {},
+            "problem: `test-workflow` is not the file name of a workflow",
+            "",
+        ),
+        (
+            "a pull request required",
+            NONE,
+            |r| r.json(RULES, json!([{"type": "pull_request"}])),
+            "problem: a ruleset on `main` requires a pull request",
+            "the workflow's own token can't pass it",
+        ),
+        (
+            "updates restricted",
+            NONE,
+            |r| r.json(RULES, json!([{"type": "update"}])),
+            "problem: a ruleset on `main` restricts updates",
+            "the workflow's own token can't pass it",
+        ),
+        (
+            "checks required",
+            NONE,
+            |r| r.json(RULES, required_checks(&[("unit tests", None)])),
+            "problem: a ruleset on `main` requires status checks",
+            "the workflow's own token can't pass it",
+        ),
+        (
+            "checks that test-workflow may report",
+            TW,
+            |r| r.json(RULES, required_checks(&[("unit tests", None)])),
+            "can't tell: a ruleset on `main` requires status checks",
+            "only if ci.yml reports",
+        ),
+        (
+            "another key pushes",
+            NONE,
+            |r| {
+                let step = "- uses: actions/checkout@v4\n  with:\n    token: ${{ steps.app.outputs.token }}\n    fetch-depth: 0\n";
+                let wf = format!("{}{step}", example());
+                r.set(QUEUE_FILE, 200, &wf);
+                r.json(RULES, json!([{"type": "update"}]));
+            },
+            "can't tell: a ruleset on `main` restricts updates",
+            "another key",
+        ),
+        (
+            "rules forbidden",
+            NONE,
+            |r| r.forbid(RULES),
+            "can't tell: what the rulesets ask of `main`",
+            "HTTP 403",
+        ),
+        (
+            "a check nobody reports",
+            TW,
+            |r| r.json(RULES, required_checks(&[("e2e", Some(15368))])),
+            "problem: the required check `e2e` must come from GitHub Actions",
+            "no workflow",
+        ),
+        (
+            "a check of some app",
+            TW,
+            |r| r.json(RULES, required_checks(&[("e2e", None)])),
+            "can't tell: which workflow reports the required check `e2e`",
+            "",
+        ),
+        (
+            "a matrix may report it",
+            TW,
+            |r| {
+                let ci = format!("{DOCTOR_CI}  m:\n    strategy:\n      matrix:\n        v: [1]\n");
+                r.set(CI_FILE, 200, &ci);
+                r.json(RULES, required_checks(&[("m (1)", Some(15368))]));
+            },
+            "can't tell: which workflow reports the required check `m (1)`",
+            "",
+        ),
+        (
+            "a step may report it",
+            TW,
+            |r| {
+                r.set(CI_FILE, 200, &format!("permissions:\n  checks: write\n{DOCTOR_CI}"));
+                r.json(RULES, required_checks(&[("report", Some(15368))]));
+            },
+            "can't tell: which workflow reports the required check `report`",
+            "",
+        ),
+        (
+            "a named job",
+            TW,
+            |r| r.json(RULES, required_checks(&[("unit tests", Some(15368))])),
+            "ok: the required check `unit tests` is the name of a job",
+            "",
+        ),
+        (
+            "a job without a name",
+            TW,
+            |r| r.json(RULES, required_checks(&[("lint", Some(15368))])),
+            "ok: the required check `lint` is the name of a job",
+            "",
+        ),
+        (
+            "a step is no job",
+            TW,
+            |r| r.json(RULES, required_checks(&[("not a job", Some(15368))])),
+            "problem: the required check `not a job`",
+            "",
+        ),
+        (
+            "branches refused",
+            TW,
+            |r| r.json(BRANCH_RULES, json!([{"type": "creation"}, {"type": "required_signatures"}])),
+            "problem: a ruleset would refuse the queue's branches",
+            "creation, required_signatures",
+        ),
+        (
+            "checks not enforced on a new branch",
+            TW,
+            |r| {
+                r.json(
+                    BRANCH_RULES,
+                    json!([{"type": "required_status_checks",
+                            "parameters": {"do_not_enforce_on_create": true}}]),
+                )
+            },
+            "ok: no ruleset refuses the branches",
+            "",
+        ),
+        (
+            "a rule that may refuse",
+            TW,
+            |r| r.json(BRANCH_RULES, json!([{"type": "commit_message_pattern"}])),
+            "can't tell: whether a ruleset refuses the branches",
+            "commit_message_pattern",
+        ),
+        (
+            "branch rules forbidden",
+            TW,
+            |r| r.forbid(BRANCH_RULES),
+            "can't tell: whether a ruleset refuses the branches",
+            "HTTP 403",
+        ),
+        (
+            "private",
+            NONE,
+            |r| {
+                r.json("/repos/o/r", json!({"private": true}));
+                r.forbid(POLICIES);
+            },
+            "ok: the repository is private",
+            "",
+        ),
+        (
+            "repository unreadable",
+            NONE,
+            |r| r.forbid("/repos/o/r"),
+            "can't tell: whether `pull_request_target` is allowed",
+            "HTTP 403",
+        ),
+    ];
+    for (name, inputs, change, expected, also) in cases {
+        let Some(r) = Rest::new() else { return };
+        change(&r);
+        let (code, said) = r.doctor(inputs);
+        let found = line(&said, expected);
+        assert!(found.starts_with(expected), "{name}: {said}");
+        assert!(found.contains(also), "{name}: {said}");
+        // Nothing else is wrong with the rest.
+        let problems = said.lines().filter(|l| l.starts_with("problem: ")).count();
+        assert_eq!(
+            problems,
+            usize::from(expected.starts_with("problem")),
+            "{name}: {said}"
+        );
+        assert_eq!(code, problems as i32, "{name}");
+    }
+}
+
+#[test]
+fn doctor_reads_the_queue_ref_and_a_broken_main() {
+    let Some(r) = Rest::new() else { return };
+    r.f.enqueue("1");
+    let run = r.f.action(&[
+        ("command", "run"),
+        ("pr", ""),
+        ("head", ""),
+        ("test-command", "false"),
+    ]);
+    assert_eq!(run.status.code(), Some(3), "{run:?}");
+    let refs = r.f.remote_refs();
+    let (code, said) = r.doctor(&[]);
+    assert_eq!(code, 1, "{said}");
+    assert!(line(&said, "can be read").starts_with("ok: "), "{said}");
+    let held = line(&said, "main is broken at ");
+    assert!(
+        held.starts_with("problem: the queue holds every pull request"),
+        "{said}"
+    );
+    assert_eq!(r.f.remote_refs(), refs);
+
+    // A queue ref that holds no queue.
+    r.f.git(&["push", "-qf", "origin", "HEAD:refs/yonk/queue"]);
+    let (code, said) = r.doctor(&[]);
+    assert_eq!(code, 1, "{said}");
+    assert!(line(&said, "can't be read").starts_with("problem: "));
+
+    std::fs::remove_dir_all(r.f.tmp.join("origin.git")).unwrap();
+    let (code, said) = r.doctor(&[]);
+    assert_eq!(code, 0, "{said}");
+    assert!(line(&said, "whether the queue can be read").starts_with("can't tell: "));
+}
+
+/// `main`, `label` and `test-workflow` as the queue workflow writes them out,
+/// also in the workflow that `yonk queue init` writes.
+#[test]
+fn doctor_takes_the_queue_workflows_values() {
+    let Some(r) = Rest::new() else { return };
+    let dir = r.f.clone_dir().join(".github/workflows");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ci.yml"), DOCTOR_CI).unwrap();
+    let mut init = Command::new(YONK);
+    init.args(["queue", "init", "--test-workflow", "ci.yml"])
+        .current_dir(r.f.clone_dir());
+    ok(&hermetic(&mut init).output().unwrap());
+    let written = r.f.clone_dir().join(".github/workflows/yonk-queue.yml");
+    r.set(QUEUE_FILE, 200, &std::fs::read_to_string(written).unwrap());
+    let (code, said) = r.doctor(&[]);
+    assert_eq!(code, 0, "{said}");
+    assert!(line(&said, "ci.yml is on the default branch").starts_with("ok: "));
+
+    let wf = format!(
+        "{}          main: release/1.x\n          label: \"land me\"\n",
+        example()
+    );
+    r.set(QUEUE_FILE, 200, &wf);
+    r.json("/repos/o/r/labels/land%20me", json!({"name": "land me"}));
+    r.json("/repos/o/r/rules/branches/release%2F1.x", json!([]));
+    let (_, said) = r.doctor(&[]);
+    assert!(line(&said, "the label `land me` exists").starts_with("ok: "));
+    assert!(line(&said, "requires a pull request").contains("`release/1.x`"));
+    assert!(line(&said, "requires a pull request").starts_with("ok: "));
+}
+
+#[test]
+fn doctor_runs_nothing_in_a_hostile_branch_name() {
+    let Some(r) = Rest::new() else { return };
+    let mark = r.f.tmp.join("pwned");
+    let m = mark.display();
+    let hostile = format!("a b;$(touch {m})`touch {m}`/##[error]x?y=1&z#{{owner}}\n::error::no");
+    let label = format!("q\"$(touch {m})/..");
+    let (_, said) = r.doctor(&[("main", &hostile), ("label", &label)]);
+    assert!(!mark.exists(), "{said}");
+    assert!(!said.contains("##["), "{said}");
+    let requests = r.requests.lock().unwrap();
+    let rules = requests
+        .iter()
+        .find(|(_, p)| p.contains("/rules/branches/"))
+        .unwrap();
+    let name = rules.1.split("/rules/branches/").nth(1).unwrap();
+    let name = name.split('?').next().unwrap();
+    assert!(
+        name.starts_with("a%20b%3B%24%28touch%20") && !name.contains(['/', '#', '{', '$', '`']),
+        "{name}"
+    );
 }

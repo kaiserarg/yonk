@@ -268,7 +268,7 @@ fn guide_commands_exist() {
         assert!(flags.contains_key(sub.as_str()), "`yonk {sub}` is not shown");
     }
     // Flags the prose names on their own.
-    let queue: BTreeSet<String> = ["run", "wait", "status"]
+    let queue: BTreeSet<String> = ["run", "wait", "status", "pause"]
         .iter()
         .flat_map(|c| defined_flags(&format!("queue {c}")))
         .collect();
@@ -358,15 +358,27 @@ fn parse_yaml(yaml: &str) -> Option<serde_json::Value> {
 fn guide_own_workflow_example() {
     let guide = read(GUIDE);
     let examples = fences(&guide, "yaml");
-    let [workflow, ci, queue] = &examples[..] else {
-        panic!("three examples, not {}", examples.len());
+    let [workflow, doctor, ci, queue, _approved, _pause] = &examples[..] else {
+        panic!("six examples, not {}", examples.len());
     };
 
-    // The first workflow with one more permission, and the other input.
+    // "Check your setup": run by hand, and it can only read.
+    if let Some(doctor) = parse_yaml(doctor) {
+        assert!(doctor["on"] == "workflow_dispatch", "{doctor}");
+        assert_eq!(
+            doctor["permissions"],
+            serde_json::json!({"contents": "read", "pull-requests": "read"})
+        );
+        let steps = &doctor["jobs"]["doctor"]["steps"];
+        assert_eq!(steps[1]["with"], serde_json::json!({"command": "doctor"}));
+    }
+
+    // The first workflow with two more permissions, and the other input.
     let lines = yaml_lines(workflow);
     let at = |line: &str| lines.iter().position(|l| l == line).expect(line);
     let mut want = lines[at("permissions:")..at("env:")].to_vec();
     want.push("  actions: write".into());
+    want.push("  checks: read".into());
     want.extend_from_slice(&lines[at("env:")..at("jobs:")]);
     want.push("jobs:".into());
     want.extend_from_slice(&lines[at("  run:")..]);
@@ -383,7 +395,9 @@ fn guide_own_workflow_example() {
     let write = "write";
     assert_eq!(
         queue["permissions"],
-        serde_json::json!({"contents": write, "pull-requests": write, "actions": write})
+        serde_json::json!({
+            "contents": write, "pull-requests": write, "actions": write, "checks": "read"
+        })
     );
     let step = &queue["jobs"]["run"]["steps"][1];
     assert_eq!(
@@ -393,6 +407,44 @@ fn guide_own_workflow_example() {
     let action = parse_yaml(&read(ACTION)).unwrap();
     for (input, _) in step["with"].as_object().unwrap() {
         assert!(action["inputs"].get(input).is_some(), "{input}");
+    }
+}
+
+#[test]
+fn guide_starts_the_queue_after_an_approval() {
+    let guide = read(GUIDE);
+    let examples = fences(&guide, "yaml");
+    let workflow = &examples[4];
+    assert!(workflow.contains("gh workflow run yonk-queue.yml "), "{workflow}");
+    let Some(workflow) = parse_yaml(workflow) else { return };
+    let on = serde_json::json!({"pull_request_review": {"types": ["submitted"]}});
+    assert_eq!(workflow["on"], on);
+    // It runs in the pull request's own version: no right to write code.
+    assert_eq!(workflow["permissions"], serde_json::json!({"actions": "write"}));
+}
+
+/// The workflow that pauses the queue gives the Action inputs that it has, has
+/// the rights for all it does, and never puts the reason into a script.
+#[test]
+fn guide_pause_workflow() {
+    let guide = read(GUIDE);
+    let examples = fences(&guide, "yaml");
+    let text = &examples[5];
+    let Some(workflow) = parse_yaml(text) else { return };
+    let choice = &workflow["on"]["workflow_dispatch"]["inputs"]["do"];
+    let options = serde_json::json!(["pause", "drain", "resume"]);
+    assert_eq!(choice["options"], options);
+    let rights =
+        serde_json::json!({"contents": "write", "pull-requests": "write", "actions": "write"});
+    assert_eq!(workflow["permissions"], rights);
+    let steps = workflow["jobs"]["switch"]["steps"].as_array().unwrap();
+    let action = parse_yaml(&read(ACTION)).unwrap();
+    for (input, _) in steps[1]["with"].as_object().unwrap() {
+        assert!(action["inputs"].get(input).is_some(), "{input}");
+    }
+    for step in steps {
+        let run = step["run"].as_str().unwrap_or_default();
+        assert!(!run.contains("${{"), "{run}");
     }
 }
 
@@ -420,6 +472,7 @@ fn guide_names_what_the_action_has() {
         "In the merge queue. This comment changes when the pull request lands or is sent back.",
         "Landed on `main` by the merge queue as",
         "Sent back by the merge queue.",
+        "In the merge queue, which is paused.",
         "Taken out of the merge queue:",
         "Not queued:",
     ] {

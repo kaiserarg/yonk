@@ -98,6 +98,9 @@
 //!   skips `_test.go` files and the repeatable names `init` and `_`, but
 //!   files split by build tags (`x_linux.go` / `x_windows.go`) can still
 //!   produce a false duplicate.
+//! - C# has overloads, partial types, extension methods and usings in other
+//!   files, so names alone say little: only what the merge's own files prove
+//!   is reported, and some kinds not at all (see the `csharp` module).
 //! - A file whose merged text does not parse (conflict markers, or a merge
 //!   that broke the syntax) gets no findings: the conflict already demands a
 //!   human, and the entities can't be trusted.
@@ -151,6 +154,7 @@ mod const_ecma;
 mod const_fn_rust;
 mod context_python;
 pub mod crossfile_conflicts;
+mod csharp;
 mod css_modules;
 mod dataclass_python;
 mod deleted_file_import_ecma;
@@ -159,6 +163,7 @@ mod dict_dups_python;
 mod dict_keys_python;
 mod discriminants_rust;
 mod docker_stages;
+mod dups_csharp;
 mod dups_ecma;
 mod dups_go;
 mod dups_java;
@@ -265,6 +270,7 @@ mod super_java;
 mod terraform_refs;
 #[cfg(test)]
 mod tests;
+mod through_ecma;
 mod throws_java;
 mod tuple_ecma;
 mod type_only_ecma;
@@ -587,6 +593,9 @@ pub fn submodule_hides(submodule: &str, dir: &str, deep: bool) -> bool {
 /// for the lockfile check, one for such Java files, and one each for the moved
 /// imports, the interface members and the CommonJS exports that rest on an
 /// index file, and two for such calls), and none when no such file is wanted.
+/// More only when a side added a lookup of a member that a type lost
+/// (`T['b']`), and imports the type through unchanged index files: one or two
+/// for each such file.
 pub fn check_merge_in(files: &[FileVersions], repo: &dyn RepoFiles) -> Vec<Finding> {
     check_merge_with(files, Some(repo))
 }
@@ -595,6 +604,13 @@ pub fn check_merge_in(files: &[FileVersions], repo: &dyn RepoFiles) -> Vec<Findi
 /// no file beyond the merge is looked for (no decorator walk either).
 fn check_merge_with(files: &[FileVersions], repo: Option<&dyn RepoFiles>) -> Vec<Finding> {
     check_merge_threads(files, repo, analysis_threads(files))
+}
+
+/// Whether a version of `f` is too large to be analyzed.
+fn is_large(f: &FileVersions) -> bool {
+    [f.base, f.ours, f.theirs, f.merged]
+        .iter()
+        .any(|t| t.len() > MAX_FILE_BYTES)
 }
 
 /// How many bytes of source text one [`check_merge`] keeps the syntax trees
@@ -625,11 +641,16 @@ fn check_merge_budget(
     threads: usize,
     tree_budget: usize,
 ) -> Vec<Finding> {
+    let mut large: Vec<FileVersions> = Vec::new();
     let mut analyses = Vec::with_capacity(files.len());
     let mut yaml: Vec<String> = Vec::new();
     let mut opaque = Vec::new();
     let keep = kept_trees(files, tree_budget);
-    for (f, analysis) in files.iter().zip(analyze_files(files, &keep, threads)) {
+    let analyzed = analyze_files(files, &keep, threads);
+    for (f, analysis) in files.iter().zip(analyzed) {
+        if analysis.is_none() && is_large(f) {
+            large.push(*f);
+        }
         match analysis {
             Some(a) => analyses.push(a),
             None if is_prose_path(f.path) => {} // can't define a binding
@@ -700,6 +721,7 @@ fn check_merge_budget(
         rebound_imports: false,
         repo,
         changed: in_merge,
+        large,
     };
     let mut out = run(&analyses, &opaque, &context);
     moved_import_java::moved_classes(files, &analyses, &opaque, repo, &mut out);
@@ -1082,6 +1104,9 @@ struct Context<'a> {
     repo: Option<&'a dyn RepoFiles>,
     /// The path of every file of the merge, also of those not analyzed.
     changed: HashSet<&'a str>,
+    /// Files of the merge that are too large to be analyzed, for the one check
+    /// that can still read their types ([`keys_ecma`]).
+    large: Vec<FileVersions<'a>>,
 }
 
 /// The `go.mod` paths that could hold the module of a Go file of the merge
@@ -1141,6 +1166,9 @@ struct FileAnalysis<'a> {
     reparse: bool,
     /// Whether each version's tree has a syntax error, dropped or not.
     errors: [bool; 4],
+    /// What each version of a C# file declares and uses, on first use by
+    /// [`csharp`](Self::csharp).
+    csharp: [OnceCell<Option<csharp::File<'a>>>; 4],
 }
 
 /// One version's syntax tree, kept or to be parsed again: what a check
@@ -1350,6 +1378,13 @@ impl<'a> FileAnalysis<'a> {
         self.scan(v).map(|s| &s.imported)
     }
 
+    /// What version `v` of a C# file declares and uses; `None` without a tree.
+    fn csharp(&self, v: usize) -> Option<&csharp::File<'a>> {
+        self.csharp[v]
+            .get_or_init(|| Some(csharp::read(&*self.tree(v)?, self.src[v])))
+            .as_ref()
+    }
+
     fn scan(&self, v: usize) -> Option<&Scan<'a>> {
         self.refs[v]
             .get_or_init(|| identifiers(self.lang, &*self.tree(v)?, self.src[v]))
@@ -1429,6 +1464,7 @@ fn analyze_parsed<'a>(
         trees,
         reparse: false,
         errors,
+        csharp: Default::default(),
     })
 }
 
@@ -1627,7 +1663,7 @@ pub fn identifier_offsets(lang: Language, src: &str, name: &str) -> Option<Vec<u
 /// of files that could not be analyzed, prose excluded and YAML reduced to its
 /// [`yaml_names`]; `context` what the checks may read beyond the merge (see
 /// [`Context`]).
-fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Finding> {
+fn run<'a>(files: &[FileAnalysis<'a>], opaque: &[&str], context: &Context<'a>) -> Vec<Finding> {
     let mut out = Vec::new();
     broken_enum_members(files, opaque, &mut out);
     broken_references(files, opaque, &context.go_modules, &mut out);
@@ -1655,7 +1691,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     kwargs_python::run(files, opaque, context.py_modules, &mut out);
     attrs_python::run(files, opaque, &mut out);
     dataclass_python::run(files, opaque, &mut out);
-    keys_ecma::run(files, opaque, &mut out);
+    keys_ecma::run(files, opaque, context, &mut out);
     async_ecma::run(files, &mut out);
     async_python::run(files, &mut out);
     member_kind_ecma::run(files, opaque, &mut out);
@@ -1681,6 +1717,7 @@ fn run(files: &[FileAnalysis], opaque: &[&str], context: &Context) -> Vec<Findin
     const_fn_rust::run(files, opaque, context.repo, &mut out);
     dict_keys_python::run(files, opaque, &mut out);
     discriminants_rust::run(files, opaque, &mut out);
+    dups_csharp::run(files, opaque, &mut out);
     dups_java::run(files, opaque, context.repo, &mut out);
     dups_test_go::run(files, opaque, &mut out);
     dyn_rust::run(files, opaque, context.repo, &mut out);
@@ -1929,9 +1966,13 @@ impl<'f, 'a> MemberFilter<'f, 'a> {
     /// How many of the `raw` uses that the merged `f` has more than each of
     /// the versions [`lacking`](Self::lacking) the definition may be of it. 0
     /// if that is unknown (no tree).
-    fn member_extra(&self, f: &FileAnalysis, raw: usize) -> usize {
+    fn member_extra(&self, f: &FileAnalysis<'a>, raw: usize) -> usize {
         if raw == 0 {
             return raw;
+        }
+        if csharp::is_csharp(f.lang) {
+            // Every use counts as one of something else unless proven.
+            return raw.min(csharp::lost_uses(self.files, f, self.name, self.lacking));
         }
         let members = *self
             .only_members
@@ -3786,7 +3827,11 @@ fn count(map: &HashMap<String, usize>, name: &str) -> usize {
 /// Check 2, within one file: a name both sides added, differently. Where both
 /// sides added a Go declaration group, the names in the groups are compared,
 /// never the groups' own lines.
+/// C# has overloads and partial types: see the `csharp` module.
 fn duplicate_definitions(f: &FileAnalysis, out: &mut Vec<Finding>) {
+    if csharp::is_csharp(f.lang) {
+        return csharp::added_twice(f, out);
+    }
     let mut grouped = false;
     for (name, &merged) in &f.defs[MERGED] {
         let base = count(&f.defs[BASE], name);
@@ -3814,13 +3859,7 @@ fn duplicate_definitions(f: &FileAnalysis, out: &mut Vec<Finding>) {
                 duplicate_message(name, merged),
             )
         } else {
-            (
-                FindingKind::BothEdited,
-                format!(
-                    "both sides added a different `{name}`; the merge keeps {}, review it",
-                    if merged == 1 { "one" } else { "them" }
-                ),
-            )
+            (FindingKind::BothEdited, one_kept_message(name, merged))
         };
         out.push(Finding {
             path: f.path.map(str::to_string),
@@ -3837,6 +3876,11 @@ fn duplicate_definitions(f: &FileAnalysis, out: &mut Vec<Finding>) {
 
 fn duplicate_message(name: &str, merged: usize) -> String {
     format!("both sides added `{name}`; the merged file defines it {merged} times")
+}
+
+fn one_kept_message(name: &str, merged: usize) -> String {
+    let kept = if merged == 1 { "one" } else { "them" };
+    format!("both sides added a different `{name}`; the merge keeps {kept}, review it")
 }
 
 /// The duplicates [`duplicate_definitions`] can't see in a Go file where both
@@ -3969,6 +4013,16 @@ fn both_edited(f: &FileAnalysis, out: &mut Vec<Finding>) {
         let o = entity_text(ours, src.ours, m.ours.index);
         let t = entity_text(theirs, src.theirs, m.theirs.index);
         if b.is_none() || o == b || t == b || o == t {
+            continue;
+        }
+        let entities = || {
+            [
+                m.base.and_then(|i| base.get(i)),
+                m.ours.index.and_then(|i| ours.get(i)),
+                m.theirs.index.and_then(|i| theirs.get(i)),
+            ]
+        };
+        if csharp::is_csharp(f.lang) && !csharp::one_definition(f, entities()) {
             continue;
         }
         let name = strip_dup_suffix(&m.name);

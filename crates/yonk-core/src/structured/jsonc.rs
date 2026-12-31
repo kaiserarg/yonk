@@ -29,11 +29,11 @@
 //! [`Structured::Conflict`] (which the caller leaves to the line merge when
 //! that is clean and repeats no key).
 
-use super::json::decode_key;
+use super::json::{decode_key, DEPENDENCY_SECTIONS};
 use super::keyed::{self, Body, Entry};
 use super::{Structured, MAX_CLASH_KEY_CHARS};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Deepest nesting parsed; deeper input is left to the line merge.
 const MAX_DEPTH: usize = 128;
@@ -74,6 +74,11 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
         }
         _ => Structured::unnamed_conflict(),
     }
+}
+
+/// Whether `text` parses as JSON with comments and trailing commas.
+pub(super) fn reads(text: &str) -> bool {
+    repeats(text).is_some()
 }
 
 /// Where a key sits: the keys of the objects around it, `None` for an array
@@ -148,6 +153,195 @@ fn repeats(text: &str) -> Option<BTreeMap<KeyPlace, usize>> {
     p.count_repeats(&mut Vec::new(), &mut out)?;
     p.trivia()?;
     (p.i == p.b.len()).then_some(out)
+}
+
+/// Whether one side moved a member to another object while the other side
+/// deleted it, or added a key beside it, where it was. A key merge goes by
+/// path: it sees a member that both sides removed, and keeps the moved copy,
+/// so the deletion is lost without a word. Say ours puts `dependencies`
+/// inside a new `dependencies` object and theirs deletes
+/// `dependencies.methods`. A clean key merge of such versions is not to be
+/// trusted; git's line merge decides.
+///
+/// In a `package.json` (`manifest`), a dependency moved from one top-level
+/// dependency section to another is no such case: there the move wins, and
+/// git's line merge says the same.
+///
+/// `false` when a version is beyond this module's parser (invalid JSONC, a
+/// key with a backslash escape). Objects inside arrays have no path and are
+/// not looked at.
+pub(super) fn moved_and_deleted(base: &str, ours: &str, theirs: &str, manifest: bool) -> bool {
+    let (Some(b), Some(o), Some(t)) = (parse(base), parse(ours), parse(theirs)) else {
+        return false;
+    };
+    let mut gone = Vec::new();
+    find_gone([&b, &o, &t], &mut Vec::new(), &mut gone);
+    if gone.is_empty() {
+        return false;
+    }
+    let sides = [((ours, &o), (theirs, &t)), ((theirs, &t), (ours, &o))];
+    for ((text, side), (other_text, other)) in sides {
+        let mut keys = HashSet::new();
+        all_keys(side, &mut keys);
+        for g in &gone {
+            // Most deleted keys are nowhere else: no need to look.
+            if g.by.is_some_and(|by| !std::ptr::eq(by, side))
+                || !g.members.iter().all(|m| keys.contains(m.key))
+            {
+                continue;
+            }
+            let moved_here = |path: &[&str], obj: &Obj<'_>| {
+                let held = |text: &str, root: &Obj<'_>| {
+                    at(root, path).is_some_and(|x| g.is_in(base, text, x))
+                };
+                g.is_in(base, text, obj)
+                    && !held(base, &b)
+                    && !held(other_text, other)
+                    && !(manifest && dependency_section(&g.path) && dependency_section(path))
+            };
+            if any_object(side, &mut Vec::new(), &moved_here) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Members of one object in base that a side no longer has there.
+struct Gone<'t, 'a> {
+    /// The object's key path.
+    path: Vec<&'a str>,
+    /// One member, or all of the object's when they went together.
+    members: &'t [Member<'a>],
+    /// The root of the only side they are gone from; `None` when both.
+    by: Option<&'t Obj<'a>>,
+}
+
+impl Gone<'_, '_> {
+    /// Whether `obj`, an object of `text`, holds every one of the members,
+    /// at least one of them with its value in `base`. (A single one needs its
+    /// value: a key alone, such as `type`, is no sign of a move.)
+    fn is_in(&self, base: &str, text: &str, obj: &Obj<'_>) -> bool {
+        let mut same_value = false;
+        for m in self.members {
+            let Some(n) = obj.members.iter().find(|n| n.key == m.key) else {
+                return false;
+            };
+            same_value = same_value || same_member(m.text(base), n.text(text));
+        }
+        same_value
+    }
+}
+
+/// Collect the members to look for elsewhere from the objects that base, ours
+/// and theirs (`roots`) all have.
+fn find_gone<'t, 'a>(
+    roots: [&'t Obj<'a>; 3],
+    path: &mut Vec<&'a str>,
+    out: &mut Vec<Gone<'t, 'a>>,
+) {
+    fn walk<'t, 'a>(
+        roots: [&'t Obj<'a>; 3],
+        [b, o, t]: [&'t Obj<'a>; 3],
+        path: &mut Vec<&'a str>,
+        out: &mut Vec<Gone<'t, 'a>>,
+    ) {
+        let index = |obj: &'t Obj<'a>| -> HashMap<&'a str, &'t Member<'a>> {
+            obj.members.iter().map(|m| (m.key, m)).collect()
+        };
+        let (bi, oi, ti) = (index(b), index(o), index(t));
+        for m in &b.members {
+            match (oi.get(m.key), ti.get(m.key)) {
+                (None, None) => {
+                    out.push(Gone {
+                        path: path.clone(),
+                        members: std::slice::from_ref(m),
+                        by: None,
+                    });
+                    // Its header may be gone and its members kept.
+                    if let Some(obj) = m.obj.as_ref().filter(|obj| !obj.members.is_empty()) {
+                        path.push(m.key);
+                        out.push(Gone {
+                            path: path.clone(),
+                            members: &obj.members,
+                            by: None,
+                        });
+                        path.pop();
+                    }
+                }
+                (Some(om), Some(tm)) => {
+                    if let (Some(bo), Some(oo), Some(to)) = (&m.obj, &om.obj, &tm.obj) {
+                        path.push(m.key);
+                        walk(roots, [bo, oo, to], path, out);
+                        path.pop();
+                    }
+                }
+                _ => {}
+            }
+        }
+        // One side emptied the object and the other added to it.
+        for (root, side, other) in [(roots[1], &oi, &ti), (roots[2], &ti, &oi)] {
+            if !b.members.is_empty()
+                && !b.members.iter().any(|m| side.contains_key(m.key))
+                && other
+                    .keys()
+                    .any(|k| !bi.contains_key(k) && !side.contains_key(k))
+            {
+                out.push(Gone {
+                    path: path.clone(),
+                    members: &b.members,
+                    by: Some(root),
+                });
+            }
+        }
+    }
+    walk(roots, roots, path, out);
+}
+
+/// Every key of `obj` and the objects under it.
+fn all_keys<'a>(obj: &Obj<'a>, out: &mut HashSet<&'a str>) {
+    for m in &obj.members {
+        out.insert(m.key);
+        if let Some(o) = &m.obj {
+            all_keys(o, out);
+        }
+    }
+}
+
+/// Whether `f` holds for `obj` or an object under it, given its key path.
+fn any_object<'a>(
+    obj: &Obj<'a>,
+    path: &mut Vec<&'a str>,
+    f: &dyn Fn(&[&str], &Obj<'_>) -> bool,
+) -> bool {
+    f(path, obj)
+        || obj.members.iter().any(|m| {
+            m.obj.as_ref().is_some_and(|o| {
+                path.push(m.key);
+                let found = any_object(o, path, f);
+                path.pop();
+                found
+            })
+        })
+}
+
+/// The object at `path` under `root`.
+fn at<'t, 'a>(root: &'t Obj<'a>, path: &[&str]) -> Option<&'t Obj<'a>> {
+    path.iter().try_fold(root, |obj, key| {
+        obj.members.iter().find(|m| m.key == *key)?.obj.as_ref()
+    })
+}
+
+/// Whether `path` is a top-level dependency section of a `package.json`.
+fn dependency_section(path: &[&str]) -> bool {
+    matches!(path, [section] if DEPENDENCY_SECTIONS
+        .iter()
+        .any(|s| s.trim_matches('"') == *section))
+}
+
+/// Whether two members read the same but for their lines' indentation.
+fn same_member(a: &str, b: &str) -> bool {
+    a.lines().map(str::trim).eq(b.lines().map(str::trim))
 }
 
 /// A version with a comma after the last member of every keyed object, and
@@ -343,6 +537,11 @@ impl Member<'_> {
     /// One past the member, its comma included.
     fn end(&self) -> usize {
         self.comma.map_or(self.value_end, |c| c + 1)
+    }
+
+    /// Its key and value in `text`, which it was parsed from.
+    fn text<'t>(&self, text: &'t str) -> &'t str {
+        text.get(self.start..self.value_end).unwrap_or_default()
     }
 }
 

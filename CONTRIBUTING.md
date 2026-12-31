@@ -139,13 +139,13 @@ The command tables in `llms.txt`, `llms-full.txt` and the agent docs under
 changed or removed. After merging or rebasing onto main, run:
 
 ```bash
-cargo test -p yonk --bin yonk agent_docs
+cargo test -p yonk --lib agent_docs
 ```
 
 - If it fails with "regenerated", it has rewritten the tables: check
   `git diff`, commit the files and rerun. In CI it only reports the drift.
 - After changing a subcommand, regenerate everything yourself with
-  `UPDATE_AGENT_DOCS=1 cargo test -p yonk --bin yonk agent_docs`.
+  `UPDATE_AGENT_DOCS=1 cargo test -p yonk --lib agent_docs`.
 - The two skill references, `integrations/claude-code/skills/yonk/reference.md`
   and `integrations/claude-plugin/skills/yonk/reference.md`, are generated
   whole. Edit their prose in `crates/yonk/assets/reference.md` (leave its

@@ -116,6 +116,8 @@ pub(crate) fn validate(
         loose_lines(&plain, merged)
     };
     if !loose_lines_conserved(base, ours, theirs, &loose)
+        || !loose_edits_kept([base, ours, theirs, &loose])
+        || !loose_lines_placed(inputs.src, base, merged)
         || !untouched_lines_kept(inputs.src, merged)
         || !blocks_kept(nested, result)
         || !top_level_kept(top_level, result)
@@ -308,6 +310,68 @@ pub(crate) fn loose_lines_conserved<K: Eq + Hash>(
             let sum = o + t - b;
             o.min(t).min(sum) <= n && n <= o.max(t).max(sum)
         })
+}
+
+/// Whether a clean result has the loose code (see [`loose_lines`]) of base,
+/// ours and theirs exactly as a 3-way merge would: a line only one side added
+/// or removed is there as often as on that side. [`loose_lines_conserved`]
+/// lets a line stay that one side removed: loose code is folded into the
+/// definition before it, so a definition the other side adds right before the
+/// line takes it along as if it were new.
+pub(crate) fn loose_edits_kept(loose: [&HashMap<LooseLine<'_>, i64>; 4]) -> bool {
+    // A class's closers move with its members.
+    let lines = loose.iter().flat_map(|m| m.keys());
+    lines.filter(|(owner, _)| owner.is_empty()).all(|line| {
+        let [b, o, t, n] = loose.map(|m| m.get(line).copied().unwrap_or(0));
+        (o != b || n == t) && (t != b || n == o)
+    })
+}
+
+/// Whether both sides may have changed one loose line of base in different
+/// ways: both removed a line, and one of them added a line that the other
+/// doesn't have. That can be its edit of the removed line, which the other
+/// side deleted or edited in another way. The units can't tell when each
+/// side's version is folded into a definition it added. A merge can be right
+/// all the same, so this is a doubt and not a [`Rejection`] of its own.
+pub(crate) fn loose_line_rewritten(loose: [&HashMap<LooseLine<'_>, i64>; 3]) -> bool {
+    let (mut both_removed, mut one_added) = (false, false);
+    let lines = loose.iter().flat_map(|m| m.keys());
+    for line in lines.filter(|(owner, _)| owner.is_empty()) {
+        let [b, o, t] = loose.map(|m| m.get(line).copied().unwrap_or(0));
+        both_removed |= o < b && t < b;
+        one_added |= o != t && o.max(t) > b;
+    }
+    both_removed && one_added
+}
+
+/// Whether `merged` holds each line of base's loose code as often, anywhere
+/// in the file, as the side that changed how often it is there, when only one
+/// side did (or neither). [`loose_edits_kept`] can't see a loose line that
+/// became part of a definition: a comment right above an added one, or a
+/// statement that landed in an added class's body. Lines without a word
+/// (closers) are too common to tell anything.
+fn loose_lines_placed(src: Sources, base: &HashMap<LooseLine<'_>, i64>, merged: &str) -> bool {
+    let mut counts: HashMap<&str, [u32; 4]> = base
+        .keys()
+        .filter(|(_, line)| line.contains(|c: char| c.is_alphanumeric()))
+        .map(|&(_, line)| (line, [0; 4]))
+        .collect();
+    if counts.is_empty() {
+        return true;
+    }
+    for (i, text) in [src.base, src.ours, src.theirs, merged]
+        .into_iter()
+        .enumerate()
+    {
+        for line in text.lines() {
+            if let Some(c) = counts.get_mut(line.trim()) {
+                c[i] += 1;
+            }
+        }
+    }
+    counts
+        .values()
+        .all(|&[b, o, t, n]| (o != b || n == t) && (t != b || n == o))
 }
 
 /// Whether a clean result kept every definition in its block: the result's

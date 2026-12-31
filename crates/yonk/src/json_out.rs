@@ -79,13 +79,14 @@ pub fn print(doc: &Value) {
 /// Print the `yonk/merge` report for a finished merge. `versions` is
 /// `[base, ours, theirs, merged]`. Semantic checks run only here, so a plain
 /// merge driver call (no `--json`) pays nothing for them; a merge that left
-/// conflicts gets none (its markers already demand a human).
+/// conflicts gets none (its markers already demand a human). The strategy
+/// comes with [`yonk_core::merge::MergeReport::git_text_taken`].
 pub fn print_merge(
     path: &Path,
     output: &Path,
     versions: [&str; 4],
     conflicts: usize,
-    strategy: MergeStrategy,
+    (strategy, git_text_taken): (MergeStrategy, bool),
     dry_run: bool,
 ) {
     let [base, ours, theirs, merged] = versions;
@@ -102,6 +103,7 @@ pub fn print_merge(
         output,
         strategy,
         conflicts,
+        git_text_taken: git_text_taken && conflicts == 0,
         findings: &findings,
         dry_run,
     }));
@@ -115,6 +117,8 @@ pub struct MergeDoc<'a> {
     pub output: &'a Path,
     pub strategy: MergeStrategy,
     pub conflicts: usize,
+    /// Git's clean text was taken over Yonk's own clean text.
+    pub git_text_taken: bool,
     pub findings: &'a [Finding],
     /// `--dry-run`: nothing was written to `output`.
     pub dry_run: bool,
@@ -133,6 +137,7 @@ pub fn merge(d: &MergeDoc) -> Value {
             "fallback_reason": reason,
             "clean": d.conflicts == 0,
             "conflicts": d.conflicts,
+            "git_text_taken": d.git_text_taken,
             "findings": d.findings.iter().map(finding).collect::<Vec<_>>(),
             "dry_run": d.dry_run,
         }),
@@ -267,6 +272,7 @@ pub fn stats(t: &Totals) -> Value {
             "skipped_lines": t.skipped_lines,
             "breaks_caught": t.breaks_caught,
             "clean_merges_refused": t.clean_merges_refused,
+            "git_text_taken": t.git_text_taken,
             "views": t.views,
             "view_bytes": t.view_bytes,
             "view_git_bytes": t.view_git_bytes,
@@ -373,6 +379,7 @@ mod tests {
             output: Path::new("/tmp/out.ts"),
             strategy: MergeStrategy::Entity,
             conflicts: 0,
+            git_text_taken: false,
             findings: &findings,
             dry_run: false,
         });
@@ -393,6 +400,7 @@ mod tests {
       "symbol": "foo"
     }
   ],
+  "git_text_taken": false,
   "language": "typescript",
   "output": "/tmp/out.ts",
   "path": "src/a.ts",
@@ -410,6 +418,7 @@ mod tests {
             output: Path::new("notes.txt"),
             strategy: MergeStrategy::Line(FallbackReason::UnsupportedLanguage),
             conflicts: 2,
+            git_text_taken: false,
             findings: &[],
             dry_run: true,
         });
@@ -422,6 +431,7 @@ mod tests {
   "dry_run": true,
   "fallback_reason": "unsupported-language",
   "findings": [],
+  "git_text_taken": false,
   "language": "other",
   "output": "notes.txt",
   "path": "notes.txt",
@@ -620,6 +630,7 @@ mod tests {
   "conflicted": 1,
   "conflicts_avoided": 2,
   "conflicts_left": 1,
+  "git_text_taken": 0,
   "merges": 2,
   "merges_saved": 1,
   "schema": "yonk/stats",

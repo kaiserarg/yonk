@@ -89,12 +89,12 @@ fn context(args: &ContextArgs) -> Result<ExitCode> {
         Outline::Unparsed { error, .. } => bail!("{path}: {error}, no entities"),
     };
     let all = show::flat(items);
-    let found = match show::lookup(&all, name) {
+    let found = match show::lookup(lang, &all, name) {
         Lookup::Found(item) => item,
         Lookup::Ambiguous(candidates) => {
             eprintln!("yonk context: `{name}` is ambiguous in {path}; use one of:");
             for c in candidates {
-                eprintln!("  {path}::{}  ({})", c.name, c.label);
+                eprintln!("  {path}::{}  ({})", c.printed(), c.label);
             }
             return Ok(ExitCode::from(EXIT_AMBIGUOUS));
         }
@@ -215,7 +215,7 @@ fn same_file_callers(
     let by = owners(items, &uses, Some(target));
     let mut out = Vec::new();
     for (item, uses) in &by.items {
-        out.extend(caller(rel, &item.name, src, uses, target));
+        out.extend(caller(rel, item.printed(), src, uses, target));
     }
     // A type or constant is often mentioned at the top level (`export { T }`):
     // only calls are worth a line.
@@ -252,7 +252,7 @@ fn other_callers(map: &TestMap, root: &Path, rel: &str, target: &Item) -> Vec<Ca
         let before = out.len();
         for (item, uses) in &by.items {
             if symbols.iter().any(|s| belongs(&item.name, s)) {
-                out.extend(caller(&path, &item.name, &src, uses, target));
+                out.extend(caller(&path, item.printed(), &src, uses, target));
             }
         }
         // Top-level code: every call, but a mere mention only when no entity
@@ -300,7 +300,7 @@ fn caller(path: &str, entity: &str, src: &str, uses: &[Use], target: &Item) -> O
 /// The name a use of `target` spells, and whether it must be a call.
 fn word(target: &Item) -> (&str, bool) {
     (
-        show::last_part(&target.name),
+        target.word(),
         matches!(target.kind, EntityKind::Function | EntityKind::Method),
     )
 }
@@ -350,7 +350,7 @@ fn uses(lang: Option<Language>, src: &str, items: &[Item], names: &[&str], call:
         // plain use is its definition.
         let defined: Vec<usize> = show::flat(items)
             .into_iter()
-            .filter(|i| defines(&i.name, name))
+            .filter(|i| defines(i.cs.as_ref().map_or(&i.name, |c| &c.word), name))
             .filter_map(|i| {
                 all.iter()
                     .find(|u| {
@@ -403,14 +403,16 @@ fn after_definer(lang: Option<Language>, head: &str) -> bool {
 fn called(lang: Option<Language>, after: &str) -> bool {
     let mut after = after.trim_start();
     let typed = matches!(lang, Some(Language::TypeScript | Language::Tsx));
+    // `f<T>(`, which C# writes too.
+    let generic = typed || lang.is_some_and(|l| l.name() == "csharp");
     if typed || lang == Some(Language::JavaScript) {
         after = after.strip_prefix("?.").unwrap_or(after).trim_start();
     }
     if typed {
         after = after.strip_prefix('!').unwrap_or(after).trim_start();
-        if after.starts_with('<') {
-            after = after_type_args(after).unwrap_or(after).trim_start();
-        }
+    }
+    if generic && after.starts_with('<') {
+        after = after_type_args(after).unwrap_or(after).trim_start();
     }
     after.starts_with('(')
 }
@@ -561,7 +563,10 @@ fn units(
 ) -> Vec<Unit> {
     let mut out = vec![Unit::Header(format!(
         "# {path}:{}-{} {} {}",
-        found.start, found.end, found.label, found.name
+        found.start,
+        found.end,
+        found.label,
+        found.printed()
     ))];
     let text = src.get(found.bytes.clone()).unwrap_or("");
     // Not `lines()`, which drops the `\r` of a CRLF file.
@@ -1358,7 +1363,7 @@ mod property {
             panic!("no outline: {src}");
         };
         let all = show::flat(&items);
-        let Lookup::Found(found) = show::lookup(&all, repo.name) else {
+        let Lookup::Found(found) = show::lookup(lang, &all, repo.name) else {
             panic!("no {}: {src}", repo.name);
         };
         let (callers, tests) = collect(Some(&map), dir, &repo.rel, lang, &items, found, src);

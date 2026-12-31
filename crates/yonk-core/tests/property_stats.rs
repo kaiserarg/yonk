@@ -165,7 +165,8 @@ fn merge_record(extreme: bool) -> impl Strategy<Value = Rec> {
                 let mut r = Record::new(ts, lang, strategy, left, line)
                     .with_entities(entities)
                     .with_breaks(breaks)
-                    .with_refused_clean(refused);
+                    .with_refused_clean(refused)
+                    .with_git_text_taken(!refused);
                 let (no_language, no_strategy, conflict) = odd;
                 if no_language {
                     r.language.clear();
@@ -360,6 +361,7 @@ fn expected<'a>(recs: impl IntoIterator<Item = &'a Rec>, bad: u64) -> (Totals, b
         entities_conflicted: entities(&|e| e.conflicted),
         breaks_caught: sum(&|r| r.breaks),
         clean_merges_refused: number(&|r| r.refused_clean && r.breaks == 0),
+        git_text_taken: number(&|r| clean(r) && r.git_text_taken),
         views: views.len() as u64,
         view_bytes: cap(views.iter().map(|v| v.bytes as u128).sum()),
         view_git_bytes: cap(views.iter().map(|v| v.git_bytes as u128).sum()),
@@ -406,6 +408,7 @@ fn totals_match_the_records() {
         seen.hit_if(want.views > 0, "view");
         seen.hit_if(want.merges_saved > 0, "saved merge");
         seen.hit_if(want.clean_merges_refused > 0, "refused clean merge");
+        seen.hit_if(want.git_text_taken > 0, "git's text taken");
         seen.hit_if(capped, "saturated sum");
         seen.hit_if(want.by_language.contains_key("unknown"), "unknown bucket");
         let longer = |r: &Rec| matches!(r, Rec::View(v) if v.bytes > v.git_bytes);
@@ -425,6 +428,7 @@ fn totals_match_the_records() {
             "view",
             "saved merge",
             "refused clean merge",
+            "git's text taken",
             "saturated sum",
             "unknown bucket",
             "view longer than git",
@@ -461,6 +465,7 @@ fn plus(a: &Totals, b: &Totals) -> Totals {
         entities_conflicted: a.entities_conflicted.saturating_add(b.entities_conflicted),
         breaks_caught: a.breaks_caught.saturating_add(b.breaks_caught),
         clean_merges_refused: a.clean_merges_refused + b.clean_merges_refused,
+        git_text_taken: a.git_text_taken + b.git_text_taken,
         views: a.views + b.views,
         view_bytes: a.view_bytes.saturating_add(b.view_bytes),
         view_git_bytes: a.view_git_bytes.saturating_add(b.view_git_bytes),

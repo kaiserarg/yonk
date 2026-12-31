@@ -6,7 +6,7 @@
 //! file, and [`TestMap::naming_removed_java`] looks for the files of that
 //! package that still name one.
 
-use super::langpacks::{in_test_tree, squash};
+use super::langpacks::{in_test_tree, sees_test_tree, squash};
 use super::scan::Import;
 use super::unparsed::Guess;
 use super::{read_small_file, RemovedType, TestMap};
@@ -251,7 +251,7 @@ impl TestMap {
             // The file that lost the type is seeded as a whole.
             let mut names = removed.iter().filter(|(from, _)| {
                 *from != file
-                    && (in_test_tree(&f.path) || !in_test_tree(&self.files[*from as usize].path))
+                    && (sees_test_tree(&f.path) || !in_test_tree(&self.files[*from as usize].path))
             });
             let Some(scan) = &f.scan else {
                 if names.any(|(_, t)| may_name(f.guess.as_deref(), &t.name)) {
@@ -573,6 +573,19 @@ mod tests {
             &files,
         );
         assert_eq!(got, ["ATest"]);
+        // Any other source set may use the output of the tests.
+        let files = [
+            root[0].clone(),
+            test("ATest", "new Gone();"),
+            files[0].clone(),
+        ];
+        let got = select(
+            "src/test/java/a/Types.java",
+            &format!("package a;\n{GONE}{OTHER}"),
+            &format!("package a;\n{OTHER}"),
+            &files,
+        );
+        assert_eq!(got, ["ATest", "BTest"]);
         // The default package.
         let got = select(
             "src/main/java/Types.java",
@@ -587,6 +600,64 @@ mod tests {
             ],
         );
         assert_eq!(got, ["DTest"]);
+    }
+
+    #[test]
+    fn every_source_set_but_main_sees_the_classes_of_the_tests() {
+        let types = |body: &str| {
+            format!("package a;\nclass Gone {{ static int r() {{ return {body}; }} }}\n{OTHER}")
+        };
+        let user = |path: &str, class: &str, body: &str| {
+            file(
+                path,
+                format!("package a;\nimport org.junit.Test;\nclass {class} {{ @Test void t() {{ {body} }} }}\n"),
+            )
+        };
+        for module in ["", "m/"] {
+            let files = [
+                user(
+                    &format!("{module}src/integrationTest/java/a/ITest.java"),
+                    "ITest",
+                    "Gone.r();",
+                ),
+                user(
+                    &format!("{module}src/it/java/a/OtherIT.java"),
+                    "OtherIT",
+                    "Gone.r();",
+                ),
+                user(
+                    &format!("{module}src/it/java/a/FreeIT.java"),
+                    "FreeIT",
+                    "new Other();",
+                ),
+                user(
+                    &format!("{module}src/test/java/a/DirectTest.java"),
+                    "DirectTest",
+                    "Gone.r();",
+                ),
+                file(
+                    &format!("{module}src/main/java/a/User.java"),
+                    "package a;\nclass User { static int u() { return Gone.r(); } }\n",
+                ),
+                user(
+                    &format!("{module}src/test/java/a/UserTest.java"),
+                    "UserTest",
+                    "User.u();",
+                ),
+            ];
+            // `User` can't mean the `Gone` of the tests.
+            let path = format!("{module}src/test/java/a/Types.java");
+            let got = select(&path, &types("1"), &types("2"), &files);
+            assert_eq!(got, ["DirectTest", "ITest", "OtherIT"], "{path}");
+            // What the tests see of main code stays as it was.
+            let path = format!("{module}src/main/java/a/Types.java");
+            let got = select(&path, &types("1"), &types("2"), &files);
+            assert_eq!(
+                got,
+                ["DirectTest", "ITest", "OtherIT", "UserTest"],
+                "{path}"
+            );
+        }
     }
 
     #[test]

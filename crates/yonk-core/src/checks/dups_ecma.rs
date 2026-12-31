@@ -441,10 +441,9 @@ fn added_after<'a>(
 }
 
 /// The [`object_key`] of an entry the merge reads the same way: no getter or
-/// setter, and no quote or `${` in the key, which it compares as text.
+/// setter, which it keys apart from a value.
 fn plain_key<'a>(entry: Node, src: &'a str) -> Option<&'a str> {
-    object_key(entry, src)
-        .filter(|k| role(entry) == Role::Value && !k.contains(['\'', '"']) && !k.contains("${"))
+    object_key(entry, src).filter(|_| role(entry) == Role::Value)
 }
 
 /// Whether the entity name `symbol` (`if (X)/Z`, `K.Z`, `K.'Z'`) is `key`.

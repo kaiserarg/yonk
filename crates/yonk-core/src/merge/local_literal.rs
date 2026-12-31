@@ -7,6 +7,7 @@
 //! its fields. The entries of a JavaScript `new Map([...])` are read the same
 //! way, also at the top level (bead yonk-8n4tp), and so are the pairs of a Java
 //! `Map.of(...)` and the entries of a `Map.ofEntries(...)` (bead yonk-hp5sc).
+//! For C# they are the entries of an object or collection initializer.
 //!
 //! ```ts
 //! export function f() {
@@ -34,14 +35,18 @@
 //! is not judged.
 //!
 //! A language needs [`Rules`]: a module like [`ecma`], [`jsx`], [`python`],
-//! [`go`] or [`java`] and an arm in [`rules`].
+//! [`go`], [`java`] or [`csharp`] and an arm in [`rules`].
 
+use super::doubled_members_csharp::in_any_branch;
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use tree_sitter::Node;
 
 // Declared by path: next to this file, not in a directory of its own.
+#[path = "local_literal_csharp.rs"]
+mod csharp;
 #[path = "local_literal_go.rs"]
 mod go;
 #[path = "local_literal_java.rs"]
@@ -66,7 +71,15 @@ enum Role {
 type Key<'a> = (&'static str, &'a str);
 
 /// The key an entry sets, and what it defines for it.
-type Entry<'a> = (Key<'a>, Role);
+type Entry<'a> = (EntryKey<'a>, Role);
+
+/// A [`Key`] whose text may be worked out from what is written.
+type EntryKey<'a> = (&'static str, Cow<'a, str>);
+
+/// The entry that sets a value for `key`, a key as it is written.
+fn value((sort, text): Key<'_>) -> Entry<'_> {
+    ((sort, Cow::Borrowed(text)), Role::Value)
+}
 
 /// How many literals repeat each key.
 type Repeats = HashMap<(&'static str, String), usize>;
@@ -99,6 +112,7 @@ fn rules(lang: Language) -> Option<&'static Rules> {
         Language::Python => Some(&python::RULES),
         Language::Go => Some(&go::RULES),
         _ if lang.name() == "java" => Some(&java::RULES),
+        _ if lang.name() == "csharp" => Some(&csharp::RULES),
         _ => None,
     }
 }
@@ -116,6 +130,17 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     if lang.name() == "java" && !merged.contains("Map") {
         return false;
     }
+    if lang.name() == "csharp" {
+        return csharp::may_repeat(merged)
+            && in_any_branch(texts, merged, |texts, merged| {
+                unexplained(rules, lang, texts, merged)
+            });
+    }
+    unexplained(rules, lang, texts, merged)
+}
+
+/// [`doubled`] for a text that may hold a literal.
+fn unexplained(rules: &Rules, lang: Language, texts: [&str; 3], merged: &str) -> bool {
     // The inputs are parsed only when there is a repeat to explain.
     let Some(found) = repeats(rules, lang, merged).filter(|f| !f.is_empty()) else {
         return false;
@@ -141,7 +166,7 @@ fn repeats(rules: &Rules, lang: Language, text: &str) -> Option<Repeats> {
         let mut work = vec![parsed.tree.root_node()];
         while let Some(node) = work.pop() {
             for (sort, key) in (rules.entries)(node, &wrapped).map_or_else(Vec::new, repeated) {
-                *out.entry((sort, key.to_owned())).or_insert(0) += 1;
+                *out.entry((sort, key.into_owned())).or_insert(0) += 1;
             }
             work.extend(named_children(node));
         }
@@ -151,8 +176,8 @@ fn repeats(rules: &Rules, lang: Language, text: &str) -> Option<Repeats> {
 
 /// The keys that `entries`, those of one literal, set more than once. A
 /// getter with its setter is one property.
-fn repeated(entries: Vec<Entry<'_>>) -> Vec<Key<'_>> {
-    let mut by_key: HashMap<Key, [usize; 3]> = HashMap::new();
+fn repeated(entries: Vec<Entry<'_>>) -> Vec<EntryKey<'_>> {
+    let mut by_key: HashMap<_, [usize; 3]> = HashMap::new();
     for (key, role) in entries {
         let [values, getters, setters] = by_key.entry(key).or_default();
         *match role {
@@ -170,8 +195,8 @@ fn repeated(entries: Vec<Entry<'_>>) -> Vec<Key<'_>> {
 /// TypeScript and JavaScript object literals, and the entries of a
 /// `new Map([...])` (bead yonk-8n4tp).
 mod ecma {
-    use super::{Entry, Role, Rules};
-    use crate::parse::named_children;
+    use super::{Entry, EntryKey, Role, Rules};
+    use crate::parse::{canonical_name, known_name, named_children};
     use tree_sitter::Node;
 
     pub(super) const RULES: Rules = Rules {
@@ -196,36 +221,33 @@ mod ecma {
         Some(
             named_children(node)
                 .into_iter()
-                .filter_map(|e| Some((("", key(e, src)?), role(e))))
+                .filter_map(|e| Some((key(e, src)?, role(e))))
                 .collect(),
         )
     }
 
-    /// The key an entry sets, by the rules of `object_key` in
-    /// `checks/dups_ecma.rs`: `None` for a spread, a computed or escaped key,
-    /// a number not written the way JavaScript prints it, and `__proto__`,
-    /// which may set the prototype instead.
-    fn key<'a>(entry: Node, src: &'a str) -> Option<&'a str> {
+    /// The key an entry sets, in any spelling: `k`, `'k'` and `["k"]` are one.
+    /// A computed key whose value isn't known, such as `[k]`, is one with the
+    /// other spellings of that code, as in a class: `[k()]` twice counts too,
+    /// though it may give two keys. `None` for a spread, for any other key that
+    /// isn't surely known, and for `__proto__` out of brackets, which may set
+    /// the prototype instead.
+    fn key<'a>(entry: Node, src: &'a str) -> Option<EntryKey<'a>> {
         let key = match entry.kind() {
             "pair" => entry.child_by_field_name("key")?,
             "method_definition" => entry.child_by_field_name("name")?,
             "shorthand_property_identifier" => entry,
             _ => return None,
         };
-        let text = src.get(key.byte_range())?;
-        let name = match key.kind() {
-            "property_identifier" | "shorthand_property_identifier" => text,
-            "string" => text.get(1..text.len().checked_sub(1)?)?,
-            "number"
-                if text.len() <= 15
-                    && text.bytes().all(|b| b.is_ascii_digit())
-                    && (text == "0" || !text.starts_with('0')) =>
-            {
-                text
-            }
-            _ => return None,
-        };
-        (!name.is_empty() && !name.contains('\\') && name != "__proto__").then_some(name)
+        // One that the parser made up has no text.
+        if key.byte_range().is_empty() {
+            return None;
+        }
+        let computed = key.kind() == "computed_property_name";
+        match known_name(key, src) {
+            Some(name) => (computed || name != "__proto__").then_some(("", name)),
+            None => computed.then(|| ("computed", canonical_name(key, src))),
+        }
     }
 
     /// Whether an entry is a getter, a setter or neither. In a method called
@@ -308,11 +330,33 @@ mod tests {
             ("1: 1, '1': 2", true),
             ("get n() { return 1 }, set n(v) {}", false),
             ("get: 1, set: 2", false),
-            ("[n]: 1, [n]: 2", false),
+            ("[n]: 1, [n]: 2", true),
+            ("[n]: 1, [ (n) /* c */ ]: 2", true),
+            ("[A.b]: 1, [A['b']]() {}", true),
+            ("[n]: 1, get [n]() { return 1 }", true),
+            ("get [n]() { return 1 }, set [n](v) {}", false),
+            ("[n]: 1, [m]: 2", false),
+            ("[n]: 1, n: 2", false),
+            ("[n]: 1, '[n]': 2", false),
+            ("[n]: 1, m: { [n]: 2 }", false),
             ("...n, ...n", false),
             ("n: 1, m: { n: 2 }", false),
             ("__proto__: a, __proto__: b", false),
-            ("0x1: 1, 0x1: 2", false),
+            ("['__proto__']: a, ['__proto__']: b", true),
+            ("__proto__: a, ['__proto__']: b", false),
+            ("0x1: 1, 0x1: 2", true),
+            ("0x1: 1, 1: 2", true),
+            ("['n']: 1, n: 2", true),
+            ("[`n`]() {}, 'n': 2", true),
+            ("\\u006e: 1, n: 2", true),
+            ("0n: 1, '0': 2", true),
+            ("[-1]: 1, '-1': 2", true),
+            ("'': 1, [\"\"]: 2", true),
+            ("get ['n']() { return 1 }, n: 1", true),
+            ("get ['n']() { return 1 }, set n(v) {}", false),
+            ("['n']: 1, [n]: 2", false),
+            ("[-1]: 1, 1: 2", false),
+            ("1n: 1, '1n': 2", false),
         ];
         for (entries, want) in cases {
             let merged = format!("f({{ {entries} }});");

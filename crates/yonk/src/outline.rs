@@ -140,6 +140,62 @@ pub(crate) struct Item {
     pub bytes: std::ops::Range<usize>,
     /// Class members, in source order.
     pub members: Vec<Item>,
+    /// A C# entity's other names; `None` in any other language.
+    pub cs: Option<CsName>,
+}
+
+/// The names of a C# entity, which its key does not end in.
+#[derive(Debug, Clone)]
+pub(crate) struct CsName {
+    /// The identifier its uses spell: `Box<>` -> `Box`, `static Box` and
+    /// `~Box` -> `Box`, `IShape%2EName` -> `Name`.
+    pub word: String,
+    /// The display name without the block namespaces around it:
+    /// `namespace N/C.m` -> `C.m`.
+    pub plain: String,
+}
+
+impl CsName {
+    fn new(key: &str, display: &str) -> Self {
+        let mut plain = display;
+        while let Some((block, rest)) = plain.split_once('/') {
+            if !block.starts_with("namespace ") {
+                break;
+            }
+            plain = rest;
+        }
+        let last = unnumbered(crate::show::last_part(key));
+        let word = if last.contains("operator ") || last.starts_with("extension") {
+            last
+        } else {
+            let last = last.rsplit("%2E").next().unwrap_or(last);
+            let last = last.strip_prefix("static ").unwrap_or(last);
+            let last = last.strip_prefix('~').unwrap_or(last);
+            last.split('<').next().unwrap_or(last)
+        };
+        CsName {
+            word: word.to_string(),
+            plain: plain.to_string(),
+        }
+    }
+}
+
+impl Item {
+    /// The name to print where the key is: a C# key has its dots escaped.
+    pub(crate) fn printed(&self) -> &str {
+        match self.cs {
+            Some(_) => &self.display,
+            None => &self.name,
+        }
+    }
+
+    /// The identifier that a use of this entity spells.
+    pub(crate) fn word(&self) -> &str {
+        match &self.cs {
+            Some(cs) => &cs.word,
+            None => crate::show::last_part(&self.name),
+        }
+    }
 }
 
 /// A file's outline.
@@ -437,7 +493,7 @@ fn opens(header: &Entity, next: Option<&Entity>) -> bool {
 
 /// Whether the parser splits a member of a class again (`Outer.Inner.m`).
 fn nests_deep(lang: Language) -> bool {
-    matches!(lang.name(), "java" | "python" | "rust")
+    matches!(lang.name(), "java" | "python" | "rust" | "csharp")
 }
 
 /// Braces the header of a split container of `kind` leaves open. A Rust
@@ -687,8 +743,12 @@ fn item(lang: Language, e: &Entity, short: &str, src: &str, index: &LineIndex) -
         end,
         bytes: index.line_start(start)..index.line_end(end, src),
         members: Vec::new(),
+        cs: None,
     };
     display(lang, &mut item);
+    if lang.name() == "csharp" {
+        item.cs = Some(CsName::new(&item.name, &item.display));
+    }
     item
 }
 
@@ -1095,7 +1155,7 @@ mod property {
         }
     }
 
-    const EXTS: [&str; 6] = ["ts", "js", "py", "go", "java", "rs"];
+    const EXTS: [&str; 7] = ["ts", "js", "py", "go", "java", "rs", "cs"];
 
     /// One definition, before a language gives it a form.
     #[derive(Debug, Clone)]
@@ -1203,12 +1263,18 @@ mod property {
             }
             _ => {}
         }
+        if ext == "cs" {
+            let at = p.begin("const", "namespace", true);
+            p.put(0, "namespace P;");
+            p.finish(at);
+        }
         for (k, d) in defs.iter().enumerate() {
             match ext {
                 "ts" | "js" => p.ecma(d),
                 "py" => p.python(d, 0, "", false),
                 "go" => p.go(d, k),
                 "java" => p.java(d),
+                "cs" => p.csharp(d),
                 _ => p.rust(d),
             }
             p.gap(d);
@@ -1318,6 +1384,7 @@ mod property {
                     indent,
                     match self.ext {
                         "java" => "@Dec(\"}\")",
+                        "cs" => "[Dec(\"}\")]",
                         "rs" => "#[doc = \"{\"]",
                         _ => "@dec(\"}{{\")",
                     },
@@ -1347,6 +1414,9 @@ mod property {
                 ("java", 1) => &["String s = \"}{{\";"],
                 ("java", 3) => &["if (a) {", "    b(\"\"\"", "    }\" {", "    \"\"\");", "}"],
                 ("java", _) => &["char c = '\"', d = '}';"],
+                ("cs", 1) => &["var s = @\"}{{\\\";"],
+                ("cs", 3) => &["if (a) {", "    b(\"\"\"", "    }\" {", "    \"\"\");", "}"],
+                ("cs", _) => &["char c = '\"', d = '}';"],
                 ("rs", 1) => &["let s = \"}{{\";"],
                 ("rs", 3) => &["if a {", "    b::<'static>('{', b'}');", "}"],
                 ("rs", _) => &["let r = r#\"}\"{\"#;"],
@@ -1371,6 +1441,7 @@ mod property {
                 "ts" => ("a: string,", "b: { c: string },"),
                 "go" => ("a int,", "b struct{},"),
                 "java" => ("int a,", "String b"),
+                "cs" => ("int a,", "string b"),
                 "rs" => ("a: u8,", "b: &'static str,"),
                 _ => ("a,", "b,"),
             };
@@ -1720,6 +1791,94 @@ mod property {
                 self.gap(m);
             }
             self.tail(d, indent + 1, true);
+            self.put(indent, "}");
+            self.whole -= whole;
+            self.finish(at);
+            self.mark(match (indent, d.parts.is_empty()) {
+                (0, _) => "class",
+                (1, true) => "empty nested class",
+                (1, false) => "nested class",
+                _ => "class nested twice",
+            });
+        }
+
+        fn csharp(&mut self, d: &Def) {
+            match d.shape % 5 {
+                0 => {
+                    let n = self.container(d, "");
+                    let at = self.lead(d, 0, ("class", &n, true), true, false);
+                    self.put(0, &format!("enum {n} {{"));
+                    for (i, m) in d.parts.iter().enumerate() {
+                        let f = self.fresh();
+                        let key = format!("{n}.{f}");
+                        let at = self.lead(m, 1, ("method", &key, false), true, false);
+                        self.put(1, &format!("{f} = {i},"));
+                        self.finish(at);
+                        self.gap(m);
+                    }
+                    self.tail(d, 1, false);
+                    self.put(0, "}");
+                    self.finish(at);
+                    self.mark("enum");
+                }
+                1 => {
+                    let n = self.container(d, "");
+                    let at = self.lead(d, 0, ("class", &n, true), true, false);
+                    self.put(0, &format!("interface {n} {{"));
+                    for m in &d.parts {
+                        let f = self.fresh();
+                        let key = format!("{n}.{f}");
+                        let at = self.lead(m, 1, ("method", &key, false), true, false);
+                        self.signature(m, 1, &format!("void {f}"), ";");
+                        self.finish(at);
+                        self.gap(m);
+                    }
+                    self.tail(d, 1, false);
+                    self.put(0, "}");
+                    self.finish(at);
+                    self.mark("interface");
+                }
+                _ => self.csharp_class(d, 0, ""),
+            }
+        }
+
+        fn csharp_class(&mut self, d: &Def, indent: usize, owner: &str) {
+            let top = owner.is_empty();
+            let n = self.container(d, owner);
+            let full = if top {
+                n.clone()
+            } else {
+                format!("{owner}.{n}")
+            };
+            let label = if top { "class" } else { "method" };
+            let at = self.lead(d, indent, (label, &full, top), true, false);
+            // A class nested twice is listed whole.
+            let whole = usize::from(indent >= 2);
+            self.whole += whole;
+            if d.wide {
+                self.put(indent, &format!("class {n} : B"));
+                self.put(indent, "{");
+            } else {
+                self.put(indent, &format!("class {n} {{"));
+            }
+            for m in &d.parts {
+                if m.shape % 3 == 2 {
+                    self.csharp_class(m, indent + 1, &full);
+                    self.gap(m);
+                    continue;
+                }
+                let f = self.fresh();
+                let key = format!("{full}.{f}");
+                let at = self.lead(m, indent + 1, ("method", &key, false), true, false);
+                match m.shape % 6 {
+                    0 => self.put(indent + 1, &format!("string {f} = \"}}{{{{\";")),
+                    3 => self.put(indent + 1, &format!("public int {f} => '}}';")),
+                    _ => self.callable(m, indent + 1, &format!("void {f}")),
+                }
+                self.finish(at);
+                self.gap(m);
+            }
+            self.tail(d, indent + 1, false);
             self.put(indent, "}");
             self.whole -= whole;
             self.finish(at);
@@ -2155,7 +2314,7 @@ mod property {
             "damaged but parses",
             "damaged and broken",
         ];
-        let own: [(&str, &[&str]); 6] = [
+        let own: [(&str, &[&str]); 7] = [
             (
                 "ts",
                 &[
@@ -2217,6 +2376,20 @@ mod property {
                 ],
             ),
             (
+                "cs",
+                &[
+                    "class",
+                    "interface",
+                    "enum",
+                    "nested class",
+                    "empty nested class",
+                    "class nested twice",
+                    "decorator",
+                    "comment before closer",
+                    "cut before the last brace",
+                ],
+            ),
+            (
                 "rs",
                 &[
                     "struct",
@@ -2235,7 +2408,7 @@ mod property {
         for (ext, own) in own {
             for shape in all.iter().chain(own) {
                 // Java has no top-level functions or constants.
-                if ext == "java" && matches!(*shape, "function" | "constant") {
+                if matches!(ext, "java" | "cs") && matches!(*shape, "function" | "constant") {
                     continue;
                 }
                 let n = seen.get(&(ext, *shape)).copied().unwrap_or(0);

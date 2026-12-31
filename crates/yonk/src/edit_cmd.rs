@@ -44,7 +44,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Subcommand};
 use serde_json::json;
 use yonk_core::claims::{self, Intent, Target};
-use yonk_core::edit::{self, RenameScope, Splice};
+use yonk_core::edit::{self, EditError, RenameScope, Splice};
+use yonk_core::parse::is_ecma;
 use yonk_core::Language;
 
 use crate::outline::{self, Item, Outline};
@@ -290,6 +291,15 @@ pub(crate) fn edit(args: &CommonArgs, op: &Op) -> Result<Outcome> {
     let landed = after
         .as_deref()
         .and_then(|n| landed(&new_items, &found, &splices, n));
+    // `'k'() { k(); }` is keyed `C.k`, but only the use in its body is an
+    // identifier `k`: a rename that leaves the member's own name is none.
+    let quoted = matches!(op, Op::Rename { .. })
+        && landed.is_none()
+        && found.name.contains('.')
+        && is_ecma(found.lang);
+    if quoted {
+        return Err(EditError::NoDefinition(base(&found.ident).to_string()).into());
+    }
     let claimed = if args.dry_run || args.no_claim {
         Vec::new()
     } else {
@@ -364,8 +374,12 @@ fn after_name(found: &Resolved, op: &Op) -> Option<String> {
     match op {
         Op::Replace(_) | Op::Patch { .. } => Some(found.name.clone()),
         Op::Rename { new, .. } => {
-            let prefix = &found.name[..found.name.len() - found.ident.len()];
-            Some(format!("{prefix}{new}"))
+            // The identifier ends the name, but for a C# `C<>`, whose `#2`
+            // and arity stay.
+            let at = found.name.rfind(&found.ident)?;
+            let (prefix, rest) = found.name.split_at(at);
+            let suffix = &rest[found.ident.len()..];
+            Some(format!("{prefix}{new}{suffix}"))
         }
         _ => None,
     }
@@ -919,7 +933,7 @@ mod property {
         }
     }
 
-    const LANGS: [&str; 4] = ["ts", "py", "go", "rs"];
+    const LANGS: [&str; 5] = ["ts", "py", "go", "rs", "cs"];
 
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Kind {
@@ -973,6 +987,16 @@ mod property {
                 "type C$ struct{}\n\nfunc (c *C$) run() int {\n\t// dup dup\n\treturn $\n}",
                 &[("C$", Class, 1, 1), ("C$.run", Method, 3, 6)],
             ),
+            // C# has no top-level functions or constants.
+            ("cs", Fn) => (
+                "class F$ {\n  // é dup dup\n  int f$(int a) {\n    return a;\n  }\n}",
+                &[("F$", Class, 1, 6), ("F$.f$", Method, 2, 5)],
+            ),
+            ("cs", Const) => ("record K$(int A); // é dup dup", &[("K$", Const, 1, 1)]),
+            ("cs", _) => (
+                "class C$ {\n  // dup dup\n  int run() {\n    return $;\n  }\n}",
+                &[("C$", Class, 1, 6), ("C$.run", Method, 2, 5)],
+            ),
             (_, Fn) => (
                 "/// é dup dup\nfn f$(a: u8) -> u8 {\n    a + 0\n}",
                 &[("f$", Fn, 1, 4)],
@@ -1006,6 +1030,9 @@ mod property {
             ("go", Kind::Method) => (format!("func (c *{class}) {name}() {{"), "\tg(9)", "}"),
             ("go", Kind::Class) => (format!("type {name} struct {{"), "\t// m", "}"),
             ("go", Kind::Const) => (format!("var {name} = []int{{"), "\t9,", "}"),
+            ("cs", Kind::Method) => (format!("int {name}() {{"), "    g(9);", "}"),
+            ("cs", Kind::Class) => (format!("class {name} {{"), "    // m", "}"),
+            ("cs", Kind::Const) => (format!("record {name}("), "    int B,", "    int C);"),
             (_, Kind::Fn) => (format!("fn {name}() {{"), "    g(9);", "}"),
             (_, Kind::Method) => (format!("fn {name}(&self) {{"), "    g(9);", "}"),
             (_, Kind::Class) => (format!("struct {name} {{"), "    // m", "}"),
@@ -1085,7 +1112,8 @@ mod property {
         )
             .prop_map(|(ext, mut blocks, dup, crlf, final_newline)| {
                 let first_fn = blocks.iter().position(|(k, _)| *k == Kind::Fn);
-                let dup = first_fn.filter(|_| dup);
+                // Not in C#, where a block is a whole class.
+                let dup = first_fn.filter(|_| dup && ext != "cs");
                 if dup.is_some() {
                     blocks.push((Kind::Fn, 1));
                 }
@@ -1472,7 +1500,7 @@ mod property {
 
     #[test]
     fn edit_changes_only_the_entity() {
-        let by_lang: [Cell<u32>; 4] = Default::default();
+        let by_lang: [Cell<u32>; 5] = Default::default();
         let by_op: [Cell<u32>; 6] = Default::default();
         let [ambiguous, missing, broken, crlf, open_end, existing] = <[Cell<u32>; 6]>::default();
         let [several, first] = <[Cell<u32>; 2]>::default();
@@ -1607,7 +1635,7 @@ mod property {
         let add = |c: &Cell<u32>, yes: bool| c.set(c.get() + u32::from(yes));
         let cases = (
             damaged(),
-            select(vec!["ts", "py", "go", "rs", "txt", ""]),
+            select(vec!["ts", "py", "go", "rs", "cs", "txt", ""]),
             0u8..12,
             any::<Index>(),
             (what(), any::<Index>(), 0usize..4),
@@ -1774,7 +1802,7 @@ mod property {
         &'static str,
         &'static [(usize, usize)],
     );
-    const SEVERAL: [Several; 4] = [
+    const SEVERAL: [Several; 5] = [
         (
             "ts",
             "function f(a: string): void;\nfunction f(a: number): void;\nfunction f(a: any) {\n  g(a);\n}\n",
@@ -1794,6 +1822,12 @@ mod property {
             &[(2, 4), (6, 8)],
         ),
         (
+            "cs",
+            "class C {\n  int f(int a) {\n    return a;\n  }\n\n  int f(long a) => 1;\n}\n",
+            "C.f",
+            &[(2, 4), (6, 6)],
+        ),
+        (
             "py",
             "class C:\n    @property\n    def f(self):\n        return 1\n\n    @f.setter\n    def f(self, v):\n        g(v)\n",
             "C.f",
@@ -1804,7 +1838,7 @@ mod property {
     /// One more definition of `f`, as `SEVERAL`'s sources write it.
     fn another(ext: &str, name: &str) -> String {
         match (ext, name) {
-            ("java", _) => "int f(char a) {\n  return 9;\n}\n",
+            ("java" | "cs", _) => "int f(char a) {\n  return 9;\n}\n",
             ("py", _) => "def f(self):\n    return 9\n",
             (_, "f") => "function f(a: Date): void;\n",
             _ => "f(a: Date): void;\n",
@@ -1973,6 +2007,25 @@ mod property {
             json!({ "name": "g", "start": 5, "end": 6 })
         );
         assert_eq!(new, "def f():\n    return 1\n\n\ndef g():\n    return 2\n");
+    }
+
+    /// The edit commands take a member as the source spells it. A quoted name
+    /// is no identifier, so a rename is refused instead of renaming only the
+    /// `k` that the body uses.
+    #[test]
+    fn a_quoted_member_is_edited_but_not_renamed() {
+        let src = "class C {\n  'k'() { return k(); }\n}\n";
+        for name in ["C.k", "C.'k'", "C[\"k\"]", "'k'", "k"] {
+            let (got, new) = one("ts", src, name, Op::Replace("k() {}".into()));
+            assert_eq!(got.unwrap()["name"], "C.k", "{name}");
+            assert_eq!(new, "class C {\n  k() {}\n}\n", "{name}");
+            let (got, new) = one("ts", src, name, rename_to("j"));
+            assert!(got.is_err(), "{name}");
+            assert_eq!(new, src, "{name}");
+        }
+        let (got, new) = one("ts", "class C {\n  k() {}\n}\n", "'k'", rename_to("j"));
+        assert_eq!(got.unwrap()["after"]["name"], "C.j");
+        assert_eq!(new, "class C {\n  j() {}\n}\n");
     }
 
     #[test]

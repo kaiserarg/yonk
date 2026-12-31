@@ -252,7 +252,8 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
         if args.json {
             let versions = [b.as_str(), o.as_str(), t.as_str(), text];
             let conflicts = report.outcome.conflicts();
-            json_out::print_merge(logical, dest, versions, conflicts, report.strategy, true);
+            let how = (report.strategy, report.git_text_taken);
+            json_out::print_merge(logical, dest, versions, conflicts, how, true);
         } else {
             print_dry_run(dest, report.outcome.conflicts());
         }
@@ -316,7 +317,7 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
             dest,
             versions,
             report.outcome.conflicts(),
-            report.strategy,
+            (report.strategy, report.git_text_taken),
             false,
         );
     } else if report.breaks > 0 && report.outcome.conflicts() == 0 {
@@ -425,7 +426,14 @@ fn merge_bytes(args: &MergeArgs, versions: [&[u8]; 3]) -> Result<ExitCode> {
     if args.json {
         let strategy = MergeStrategy::Line(FallbackReason::ParseError);
         let versions = [b.as_str(), o.as_str(), t.as_str(), text.as_str()];
-        json_out::print_merge(logical, dest, versions, conflicts, strategy, args.dry_run);
+        json_out::print_merge(
+            logical,
+            dest,
+            versions,
+            conflicts,
+            (strategy, false),
+            args.dry_run,
+        );
     } else if args.dry_run {
         print_dry_run(dest, conflicts);
     }
@@ -1372,6 +1380,7 @@ pub(crate) fn kept_link_report(merged: line::LineMerge) -> MergeReport {
         refused_clean: false,
         config_clash: None,
         config_break: None,
+        git_text_taken: false,
     }
 }
 
@@ -1506,6 +1515,7 @@ fn git_line_report(
         refused_clean: false,
         config_clash: None,
         config_break: None,
+        git_text_taken: false,
     }
 }
 
@@ -1902,6 +1912,7 @@ pub(crate) fn merge_one(
                 refused_clean: false,
                 config_clash: None,
                 config_break: None,
+                git_text_taken: false,
             }
         }
     };
@@ -2015,6 +2026,7 @@ mod tests {
             output: path,
             strategy: report.strategy,
             conflicts: report.outcome.conflicts(),
+            git_text_taken: false,
             findings: &[],
             dry_run: false,
         });
@@ -2075,6 +2087,7 @@ mod tests {
             refused_clean: false,
             config_clash: None,
             config_break: None,
+            git_text_taken: false,
         }
     }
 
@@ -2097,6 +2110,7 @@ mod tests {
             refused_clean: false,
             config_clash: None,
             config_break: None,
+            git_text_taken: false,
         };
         assert_eq!(config_break_warning(path, &r), None);
         r.config_break = Some("a.z".into());

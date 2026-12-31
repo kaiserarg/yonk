@@ -25,6 +25,7 @@ use std::process::{Command, ExitCode};
 use anyhow::{Context, Result};
 use clap::Args;
 use serde_json::json;
+use yonk_core::parse::{is_ecma, last_part, member_patterns};
 use yonk_core::{EntityKind, Language};
 
 use crate::outline::{self, Item, Outline};
@@ -264,6 +265,11 @@ fn visit(path: &str, item: &Item, matcher: &Matcher, hits: &mut Vec<Hit>) {
     let display = (item.display != item.name).then(|| item.display.clone());
     if matcher.matches(path, &item.name)
         || display.as_ref().is_some_and(|d| matcher.matches(path, d))
+        || item
+            .cs
+            .as_ref()
+            .is_some_and(|c| matcher.matches(path, &c.plain))
+        || (item.kind == EntityKind::Method && matcher.matches_member(path, &item.name))
     {
         hits.push(Hit {
             path: path.to_string(),
@@ -281,15 +287,62 @@ struct Matcher {
     pattern: Vec<char>,
     glob: bool,
     with_path: bool,
+    /// The pattern with a TS/JS member spelled as its key: `C.k` for `C["k"]`.
+    keyed: Vec<Matcher>,
 }
 
 impl Matcher {
     fn new(pattern: &str) -> Self {
+        let (path, name) = match pattern.split_once("::") {
+            Some((path, name)) => (Some(path), name),
+            None => (None, pattern),
+        };
+        let keyed = member_patterns(name).into_iter().map(|name| {
+            Matcher::plain(&match path {
+                Some(path) => format!("{path}::{name}"),
+                None => name,
+            })
+        });
+        Matcher {
+            keyed: keyed.collect(),
+            ..Matcher::plain(pattern)
+        }
+    }
+
+    fn plain(pattern: &str) -> Self {
         Matcher {
             pattern: pattern.chars().map(fold).collect(),
             glob: pattern.contains(['*', '?']),
             with_path: pattern.contains("::"),
+            keyed: Vec::new(),
         }
+    }
+
+    /// Whether the pattern spells the TS/JS member keyed `name` another way
+    /// than its key. `'k'` is a whole name: it finds `C.k`, not `C.key`.
+    fn matches_member(&self, path: &str, name: &str) -> bool {
+        if self.keyed.is_empty() || !Language::from_path(Path::new(path)).is_some_and(is_ecma) {
+            return false;
+        }
+        self.keyed.iter().any(|m| {
+            if m.glob {
+                return m.matches(path, name);
+            }
+            let text = if m.with_path {
+                format!("{path}::{name}")
+            } else {
+                name.to_string()
+            };
+            [text.as_str(), unnumbered(&text)].iter().any(|text| {
+                let text: Vec<char> = text.chars().map(fold).collect();
+                text.strip_suffix(m.pattern.as_slice())
+                    .is_some_and(|before| {
+                        // An owner may be cut short, as in any other pattern.
+                        m.pattern.contains(&'.')
+                            || matches!(before.last(), None | Some('.' | '/' | ' '))
+                    })
+            })
+        })
     }
 
     fn matches(&self, path: &str, name: &str) -> bool {
@@ -336,12 +389,6 @@ fn fold(c: char) -> char {
         'ς' => 'σ',
         c => c,
     }
-}
-
-/// `Counter.inc` -> `inc`, `if TYPE_CHECKING/foo` -> `foo`.
-fn last_part(name: &str) -> &str {
-    let tail = name.rsplit('/').next().unwrap_or(name);
-    tail.rsplit('.').next().unwrap_or(tail)
 }
 
 /// `name` without the `#n` the parser numbers a repeated key with:
@@ -415,6 +462,33 @@ mod tests {
         }
     }
 
+    /// A member is found as the source spells it, and no other with it.
+    #[test]
+    fn quoted_members() {
+        let dir = crate::test_support::TempDir::new("find-quoted");
+        let src =
+            "class C {\n  'k'() {}\n  key() {}\n  \"a-b\"() {}\n  k1() {}\n}\nfunction k() {}\n";
+        std::fs::write(dir.path().join("a.ts"), src).unwrap();
+        for (pattern, want) in [
+            ("'k'", &["C.k"][..]),
+            ("\"k\"", &["C.k"]),
+            ("['K']", &["C.k"]),
+            ("C.'k'", &["C.k"]),
+            ("C[\"k\"]", &["C.k"]),
+            ("a.ts::C.'k'", &["C.k"]),
+            ("b.ts::C.'k'", &[]),
+            ("\"a-b\"", &["C.'a-b'"]),
+            ("\"a-*\"", &["C.'a-b'"]),
+            ("'k*'", &["C.k", "C.key", "C.k1"]),
+            ("'j'", &[]),
+        ] {
+            let mut hits = Vec::new();
+            search_file(dir.path(), "a.ts", &Matcher::new(pattern), &mut hits);
+            let got: Vec<&str> = hits.iter().map(|h| h.entity.as_str()).collect();
+            assert_eq!(got, want, "{pattern}");
+        }
+    }
+
     #[test]
     fn matcher_modes() {
         let cases: &[(&str, &str, &str, bool)] = &[
@@ -427,6 +501,7 @@ mod tests {
             ("b.ts::*", "a.ts", "Counter", false),
             ("src/*::add", "src/x.py", "add", true),
             ("xyz", "a.ts", "add", false),
+            ("'a.*'", "a.ts", "C.'a.b'", true),
             // Case folding is per char, whatever stands around it.
             ("aΣ", "a.ts", "aΣb", true),
             ("ΟΔΟΣ", "a.ts", "οδοσα", true),
@@ -795,11 +870,11 @@ mod property {
                 ("go", false) => format!("type {n} struct"),
                 ("rs", false) if odd => format!("struct {n}"),
                 ("rs", false) => format!("impl {n}"),
-                // Java has no functions outside a class.
+                // Java and C# have no functions outside a class.
                 _ => format!("class {n}"),
             };
             let at = self.begin(&n, start, true);
-            if function && self.ext != "java" {
+            if function && !matches!(self.ext, "java" | "cs") {
                 self.callable(0, &head);
             } else {
                 self.container(d, 0, &head, &n);
@@ -827,11 +902,11 @@ mod property {
             let at = self.begin(&full, self.line + 1, false);
             let nested = indent == 1 && m.shape % 2 == 1;
             match self.ext {
-                "py" | "java" if nested => {
+                "py" | "java" | "cs" if nested => {
                     self.container(m, indent, &format!("class {n}"), &full);
                 }
                 "py" => self.callable(indent, &format!("def {n}()")),
-                "java" => self.callable(indent, &format!("void {n}()")),
+                "java" | "cs" => self.callable(indent, &format!("void {n}()")),
                 "go" => self.put(indent, &format!("{n} string")),
                 "rs" if field => self.put(indent, &format!("{n}: u8,")),
                 "rs" => self.callable(indent, &format!("fn {n}()")),
@@ -842,7 +917,8 @@ mod property {
     }
 
     /// Sorted, as [`files`] returns them.
-    const FILES: [(&str, &str); 6] = [
+    const FILES: [(&str, &str); 7] = [
+        ("Src/A.cs", "cs"),
         ("Src/A.go", "go"),
         ("Src/A.java", "java"),
         ("Src/A.js", "js"),

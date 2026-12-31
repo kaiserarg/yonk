@@ -33,6 +33,8 @@ use yonk_core::entity_diff::{
     diff_file, line_of, unified, DeltaKind, EntityDelta, Fallback, FileDiff,
 };
 
+use yonk_core::parse::{last_part, names_key};
+
 use crate::gitread;
 use crate::outline::kind_label;
 use crate::status::shown;
@@ -357,6 +359,37 @@ fn file_letter(e: &Entry) -> char {
     }
 }
 
+/// The entity name `key` as it is printed: a C# key has its dots escaped.
+/// Any other language prints the key.
+fn printed(f: &Loaded, key: &str) -> String {
+    f.diff
+        .language
+        .filter(|l| l.name() == "csharp")
+        .and_then(|l| l.display_name("", key))
+        .unwrap_or_else(|| key.to_string())
+}
+
+/// Whether `--entity`'s `name` means the changed entity keyed `key`: the key,
+/// in TS/JS in any spelling of a member's name (`C['k']` for `C.k`),
+/// and in C# also the printed name, with or without its block namespaces.
+fn means(f: &Loaded, key: &str, name: &str) -> bool {
+    if names_key(&f.entry.path, key, name) {
+        return true;
+    }
+    if !f.diff.language.is_some_and(|l| l.name() == "csharp") {
+        return false;
+    }
+    let shown = printed(f, key);
+    let mut plain = shown.as_str();
+    while let Some((block, rest)) = plain.split_once('/') {
+        if !block.starts_with("namespace ") {
+            break;
+        }
+        plain = rest;
+    }
+    shown == name || plain == name
+}
+
 fn render_list(files: &[Loaded], hints: bool) -> String {
     if files.is_empty() {
         return "no changes\n".into();
@@ -381,10 +414,10 @@ fn render_list(files: &[Loaded], hints: bool) -> String {
                 "  {} {} {}",
                 d.change.sign(),
                 kind_label(d.kind),
-                d.name
+                printed(f, &d.name)
             );
             if let Some(from) = &d.from {
-                let _ = write!(out, " <- {from}");
+                let _ = write!(out, " <- {}", printed(f, from));
             }
             out.push_str(&counts(d.added, d.removed));
             let fl = flags(d);
@@ -427,7 +460,7 @@ fn delta_json(d: &EntityDelta, f: &Loaded) -> Value {
     };
     let (old_start, old_end) = lines(&f.old, &d.old);
     let (new_start, new_end) = lines(&f.new, &d.new);
-    json!({
+    let mut v = json!({
         "name": d.name,
         "from": d.from,
         "kind": kind_label(d.kind),
@@ -441,7 +474,12 @@ fn delta_json(d: &EntityDelta, f: &Loaded) -> Value {
         "signature": d.signature,
         "export": d.export,
         "visibility": d.visibility,
-    })
+    });
+    let shown = printed(f, &d.name);
+    if shown != d.name {
+        v["display"] = json!(shown);
+    }
+    v
 }
 
 fn file_json(f: &Loaded, only: Option<&EntityDelta>) -> Value {
@@ -526,26 +564,35 @@ fn open_entity(
         );
         return Ok(ExitCode::from(1));
     }
-    let short = |n: &str| n.rsplit('.').next().unwrap_or(n).to_string();
+    // `k`, and `'k'` for a member.
+    let short = |key: &str| {
+        let last = last_part(key);
+        last == name
+            || key.rsplit('.').next() == Some(name)
+            || (last != key && names_key(&f.entry.path, last, name))
+    };
     let exact: Vec<&EntityDelta> = f
         .diff
         .entities
         .iter()
-        .filter(|d| d.name == name || d.from.as_deref() == Some(name))
+        .filter(|d| {
+            means(&f, &d.name, name) || d.from.as_deref().is_some_and(|k| means(&f, k, name))
+        })
         .collect();
     let found = if exact.is_empty() {
-        f.diff
-            .entities
-            .iter()
-            .filter(|d| short(&d.name) == name)
-            .collect()
+        f.diff.entities.iter().filter(|d| short(&d.name)).collect()
     } else {
         exact
     };
     let d = match found[..] {
         [d] => d,
         [] | [_, _, ..] => {
-            let names: Vec<&str> = f.diff.entities.iter().map(|d| d.name.as_str()).collect();
+            let names: Vec<String> = f
+                .diff
+                .entities
+                .iter()
+                .map(|d| printed(&f, &d.name))
+                .collect();
             let what = if found.is_empty() {
                 "no changed entity"
             } else {
@@ -649,12 +696,12 @@ fn render_entity(
     let mut out = format!(
         "# {}::{} {} {}",
         shown(&f.entry.path),
-        d.name,
+        printed(f, &d.name),
         d.change.name(),
         kind_label(d.kind)
     );
     if let Some(from) = &d.from {
-        let _ = write!(out, " <- {from}");
+        let _ = write!(out, " <- {}", printed(f, from));
     }
     out.push_str(&counts(d.added, d.removed));
     let fl = flags(d);

@@ -15,13 +15,16 @@
 //! merge would hold two insertions in a guessed order (see `slid_insert`),
 //! two Go map keys that are one key (see `go_map_keys`), one literal key
 //! twice (see `object_keys::clashes`) or a list item that was moved or
-//! removed (see `list_append::misplaced`), as it would in `merge.rs` (beads
+//! removed (see `list_append::misplaced` and `array_fields`), as it would in `merge.rs` (beads
 //! yonk-ndxor and yonk-pmbwb).
 //!
 //! The result is never clean, and the caller checks it with
 //! `safe_parent_conflict` like any other conflict before using it.
 
-use super::{conflict, family, go_map_keys, line_merge, list_append, object_keys, push, separator};
+use super::{
+    array_fields, conflict, family, go_map_keys, line_merge, list_append, object_keys, push,
+    separator,
+};
 use super::{slid_insert, Merged};
 use crate::line;
 use crate::matching::{EntityChange, Sources};
@@ -93,7 +96,10 @@ pub(super) fn localized(
                                 go_key_clashes(lang, src, parses, units, changes, opts)
                             })
                             .contains(&i)
-                    }));
+                    }))
+                // Also asked before the first cut: the caller leaves lists to
+                // this check.
+                || (m.is_clean() && array_fields::misplaced(lang, parts, &m.text));
             if clash {
                 let before = out.conflicts;
                 conflict(&mut out, opts, b, o, t);

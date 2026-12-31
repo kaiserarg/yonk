@@ -883,14 +883,16 @@ fn merge_rest(
     let [Ok((b, gb)), Ok((o, go)), Ok((t, gt))] = parsed else {
         return None;
     };
+    if crate::parse::missed_error(lang, [&b, &o, &t]) {
+        return None;
+    }
     let opts = MergeOptions {
         line: *opts,
         ..MergeOptions::default()
     };
     let src = Sources { base, ours, theirs };
     let grouped = Some([gb, go, gt]);
-    let calls = Default::default();
-    let r = super::entity_merge(lang, src, [&b, &o, &t], grouped, calls, &opts, None).ok()?;
+    let r = super::merge_with_empty_ends(lang, src, [&b, &o, &t], grouped, &opts, None).ok()?;
     match (r.outcome, r.strategy) {
         (MergeOutcome::Clean(text), MergeStrategy::Entity | MergeStrategy::GitIdentical)
             if r.breaks == 0 =>

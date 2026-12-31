@@ -6,6 +6,9 @@
 
 /// What is missing in `mod_rs` for `files`, given as (module name, source).
 fn problems(mod_rs: &str, files: &[(String, String)]) -> Vec<String> {
+    // A `run` may name a lifetime.
+    let plain = |source: &str| source.replace("fn run<'a>(", "fn run(");
+    let mod_rs = &plain(mod_rs);
     let Some(run) = fn_body(mod_rs, "run") else {
         return vec!["mod.rs has no `fn run(`".to_string()];
     };
@@ -21,6 +24,7 @@ fn problems(mod_rs: &str, files: &[(String, String)]) -> Vec<String> {
     };
     let mut out = Vec::new();
     for (name, source) in files {
+        let source = &plain(source);
         let declaration = format!("mod {name};");
         if !mod_rs.lines().any(|l| without_pub(l) == declaration) {
             out.push(format!("{name}.rs is not declared: add `{declaration}`"));
@@ -114,6 +118,7 @@ fn every_check_is_declared_and_called() {
 fn a_missing_line_is_a_problem() {
     const CHECK: &str = "//! A check.\n\npub(super) fn run(files: &[FileAnalysis], _opaque: &[&str], out: &mut Vec<Finding>) {}\n";
     const LONG: &str = "pub(super) fn run(\n    files: &[FileAnalysis],\n    opaque: &[&str],\n    modules: &Modules,\n    out: &mut Vec<Finding>,\n) {\n}\n";
+    const LIFETIME: &str = "\npub(super) fn run<'a>(\n    files: &[FileAnalysis<'a>],\n    opaque: &[&str],\n    context: &Context<'a>,\n    out: &mut Vec<Finding>,\n) {\n}\n";
     const NO_OPAQUE: &str =
         "\npub(super) fn run(files: &[FileAnalysis], out: &mut Vec<Finding>) {}\n";
     const NO_RUN: &str = "pub fn other(opaque: &[&str], out: &mut Vec<Finding>) {}\n";
@@ -165,6 +170,15 @@ fn a_missing_line_is_a_problem() {
             Some(uncalled),
         ),
         ("long signature", "mod a;", EMPTY, LONG, Some(uncalled)),
+        ("a lifetime", "mod a;", CALLED, LIFETIME, None),
+        ("a lifetime, not called", "mod a;", EMPTY, LIFETIME, Some(uncalled)),
+        (
+            "a lifetime in mod.rs, not called",
+            "mod a;",
+            "\nfn run<'a>(files: F) {\n    out.sort();\n}\n",
+            CHECK,
+            Some(uncalled),
+        ),
         ("run without opaque", "mod a;", EMPTY, NO_OPAQUE, None),
         ("no run", "pub mod a;", EMPTY, NO_RUN, None),
         ("no run in mod.rs", "mod a;", "", CHECK, Some("no `fn run(`")),

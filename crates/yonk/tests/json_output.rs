@@ -83,6 +83,7 @@ const MERGE_KEYS: &[&str] = &[
     "fallback_reason",
     "clean",
     "conflicts",
+    "git_text_taken",
     "findings",
     "dry_run",
 ];
@@ -163,6 +164,40 @@ fn merge_json_reports_entity_merge_and_findings() {
         "{merged}"
     );
     assert!(merged.contains("return 20"), "{merged}");
+}
+
+/// Git and Yonk both merge this `action.yml` cleanly, with the new key in
+/// another place: git's text is the result, and both documents count it.
+#[test]
+fn merge_and_stats_json_count_gits_text_taken() {
+    let repo = Repo::new("merge-git-text");
+    let base = "name: x\ninputs:\n  a:\n    default: 1\n\n  # Second part\n  b:\n    default: 2\n";
+    let ours = base.replace("  b:\n", "  m:\n    default: 8\n  b:\n");
+    let theirs = base.replace("default: 1\n", "default: 1\n  n:\n    default: 9\n");
+    repo.write("base", base);
+    repo.write("ours", &ours);
+    repo.write("theirs", &theirs);
+    let args = ["merge", "--json", "-o", "out", "base", "ours", "theirs"];
+    let v = doc(
+        &repo.yonk(&[&args[..], &["action.yml"]].concat()),
+        "yonk/merge",
+        MERGE_KEYS,
+    );
+    assert_eq!(v["git_text_taken"], true, "{v}");
+    assert_eq!(v["clean"], true);
+    assert_eq!(v["strategy"], "git-identical");
+    let merged = std::fs::read_to_string(repo.path().join("out")).unwrap();
+    assert!(merged.contains("default: 1\n  n:\n"), "{merged}");
+    // A merge without a parser is git's anyway: not counted.
+    let v = doc(
+        &repo.yonk(&[&args[..], &["notes"]].concat()),
+        "yonk/merge",
+        MERGE_KEYS,
+    );
+    assert_eq!(v["git_text_taken"], false, "{v}");
+    let v: Value = serde_json::from_slice(&repo.yonk(&["stats", "--json"]).stdout).unwrap();
+    assert_eq!(v["merges"], 2, "{v}");
+    assert_eq!(v["git_text_taken"], 1, "{v}");
 }
 
 #[test]
@@ -281,6 +316,7 @@ fn stats_json() {
             "skipped_lines",
             "breaks_caught",
             "clean_merges_refused",
+            "git_text_taken",
             "views",
             "view_bytes",
             "view_git_bytes",

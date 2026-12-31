@@ -77,7 +77,7 @@
 use super::beside_statement::{join_regions, only as only_at};
 use super::{list_removals, mentions};
 use crate::line::{self, ConflictStyle, Labels};
-use crate::parse::{named_children, parse_with_tree, Parsed};
+use crate::parse::{canonical_name, known_name, named_children, parse_with_tree, Parsed};
 use crate::{EntityKind, Language};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -784,8 +784,9 @@ fn plain_key(key: Node, src: &str, python: bool) -> Option<String> {
     let kind = key.kind();
     let text = src.get(key.byte_range())?;
     match kind {
+        // An escape can spell another key: `\u006b` is `k`.
         "shorthand_property_identifier" | "property_identifier" | "identifier" if !python => {
-            Some(text.to_owned())
+            (!text.contains('\\')).then(|| text.to_owned())
         }
         "string" => {
             let quote = *text.as_bytes().first()?;
@@ -1397,11 +1398,43 @@ fn edited_spreads(b: &Scan, o: &Scan, t: &Scan) -> Vec<usize> {
         .collect()
 }
 
-/// The entries of an object by key. An entry without a plain key is keyed by
-/// `\0` and its text, except a getter or setter: `\0`, its kind and its name.
+/// The key that an entry of a JavaScript object is compared by: one for all
+/// the spellings of a name ([`known_name`], [`canonical_name`]). A name that
+/// isn't surely known starts with `\0`, and so do a getter and a setter: `\0`,
+/// its kind and its name. `None` for a spread.
+fn ecma_key(entry: Node, src: &str) -> Option<String> {
+    let method = entry.kind() == "method_definition";
+    let name = match entry.kind() {
+        "shorthand_property_identifier" => entry,
+        "pair" => entry.child_by_field_name("key")?,
+        "method_definition" => entry.child_by_field_name("name")?,
+        _ => return None,
+    };
+    // `__proto__: a` sets the prototype, `['__proto__']: a` a property.
+    let known = known_name(name, src).filter(|known| {
+        !known.starts_with('\0')
+            && (known != "__proto__" || name.kind() != "computed_property_name")
+    });
+    let accessor = entry
+        .child(0)
+        .map(|first| first.kind())
+        .filter(|kind| method && matches!(*kind, "get" | "set"));
+    Some(match (accessor, known) {
+        (Some(kind), known) => {
+            let name = known.unwrap_or_else(|| canonical_name(name, src));
+            format!("\0{kind} {name}")
+        }
+        (None, Some(known)) => known.into_owned(),
+        (None, None) => format!("\0{}", canonical_name(name, src)),
+    })
+}
+
+/// The entries of an object by key: [`ecma_key`], or for Python a plain key.
+/// An entry without one is keyed by `\0` and the text of its key, or its own.
 fn scan(lang: Language, src: &str) -> Option<Scan<'_>> {
     let parsed = parse_with_tree(lang, src).ok()?;
-    let obj = assigned(parsed.tree.root_node(), lang == Language::Python)?;
+    let python = lang == Language::Python;
+    let obj = assigned(parsed.tree.root_node(), python)?;
     if !matches!(obj.kind(), "object" | "dictionary") {
         return None;
     }
@@ -1412,27 +1445,18 @@ fn scan(lang: Language, src: &str) -> Option<Scan<'_>> {
             continue;
         }
         let text = src.get(node.byte_range())?;
-        let name = node.child_by_field_name("name");
-        let key = key_of(node, src, lang == Language::Python)
-            .or_else(|| {
-                if node.kind() != "method_definition" {
-                    return None;
-                }
-                let kind = node.child(0)?.kind();
-                if !matches!(kind, "get" | "set") {
-                    return plain_key(name?, src, false);
-                }
-                let raw = src.get(name?.byte_range())?;
-                let name = plain_key(name?, src, false).unwrap_or_else(|| raw.to_owned());
-                Some(format!("\0{kind} {name}"))
-            })
-            .unwrap_or_else(|| {
-                let id = node
-                    .child_by_field_name("key")
-                    .and_then(|k| src.get(k.byte_range()))
-                    .unwrap_or(text);
-                format!("\0{id}")
-            });
+        let key = if python {
+            key_of(node, src, true)
+        } else {
+            ecma_key(node, src)
+        };
+        let key = key.unwrap_or_else(|| {
+            let id = node
+                .child_by_field_name("key")
+                .and_then(|k| src.get(k.byte_range()))
+                .unwrap_or(text);
+            format!("\0{id}")
+        });
         let mut tree = String::new();
         code(node, src, &mut tree, 0);
         out.entries

@@ -2087,7 +2087,7 @@ const COMMANDS_END: &str = "<!-- yonk:commands:end -->";
 /// Rewrites every generated command table, the skill references from their
 /// template in `assets/`, and the `assets/` copies of the other files.
 #[cfg(test)]
-const REGENERATE: &str = "UPDATE_AGENT_DOCS=1 cargo test -p yonk --bin yonk agent_docs";
+const REGENERATE: &str = "UPDATE_AGENT_DOCS=1 cargo test -p yonk --lib agent_docs";
 
 /// The command table, one row per visible subcommand in `yonk --help` order.
 fn command_table() -> String {

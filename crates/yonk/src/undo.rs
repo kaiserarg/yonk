@@ -58,7 +58,11 @@ pub fn op_name(cmd: &Cmd, dry_run: bool) -> Option<&'static str> {
 /// Outside a git worktree it does nothing; any other failure is a warning,
 /// never a reason to stop the command.
 pub fn record_before(cmd: &Cmd, dry_run: bool) -> Option<Op> {
-    let name = op_name(cmd, dry_run)?;
+    record(op_name(cmd, dry_run)?)
+}
+
+/// [`record_before`] for the command `name`.
+pub fn record(name: &str) -> Option<Op> {
     let cwd = std::env::current_dir().ok()?;
     match oplog::record(&cwd, name) {
         Ok(op) => op,

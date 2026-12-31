@@ -1089,9 +1089,8 @@ fn required_spec(call: Node, src: &str) -> Option<String> {
     }
     let func = call.child_by_field_name("function")?;
     let is_loader = match func.kind() {
-        "import" => true,
-        "identifier" => text(func, src) == "require",
-        _ => false,
+        "identifier" if text(func, src) == "require" => true,
+        _ => crate::parse::is_import(func, src),
     };
     if !is_loader {
         return None;
@@ -1389,5 +1388,21 @@ mod bun_tests {
         // The config itself is not in the map, so callers run everything.
         let sel = map.affected(&[ChangedEntity::file("bunfig.toml")]);
         assert_eq!(sel.unmapped, ["bunfig.toml"]);
+    }
+}
+
+#[cfg(test)]
+mod import_type_tests {
+    use super::*;
+
+    #[test]
+    fn an_import_type_as_a_type_argument_is_an_import() {
+        let src = "const a = load<typeof import('./x')>();\n";
+        let parsed = crate::parse::parse_with_tree(Language::TypeScript, src).unwrap();
+        let at = src.find("import").unwrap();
+        let root = parsed.tree.root_node();
+        let import = root.descendant_for_byte_range(at, at + 6).unwrap();
+        let call = import.parent().unwrap();
+        assert_eq!(required_spec(call, src).as_deref(), Some("./x"));
     }
 }

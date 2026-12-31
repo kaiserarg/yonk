@@ -412,6 +412,7 @@ pub(super) fn arity_mismatches(
 ) {
     let earlier = out.len();
     java_mismatches(files, out);
+    super::csharp::arity_mismatches(files, out);
     rust_mismatches(files, out);
     python_super_mismatches(files, out);
     counted_mismatches(files, go_mods, py_repo, out);
@@ -697,7 +698,7 @@ fn counted_mismatches(
 
 /// The lines of `src` with the bytes `at`, for the end of a message:
 /// ` (line 6)` or ` (lines 6, 9)`.
-fn line_list(src: &str, at: impl Iterator<Item = usize>) -> String {
+pub(super) fn line_list(src: &str, at: impl Iterator<Item = usize>) -> String {
     let lines: BTreeSet<usize> = at
         .map(|at| 1 + src.bytes().take(at).filter(|&b| b == b'\n').count())
         .collect();

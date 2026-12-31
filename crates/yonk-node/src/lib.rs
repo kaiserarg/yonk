@@ -200,6 +200,7 @@ fn merge_report(input: &MergeInput, opts: &MergeOptions) -> MergeReport {
         refused_clean: false,
         config_clash: None,
         config_break: None,
+        git_text_taken: false,
     }
 }
 

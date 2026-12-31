@@ -16,6 +16,10 @@ use serde_json::{json, Value};
 use test_support::TempDir;
 
 const TOKEN: &str = "ghs_secretToken123";
+/// Could not test: the queue waits and tries again.
+const NO_CI: i32 = 75;
+/// Set up wrong: the queue stops.
+const BAD_SETUP: i32 = 78;
 
 /// Logs each call as `METHOD path`, and answers from the files next to it with
 /// the script's real `--jq` filter. `NAME.err` makes a call fail with that
@@ -48,6 +52,7 @@ case "$path" in
   runs/*/cancel) name=cancel ;;
   runs/*/jobs*) name=jobs ;;
   runs/*) name="run-${path#runs/}" ;;
+  *check-runs/*/annotations) name=annotations ;;
   jobs/*/logs) name="log-$(echo "$path" | tr -dc 0-9)" ;;
   *) name=unknown ;;
 esac
@@ -193,6 +198,12 @@ impl Fixture {
     /// Runs the script and checks what holds in every case. Returns whether it
     /// passed and what it printed.
     fn test(&self, env: &[(&str, &str)]) -> (bool, String) {
+        let (code, log) = self.ends(env);
+        (code == 0, log)
+    }
+
+    /// The same, with the exit code. For 75 and 78, the last line says why.
+    fn ends(&self, env: &[(&str, &str)]) -> (i32, String) {
         let out = self
             .command()
             .envs(env.iter().copied())
@@ -200,8 +211,27 @@ impl Fixture {
             .expect("bash is installed");
         let log = text(&out);
         self.check(&log);
-        assert!(matches!(out.status.code(), Some(0 | 1)), "{log}");
-        (out.status.success(), log)
+        let code = out.status.code().unwrap_or(-1);
+        assert!(matches!(code, 0 | 1 | NO_CI | BAD_SETUP), "{code}: {log}");
+        if code > 1 {
+            let last = String::from_utf8_lossy(&out.stdout);
+            let last = last.lines().last().unwrap_or_default();
+            assert!(last.starts_with("own-ci: "), "{log}");
+        }
+        (code, log)
+    }
+
+    /// Commits a change to the workflow on the candidate, as a pull request
+    /// would, and returns the environment the queue gives a batch with it.
+    fn change_workflow(&mut self) -> [(&'static str, String); 2] {
+        let work = self.work();
+        std::fs::create_dir_all(work.join(".github/workflows")).unwrap();
+        std::fs::write(work.join(".github/workflows/ci.yml"), "on: [\n").unwrap();
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "-q", "-m", "ci"]);
+        self.candidate = git(&work, &["rev-parse", "HEAD"]);
+        let base = git(&work, &["rev-parse", "origin/main"]);
+        [("YONK_QUEUE_BASE", base), ("YONK_QUEUE_PRS", "1".into())]
     }
 
     fn check(&self, log: &str) {
@@ -320,23 +350,81 @@ fn only_success_passes() {
         return;
     };
     f.answer("jobs", r#"{"jobs": []}"#);
-    for conclusion in [
-        "cancelled",
-        "skipped",
-        "timed_out",
-        "neutral",
-        "action_required",
-        "stale",
-        "startup_failure",
+    for (conclusion, want) in [
+        ("failure", 1),
+        ("timed_out", 1),
+        ("skipped", 1),
+        ("neutral", 1),
+        ("action_required", 1),
+        ("stale", 1),
+        ("cancelled", NO_CI),
+        ("startup_failure", NO_CI),
     ] {
         f.run(101, "completed", Some(conclusion));
-        let (passed, log) = f.test(&[]);
-        assert!(!passed, "{conclusion}: {log}");
+        let (code, log) = f.ends(&[]);
+        assert_eq!(code, want, "{conclusion}: {log}");
         let reason = format!("did not succeed: {conclusion}");
         assert!(log.contains(&reason), "{log}");
     }
     f.run(101, "completed", None);
     assert!(!f.test(&[]).0);
+}
+
+/// GitHub calls a job that ran past its `timeout-minutes` cancelled. That is the
+/// pull request's own doing, or it would hold up the queue for good.
+#[test]
+fn a_job_past_its_time_limit_is_a_failure() {
+    let Some(f) = Fixture::new("own-ci-over-time") else {
+        return;
+    };
+    f.run(101, "completed", Some("cancelled"));
+    let jobs = json!({"jobs": [{"id": 2, "conclusion": "cancelled", "name": "test"}]});
+    f.answer("jobs", &jobs.to_string());
+    let says = |message: &str| f.answer("annotations", &json!([{"message": message}]).to_string());
+    says("The operation was canceled.");
+    assert_eq!(f.ends(&[]).0, NO_CI);
+    // No runner took the job: an outage.
+    says("The job has exceeded the maximum execution time while awaiting a runner for 24h0m0s");
+    assert_eq!(f.ends(&[]).0, NO_CI);
+    says("The job running on runner X has exceeded the maximum execution time of 5 minutes.");
+    let (code, log) = f.ends(&[]);
+    assert_eq!(code, 1, "{log}");
+    assert!(log.contains("past its time limit"), "{log}");
+    // Without the right to read them, nobody is blamed.
+    f.answer("annotations.err", "gh: Resource not accessible (HTTP 403)");
+    assert_eq!(f.ends(&[]).0, NO_CI);
+}
+
+/// A pull request that breaks the workflow must not hold up the queue, and an
+/// innocent one is not blamed for a run that didn't start.
+#[test]
+fn a_run_that_a_changed_workflow_can_have_stopped_is_a_failure() {
+    let Some(mut f) = Fixture::new("own-ci-changed") else {
+        return;
+    };
+    f.run(101, "completed", Some("startup_failure"));
+    let base = git(&f.work(), &["rev-parse", "origin/main"]);
+    let batch = [("YONK_QUEUE_BASE", &*base), ("YONK_QUEUE_PRS", "1")];
+    assert_eq!(f.ends(&batch).0, NO_CI, "it changes no workflow");
+
+    let env = f.change_workflow();
+    let batch = [(env[0].0, &*env[0].1), (env[1].0, &*env[1].1)];
+    let of_main = [batch[0], ("YONK_QUEUE_PRS", "")];
+    f.run(101, "completed", Some("startup_failure"));
+    let (code, log) = f.ends(&batch);
+    assert_eq!(code, 1, "{log}");
+    assert!(log.contains("changes .github/workflows"), "{log}");
+    assert_eq!(f.ends(&of_main).0, NO_CI, "main itself");
+
+    f.answer(
+        "dispatch.err",
+        "gh: Workflow does not have 'workflow_dispatch' trigger (HTTP 422)",
+    );
+    assert_eq!(f.ends(&batch).0, 1);
+    assert_eq!(f.ends(&of_main).0, BAD_SETUP);
+    // GitHub being down is never its doing.
+    f.answer("dispatch.err", "gh: Server Error (HTTP 502)");
+    assert_eq!(f.ends(&batch).0, NO_CI);
 }
 
 /// Runs of the same commit from before are never read, whatever they say.
@@ -389,21 +477,39 @@ fn api_errors_fail_with_their_reason() {
         return;
     };
     f.run(101, "completed", Some("success"));
-    for (error, reason) in [
+    for (error, reason, want) in [
         (
             "gh: Workflow does not have 'workflow_dispatch' trigger (HTTP 422)",
             "has no `workflow_dispatch` trigger",
+            BAD_SETUP,
         ),
         (
             "gh: Resource not accessible by integration (HTTP 403)",
             "`actions: write`",
+            BAD_SETUP,
         ),
-        ("gh: Not Found (HTTP 404)", "finds no workflow ci.yml"),
-        ("gh: Server Error (HTTP 502)", "Server Error (HTTP 502)"),
+        (
+            "gh: Not Found (HTTP 404)",
+            "finds no workflow ci.yml",
+            BAD_SETUP,
+        ),
+        ("gh: Bad credentials (HTTP 401)", "Bad credentials", BAD_SETUP),
+        ("gh: Server Error (HTTP 502)", "Server Error", NO_CI),
+        (
+            "gh: API rate limit exceeded for installation (HTTP 403)",
+            "rate limit",
+            NO_CI,
+        ),
+        (
+            "gh: You have exceeded a secondary rate limit (HTTP 429)",
+            "rate limit",
+            NO_CI,
+        ),
+        ("error connecting to api.github.com", "connecting", NO_CI),
     ] {
         f.answer("dispatch.err", error);
-        let (passed, log) = f.test(&[]);
-        assert!(!passed && log.contains(reason), "{log}");
+        let (code, log) = f.ends(&[]);
+        assert!(code == want && log.contains(reason), "{code}: {log}");
         assert_eq!(f.calls().len(), 2, "fails at once: {log}");
     }
     std::fs::remove_file(f.dir.join("bin/dispatch.err")).unwrap();
@@ -413,8 +519,9 @@ fn api_errors_fail_with_their_reason() {
     let (passed, log) = f.test(&[]);
     assert!(passed, "{log}");
     f.answer("run-101.err", "gh: Server Error (HTTP 502)");
-    let (passed, log) = f.test(&[]);
-    assert!(!passed && log.contains("could not read run 101"), "{log}");
+    let (code, log) = f.ends(&[]);
+    assert_eq!(code, NO_CI, "{log}");
+    assert!(log.contains("could not read run 101"), "{log}");
     assert!(has(&f.calls(), "POST runs/101/cancel"));
     std::fs::remove_file(f.dir.join("bin/run-101.err")).unwrap();
 
@@ -424,9 +531,102 @@ fn api_errors_fail_with_their_reason() {
     assert!(passed, "{log}");
 
     // A push that is refused, without the password in the remote's URL.
-    let (passed, log) = f.test(&[("YONK_QUEUE_REMOTE", "nowhere://u:pw@host/x")]);
-    assert!(!passed && log.contains("could not push"), "{log}");
+    let (code, log) = f.ends(&[("YONK_QUEUE_REMOTE", "nowhere://u:pw@host/x")]);
+    assert_eq!(code, NO_CI, "{log}");
+    assert!(log.contains("could not push"), "{log}");
     assert!(!log.contains("u:pw"), "{log}");
+}
+
+/// The remote refuses the push itself, with GitHub's words.
+#[test]
+fn a_refused_push_names_the_permission_or_the_changed_workflow() {
+    let Some(mut f) = Fixture::new("own-ci-refused") else {
+        return;
+    };
+    let hook = f.dir.join("origin.git/hooks/pre-receive");
+    let refuse = |why: &str| {
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\necho '{why}' >&2\nexit 1\n")).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    refuse("Permission to o/r.git denied to github-actions[bot].");
+    let (code, log) = f.ends(&[]);
+    assert_eq!(code, BAD_SETUP, "{log}");
+    assert!(log.contains("`contents: write`"), "{log}");
+    refuse("Internal Server Error");
+    assert_eq!(f.ends(&[]).0, NO_CI);
+
+    refuse(
+        "refusing to allow a GitHub App to create or update workflow \
+         `.github/workflows/ci.yml` without `workflows` permission",
+    );
+    assert_eq!(f.ends(&[]).0, BAD_SETUP);
+    let env = f.change_workflow();
+    let batch = [(env[0].0, &*env[0].1), (env[1].0, &*env[1].1)];
+    let (code, log) = f.ends(&batch);
+    assert_eq!(code, 1, "{log}");
+    assert!(f.calls().is_empty(), "nothing was started");
+}
+
+/// The queue and the script together: nobody is sent back, and once GitHub
+/// answers again the same batch lands.
+#[test]
+fn the_queue_waits_out_an_outage_and_stops_for_a_wrong_setup() {
+    let Some(f) = Fixture::new("own-ci-queue") else {
+        return;
+    };
+    let origin = f.dir.join("origin.git");
+    git(&origin, &["update-ref", "-d", "refs/yonk/queue"]);
+    let queue = |args: &[&str]| {
+        let mut cmd = command(env!("CARGO_BIN_EXE_yonk"), &f.work());
+        f.env(&mut cmd);
+        cmd.env("YONK_QUEUE_OUTAGE_WAIT", "0")
+            .env("YONK_STATS", "0")
+            .env("OWN_CI", script())
+            .args(["queue", "--remote", "origin"])
+            .args(args);
+        let out = cmd.output().unwrap();
+        (out.status.code(), text(&out))
+    };
+    let run = ["run", "--test-cmd", r#"bash "$OWN_CI""#];
+    let (code, log) = queue(&["enqueue", "--pr", "1", "--head", &f.candidate]);
+    assert_eq!(code, Some(0), "{log}");
+    let main = git(&origin, &["rev-parse", "main"]);
+
+    f.answer("dispatch.err", "gh: Not Found (HTTP 404)");
+    let (code, log) = queue(&run);
+    assert_eq!(code, Some(2), "{log}");
+    assert!(log.contains("finds no workflow ci.yml"), "{log}");
+    let tried = |calls: Vec<String>| calls.iter().filter(|c| c.starts_with("POST")).count();
+    assert_eq!(tried(f.calls()), 1, "it stops at once: {log}");
+
+    f.answer("dispatch.err", "gh: Server Error (HTTP 502)");
+    let (code, log) = queue(&run);
+    assert_eq!(code, Some(4), "{log}");
+    assert_eq!(tried(f.calls()), 3, "{log}");
+    assert_eq!(git(&origin, &["rev-parse", "main"]), main);
+    let (_, status) = queue(&["status", "--pr", "1"]);
+    assert!(status.starts_with("#1 is queued at "), "{status}");
+    assert!(
+        status.contains("\nwaiting: CI could not be reached since 20"),
+        "{status}"
+    );
+    assert!(status.contains("Server Error (HTTP 502)"), "{status}");
+    assert!(!status.contains(TOKEN), "{status}");
+
+    std::fs::remove_file(f.dir.join("bin/dispatch.err")).unwrap();
+    // The candidate is a merge now, made anew by each run.
+    let gh = f.dir.join("bin/gh");
+    let answer = "runs/*) sha=$(git --git-dir=\"$d/../origin.git\" for-each-ref \
+                  --format='%(refname:lstrip=3)' refs/heads/yonk-queue); \
+                  jq -n -r --arg s \"$sha\" '[$s, \"workflow_dispatch\", \
+                  \".github/workflows/ci.yml\", \"completed\", \"success\"] | @tsv'; exit ;;";
+    let fake = FAKE_GH.replace(r#"runs/*) name="run-${path#runs/}" ;;"#, answer);
+    assert_ne!(fake, FAKE_GH);
+    std::fs::write(&gh, fake).unwrap();
+    let (code, log) = queue(&run);
+    assert_eq!(code, Some(0), "{log}");
+    assert!(log.contains("landed #1"), "{log}");
 }
 
 #[test]
@@ -517,8 +717,8 @@ fn hostile_input_runs_nothing() {
         ("YONK_QUEUE_POLL", "a[$(touch mark)]"),
         ("GH_TOKEN", ""),
     ] {
-        let (passed, log) = f.test(&[(key, value)]);
-        assert!(!passed, "{key}={value}: {log}");
+        let (code, log) = f.ends(&[(key, value)]);
+        assert_eq!(code, BAD_SETUP, "{key}={value}: {log}");
         assert!(f.calls().is_empty(), "{key}={value}: {log}");
         assert!(!log.lines().any(|l| l.starts_with("::")), "{log}");
     }

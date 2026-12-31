@@ -96,7 +96,7 @@ fn shows_failure(line: &str) -> bool {
 }
 
 /// A count; one too large for `u64` saturates instead of reading as absent.
-fn number(s: &str) -> Option<u64> {
+pub(crate) fn number(s: &str) -> Option<u64> {
     let digits = !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     digits.then(|| s.parse().unwrap_or(u64::MAX))
 }
@@ -104,7 +104,7 @@ fn number(s: &str) -> Option<u64> {
 /// `N word` pairs in a summary such as `2 failed, 40 passed, 1 skipped in
 /// 0.06s` or `1 failed | 11 passed | 2 skipped (14)`: the number before
 /// each of `words` (first match each), 0 when absent.
-fn counts(line: &str, words: &[&str]) -> Vec<u64> {
+pub(crate) fn counts(line: &str, words: &[&str]) -> Vec<u64> {
     let toks: Vec<&str> = line
         .split(|c: char| c.is_whitespace() || c == ',' || c == '|' || c == ';' || c == '(')
         .filter(|t| !t.is_empty())
@@ -227,7 +227,7 @@ fn cargo_failed_test(line: &str) -> Option<&str> {
 /// Whether a line is pytest's final summary: `=== 2 failed, 40 passed in
 /// 0.06s ===`, or the bare `2 failed, 40 passed in 0.06s` of `-q`. From a
 /// minute up the time reads `75.03s (0:01:15)`.
-fn pytest_summary(line: &str) -> bool {
+pub(crate) fn pytest_summary(line: &str) -> bool {
     let t = line.trim().trim_matches('=').trim();
     let Some((head, tail)) = t.rsplit_once(" in ") else {
         return false;
@@ -253,7 +253,7 @@ fn pytest_summary(line: &str) -> bool {
 /// A pytest section rule such as `=== FAILURES ===` or `___ test_x ___`:
 /// the title inside, if `line` is one. The `_ _ _ _` between two traceback
 /// frames has no title.
-fn rule_title(line: &str, ch: char) -> Option<&str> {
+pub(crate) fn rule_title(line: &str, ch: char) -> Option<&str> {
     let t = line.trim();
     if t.len() < 7 || !t.starts_with(ch) || !t.ends_with(ch) {
         return None;

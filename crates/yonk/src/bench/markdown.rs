@@ -25,7 +25,7 @@
 //! `<!-- bench-table: PATH -->` and `<!-- /bench-table -->`, where PATH (from
 //! the repository root) is the committed JSON it is rendered from. The
 //! `bench_table_drift` test fails when the block differs from the rendering;
-//! `UPDATE_BENCH_TABLE=1 cargo test -p yonk --bin yonk bench_table` rewrites it.
+//! `UPDATE_BENCH_TABLE=1 cargo test -p yonk --lib bench_table` rewrites it.
 
 use std::path::Path;
 
@@ -332,7 +332,7 @@ Generated from run `20261212T125118Z`, Yonk `7adab79`, `yonk bench --limit 300`.
         }
         panic!(
             "docs/BENCHMARK.md's bench-table block is out of date with {src}; \
-             run `UPDATE_BENCH_TABLE=1 cargo test -p yonk --bin yonk bench_table`.\n\
+             run `UPDATE_BENCH_TABLE=1 cargo test -p yonk --lib bench_table`.\n\
              want:\n{want}\nhave:\n{}",
             &doc[s..e]
         );

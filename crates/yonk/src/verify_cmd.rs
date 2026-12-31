@@ -49,6 +49,7 @@ use yonk_core::Language;
 
 mod history;
 mod learn;
+mod only;
 mod runner_config;
 
 #[derive(Args, Debug)]
@@ -107,6 +108,16 @@ pub struct VerifyArgs {
     /// ignored by git, or the next run sees it as a change.
     #[arg(long, value_name = "FILE", requires = "learn")]
     pub report: Option<PathBuf>,
+    /// Run exactly the tests listed in this file, one per line, and select
+    /// nothing: a test file, a pytest node id, a Go `./pkg` or `./pkg#TestA`,
+    /// or `cargo <target> <name>`. Tests whose file is not here are left out.
+    /// Exits 1 if a test failed, 2 if they could not be run.
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with_all = ["base", "list", "why", "json", "history", "learn"]
+    )]
+    pub only: Option<PathBuf>,
 }
 
 /// Default base refs, tried in order.
@@ -179,6 +190,10 @@ pub(crate) struct Plan {
 }
 
 pub fn run(args: VerifyArgs) -> Result<ExitCode> {
+    if let Some(list) = &args.only {
+        // `--dry-run` sets `list` after parsing: it must not run anything.
+        return only::run(list, args.list);
+    }
     if let Some(n) = args.history {
         // `--dry-run` sets `list` after parsing: it must not run anything.
         let run_skipped = args.run_skipped && !args.list;
@@ -287,6 +302,37 @@ pub fn run(args: VerifyArgs) -> Result<ExitCode> {
     eprintln!("{}", summary(&plan));
     warn_flaky(&flaky);
     run_tests(&root, cmds, &mut log, &flaky)
+}
+
+/// One test runner invocation.
+pub struct TestCommand {
+    /// Repo-relative directory to run in (`""` is the root).
+    pub dir: String,
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+/// What `yonk verify` would run for a full run of the repository at `root`: each
+/// framework's whole suite. For extensions (see [`crate::Extension`]).
+pub fn full_test_commands(root: &Path) -> Result<Vec<TestCommand>> {
+    let map = crate::daemon::test_map(root)
+        .with_context(|| format!("building the test map for {}", root.display()))?;
+    let tests = map.tests();
+    let plan = Plan {
+        base: String::new(),
+        mode: Mode::Full,
+        reason: None,
+        changed: Vec::new(),
+        unmapped: Vec::new(),
+        total_tests: tests.len(),
+        tests,
+    };
+    let command = |c: RunCmd| TestCommand {
+        dir: c.dir,
+        program: c.program,
+        args: c.args,
+    };
+    Ok(commands(root, &plan).into_iter().map(command).collect())
 }
 
 /// The history ids to check for flakiness: the selected test ids, then the

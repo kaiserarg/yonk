@@ -253,8 +253,11 @@ fn entity_deltas(
                 signature = squash(&old_head) != squash(&header(lang, nt));
             }
             let member = oe.name.contains('.') || ne.name.contains('.');
-            let changed =
-                exposure(lang, &oe.name, ot, member) != exposure(lang, &ne.name, nt, member);
+            let seen = |name: &str, text: &str, all: &[Entity], src: &str| match lang.name() {
+                "csharp" => csharp_exposure(name, text, member, all, src),
+                _ => exposure(lang, name, text, member),
+            };
+            let changed = seen(&oe.name, ot, old_all, a) != seen(&ne.name, nt, new_all, b);
             if member {
                 visibility = changed;
             } else {
@@ -419,6 +422,125 @@ fn exposure(lang: Language, name: &str, text: &str, member: bool) -> &'static st
                 "exported"
             } else {
                 "internal"
+            }
+        }
+    }
+}
+
+/// The words that may stand between a C# declaration's attributes and its
+/// type or name.
+const CSHARP_MODIFIERS: [&str; 19] = [
+    "public",
+    "private",
+    "protected",
+    "internal",
+    "file",
+    "static",
+    "sealed",
+    "abstract",
+    "virtual",
+    "override",
+    "readonly",
+    "const",
+    "async",
+    "extern",
+    "unsafe",
+    "new",
+    "partial",
+    "required",
+    "volatile",
+];
+
+/// `text` without its leading comments, directive lines and `[...]`
+/// attributes.
+fn csharp_declaration(text: &str) -> &str {
+    let mut rest = text.trim_start_matches('\u{feff}');
+    loop {
+        rest = rest.trim_start();
+        if rest.starts_with("//") || rest.starts_with('#') {
+            rest = rest.split_once('\n').map_or("", |(_, r)| r);
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            rest = comment.split_once("*/").map_or("", |(_, r)| r);
+        } else if rest.starts_with('[') {
+            rest = &rest[bracket_end(rest)..];
+        } else {
+            return rest;
+        }
+    }
+}
+
+/// Just past the `]` that closes the `[` `text` starts with, brackets in
+/// strings and characters not counted; its length if none does.
+fn bracket_end(text: &str) -> usize {
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut bytes = text.bytes().enumerate();
+    while let Some((i, c)) = bytes.next() {
+        match (quote, c) {
+            (Some(_), b'\\') => {
+                bytes.next();
+            }
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, b'"' | b'\'') => quote = Some(c),
+            (None, b'[') => depth += 1,
+            (None, b']') => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    text.len()
+}
+
+/// [`exposure`] for C#. Without an access modifier a type is `internal` and a
+/// member `private`, but a member of an interface or enum is `public`.
+fn csharp_exposure(
+    name: &str,
+    text: &str,
+    member: bool,
+    all: &[Entity],
+    src: &str,
+) -> &'static str {
+    let words: Vec<&str> = csharp_declaration(text)
+        .split_whitespace()
+        .take_while(|w| CSHARP_MODIFIERS.contains(w))
+        .collect();
+    let has = |w: &str| words.contains(&w);
+    match (
+        has("public"),
+        has("protected"),
+        has("internal"),
+        has("private"),
+    ) {
+        (true, ..) => "public",
+        (_, true, true, _) => "protected internal",
+        (_, true, _, true) => "private protected",
+        (_, true, ..) => "protected",
+        (_, _, true, _) => "internal",
+        (.., true) => "private",
+        _ if has("file") => "file",
+        _ if !member => "internal",
+        _ => {
+            let parent = name.rsplit_once('.').map(|(parent, _)| parent);
+            let open = all
+                .iter()
+                .find(|e| Some(e.name.as_str()) == parent)
+                .and_then(|e| src.get(e.span.clone()))
+                .is_some_and(|header| {
+                    csharp_declaration(header)
+                        .split_whitespace()
+                        .find(|w| !CSHARP_MODIFIERS.contains(w))
+                        .is_some_and(|w| w == "interface" || w == "enum")
+                });
+            // An explicit implementation is reached through its interface only.
+            if open && !name.contains("%2E") {
+                "public"
+            } else {
+                "private"
             }
         }
     }

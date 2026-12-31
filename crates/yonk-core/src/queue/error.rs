@@ -1,5 +1,7 @@
 //! The queue's error type, and small helpers to build it.
 
+use super::pause::Pause;
+
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Why a queue operation failed. The message never repeats the source, so
@@ -16,12 +18,50 @@ pub enum Error {
     /// [`Check`](super::git::Check) supplied by the embedder.
     #[error(transparent)]
     Other(BoxError),
+    /// The tests could not run, through no fault of a PR: CI was down, say.
+    /// This is neither a pass nor a failure, so it decides nothing about
+    /// anyone. Wait, then run the same step again: see
+    /// [`Outages`](super::outage::Outages).
+    #[error("{reason}")]
+    Untested {
+        /// One line that says what could not be reached.
+        reason: String,
+        /// The PRs that were to be tested, as far as they are known.
+        prs: Vec<u64>,
+    },
+    /// The queue is paused, so the candidate did not land. Nothing changed: its
+    /// PRs keep their places, and are tested again once the queue is resumed.
+    #[error("the queue is paused by {}: {}", .0.by, .0.reason)]
+    Paused(Box<Pause>),
 }
 
 impl Error {
     /// Wrap any error (or a message) from a backend or check.
     pub fn other(error: impl Into<BoxError>) -> Error {
         Error::Other(error.into())
+    }
+
+    /// The tests of `prs` could not run, for `reason`.
+    pub fn untested(reason: impl Into<String>, prs: &[u64]) -> Error {
+        Error::Untested {
+            reason: reason.into(),
+            prs: prs.to_vec(),
+        }
+    }
+
+    /// Whether this is [`Error::Untested`].
+    pub fn is_untested(&self) -> bool {
+        matches!(self, Error::Untested { .. })
+    }
+
+    /// Main could not be tested, which `pr` waits for.
+    pub(super) fn waited_for_by(mut self, pr: u64) -> Error {
+        if let Error::Untested { prs, .. } = &mut self {
+            if prs.is_empty() {
+                prs.push(pr);
+            }
+        }
+        self
     }
 }
 

@@ -30,9 +30,12 @@
 //! - home-assistant/core `52da429fb`, `AbstractOAuth2Implementation`: a returned
 //!   type became wider than a parameter's.
 //!
+//! Flagged, but tested elsewhere, as it needs a file over 1 MiB:
+//!
+//! - supabase `510475401`, `AnalyticsResponse`: `check_keys_ecma.rs`.
+//!
 //! Catchable, but the check is not on main yet:
 //!
-//! - supabase `510475401`, `AnalyticsResponse` (bead yonk-z9wn5.15).
 //! - vscode `9c5e7fa81`, `Codicon.extensionLarge` (bead yonk-z9wn5.20).
 //!
 //! No finding to expect: yonk leaves next.js `f92b159e5` (`Page`) and

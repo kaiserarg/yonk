@@ -1,13 +1,29 @@
-use super::{block_of, family, Entity, EntityChange, EntityKind, HashMap, HashSet};
-use crate::{parse::parse_entities, Language};
+use super::{
+    block_of, empty_class_closer, family, Entity, EntityChange, EntityKind, HashMap, HashSet,
+    Sources,
+};
+use crate::{
+    parse::parse_entities,
+    validate::{loose_edits_kept, loose_line_rewritten, loose_lines},
+    Language,
+};
 
 /// When the first entity after a class changes, its closer needs a stable
 /// key across versions. Otherwise two independent additions can each carry it.
-pub(super) fn split_ends(versions: [&[Entity]; 3]) -> HashSet<String> {
+/// With `empties`, so does a class without members that one side adds.
+pub(super) fn split_ends(versions: [(&[Entity], &str); 3], empties: bool) -> HashSet<String> {
+    ends(versions, empties).0
+}
+
+/// [`split_ends`], and whether one of them is a class without members.
+fn ends(versions: [(&[Entity], &str); 3], empties: bool) -> (HashSet<String>, bool) {
     let mut repeated = HashSet::new();
     let [(base_classes, base), (ours_classes, ours), (theirs_classes, theirs)] =
-        versions.map(|version| {
-            let mut classes = HashSet::new();
+        versions.map(|(version, src)| {
+            // Each class, in order, with the class right before it whose
+            // closer leads its header unless that class has its own end.
+            let mut classes = Vec::new();
+            let mut before = None;
             let mut followers = HashMap::new();
             let mut seen = HashSet::new();
             let mut named = version
@@ -16,10 +32,16 @@ pub(super) fn split_ends(versions: [&[Entity]; 3]) -> HashSet<String> {
                 .peekable();
             while let Some(class) = named.next() {
                 if class.kind != EntityKind::Class {
+                    before = None;
                     continue;
                 }
                 let name = family(&class.name);
-                classes.insert(name);
+                let closer_apart = src
+                    .as_bytes()
+                    .get(class.span.clone())
+                    .is_some_and(|text| empty_class_closer(text).is_some());
+                classes.push((name, before, closer_apart));
+                before = closer_apart.then_some(name);
                 if !seen.insert(name) || name != class.name {
                     repeated.insert(name);
                     continue;
@@ -33,6 +55,7 @@ pub(super) fn split_ends(versions: [&[Entity]; 3]) -> HashSet<String> {
                     members = true;
                 }
                 if members {
+                    before = Some(name);
                     let next = named.peek().map(|e| (e.kind, e.name.as_str()));
                     followers.insert(name, next);
                 }
@@ -51,19 +74,110 @@ pub(super) fn split_ends(versions: [&[Entity]; 3]) -> HashSet<String> {
                 .then(|| name.to_owned())
         })
         .collect();
+    let mut split_empty = false;
+    let base_classes: HashSet<&str> = base_classes.into_iter().map(|(name, ..)| name).collect();
     for (classes, followers) in [(&ours_classes, &ours), (&theirs_classes, &theirs)] {
         // Skip sides missing a base class: an added-looking name there can be
         // that base class renamed, whose closer still matches base's `$`.
-        if !base_classes.iter().all(|c| classes.contains(c)) {
+        let names: HashSet<&str> = classes.iter().map(|&(name, ..)| name).collect();
+        if !base_classes.is_subset(&names) {
             continue;
         }
-        for &name in followers.keys() {
-            if !repeated.contains(name) && !base_classes.contains(name) {
+        for &(name, before, closer_apart) in classes {
+            // A class without members too: code the other side adds at the
+            // same place would land between its header and its closer. Not
+            // when its header carries the closer of the class before it: its
+            // own then stands in for that one in the next unit.
+            let empty = empties && closer_apart && before.map_or(true, |b| out.contains(b));
+            if (followers.contains_key(name) || empty)
+                && !repeated.contains(name)
+                && !base_classes.contains(name)
+            {
                 out.insert(name.to_owned());
+                split_empty |= empty;
             }
         }
     }
-    out
+    (out, split_empty)
+}
+
+/// Whether [`split_ends`] splits the closer of an added class without members.
+pub(super) fn splits_empty(versions: [(&[Entity], &str); 3]) -> bool {
+    ends(versions, true).1
+}
+
+/// How far to trust a merge with an added empty class, the best one first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Doubt {
+    None,
+    Conflict,
+    /// Clean, with a blank line between the braces of an empty block that
+    /// neither side has there.
+    Blank,
+    /// Clean, but it lost one side's delete or edit of loose code, or put
+    /// code in another order than a side has it.
+    Code,
+}
+
+/// What is in doubt about `merged`, the clean merge of `src`.
+pub(super) fn doubt(lang: Language, src: Sources, entities: [&[Entity]; 3], merged: &str) -> Doubt {
+    let Ok(result) = parse_entities(lang, merged) else {
+        return Doubt::Code;
+    };
+    let [b, o, t] = entities;
+    let loose = [
+        loose_lines(b, src.base),
+        loose_lines(o, src.ours),
+        loose_lines(t, src.theirs),
+        loose_lines(&result, merged),
+    ];
+    let [b, o, t, _] = &loose;
+    if !loose_edits_kept(loose.each_ref())
+        || loose_line_rewritten([b, o, t])
+        || !order_kept(src.ours, merged)
+        || !order_kept(src.theirs, merged)
+    {
+        return Doubt::Code;
+    }
+    if blank_blocks(merged) > blank_blocks(src.ours).max(blank_blocks(src.theirs)) {
+        return Doubt::Blank;
+    }
+    Doubt::None
+}
+
+/// Whether the lines that `side` and `merged` both have once are in the same
+/// order in both. Not so when the other side moved code, either.
+fn order_kept(side: &str, merged: &str) -> bool {
+    // Where each line is, or `None` if it repeats.
+    let mut at: HashMap<&str, Option<usize>> = HashMap::new();
+    for (i, line) in merged.lines().enumerate() {
+        at.entry(line).and_modify(|i| *i = None).or_insert(Some(i));
+    }
+    let mut once: HashMap<&str, bool> = HashMap::new();
+    for line in side.lines() {
+        once.entry(line).and_modify(|o| *o = false).or_insert(true);
+    }
+    let places: Vec<usize> = side
+        .lines()
+        .filter(|line| once.get(line) == Some(&true))
+        .filter_map(|line| at.get(line).copied().flatten())
+        .collect();
+    places.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+/// How many blocks hold only blank lines.
+fn blank_blocks(text: &str) -> usize {
+    let mut count = 0;
+    let (mut opened, mut blank) = (false, false);
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() {
+            blank = true;
+            continue;
+        }
+        count += usize::from(opened && blank && line.starts_with('}'));
+        (opened, blank) = (line.ends_with('{'), false);
+    }
+    count
 }
 
 /// A final inner suite can share a gap with the outer suite's closer.

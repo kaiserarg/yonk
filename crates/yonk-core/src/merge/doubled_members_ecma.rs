@@ -23,11 +23,15 @@
 //!
 //! One name can be spelled in several ways (bead yonk-cw5k9.83), so members
 //! are compared both as they are written and by the name they stand for:
-//! `'a\x62'`, `\u0061b` and `ab` are one name, and so are `0x1`, `1.0` and `1`.
-//! A name whose value isn't surely known is compared only as source: one
-//! computed from anything but a string or a number (a template literal too), a
-//! legacy octal (`'\1'`, `017`), a string with a lone surrogate, a bigint, and
-//! a number above 2^53 - 1 or, except for 0, below 1e-6.
+//! `'a\x62'`, `\u0061b` and `ab` are one name, and so are `0x1`, `1.0`, `1n`
+//! and `1`, `[-1]` and `'-1'`, and `[null]` and `null`.
+//! A name whose value isn't surely known is compared only as source, though
+//! spacing, comments, parentheses, quotes and type assertions in a computed one
+//! don't count: one computed from anything but a string, a template literal
+//! without `${}`, a number with or without a sign, `null`, `undefined`, `true`
+//! or `false`, a legacy octal (`'\1'`, `017`), a string with a lone surrogate,
+//! a bigint over 128 bits, and a number above 2^53 - 1 or, except for 0, below
+//! 1e-6.
 //!
 //! `[KEY]` also stands for a name when the same text has one top-level
 //! `const KEY` holding a string or a number, and binds `KEY` nowhere else
@@ -37,7 +41,9 @@
 //! It can only refuse a clean result, never make one. Text that doesn't parse
 //! is not judged.
 
-use crate::parse::{named_children, parse_with_tree};
+use crate::parse::{
+    canonical_name, computed_expression, known_name, named_children, parse_with_tree, unescape,
+};
 use crate::Language;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -296,6 +302,7 @@ fn member<'a>(
     let source = key(Reading::Source, sort, Cow::Borrowed(text));
     let value = value_name(name, src)
         .or_else(|| constant_name(name, src, constants))
+        .or_else(|| computed_name(name, src))
         .map(|(sort, name)| key(Reading::Value, sort, name));
     Some((source, value, role))
 }
@@ -306,13 +313,14 @@ fn constant_name<'a>(
     src: &'a str,
     constants: &Constants<'a>,
 ) -> Option<(Sort, Cow<'a, str>)> {
-    if name.kind() != "computed_property_name" {
-        return None;
-    }
-    match named_children(name).as_slice() {
-        [key] if key.kind() == "identifier" => constants.get(src.get(key.byte_range())?).cloned(),
-        _ => None,
-    }
+    let key = computed_expression(name).filter(|key| key.kind() == "identifier")?;
+    constants.get(src.get(key.byte_range())?).cloned()
+}
+
+/// A computed name whose value isn't known, as source, but one for all its
+/// spellings: `[ KEY ]`, `[(KEY)]` and `[KEY!]` are `[KEY]`.
+fn computed_name<'a>(name: Node, src: &'a str) -> Option<(Sort, Cow<'a, str>)> {
+    (name.kind() == "computed_property_name").then(|| (Sort::Raw, canonical_name(name, src)))
 }
 
 /// The top-level `const`s that hold a string or a number (`as const` or not)
@@ -473,113 +481,23 @@ fn literal<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     }
 }
 
+/// The name that `name`, the node of a member's name, surely stands for:
+/// `k` for `k`, `'k'`, `['k']` and `'\x6b'`, and `1` for `0x1`. `None` for a
+/// private name and for one that isn't surely known.
+pub(crate) fn known_member_name<'a>(name: Node, src: &'a str) -> Option<Cow<'a, str>> {
+    match value_name(name, src)? {
+        (Sort::Plain, known) => Some(known),
+        _ => None,
+    }
+}
+
 /// The name in [`Reading::Value`]: every spelling of one name gives the same.
 /// `None` if it isn't surely known.
 fn value_name<'a>(name: Node, src: &'a str) -> Option<(Sort, Cow<'a, str>)> {
-    let text = src.get(name.byte_range())?;
-    let value = match name.kind() {
-        "property_identifier" => unescape(text),
-        "private_property_identifier" => return Some((Sort::Private, unescape(text)?)),
-        "string" => unescape(text.get(1..text.len().checked_sub(1)?)?),
-        "number" => number_name(text),
-        "computed_property_name" => match named_children(name).as_slice() {
-            [key] if matches!(key.kind(), "string" | "number") => return value_name(*key, src),
-            _ => None,
-        },
-        _ => None,
-    };
-    Some((Sort::Plain, value?))
-}
-
-/// `text`, the inside of a string or an identifier, with its escapes read.
-/// `None` for an escape that is malformed or a legacy octal, and for a lone
-/// surrogate.
-fn unescape(text: &str) -> Option<Cow<'_, str>> {
-    if !text.contains('\\') {
-        return Some(Cow::Borrowed(text));
+    if name.kind() == "private_property_identifier" {
+        return Some((Sort::Private, unescape(src.get(name.byte_range())?)?));
     }
-    // UTF-16, as in JavaScript: two escapes can make one character.
-    let mut units: Vec<u16> = Vec::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            units.extend_from_slice(c.encode_utf16(&mut [0; 2]));
-            continue;
-        }
-        let code = match chars.next()? {
-            'n' => 0xA,
-            't' => 0x9,
-            'r' => 0xD,
-            'b' => 0x8,
-            'v' => 0xB,
-            'f' => 0xC,
-            '0' if !chars.peek().is_some_and(char::is_ascii_digit) => 0,
-            '0'..='9' => return None,
-            // A line continuation stands for nothing.
-            '\r' => {
-                chars.next_if_eq(&'\n');
-                continue;
-            }
-            '\n' | '\u{2028}' | '\u{2029}' => continue,
-            'x' => hex(&mut chars, 2)?,
-            'u' if chars.next_if_eq(&'{').is_some() => {
-                let mut code = chars.next()?.to_digit(16)?;
-                loop {
-                    match chars.next()? {
-                        '}' => break code,
-                        digit => code = code * 16 + digit.to_digit(16)?,
-                    }
-                    if code > 0x10_FFFF {
-                        return None;
-                    }
-                }
-            }
-            'u' => hex(&mut chars, 4)?,
-            other => u32::from(other),
-        };
-        match u16::try_from(code) {
-            // Can be half of a surrogate pair.
-            Ok(unit) => units.push(unit),
-            Err(_) => units.extend_from_slice(char::from_u32(code)?.encode_utf16(&mut [0; 2])),
-        }
-    }
-    String::from_utf16(&units).ok().map(Cow::Owned)
-}
-
-/// The value of the next `len` characters, all hex digits.
-fn hex(chars: &mut impl Iterator<Item = char>, len: usize) -> Option<u32> {
-    (0..len).try_fold(0, |code, _| Some(code * 16 + chars.next()?.to_digit(16)?))
-}
-
-/// The name that the number `text` stands for: its value, as JavaScript prints
-/// it. `None` where Rust might print another, for a legacy octal and for a
-/// bigint.
-fn number_name(text: &str) -> Option<Cow<'_, str>> {
-    /// 2^53 - 1: every integer up to it has a float of its own.
-    const MAX_SAFE: u64 = (1 << 53) - 1;
-    let digits = text.replace('_', "");
-    let radix = match digits.get(..2) {
-        Some("0x" | "0X") => Some(16),
-        Some("0o" | "0O") => Some(8),
-        Some("0b" | "0B") => Some(2),
-        _ => None,
-    };
-    if let Some(radix) = radix {
-        let value = u64::from_str_radix(digits.get(2..)?, radix).ok()?;
-        return (value <= MAX_SAFE).then(|| Cow::Owned(value.to_string()));
-    }
-    let legacy = text
-        .strip_prefix('0')
-        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit() || c == '_'));
-    if legacy {
-        return None;
-    }
-    // A bigint doesn't parse: it ends in `n`.
-    let value: f64 = digits.parse().ok()?;
-    // JavaScript prints numbers outside this range with an exponent, or with
-    // digits that need more care.
-    (value == 0.0 || (1e-6..=MAX_SAFE as f64).contains(&value))
-        .then(|| Cow::Owned(value.to_string()))
+    Some((Sort::Plain, known_name(name, src)?))
 }
 
 #[cfg(test)]
@@ -737,6 +655,7 @@ mod tests {
                 true,
             ),
             ("const J = 1, K = 'n'; class S { [K] = 1; n = 2 }", true),
+            ("const K = 0n; interface S { [K]: 1; '0': 2 }", true),
             ("const K = 'n'; interface S { [K]: 1; m: 2 }", false),
             // A unit that doesn't hold the constant.
             ("interface S { [K]: 1; n: 2 }", false),
@@ -903,41 +822,6 @@ mod tests {
             ("\\", None),
         ] {
             assert_eq!(unescape(text).as_deref(), want, "{text:?}");
-        }
-    }
-
-    #[test]
-    fn numbers_are_read() {
-        for (text, want) in [
-            ("0", Some("0")),
-            ("0.0", Some("0")),
-            ("1", Some("1")),
-            ("1.", Some("1")),
-            ("1.50", Some("1.5")),
-            (".5", Some("0.5")),
-            ("0.1", Some("0.1")),
-            ("1e3", Some("1000")),
-            ("1E+3", Some("1000")),
-            ("1e-6", Some("0.000001")),
-            ("1_000", Some("1000")),
-            ("0xFf", Some("255")),
-            ("0XF_F", Some("255")),
-            ("0o17", Some("15")),
-            ("0B11", Some("3")),
-            ("9007199254740991", Some("9007199254740991")),
-            ("0x1fffffffffffff", Some("9007199254740991")),
-            ("9007199254740992", None),
-            ("0x20000000000000", None),
-            ("0xffffffffffffffffffffffffffffff", None),
-            ("017", None),
-            ("08", None),
-            ("0_1", None),
-            ("1n", None),
-            ("0x1n", None),
-            ("1e999", None),
-            ("1e-7", None),
-        ] {
-            assert_eq!(number_name(text).as_deref(), want, "{text}");
         }
     }
 

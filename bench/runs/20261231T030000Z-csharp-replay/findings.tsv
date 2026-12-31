@@ -1,0 +1,449 @@
+repo	merge	path	line	kind	symbol
+dotnet/efcore	46a6dca7e82d	src/EFCore.Relational/Query/RelationalStructuralTypeShaperExpression.cs	160	both-edited	RelationalStructuralTypeShaperExpression.MakeNullable
+dotnet/efcore	46a6dca7e82d	src/EFCore/ChangeTracking/Internal/ChangeDetector.cs	319	both-edited	ChangeDetector.DetectComplexCollectionChanges
+dotnet/efcore	46a6dca7e82d	test/EFCore.SqlServer.FunctionalTests/Query/AdHocMiscellaneousQuerySqlServerTest.cs	2841	duplicate-definition	AdHocMiscellaneousQuerySqlServerTest.Project_json_complex_collection_inside_collection_with_identity_resolution
+dotnet/efcore	928c2945812b	test/EFCore.SqlServer.FunctionalTests/Query/ComplexNavigationsCollectionsSplitQuerySqlServerTest.cs	1970	both-edited	ComplexNavigationsCollectionsSplitQuerySqlServerTest.Complex_multi_include_with_order_by_and_paging
+dotnet/efcore	928c2945812b	test/EFCore.SqlServer.FunctionalTests/Query/ComplexNavigationsCollectionsSplitQuerySqlServerTest.cs	2023	both-edited	ComplexNavigationsCollectionsSplitQuerySqlServerTest.Complex_multi_include_with_order_by_and_paging_joins_on_correct_key
+dotnet/efcore	928c2945812b	test/EFCore.SqlServer.FunctionalTests/Query/ComplexNavigationsCollectionsSplitQuerySqlServerTest.cs	2077	both-edited	ComplexNavigationsCollectionsSplitQuerySqlServerTest.Complex_multi_include_with_order_by_and_paging_joins_on_correct_key2
+dotnet/efcore	928c2945812b	test/EFCore.SqlServer.FunctionalTests/Query/ComplexNavigationsCollectionsSplitQuerySqlServerTest.cs	1462	both-edited	ComplexNavigationsCollectionsSplitQuerySqlServerTest.Complex_query_with_let_collection_projection_FirstOrDefault_with_ToList_on_inner_and_outer
+dotnet/efcore	4068e2451306	test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs	26	duplicate-definition	RelationalModelTest.GetRelationalModel_does_not_throw_if_relational_model_is_created_concurrently
+dotnet/efcore	4346e9eab31c	src/EFCore.Relational/Query/RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.cs	386	both-edited	RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.JsonCorrectOrderOfEntitiesForChangeTrackerValidator
+dotnet/efcore	f1941f9cf733	src/EFCore.SqlServer/Query/Internal/SqlServerQuerySqlGenerator.cs	759	both-edited	SqlServerQuerySqlGenerator.VisitOpenJsonExpression
+dotnet/efcore	c28b5d45b32d	test/EFCore.Relational.Specification.Tests/Update/ComplexCollectionJsonUpdateTestBase.cs	1327	both-edited	ComplexCollectionJsonUpdateTestBase<>.ComplexCollectionJsonUpdateFixtureBase.OnModelCreating
+dotnet/efcore	ed9aa2ec50b1	src/EFCore.Relational/Query/SqlExpressions/SelectExpression.cs	52	both-edited	SelectExpression.AddJoin
+dotnet/efcore	81bf74ca674d	test/EFCore.Cosmos.FunctionalTests/AddHocFullTextSearchCosmosTest.cs	308	both-edited	AdHocFullTextSearchCosmosTest.Default_full_text_language_is_used_for_full_text_properties_if_they_dont_specify_language_themselves
+dotnet/efcore	81bf74ca674d	test/EFCore.Cosmos.FunctionalTests/AddHocFullTextSearchCosmosTest.cs	234	both-edited	AdHocFullTextSearchCosmosTest.Explicitly_setting_default_full_text_language_doesnt_clash_with_not_setting_it_on_other_entity_for_the_same_container
+dotnet/efcore	81bf74ca674d	test/EFCore.Cosmos.FunctionalTests/AddHocFullTextSearchCosmosTest.cs	348	both-edited	AdHocFullTextSearchCosmosTest.Explicitly_setting_full_text_language_overrides_default
+dotnet/efcore	81bf74ca674d	test/EFCore.Cosmos.FunctionalTests/AddHocFullTextSearchCosmosTest.cs	148	both-edited	AdHocFullTextSearchCosmosTest.Set_unsupported_full_text_search_default_language
+dotnet/efcore	b6afc5172726	src/EFCore.SqlServer/Query/Internal/SqlServerQuerySqlGenerator.cs	757	both-edited	SqlServerQuerySqlGenerator.VisitOpenJsonExpression
+dotnet/efcore	2568c371858a	src/EFCore/Query/Internal/ExpressionTreeFuncletizer.cs	831	both-edited	ExpressionTreeFuncletizer.VisitMethodCall
+dotnet/efcore	2568c371858a	test/EFCore.Specification.Tests/Query/NorthwindAggregateOperatorsQueryTestBase.cs	256	both-edited	NorthwindAggregateOperatorsQueryTestBase<>.Average_over_max_subquery
+dotnet/efcore	2568c371858a	test/EFCore.Specification.Tests/Query/NorthwindAggregateOperatorsQueryTestBase.cs	248	both-edited	NorthwindAggregateOperatorsQueryTestBase<>.Average_over_nested_subquery
+dotnet/efcore	e5143c60a342	src/EFCore.Relational/Query/SqlNullabilityProcessor.cs	674	both-edited	SqlNullabilityProcessor.TryMakeNonNullable
+dotnet/efcore	e5143c60a342	src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs	293	both-edited	SqlServerSqlNullabilityProcessor.VisitIn
+dotnet/efcore	71468823ff53	src/EFCore.Relational/Metadata/Internal/RelationalModel.cs	307	both-edited	RelationalModel.CreateContainerColumn
+dotnet/efcore	71468823ff53	test/EFCore.SqlServer.FunctionalTests/Scaffolding/Baselines/ComplexTypes/DbContextModelBuilder.cs	50	both-edited	namespace TestNamespace/DbContextModel.CreateRelationalModel
+dotnet/efcore	984471ecd575	test/EFCore.SqlServer.FunctionalTests/Scaffolding/Baselines/ComplexTypes/DbContextModelBuilder.cs	50	both-edited	namespace TestNamespace/DbContextModel.CreateRelationalModel
+dotnet/efcore	80af57a84a53	src/EFCore.Relational/Metadata/Internal/RelationalModel.cs	307	both-edited	RelationalModel.CreateContainerColumn
+dotnet/efcore	80af57a84a53	test/EFCore.SqlServer.FunctionalTests/Scaffolding/Baselines/ComplexTypes/DbContextModelBuilder.cs	50	both-edited	namespace TestNamespace/DbContextModel.CreateRelationalModel
+dotnet/efcore	614e3da87f09	test/EFCore.Cosmos.FunctionalTests/Query/Translations/Temporal/DateTimeOffsetTranslationsCosmosTest.cs	81	both-edited	DateTimeOffsetTranslationsCosmosTest.Day
+dotnet/efcore	614e3da87f09	test/EFCore.Cosmos.FunctionalTests/Query/Translations/Temporal/DateTimeOffsetTranslationsCosmosTest.cs	148	both-edited	DateTimeOffsetTranslationsCosmosTest.Microsecond
+dotnet/efcore	614e3da87f09	test/EFCore.Cosmos.FunctionalTests/Query/Translations/Temporal/DateTimeOffsetTranslationsCosmosTest.cs	135	both-edited	DateTimeOffsetTranslationsCosmosTest.Millisecond
+dotnet/efcore	614e3da87f09	test/EFCore.Cosmos.FunctionalTests/Query/Translations/Temporal/DateTimeOffsetTranslationsCosmosTest.cs	122	both-edited	DateTimeOffsetTranslationsCosmosTest.Second
+dotnet/efcore	614e3da87f09	test/EFCore.Cosmos.FunctionalTests/Query/Translations/Temporal/DateTimeOffsetTranslationsCosmosTest.cs	46	both-edited	DateTimeOffsetTranslationsCosmosTest.Year
+dotnet/efcore	dff237c82bec	src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs	201	both-edited	SqlServerSqlNullabilityProcessor.TryHandleOverLimitParameters
+dotnet/efcore	6ec3ff5cebca	test/EFCore.Specification.Tests/Query/NorthwindMiscellaneousQueryTestBase.cs	5118	both-edited	NorthwindMiscellaneousQueryTestBase<>.Contains_over_concatenated_parameter_and_constant
+dotnet/efcore	05e8861ea108	src/EFCore.Proxies/Proxies/Internal/LazyLoadingInterceptor.cs	50	both-edited	LazyLoadingInterceptor.Intercept
+dotnet/efcore	05e8861ea108	test/EFCore.Specification.Tests/CustomConvertersTestBase.cs	833	both-edited	CustomConvertersTestBase<>.CustomConvertersFixtureBase.OnModelCreating
+dotnet/efcore	05e8861ea108	test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs	942	both-edited	PrimitiveCollectionsQueryTestBase<>.Parameter_collection_Concat_column_collection
+dotnet/efcore	55e609c1d583	src/EFCore.Relational/Query/QuerySqlGenerator.cs	1363	both-edited	QuerySqlGenerator.GenerateSetOperationOperand
+jellyfin/jellyfin	b85bcb0504aa	Jellyfin.Server.Implementations/Item/PeopleRepository.cs	36	both-edited	PeopleRepository.TranslateQuery
+jellyfin/jellyfin	c8635f98cac3	Emby.Naming/Common/NamingOptions.cs	17	both-edited	namespace Emby%2ENaming%2ECommon/NamingOptions.NamingOptions
+jellyfin/jellyfin	1f5a040b3f39	Jellyfin.Api/Helpers/DynamicHlsHelper.cs	105	both-edited	DynamicHlsHelper.GetMasterPlaylistInternal
+jellyfin/jellyfin	46d41e848cf4	Jellyfin.Server.Implementations/Trickplay/TrickplayManager.cs	348	both-edited	TrickplayManager.RefreshTrickplayDataInternal
+jellyfin/jellyfin	8ae05ce9dcd0	Jellyfin.Server/Extensions/ApiServiceCollectionExtensions.cs	115	both-edited	namespace Jellyfin%2EServer%2EExtensions/ApiServiceCollectionExtensions.AddJellyfinApi
+jellyfin/jellyfin	8ae05ce9dcd0	Jellyfin.Server/Startup.cs	64	both-edited	namespace Jellyfin%2EServer/Startup.ConfigureServices
+jellyfin/jellyfin	92dd250d8f71	MediaBrowser.Model/Dlna/StreamBuilder.cs	246	both-edited	namespace MediaBrowser%2EModel%2EDlna/StreamBuilder.BuildVideoItem
+jellyfin/jellyfin	66d36f778115	MediaBrowser.Controller/Entities/UserViewBuilder.cs	431	both-edited	namespace MediaBrowser%2EController%2EEntities/UserViewBuilder.Filter
+jellyfin/jellyfin	d95c2e1425d0	Jellyfin.Server/Migrations/PreStartupRoutines/MigrateEncodingOptions.cs	35	both-edited	MigrateEncodingOptions.PerformAsync
+jellyfin/jellyfin	34feb3c04a60	Emby.Server.Implementations/Library/LibraryManager.cs	62	both-edited	namespace Emby%2EServer%2EImplementations%2ELibrary/LibraryManager.LibraryManager
+jellyfin/jellyfin	edb6cd11da0c	Jellyfin.Server/Program.cs	143	both-edited	namespace Jellyfin%2EServer/Program.ApplyStartupMigrationAsync
+jellyfin/jellyfin	edb6cd11da0c	Jellyfin.Server/Program.cs	147	both-edited	namespace Jellyfin%2EServer/Program.StartServer
+jellyfin/jellyfin	4207e89a7dca	MediaBrowser.MediaEncoding/Subtitles/SubtitleEncoder.cs	554	both-edited	namespace MediaBrowser%2EMediaEncoding%2ESubtitles/SubtitleEncoder.ExtractAllExtractableSubtitlesInternal
+jellyfin/jellyfin	284c6f00dbd4	MediaBrowser.Providers/Plugins/Tmdb/BoxSets/TmdbBoxSetProvider.cs	97	both-edited	namespace MediaBrowser%2EProviders%2EPlugins%2ETmdb%2EBoxSets/TmdbBoxSetProvider.GetMetadata
+jellyfin/jellyfin	284c6f00dbd4	MediaBrowser.Providers/Plugins/Tmdb/People/TmdbPersonProvider.cs	89	both-edited	namespace MediaBrowser%2EProviders%2EPlugins%2ETmdb%2EPeople/TmdbPersonProvider.GetMetadata
+jellyfin/jellyfin	284c6f00dbd4	MediaBrowser.Providers/Plugins/Tmdb/TV/TmdbSeasonProvider.cs	41	both-edited	namespace MediaBrowser%2EProviders%2EPlugins%2ETmdb%2ETV/TmdbSeasonProvider.GetMetadata
+jellyfin/jellyfin	7ad5ff6aa780	src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs	15	both-edited	namespace Jellyfin%2EServer%2EImplementations%2EMigrations/JellyfinDbModelSnapshot.BuildModel
+jellyfin/jellyfin	e1af8dce0589	src/Jellyfin.Database/Jellyfin.Database.Implementations/DescendantQueryHelper.cs	67	broken-reference	TraverseHierarchyDown
+jellyfin/jellyfin	c210ea87f262	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	39	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	0b77a520fa7f	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	39	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	b2485af6e9b2	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	39	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	804453477409	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	39	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	24022092adfb	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	39	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	45b8f6c4c833	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	39	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	044f6512997f	Jellyfin.Server.Implementations/Item/BaseItemMapper.cs	44	both-edited	BaseItemMapper.Map
+jellyfin/jellyfin	705368ee495c	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	39	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	705368ee495c	src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs	15	both-edited	namespace Jellyfin%2EServer%2EImplementations%2EMigrations/JellyfinDbModelSnapshot.BuildModel
+jellyfin/jellyfin	e816870f679f	src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs	15	both-edited	namespace Jellyfin%2EServer%2EImplementations%2EMigrations/JellyfinDbModelSnapshot.BuildModel
+jellyfin/jellyfin	e5c68e125787	MediaBrowser.Providers/Manager/MetadataService.cs	1008	both-edited	namespace MediaBrowser%2EProviders%2EManager/MetadataService<,>.MergeBaseItemData
+jellyfin/jellyfin	635fd0433d7e	Jellyfin.Api/Controllers/ItemUpdateController.cs	75	both-edited	ItemUpdateController.UpdateItem
+jellyfin/jellyfin	65836cc844e6	MediaBrowser.MediaEncoding/Probing/ProbeResultNormalizer.cs	113	both-edited	namespace MediaBrowser%2EMediaEncoding%2EProbing/ProbeResultNormalizer.GetMediaStream
+jellyfin/jellyfin	bdf263d8677e	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	35	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	aead9c0e2295	Jellyfin.Server.Implementations/Users/UserManager.cs	491	both-edited	namespace Jellyfin%2EServer%2EImplementations%2EUsers/UserManager.AuthenticateUser
+jellyfin/jellyfin	4f19ed573083	MediaBrowser.Providers/Plugins/Tmdb/TV/TmdbSeriesProvider.cs	231	both-edited	namespace MediaBrowser%2EProviders%2EPlugins%2ETmdb%2ETV/TmdbSeriesProvider.MapTvShowToSeries
+jellyfin/jellyfin	9b5f830462ed	Jellyfin.Api/Controllers/ItemUpdateController.cs	75	both-edited	ItemUpdateController.UpdateItem
+jellyfin/jellyfin	3741d7196506	Emby.Server.Implementations/Library/Resolvers/TV/SeriesResolver.cs	51	both-edited	namespace Emby%2EServer%2EImplementations%2ELibrary%2EResolvers%2ETV/SeriesResolver.Resolve
+jellyfin/jellyfin	6e728b009f0c	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	35	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	6e728b009f0c	MediaBrowser.Providers/TV/SeriesMetadataService.cs	89	both-edited	SeriesMetadataService.CreateSeasonsAsync
+jellyfin/jellyfin	4459147788c0	Emby.Server.Implementations/ApplicationHost.cs	465	both-edited	namespace Emby%2EServer%2EImplementations/ApplicationHost.RegisterServices
+jellyfin/jellyfin	4459147788c0	Jellyfin.Api/Controllers/ItemsController.cs	173	both-edited	ItemsController.GetItems
+jellyfin/jellyfin	ea8f6c51fd10	Jellyfin.Api/Controllers/ItemsController.cs	172	both-edited	ItemsController.GetItems
+jellyfin/jellyfin	ea8f6c51fd10	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	35	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	11758461200c	Jellyfin.Api/Controllers/ItemsController.cs	173	both-edited	ItemsController.GetItems
+jellyfin/jellyfin	11758461200c	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	35	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	31889c0215c6	Emby.Server.Implementations/ApplicationHost.cs	464	both-edited	namespace Emby%2EServer%2EImplementations/ApplicationHost.RegisterServices
+jellyfin/jellyfin	9d420271ad4d	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	35	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	8e602f982f79	Emby.Server.Implementations/ApplicationHost.cs	463	both-edited	namespace Emby%2EServer%2EImplementations/ApplicationHost.RegisterServices
+jellyfin/jellyfin	8e602f982f79	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	35	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	8f7c54ee5ef8	Emby.Server.Implementations/ApplicationHost.cs	459	both-edited	namespace Emby%2EServer%2EImplementations/ApplicationHost.RegisterServices
+jellyfin/jellyfin	8f7c54ee5ef8	Jellyfin.Server.Implementations/Item/BaseItemRepository.TranslateQuery.cs	35	both-edited	BaseItemRepository.TranslateQuery
+jellyfin/jellyfin	27a3ccb7e4d0	Jellyfin.Api/Controllers/StartupController.cs	113	both-edited	StartupController.GetFirstUser
+jellyfin/jellyfin	142b89eab533	Jellyfin.Server/Program.cs	144	both-edited	namespace Jellyfin%2EServer/Program.StartServer
+jellyfin/jellyfin	d87e9f96228e	MediaBrowser.Providers/MediaInfo/FFProbeVideoInfo.cs	101	both-edited	namespace MediaBrowser%2EProviders%2EMediaInfo/FFProbeVideoInfo.Fetch
+jellyfin/jellyfin	dcba6c36595e	Jellyfin.Api/Controllers/PersonsController.cs	73	both-edited	PersonsController.GetPersons
+jellyfin/jellyfin	57821e4cded8	Emby.Naming/Common/NamingOptions.cs	17	both-edited	namespace Emby%2ENaming%2ECommon/NamingOptions.NamingOptions
+jellyfin/jellyfin	b717754ed872	src/Jellyfin.LiveTv/Listings/XmlTvListingsProvider.cs	58	both-edited	namespace Jellyfin%2ELiveTv%2EListings/XmlTvListingsProvider.GetXml
+jellyfin/jellyfin	e71bb7e90477	Jellyfin.Server.Implementations/Item/PeopleRepository.cs	36	both-edited	PeopleRepository.TranslateQuery
+jellyfin/jellyfin	96269ff177f6	src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/SqliteDatabaseProvider.cs	43	both-edited	SqliteDatabaseProvider.Initialise
+jellyfin/jellyfin	6a85961816d0	Jellyfin.Api/Controllers/LibraryStructureController.cs	77	both-edited	LibraryStructureController.AddVirtualFolder
+jellyfin/jellyfin	e0f50f504afe	Jellyfin.Api/Controllers/LiveTvController.cs	969	both-edited	LiveTvController.DeleteTunerHost
+jellyfin/jellyfin	e0f50f504afe	Jellyfin.Api/Controllers/LiveTvController.cs	1060	both-edited	LiveTvController.GetSchedulesDirectCountries
+jellyfin/jellyfin	cf9b8161ef0a	MediaBrowser.Controller/Entities/BaseItem.cs	1583	both-edited	namespace MediaBrowser%2EController%2EEntities/BaseItem.IsParentalAllowed
+jellyfin/jellyfin	24a0df9a39f1	Jellyfin.Api/Controllers/ItemsController.cs	164	both-edited	ItemsController.GetItems
+jellyfin/jellyfin	6a20f948f48f	Emby.Naming/Common/NamingOptions.cs	17	both-edited	namespace Emby%2ENaming%2ECommon/NamingOptions.NamingOptions
+jellyfin/jellyfin	340bcafd3dba	Jellyfin.Server/Migrations/Routines/MigrateLibraryDb.cs	118	both-edited	MigrateLibraryDb.GetItem
+jellyfin/jellyfin	340bcafd3dba	MediaBrowser.Controller/Entities/Folder.cs	349	both-edited	namespace MediaBrowser%2EController%2EEntities/Folder.ValidateChildrenInternal2
+jellyfin/jellyfin	a650148dfd99	Jellyfin.Server.Implementations/Item/BaseItemRepository.cs	1565	both-edited	BaseItemRepository.ReattachUserDataAsync
+jellyfin/jellyfin	da3bff3edf64	Jellyfin.Api/Controllers/UserLibraryController.cs	524	both-edited	UserLibraryController.GetLatestMedia
+jellyfin/jellyfin	3b5bdc6bc2b7	Jellyfin.Server/ServerSetupApp/SetupServer.cs	88	both-edited	SetupServer.RunAsync
+jellyfin/jellyfin	f35b8dd33d97	Emby.Server.Implementations/Library/LibraryManager.cs	2727	both-edited	namespace Emby%2EServer%2EImplementations%2ELibrary/LibraryManager.FindExtras
+jellyfin/jellyfin	547b8cafb124	MediaBrowser.Controller/Entities/TV/Series.cs	225	both-edited	namespace MediaBrowser%2EController%2EEntities%2ETV/Series.GetItemsInternal
+jellyfin/jellyfin	d848faeb75f0	Jellyfin.Server/Migrations/Routines/MigrateLibraryDb.cs	70	both-edited	MigrateLibraryDb.Perform
+jellyfin/jellyfin	850f1c79f131	Jellyfin.Server/Migrations/Routines/MigrateLibraryDb.cs	69	both-edited	MigrateLibraryDb.Perform
+jellyfin/jellyfin	850f1c79f131	Jellyfin.Server/Program.cs	128	both-edited	namespace Jellyfin%2EServer/Program.StartServer
+jellyfin/jellyfin	868017070661	Jellyfin.Server/Migrations/Routines/MigrateLibraryDb.cs	64	both-edited	MigrateLibraryDb.Perform
+jellyfin/jellyfin	79437f85c503	MediaBrowser.XbmcMetadata/Savers/BaseNfoSaver.cs	266	both-edited	namespace MediaBrowser%2EXbmcMetadata%2ESavers/BaseNfoSaver.AddCommonNodes
+jellyfin/jellyfin	79437f85c503	MediaBrowser.XbmcMetadata/Savers/MovieNfoSaver.cs	93	both-edited	namespace MediaBrowser%2EXbmcMetadata%2ESavers/MovieNfoSaver.WriteCustomElements
+jellyfin/jellyfin	a5f3d942f691	MediaBrowser.Providers/Plugins/Tmdb/TV/TmdbEpisodeProvider.cs	55	both-edited	namespace MediaBrowser%2EProviders%2EPlugins%2ETmdb%2ETV/TmdbEpisodeProvider.GetMetadata
+jellyfin/jellyfin	8c0b0d910229	Jellyfin.Server/Program.cs	127	both-edited	namespace Jellyfin%2EServer/Program.StartServer
+jellyfin/jellyfin	66e571cd9761	Jellyfin.Server.Implementations/Item/BaseItemRepository.cs	372	both-edited	BaseItemRepository.Map
+jellyfin/jellyfin	e8cbcde02ebd	MediaBrowser.Controller/Entities/BaseItem.cs	1774	both-edited	namespace MediaBrowser%2EController%2EEntities/BaseItem.AddStudio
+jellyfin/jellyfin	e8cbcde02ebd	MediaBrowser.Controller/Entities/PeopleHelper.cs	13	both-edited	namespace MediaBrowser%2EController%2EEntities/PeopleHelper.AddPerson
+jellyfin/jellyfin	e8cbcde02ebd	MediaBrowser.Providers/Plugins/Tmdb/Movies/TmdbMovieProvider.cs	144	both-edited	namespace MediaBrowser%2EProviders%2EPlugins%2ETmdb%2EMovies/TmdbMovieProvider.GetMetadata
+jellyfin/jellyfin	e8cbcde02ebd	MediaBrowser.XbmcMetadata/Savers/ArtistNfoSaver.cs	69	both-edited	namespace MediaBrowser%2EXbmcMetadata%2ESavers/ArtistNfoSaver.AddAlbums
+jellyfin/jellyfin	e8cbcde02ebd	MediaBrowser.XbmcMetadata/Savers/BaseNfoSaver.cs	794	both-edited	namespace MediaBrowser%2EXbmcMetadata%2ESavers/BaseNfoSaver.AddActors
+jellyfin/jellyfin	e8cbcde02ebd	MediaBrowser.XbmcMetadata/Savers/MovieNfoSaver.cs	93	both-edited	namespace MediaBrowser%2EXbmcMetadata%2ESavers/MovieNfoSaver.WriteCustomElements
+jellyfin/jellyfin	0dd6dacc4f40	Jellyfin.Server.Implementations/Trickplay/TrickplayManager.cs	151	both-edited	TrickplayManager.RefreshTrickplayDataInternal
+jellyfin/jellyfin	427359deee0a	Emby.Server.Implementations/Library/UserDataManager.cs	52	both-edited	namespace Emby%2EServer%2EImplementations%2ELibrary/UserDataManager.SaveUserData
+jellyfin/jellyfin	d3a3d9fce3b8	Jellyfin.Server.Implementations/Migrations/JellyfinDbModelSnapshot.cs	15	both-edited	namespace Jellyfin%2EServer%2EImplementations%2EMigrations/JellyfinDbModelSnapshot.BuildModel
+jellyfin/jellyfin	737a1b8a37e9	MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs	945	both-edited	namespace MediaBrowser%2EController%2EMediaEncoding/EncodingHelper.GetInputVideoHwaccelArgs
+jellyfin/jellyfin	8c3f3c503b4b	Emby.Server.Implementations/TV/TVSeriesManager.cs	33	both-edited	namespace Emby%2EServer%2EImplementations%2ETV/TVSeriesManager.GetNextUp
+jellyfin/jellyfin	6281cd707dae	MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs	3756	both-edited	namespace MediaBrowser%2EController%2EMediaEncoding/EncodingHelper.GetAmdDx11VidFiltersPrefered
+jellyfin/jellyfin	6281cd707dae	MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs	5155	both-edited	namespace MediaBrowser%2EController%2EMediaEncoding/EncodingHelper.GetAppleVidFiltersPreferred
+jellyfin/jellyfin	d5cf0ad2c87f	Jellyfin.Api/Controllers/DynamicHlsController.cs	1638	both-edited	DynamicHlsController.GetAudioArguments
+jellyfin/jellyfin	d5cf0ad2c87f	Jellyfin.Api/Controllers/UniversalAudioController.cs	99	both-edited	UniversalAudioController.GetUniversalAudioStream
+jellyfin/jellyfin	4239de1ee78e	MediaBrowser.MediaEncoding/Transcoding/TranscodeManager.cs	380	both-edited	TranscodeManager.StartFfMpeg
+jellyfin/jellyfin	00088c295445	Jellyfin.Api/Helpers/DynamicHlsHelper.cs	104	both-edited	DynamicHlsHelper.GetMasterPlaylistInternal
+jellyfin/jellyfin	00088c295445	MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs	5293	both-edited	namespace MediaBrowser%2EController%2EMediaEncoding/EncodingHelper.GetAppleVidFiltersPreferred
+jellyfin/jellyfin	00088c295445	MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs	962	both-edited	namespace MediaBrowser%2EController%2EMediaEncoding/EncodingHelper.GetInputVideoHwaccelArgs
+jellyfin/jellyfin	00088c295445	MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs	4119	both-edited	namespace MediaBrowser%2EController%2EMediaEncoding/EncodingHelper.GetIntelQsvVaapiVidFiltersPrefered
+jellyfin/jellyfin	00088c295445	MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs	3557	both-edited	namespace MediaBrowser%2EController%2EMediaEncoding/EncodingHelper.GetSwVidFilterChain
+jellyfin/jellyfin	00088c295445	MediaBrowser.MediaEncoding/Encoder/EncoderValidator.cs	103	both-edited	namespace MediaBrowser%2EMediaEncoding%2EEncoder/EncoderValidator._requiredFilters
+jellyfin/jellyfin	00088c295445	MediaBrowser.MediaEncoding/Probing/ProbeResultNormalizer.cs	108	both-edited	namespace MediaBrowser%2EMediaEncoding%2EProbing/ProbeResultNormalizer.GetMediaStream
+jellyfin/jellyfin	b6d130ae2d33	MediaBrowser.Providers/MediaInfo/AudioFileProber.cs	235	both-edited	namespace MediaBrowser%2EProviders%2EMediaInfo/AudioFileProber.FetchDataFromTags
+jellyfin/jellyfin	54eb81395ef8	MediaBrowser.Providers/MediaInfo/AudioFileProber.cs	75	both-edited	namespace MediaBrowser%2EProviders%2EMediaInfo/AudioFileProber.Probe
+jellyfin/jellyfin	f26fc7dfb263	Emby.Server.Implementations/Library/MediaSourceManager.cs	470	both-edited	namespace Emby%2EServer%2EImplementations%2ELibrary/MediaSourceManager.OpenLiveStreamInternal
+jellyfin/jellyfin	3fa86a45595c	Emby.Server.Implementations/Library/MediaSourceManager.cs	470	both-edited	namespace Emby%2EServer%2EImplementations%2ELibrary/MediaSourceManager.OpenLiveStreamInternal
+jellyfin/jellyfin	892973a9e372	Emby.Server.Implementations/Data/SqliteItemRepository.cs	2477	both-edited	namespace Emby%2EServer%2EImplementations%2EData/SqliteItemRepository.GetWhereClauses
+jellyfin/jellyfin	892973a9e372	Emby.Server.Implementations/Library/UserViewManager.cs	211	both-edited	namespace Emby%2EServer%2EImplementations%2ELibrary/UserViewManager.GetItemsForLatestItems
+jellyfin/jellyfin	892973a9e372	Jellyfin.Api/Controllers/ArtistsController.cs	291	both-edited	ArtistsController.GetAlbumArtists
+jellyfin/jellyfin	892973a9e372	Jellyfin.Api/Controllers/ArtistsController.cs	87	both-edited	ArtistsController.GetArtists
+jellyfin/jellyfin	892973a9e372	Jellyfin.Api/Controllers/ItemsController.cs	154	both-edited	ItemsController.GetItems
+jellyfin/jellyfin	892973a9e372	Jellyfin.Api/Controllers/ItemsController.cs	611	both-edited	ItemsController.GetItemsByUserId
+jellyfin/jellyfin	892973a9e372	Jellyfin.Api/Controllers/TrailersController.cs	120	both-edited	TrailersController.GetTrailers
+jellyfin/jellyfin	892973a9e372	MediaBrowser.Controller/Entities/InternalItemsQuery.cs	13	both-edited	namespace MediaBrowser%2EController%2EEntities/InternalItemsQuery.InternalItemsQuery
+AvaloniaUI/Avalonia	06b336d55df1	src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs	172	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextLineImpl.CreateLineMetrics
+AvaloniaUI/Avalonia	384e090d1092	src/Avalonia.Base/Input/Platform/PlatformHotkeyConfiguration.cs	7	both-edited	namespace Avalonia%2EInput%2EPlatform/PlatformHotkeyConfiguration.PlatformHotkeyConfiguration
+AvaloniaUI/Avalonia	45381c3792b0	src/Avalonia.Controls/VirtualizingStackPanel.cs	78	both-edited	namespace Avalonia%2EControls/VirtualizingStackPanel.RecycleElement
+AvaloniaUI/Avalonia	45381c3792b0	src/Avalonia.Controls/VirtualizingStackPanel.cs	323	both-edited	namespace Avalonia%2EControls/VirtualizingStackPanel.ScrollIntoView
+AvaloniaUI/Avalonia	4c580ddd4b86	src/Headless/Avalonia.Headless/HeadlessPlatformRenderInterface.cs	125	both-edited	namespace Avalonia%2EHeadless/HeadlessPlatformRenderInterface.CreateGlyphRun
+AvaloniaUI/Avalonia	506d05bac261	src/Avalonia.Diagnostics/Diagnostics/Controls/Application.cs	8	both-edited	namespace Avalonia%2EDiagnostics%2EControls/Application.Application
+AvaloniaUI/Avalonia	2701d686a916	tests/Avalonia.Benchmarks/Styling/ResourceBenchmarks.cs	18	both-edited	namespace Avalonia%2EBenchmarks%2EStyling/ResourceBenchmarks.CreateApp
+AvaloniaUI/Avalonia	0c0fa94d0e92	tests/Avalonia.Controls.UnitTests/MenuItemTests.cs	224	both-edited	namespace Avalonia%2EControls%2EUnitTests/MenuItemTests.MenuItem_Does_Not_Invoke_CanExecute_When_MenuFlyout_Closed
+AvaloniaUI/Avalonia	69295eb6ccca	tests/Avalonia.Controls.UnitTests/MenuItemTests.cs	224	both-edited	namespace Avalonia%2EControls%2EUnitTests/MenuItemTests.MenuItem_Does_Not_Invoke_CanExecute_When_MenuFlyout_Closed
+AvaloniaUI/Avalonia	cdf09952b25a	src/Avalonia.X11/X11Window.cs	34	both-edited	namespace Avalonia%2EX11/X11Window.X11Window
+AvaloniaUI/Avalonia	2ea7d94ec0f5	src/Avalonia.Diagnostics/Diagnostics/Views/PropertyValueEditorView.cs	37	both-edited	namespace Avalonia%2EDiagnostics%2EViews/PropertyValueEditorView.UpdateControl
+AvaloniaUI/Avalonia	7108484eaffa	src/Avalonia.Controls/Primitives/HeaderedItemsControl.cs	74	both-edited	namespace Avalonia%2EControls%2EPrimitives/HeaderedItemsControl.PrepareItemContainer
+AvaloniaUI/Avalonia	80f3fadac4fa	tests/Avalonia.Controls.UnitTests/TreeViewTests.cs	741	broken-reference	ApplyTemplates
+AvaloniaUI/Avalonia	80f3fadac4fa	tests/Avalonia.Controls.UnitTests/TreeViewTests.cs	740	broken-reference	CreateNodeDataTemplate
+AvaloniaUI/Avalonia	0b20b8e90f83	src/Avalonia.X11/X11Window.cs	157	both-edited	namespace Avalonia%2EX11/X11Window.OnEvent
+AvaloniaUI/Avalonia	0b20b8e90f83	src/Avalonia.X11/X11Window.cs	33	both-edited	namespace Avalonia%2EX11/X11Window.X11Window
+AvaloniaUI/Avalonia	aa1aa33488b9	src/Avalonia.Controls/Flyouts/PopupFlyoutBase.cs	241	both-edited	namespace Avalonia%2EControls%2EPrimitives/PopupFlyoutBase.PositionPopup
+AvaloniaUI/Avalonia	bfb6315d6ba3	src/Avalonia.Base/Media/FontManager.cs	90	both-edited	namespace Avalonia%2EMedia/FontManager.TryGetGlyphTypeface
+AvaloniaUI/Avalonia	0eb63c921457	src/Avalonia.Controls.DataGrid/DataGrid.cs	6062	both-edited	namespace Avalonia%2EControls/DataGrid.FormatClipboardContent
+AvaloniaUI/Avalonia	e3719ed5fe61	src/Avalonia.Controls/ItemsControl.cs	492	both-edited	namespace Avalonia%2EControls/ItemsControl.OnPropertyChanged
+AvaloniaUI/Avalonia	e3719ed5fe61	src/Avalonia.Controls/VirtualizingStackPanel.cs	233	both-edited	namespace Avalonia%2EControls/VirtualizingStackPanel.RealizedElementList.ItemsRemoved
+AvaloniaUI/Avalonia	4bd3a8848db9	src/Avalonia.Controls/TopLevel.cs	36	both-edited	namespace Avalonia%2EControls/TopLevel.TopLevel
+AvaloniaUI/Avalonia	d16a45e17c27	src/Avalonia.Base/AvaloniaObject.cs	283	both-edited	namespace Avalonia/AvaloniaObject.IsSet
+AvaloniaUI/Avalonia	756d48ed0da4	src/Avalonia.Controls/Primitives/SelectingItemsControl.cs	633	both-edited	namespace Avalonia%2EControls%2EPrimitives/SelectingItemsControl.OnPropertyChanged
+AvaloniaUI/Avalonia	bb5c15ad8c8e	src/Avalonia.Base/Visual.cs	460	both-edited	namespace Avalonia/Visual.OnAttachedToVisualTreeCore
+AvaloniaUI/Avalonia	bb5c15ad8c8e	src/Avalonia.Base/Visual.cs	516	both-edited	namespace Avalonia/Visual.OnDetachedFromVisualTreeCore
+AvaloniaUI/Avalonia	62e2b94725d1	src/Markup/Avalonia.Markup.Xaml.Loader/CompilerExtensions/Transformers/AvaloniaXamlIlWellKnownTypes.cs	11	both-edited	namespace Avalonia%2EMarkup%2EXaml%2EXamlIl%2ECompilerExtensions%2ETransformers/AvaloniaXamlIlWellKnownTypes.AvaloniaXamlIlWellKnownTypes
+AvaloniaUI/Avalonia	a9082b22ca3e	src/Markup/Avalonia.Markup.Xaml.Loader/CompilerExtensions/Transformers/AvaloniaXamlIlWellKnownTypes.cs	11	both-edited	namespace Avalonia%2EMarkup%2EXaml%2EXamlIl%2ECompilerExtensions%2ETransformers/AvaloniaXamlIlWellKnownTypes.AvaloniaXamlIlWellKnownTypes
+AvaloniaUI/Avalonia	9ad338654773	src/Avalonia.Controls/TopLevel.cs	172	both-edited	namespace Avalonia%2EControls/TopLevel.HandleClosed
+AvaloniaUI/Avalonia	9ad338654773	src/Avalonia.Controls/TopLevel.cs	35	both-edited	namespace Avalonia%2EControls/TopLevel.TopLevel
+AvaloniaUI/Avalonia	9ad338654773	src/Markup/Avalonia.Markup.Xaml.Loader/CompilerExtensions/Transformers/AvaloniaXamlIlWellKnownTypes.cs	11	both-edited	namespace Avalonia%2EMarkup%2EXaml%2EXamlIl%2ECompilerExtensions%2ETransformers/AvaloniaXamlIlWellKnownTypes.AvaloniaXamlIlWellKnownTypes
+AvaloniaUI/Avalonia	3346f6dcefbd	src/Avalonia.Base/Input/GestureRecognizers/ScrollGestureRecognizer.cs	181	both-edited	namespace Avalonia%2EInput%2EGestureRecognizers/ScrollGestureRecognizer.PointerReleased
+AvaloniaUI/Avalonia	6cb4ee0a7342	samples/ControlCatalog/MainView.xaml.cs	18	both-edited	namespace ControlCatalog/MainView.MainView
+AvaloniaUI/Avalonia	6cb4ee0a7342	src/Markup/Avalonia.Markup.Xaml.Loader/CompilerExtensions/Transformers/AvaloniaXamlIlWellKnownTypes.cs	11	both-edited	namespace Avalonia%2EMarkup%2EXaml%2EXamlIl%2ECompilerExtensions%2ETransformers/AvaloniaXamlIlWellKnownTypes.AvaloniaXamlIlWellKnownTypes
+AvaloniaUI/Avalonia	00e2e87252fc	src/Avalonia.X11/X11Platform.cs	40	both-edited	namespace Avalonia%2EX11/AvaloniaX11Platform.Initialize
+AvaloniaUI/Avalonia	a73b18a8eea4	src/Avalonia.Base/Media/TextFormatting/ShapedBuffer.cs	8	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/ShapedBuffer.ShapedBuffer
+AvaloniaUI/Avalonia	a8df4863f348	tests/Avalonia.Controls.UnitTests/TreeViewTests.cs	1223	both-edited	namespace Avalonia%2EControls%2EUnitTests/TreeViewTests.Keyboard_Navigation_Should_Move_To_Last_Selected_Node
+AvaloniaUI/Avalonia	a8df4863f348	tests/Avalonia.Controls.UnitTests/TreeViewTests.cs	1268	both-edited	namespace Avalonia%2EControls%2EUnitTests/TreeViewTests.Keyboard_Navigation_Should_Not_Crash_If_Selected_Item_Is_not_In_Tree
+AvaloniaUI/Avalonia	a8df4863f348	tests/Avalonia.Controls.UnitTests/TreeViewTests.cs	1349	both-edited	namespace Avalonia%2EControls%2EUnitTests/TreeViewTests.Pressing_SelectAll_Gesture_With_Downward_Range_Selected_Should_Select_All_Nodes
+AvaloniaUI/Avalonia	a8df4863f348	tests/Avalonia.Controls.UnitTests/TreeViewTests.cs	1396	both-edited	namespace Avalonia%2EControls%2EUnitTests/TreeViewTests.Pressing_SelectAll_Gesture_With_Upward_Range_Selected_Should_Select_All_Nodes
+AvaloniaUI/Avalonia	54013834e08e	src/Avalonia.Base/Media/TextFormatting/TextEllipsisHelper.cs	8	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextEllipsisHelper.Collapse
+AvaloniaUI/Avalonia	54013834e08e	src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs	985	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextLineImpl.BidiReorder
+AvaloniaUI/Avalonia	54013834e08e	src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs	162	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextLineImpl.CreateLineMetrics
+AvaloniaUI/Avalonia	54013834e08e	src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs	166	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextLineImpl.GetCharacterHitFromDistance
+AvaloniaUI/Avalonia	54013834e08e	src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs	319	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextLineImpl.GetDistanceFromCharacterHit
+AvaloniaUI/Avalonia	54013834e08e	src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs	990	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextLineImpl.GetRunBidiLevel
+AvaloniaUI/Avalonia	54013834e08e	src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs	179	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextLineImpl.GetRunCharacterHit
+AvaloniaUI/Avalonia	54013834e08e	src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs	517	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextLineImpl.GetRunIndexAtCharacterIndex
+AvaloniaUI/Avalonia	54013834e08e	src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs	384	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextLineImpl.TryGetDistanceFromCharacterHit
+AvaloniaUI/Avalonia	54013834e08e	src/Avalonia.Base/Media/TextFormatting/TextRun.cs	37	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextRun.TextRunDebuggerProxy.Text
+AvaloniaUI/Avalonia	54013834e08e	tests/Avalonia.Skia.UnitTests/Media/TextFormatting/TextLineTests.cs	293	both-edited	namespace Avalonia%2ESkia%2EUnitTests%2EMedia%2ETextFormatting/TextLineTests.Should_Get_Distance_From_CharacterHit
+AvaloniaUI/Avalonia	4ca0dbac6e49	src/Avalonia.Controls/Platform/InProcessDragSource.cs	34	both-edited	namespace Avalonia%2EPlatform/InProcessDragSource.DoDragDrop
+AvaloniaUI/Avalonia	4ca0dbac6e49	src/Avalonia.Dialogs/Internal/ManagedFileChooserViewModel.cs	15	both-edited	namespace Avalonia%2EDialogs%2EInternal/ManagedFileChooserViewModel.ManagedFileChooserViewModel
+AvaloniaUI/Avalonia	73c1bb55b486	src/Avalonia.Base/Rendering/Composition/Server/ServerCompositionVisual.cs	103	both-edited	namespace Avalonia%2ERendering%2EComposition%2EServer/ServerCompositionVisual.Update
+AvaloniaUI/Avalonia	f6ac0401760a	src/Avalonia.Desktop/AppBuilderDesktopExtensions.cs	9	both-edited	namespace Avalonia/AppBuilderDesktopExtensions.UsePlatformDetect
+AvaloniaUI/Avalonia	539311bb7dda	src/Avalonia.Controls/ComboBox.cs	206	both-edited	namespace Avalonia%2EControls/ComboBox.OnKeyDown
+AvaloniaUI/Avalonia	cb16e911cf7e	src/Avalonia.Base/Rendering/Composition/Server/ServerCompositionTarget.cs	71	both-edited	namespace Avalonia%2ERendering%2EComposition%2EServer/ServerCompositionTarget.Render
+AvaloniaUI/Avalonia	3c5920213268	src/Markup/Avalonia.Markup.Xaml.Loader/CompilerExtensions/Transformers/AvaloniaXamlIlWellKnownTypes.cs	11	both-edited	namespace Avalonia%2EMarkup%2EXaml%2EXamlIl%2ECompilerExtensions%2ETransformers/AvaloniaXamlIlWellKnownTypes.AvaloniaXamlIlWellKnownTypes
+AvaloniaUI/Avalonia	54af1b92ab06	src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs	522	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextLineImpl.GetTextBoundsLeftToRight
+AvaloniaUI/Avalonia	54af1b92ab06	src/Avalonia.Base/Media/TextFormatting/TextLineImpl.cs	738	both-edited	namespace Avalonia%2EMedia%2ETextFormatting/TextLineImpl.GetTextBoundsRightToLeft
+AvaloniaUI/Avalonia	54af1b92ab06	src/Avalonia.Base/Rendering/Composition/Server/ServerCompositionTarget.cs	71	both-edited	namespace Avalonia%2ERendering%2EComposition%2EServer/ServerCompositionTarget.Render
+AvaloniaUI/Avalonia	54af1b92ab06	tests/Avalonia.Base.UnitTests/Rendering/DeferredRendererTests_HitTesting.cs	338	both-edited	namespace Avalonia%2EBase%2EUnitTests%2ERendering/DeferredRendererTests_HitTesting.HitTest_Should_Not_Find_Control_Outside_Scroll_Viewport
+AvaloniaUI/Avalonia	abb7649824eb	src/Avalonia.Base/Media/BoxShadow.cs	88	both-edited	namespace Avalonia%2EMedia/BoxShadow.ToString
+AvaloniaUI/Avalonia	abb7649824eb	src/Avalonia.Base/Rendering/Composition/Server/ServerCompositionTarget.cs	71	both-edited	namespace Avalonia%2ERendering%2EComposition%2EServer/ServerCompositionTarget.Render
+AvaloniaUI/Avalonia	9fbd163b33c6	src/Avalonia.Base/Input/DragDropDevice.cs	14	both-edited	namespace Avalonia%2EInput/DragDropDevice.GetTarget
+AvaloniaUI/Avalonia	9fbd163b33c6	src/Avalonia.Base/Input/DragDropDevice.cs	23	both-edited	namespace Avalonia%2EInput/DragDropDevice.RaiseDragEvent
+AvaloniaUI/Avalonia	9fbd163b33c6	src/Avalonia.Base/Input/KeyboardDevice.cs	28	both-edited	namespace Avalonia%2EInput/KeyboardDevice.ClearFocusWithinAncestors
+AvaloniaUI/Avalonia	9fbd163b33c6	src/Avalonia.Base/Input/KeyboardDevice.cs	66	both-edited	namespace Avalonia%2EInput/KeyboardDevice.SetIsFocusWithin
+AvaloniaUI/Avalonia	9fbd163b33c6	src/Avalonia.Base/Input/PenDevice.cs	60	both-edited	namespace Avalonia%2EInput/PenDevice.PenMove
+AvaloniaUI/Avalonia	9fbd163b33c6	src/Avalonia.Base/Rendering/Composition/Animations/KeyFrameAnimationInstance.cs	72	both-edited	namespace Avalonia%2ERendering%2EComposition%2EAnimations/KeyFrameAnimationInstance<>.EvaluateImpl
+AvaloniaUI/Avalonia	9fbd163b33c6	src/Avalonia.Base/Rendering/Composition/CompositingRenderer.cs	127	both-edited	CompositingRenderer.SyncChildren
+AvaloniaUI/Avalonia	9fbd163b33c6	src/Avalonia.Controls/Primitives/Popup.cs	765	both-edited	namespace Avalonia%2EControls%2EPrimitives/Popup.PassThroughEvent
+AvaloniaUI/Avalonia	9fbd163b33c6	src/Avalonia.Controls/Repeater/RecyclingElementFactory.cs	49	both-edited	namespace Avalonia%2EControls/RecyclingElementFactory.OnSelectTemplateKeyCore
+AvaloniaUI/Avalonia	9fbd163b33c6	src/Windows/Avalonia.Win32/WindowImpl.CustomCaptionProc.cs	81	both-edited	namespace Avalonia%2EWin32/WindowImpl.CustomCaptionProc
+AvaloniaUI/Avalonia	9fbd163b33c6	tests/Avalonia.Controls.UnitTests/ContextMenuTests.cs	89	both-edited	namespace Avalonia%2EControls%2EUnitTests/ContextMenuTests.PreparedWindow
+AvaloniaUI/Avalonia	9fbd163b33c6	tests/Avalonia.Controls.UnitTests/DatePickerTests.cs	40	both-edited	namespace Avalonia%2EControls%2EUnitTests/DatePickerTests.CreateTemplate
+AvaloniaUI/Avalonia	9fbd163b33c6	tests/Avalonia.Controls.UnitTests/ListBoxTests.cs	32	both-edited	namespace Avalonia%2EControls%2EUnitTests/ListBoxTests.Prepare
+AvaloniaUI/Avalonia	9fbd163b33c6	tests/Avalonia.Controls.UnitTests/ListBoxTests_Multiple.cs	25	both-edited	namespace Avalonia%2EControls%2EUnitTests/ListBoxTests_Multiple.ApplyTemplate
+AvaloniaUI/Avalonia	9fbd163b33c6	tests/Avalonia.Controls.UnitTests/MaskedTextBoxTests.cs	29	both-edited	namespace Avalonia%2EControls%2EUnitTests/MaskedTextBoxTests.CreateTemplate
+AvaloniaUI/Avalonia	9fbd163b33c6	tests/Avalonia.Controls.UnitTests/Primitives/PopupTests.cs	38	both-edited	namespace Avalonia%2EControls%2EUnitTests%2EPrimitives/PopupTests.PreparedWindow
+AvaloniaUI/Avalonia	9fbd163b33c6	tests/Avalonia.Controls.UnitTests/TextBoxTests_DataValidation.cs	28	both-edited	namespace Avalonia%2EControls%2EUnitTests/TextBoxTests_DataValidation.CreateTemplate
+AvaloniaUI/Avalonia	9fbd163b33c6	tests/Avalonia.Controls.UnitTests/TimePickerTests.cs	41	both-edited	namespace Avalonia%2EControls%2EUnitTests/TimePickerTests.CreateTemplate
+ppy/osu	42302c45ecb0	osu.Game/Overlays/Settings/SettingsFooter.cs	25	both-edited	namespace osu%2EGame%2EOverlays%2ESettings/SettingsFooter.load
+ppy/osu	0e8a29440024	osu.Game/Screens/Play/HUDOverlay.cs	35	both-edited	namespace osu%2EGame%2EScreens%2EPlay/HUDOverlay.HUDOverlay
+ppy/osu	67e0348fa875	osu.Game/Screens/SelectV2/SongSelect.cs	158	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/SongSelect.load
+ppy/osu	9f8554cc13d6	osu.Game/Screens/OnlinePlay/Matchmaking/Match/BeatmapSelect/SubScreenBeatmapSelect.cs	74	both-edited	namespace osu%2EGame%2EScreens%2EOnlinePlay%2EMatchmaking%2EMatch%2EBeatmapSelect/SubScreenBeatmapSelect.LoadComplete
+ppy/osu	07ea9fe2a4ee	osu.Game/Overlays/Settings/Sections/Input/TabletSettings.cs	87	both-edited	namespace osu%2EGame%2EOverlays%2ESettings%2ESections%2EInput/TabletSettings.load
+ppy/osu	43ca046f9b9a	osu.Game/Screens/OnlinePlay/Matchmaking/Match/PlayerPanel.cs	282	both-edited	namespace osu%2EGame%2EScreens%2EOnlinePlay%2EMatchmaking%2EMatch/PlayerPanel.LoadComplete
+ppy/osu	43ca046f9b9a	osu.Game/Screens/OnlinePlay/Matchmaking/Match/PlayerPanel.cs	148	both-edited	namespace osu%2EGame%2EScreens%2EOnlinePlay%2EMatchmaking%2EMatch/PlayerPanel.load
+ppy/osu	fadcb9882c8c	osu.Game/Screens/OnlinePlay/Matchmaking/Match/PlayerPanel.cs	136	both-edited	namespace osu%2EGame%2EScreens%2EOnlinePlay%2EMatchmaking%2EMatch/PlayerPanel.load
+ppy/osu	4f478db0561f	osu.Game.Tests/Visual/Gameplay/TestSceneGameplayLeaderboard.cs	85	both-edited	namespace osu%2EGame%2ETests%2EVisual%2EGameplay/TestSceneGameplayLeaderboard.TestDisplay
+ppy/osu	4f478db0561f	osu.Game.Tests/Visual/Gameplay/TestSceneGameplayLeaderboard.cs	124	both-edited	namespace osu%2EGame%2ETests%2EVisual%2EGameplay/TestSceneGameplayLeaderboard.TestLongScores
+ppy/osu	8a450563fd8f	osu.Game/Screens/SelectV2/SongSelect.cs	161	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/SongSelect.load
+ppy/osu	f1d06f796a5f	osu.Game/Screens/SelectV2/BeatmapCarousel.cs	105	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/BeatmapCarousel.GetBeatmapInfoGuidToTopRankMapping
+ppy/osu	51ed19cb9917	osu.Game/Screens/SelectV2/BeatmapCarousel.cs	125	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/BeatmapCarousel.beatmapSetsChanged
+ppy/osu	b1296b0c8374	osu.Game/Rulesets/Edit/BeatmapVerifier.cs	16	both-edited	namespace osu%2EGame%2ERulesets%2EEdit/BeatmapVerifier.checks
+ppy/osu	174114267390	osu.Game/Screens/Select/FilterQueryParser.cs	30	both-edited	namespace osu%2EGame%2EScreens%2ESelect/FilterQueryParser.tryParseKeywordCriteria
+ppy/osu	347d62143709	osu.Game/Screens/SelectV2/BeatmapCarousel.cs	124	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/BeatmapCarousel.beatmapSetsChanged
+ppy/osu	2ff839360384	osu.Game/Screens/Play/HUD/DrawableGameplayLeaderboard.cs	22	both-edited	namespace osu%2EGame%2EScreens%2EPlay%2EHUD/DrawableGameplayLeaderboard.DrawableGameplayLeaderboard
+ppy/osu	094f703c0205	osu.Game/Configuration/OsuConfigManager.cs	38	both-edited	namespace osu%2EGame%2EConfiguration/OsuConfigManager.InitialiseDefaults
+ppy/osu	094f703c0205	osu.Game/Configuration/OsuConfigManager.cs	None	both-edited	namespace osu%2EGame%2EConfiguration/OsuSetting
+ppy/osu	6936533522cc	osu.Game/Screens/SelectV2/PanelBeatmapSet.cs	211	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/PanelBeatmapSet.ContextMenuItems
+ppy/osu	62c926928ad1	osu.Game/Screens/SelectV2/PanelBeatmapStandalone.cs	227	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/PanelBeatmapStandalone.PrepareForUse
+ppy/osu	c620d58bc218	osu.Game/Configuration/OsuConfigManager.cs	38	both-edited	namespace osu%2EGame%2EConfiguration/OsuConfigManager.InitialiseDefaults
+ppy/osu	b4466aa7a249	osu.Game/Screens/SelectV2/SongSelect.cs	142	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/SongSelect.load
+ppy/osu	0065331659eb	osu.Game/Screens/SelectV2/SoloSongSelect.cs	61	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/SoloSongSelect.GetForwardActions
+ppy/osu	f2dcf2024aa6	osu.Game.Rulesets.Osu/Difficulty/OsuPerformanceCalculator.cs	65	both-edited	namespace osu%2EGame%2ERulesets%2EOsu%2EDifficulty/OsuPerformanceCalculator.CreatePerformanceAttributes
+ppy/osu	0e34752e5fc3	osu.Game/Graphics/Carousel/Carousel.cs	436	both-edited	namespace osu%2EGame%2EGraphics%2ECarousel/Carousel<>.OnPressed
+ppy/osu	a5ad09385fa1	osu.Game/Screens/Ranking/SoloResultsScreen.cs	40	both-edited	namespace osu%2EGame%2EScreens%2ERanking/SoloResultsScreen.FetchScores
+ppy/osu	6f9179ed53d1	osu.Game/Screens/SelectV2/Panel.cs	190	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/Panel.updateXOffset
+ppy/osu	735244fb8dcd	osu.Game/Graphics/Carousel/Carousel.cs	629	both-edited	namespace osu%2EGame%2EGraphics%2ECarousel/Carousel<>.Update
+ppy/osu	368850967bd6	osu.Game/Screens/Edit/Editor.cs	387	both-edited	namespace osu%2EGame%2EScreens%2EEdit/Editor.createFileMenuItems
+ppy/osu	4915e4d26602	osu.Game/Configuration/OsuConfigManager.cs	37	both-edited	namespace osu%2EGame%2EConfiguration/OsuConfigManager.InitialiseDefaults
+ppy/osu	7926a26b0b30	osu.Game/Screens/SelectV2/SoloSongSelect.cs	85	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/SoloSongSelect.OnStart
+ppy/osu	790a2f8f37ab	osu.Game/Graphics/Carousel/Carousel.cs	190	both-edited	namespace osu%2EGame%2EGraphics%2ECarousel/Carousel<>.performFilter
+ppy/osu	a57ca72ccf8c	osu.Game/Graphics/Carousel/Carousel.cs	175	both-edited	namespace osu%2EGame%2EGraphics%2ECarousel/Carousel<>.performFilter
+ppy/osu	e03617b4b286	osu.Game/Screens/SelectV2/BeatmapMetadataWedge.cs	240	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/BeatmapMetadataWedge.updateSubWedgeVisibility
+ppy/osu	2eb3bfa2329c	osu.Game.Rulesets.Mania.Tests/TestSceneReplayStability.cs	18	both-edited	namespace osu%2EGame%2ERulesets%2EMania%2ETests/TestSceneReplayStability.test_cases
+ppy/osu	8672435afa25	osu.Game/Screens/OnlinePlay/Playlists/PlaylistsRoomSubScreen.cs	157	both-edited	namespace osu%2EGame%2EScreens%2EOnlinePlay%2EPlaylists/PlaylistsRoomSubScreen.load
+ppy/osu	1c060f986c2e	osu.Game/Screens/OnlinePlay/Multiplayer/MultiplayerMatchSubScreen.cs	422	both-edited	namespace osu%2EGame%2EScreens%2EOnlinePlay%2EMultiplayer/MultiplayerMatchSubScreen.updateGameplayState
+ppy/osu	fdcf40d4a62a	osu.Game.Tests/Visual/Multiplayer/TestSceneMatchStartControl.cs	101	both-edited	namespace osu%2EGame%2ETests%2EVisual%2EMultiplayer/TestSceneMatchStartControl.SetUpSteps
+ppy/osu	e3f2e7d63e7f	osu.Game/Screens/Play/HUD/SpectatorList.cs	86	both-edited	namespace osu%2EGame%2EScreens%2EPlay%2EHUD/SpectatorList.LoadComplete
+ppy/osu	cf3664349d1c	osu.Game.Tests/Visual/Multiplayer/TestSceneLoungeRoomsContainer.cs	27	both-edited	namespace osu%2EGame%2ETests%2EVisual%2EMultiplayer/TestSceneLoungeRoomsContainer.SetUpSteps
+ppy/osu	446718f92964	osu.Game/Tests/Visual/OnlinePlay/TestRoomRequestsHandler.cs	44	both-edited	namespace osu%2EGame%2ETests%2EVisual%2EOnlinePlay/TestRoomRequestsHandler.HandleRequest
+ppy/osu	40cae4f0a562	osu.Game.Tests/Visual/SongSelect/TestSceneBeatmapCarouselV2DifficultyGrouping.cs	63	both-edited	namespace osu%2EGame%2ETests%2EVisual%2ESongSelect/TestSceneBeatmapCarouselV2DifficultyGrouping.TestCarouselRemembersSelection
+ppy/osu	071a4ba9b004	osu.Game/Screens/OnlinePlay/Playlists/PlaylistsRoomSubScreen.cs	127	both-edited	namespace osu%2EGame%2EScreens%2EOnlinePlay%2EPlaylists/PlaylistsRoomSubScreen.CreateMainContent
+ppy/osu	38cd4fa56a5f	osu.Game/Screens/OnlinePlay/DailyChallenge/DailyChallenge.cs	118	both-edited	namespace osu%2EGame%2EScreens%2EOnlinePlay%2EDailyChallenge/DailyChallenge.load
+ppy/osu	38cd4fa56a5f	osu.Game/Screens/OnlinePlay/Lounge/DrawableLoungeRoom.cs	157	both-edited	namespace osu%2EGame%2EScreens%2EOnlinePlay%2ELounge/DrawableLoungeRoom.ContextMenuItems
+ppy/osu	91bc23e39eb1	osu.Game/Screens/SelectV2/BeatmapCarouselFilterGrouping.cs	39	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/BeatmapCarouselFilterGrouping.Run
+ppy/osu	33035f0206c9	osu.Game/Screens/SelectV2/Carousel.cs	148	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/Carousel<>.performFilter
+ppy/osu	13fa49d5b502	osu.Game/Screens/Edit/Editor.cs	240	both-edited	namespace osu%2EGame%2EScreens%2EEdit/Editor.load
+ppy/osu	6e59cab9287c	osu.Game/Screens/SelectV2/Carousel.cs	479	both-edited	namespace osu%2EGame%2EScreens%2ESelectV2/Carousel<>.Update
+ppy/osu	8f8246278a10	osu.Game/Screens/Play/Player.cs	204	both-edited	namespace osu%2EGame%2EScreens%2EPlay/Player.load
+ppy/osu	c68a0bc7e37a	osu.Game/Screens/Select/SongSelect.cs	162	both-edited	namespace osu%2EGame%2EScreens%2ESelect/SongSelect.load
+ppy/osu	a8456ce9ac65	osu.Game/Configuration/OsuConfigManager.cs	38	both-edited	namespace osu%2EGame%2EConfiguration/OsuConfigManager.InitialiseDefaults
+ppy/osu	a8456ce9ac65	osu.Game/Configuration/OsuConfigManager.cs	None	both-edited	namespace osu%2EGame%2EConfiguration/OsuSetting
+ppy/osu	b4d054fdc093	osu.Game/Configuration/OsuConfigManager.cs	38	both-edited	namespace osu%2EGame%2EConfiguration/OsuConfigManager.InitialiseDefaults
+ppy/osu	b4d054fdc093	osu.Game/Configuration/OsuConfigManager.cs	None	both-edited	namespace osu%2EGame%2EConfiguration/OsuSetting
+ppy/osu	8968ab19d998	osu.Game/Overlays/SkinEditor/SkinEditor.cs	276	both-edited	namespace osu%2EGame%2EOverlays%2ESkinEditor/SkinEditor.targetChanged
+ppy/osu	62e536baf6e9	osu.Game/Screens/Select/SongSelect.cs	157	both-edited	namespace osu%2EGame%2EScreens%2ESelect/SongSelect.load
+ppy/osu	09d55ed3069f	osu.Game/Overlays/SkinEditor/SkinEditor.cs	120	both-edited	namespace osu%2EGame%2EOverlays%2ESkinEditor/SkinEditor.load
+ppy/osu	5b2558cec280	osu.Game/Screens/Play/PlayerLoader.cs	181	both-edited	namespace osu%2EGame%2EScreens%2EPlay/PlayerLoader.load
+ppy/osu	e0fdcaf52391	osu.Desktop/DiscordRichPresence.cs	133	both-edited	namespace osu%2EDesktop/DiscordRichPresence.updatePresence
+ppy/osu	2e6f43a75d8e	osu.Game/Online/Rooms/Room.cs	365	both-edited	namespace osu%2EGame%2EOnline%2ERooms/Room.CopyFrom
+ppy/osu	086a34f5c054	osu.Game.Rulesets.Osu.Tests/Mods/TestSceneOsuModFlashlight.cs	58	both-edited	namespace osu%2EGame%2ERulesets%2EOsu%2ETests%2EMods/TestSceneOsuModFlashlight.TestSliderDimsOnlyAfterStartTime
+ppy/osu	086a34f5c054	osu.Game.Rulesets.Osu/Edit/OsuGridToolboxGroup.cs	172	both-edited	namespace osu%2EGame%2ERulesets%2EOsu%2EEdit/OsuGridToolboxGroup.LoadComplete
+ppy/osu	086a34f5c054	osu.Game/Beatmaps/Formats/LegacyBeatmapDecoder.cs	78	both-edited	namespace osu%2EGame%2EBeatmaps%2EFormats/LegacyBeatmapDecoder.ParseStreamInto
+ppy/osu	086a34f5c054	osu.Game/Beatmaps/Formats/LegacyBeatmapDecoder.cs	203	both-edited	namespace osu%2EGame%2EBeatmaps%2EFormats/LegacyBeatmapDecoder.handleGeneral
+ppy/osu	086a34f5c054	osu.Game/Rulesets/Edit/ComposerDistanceSnapProvider.cs	70	both-edited	namespace osu%2EGame%2ERulesets%2EEdit/ComposerDistanceSnapProvider.AttachToToolbox
+ppy/osu	086a34f5c054	osu.Game/Screens/Play/Player.cs	330	both-edited	namespace osu%2EGame%2EScreens%2EPlay/Player.createOverlayComponents
+ppy/osu	086a34f5c054	osu.Game/Screens/Play/PlayerLoader.cs	178	both-edited	namespace osu%2EGame%2EScreens%2EPlay/PlayerLoader.load
+dotnet/roslyn	91632c85487c	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Formatting/Passes/CSharpFormattingPass.CSharpDocumentGenerator.cs	94	both-edited	CSharpFormattingPass.CSharpDocumentGenerator.Generator
+dotnet/roslyn	c03ef9130c37	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Formatting/Passes/CSharpFormattingPass.CSharpDocumentGenerator.cs	94	both-edited	CSharpFormattingPass.CSharpDocumentGenerator.Generator
+dotnet/roslyn	d8a3c5e89f3e	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Formatting/Passes/CSharpFormattingPass.CSharpDocumentGenerator.cs	94	both-edited	CSharpFormattingPass.CSharpDocumentGenerator.Generator
+dotnet/roslyn	b907b90240f9	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Formatting/Passes/CSharpFormattingPass.CSharpDocumentGenerator.cs	94	both-edited	CSharpFormattingPass.CSharpDocumentGenerator.Generator
+dotnet/roslyn	7493dcf929d4	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Formatting/Passes/CSharpFormattingPass.CSharpDocumentGenerator.cs	94	both-edited	CSharpFormattingPass.CSharpDocumentGenerator.Generator
+dotnet/roslyn	15c31c2bd9bc	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentSymbolEndpointTest.cs	23	both-edited	CohostDocumentSymbolEndpointTest.VerifySymbolInformationsAsync
+dotnet/roslyn	e522bb186f37	src/Tools/RunTests/ProcessTestExecutor.cs	122	both-edited	namespace RunTests/ProcessTestExecutor.RunTestAsync
+dotnet/roslyn	9a645915c24e	src/Razor/src/Compiler/Microsoft.CodeAnalysis.Razor.Compiler/src/Language/Components/ComponentNodeWriter.cs	76	both-edited	ComponentNodeWriter.WriteComponentTypeInferenceMethod
+dotnet/roslyn	a7627a9ad439	src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/LoadedProject.Target.cs	110	both-edited	LoadedProject.Target.UpdateWithNewProjectInfoAsync
+dotnet/roslyn	cfa484cd82fa	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/OnAutoInsert/CohostOnAutoInsertEndpoint.cs	80	both-edited	CohostOnAutoInsertEndpoint.HandleRequestAsync
+dotnet/roslyn	cfa484cd82fa	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/Passes/HtmlFormattingPass.cs	70	both-edited	HtmlFormattingPass.FilterIncomingChangesAsync
+dotnet/roslyn	ea1fb25566c4	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/Passes/CSharpFormattingPass.CSharpDocumentGenerator.cs	95	both-edited	CSharpFormattingPass.CSharpDocumentGenerator.Generator
+dotnet/roslyn	bb79a699359d	src/Razor/src/Razor/test/Microsoft.VisualStudioCode.RazorExtension.UnitTests/Endpoints/CohostDocumentPullDiagnosticsTest.cs	56	both-edited	CohostDocumentPullDiagnosticsTest.VerifyDiagnosticsAsync
+dotnet/roslyn	989ab67b5ca6	src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/Telemetry/LanguageServerTelemetry.cs	72	both-edited	LanguageServerTelemetry.InitializeSession
+dotnet/roslyn	569f672193bc	src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/LanguageServerProjectLoader.cs	27	both-edited	LanguageServerProjectLoader.LanguageServerProjectLoader
+dotnet/roslyn	569f672193bc	src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/LanguageServerProjectLoader.cs	121	both-edited	LanguageServerProjectLoader.ReloadProjectsAsync
+dotnet/roslyn	b4511751d915	src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/FileBasedPrograms/FileBasedProgramsProjectSystem.cs	224	both-edited	FileBasedProgramsProjectSystem.AddDocumentAsync
+dotnet/roslyn	b4511751d915	src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/FileWatching/LspFileChangeWatcher.cs	109	both-edited	LspFileChangeWatcher.FileChangeContext.WatchedFilesHandler_OnNotificationRaised
+dotnet/roslyn	b4511751d915	src/LanguageServer/Protocol/Handler/Symbols/DocumentSymbolsHandler.cs	41	both-edited	DocumentSymbolsHandler.GetDocumentSymbolsAsync
+dotnet/roslyn	b4511751d915	src/LanguageServer/Protocol/Handler/TextDocumentContent/TextDocumentContentHandler.cs	27	both-edited	TextDocumentContentHandler.HandleRequestAsync
+dotnet/roslyn	b4511751d915	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/IncompatibleProjectService.cs	None	both-edited	IncompatibleProjectService.HandleMissingDocument
+dotnet/roslyn	3081dbacaf6b	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Remote.Razor.UnitTests/CodeActions/HtmlCodeActionResolverTest.cs	27	both-edited	HtmlCodeActionResolverTest.ResolveAsync_RemapsAndFixesEdits
+dotnet/roslyn	4cf318db5b93	src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/LanguageClient/Cohost/CohostInlineCompletionEndpoint.cs	70	both-edited	CohostInlineCompletionEndpoint.HandleRequestAsync
+dotnet/roslyn	c702796f664d	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/CodeActionsService.cs	43	both-edited	CodeActionsService.GenerateRazorCodeActionContextAsync
+dotnet/roslyn	c702796f664d	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/Razor/ExtractToComponentCodeActionResolver.cs	30	both-edited	ExtractToComponentCodeActionResolver.ResolveAsync
+dotnet/roslyn	c702796f664d	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/RazorCodeActionContext.cs	11	both-edited	RazorCodeActionContext
+dotnet/roslyn	c702796f664d	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostOnAutoInsertEndpointTest.cs	71	both-edited	CohostOnAutoInsertEndpointTest.VerifyOnAutoInsertAsync
+dotnet/roslyn	c702796f664d	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Remote.Razor.UnitTests/CodeActions/HtmlCodeActionProviderTest.cs	47	both-edited	HtmlCodeActionProviderTest.CreateRazorCodeActionContextAsync
+dotnet/roslyn	d97fe4ecaefa	src/Razor/src/Compiler/Microsoft.AspNetCore.Mvc.Razor.Extensions/test/IntegrationTests/CodeGenerationIntegrationTest.cs	1043	both-edited	CodeGenerationIntegrationTest.RazorPage_NullableModel
+dotnet/roslyn	d97fe4ecaefa	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Mapping/RazorEditServiceTest.cs	38	both-edited	RazorEditServiceTest.TestAsync
+dotnet/roslyn	8ab70c8822e0	src/Razor/src/Shared/Microsoft.AspNetCore.Razor.Test.Common/Language/IntegrationTests/RazorBaselineIntegrationTestBase.cs	71	both-edited	RazorBaselineIntegrationTestBase.AssertCSharpDocumentMatchesBaseline
+dotnet/roslyn	7b690ac437cd	src/Compilers/CSharp/Portable/Symbols/Source/SourceMemberContainerSymbol.cs	659	both-edited	namespace Microsoft%2ECodeAnalysis%2ECSharp%2ESymbols/SourceMemberContainerTypeSymbol.AfterMembersChecks
+dotnet/roslyn	be1f70f33d08	src/Compilers/CSharp/Portable/Errors/MessageID.cs	350	both-edited	namespace Microsoft%2ECodeAnalysis%2ECSharp/MessageIDExtensions.RequiredVersion
+dotnet/roslyn	be1f70f33d08	src/Compilers/CSharp/Portable/FlowAnalysis/NullableWalker_Patterns.cs	302	both-edited	namespace Microsoft%2ECodeAnalysis%2ECSharp/NullableWalker.LearnFromDecisionDag
+dotnet/roslyn	be1f70f33d08	src/Compilers/CSharp/Portable/Lowering/LocalRewriter/LocalRewriter_NullCoalescingAssignmentOperator.cs	14	both-edited	namespace Microsoft%2ECodeAnalysis%2ECSharp/LocalRewriter.VisitNullCoalescingAssignmentOperator
+dotnet/roslyn	be1f70f33d08	src/Compilers/CSharp/Portable/Symbols/Source/SourceMemberContainerSymbol.cs	659	both-edited	namespace Microsoft%2ECodeAnalysis%2ECSharp%2ESymbols/SourceMemberContainerTypeSymbol.AfterMembersChecks
+dotnet/roslyn	0063d6706499	src/Analyzers/Core/CodeFixes/MakeMethodAsynchronous/AbstractMakeMethodAsynchronousCodeFixProvider.cs	88	both-edited	AbstractMakeMethodAsynchronousCodeFixProvider.FixNodeAsync
+dotnet/roslyn	3328a37c46b2	src/Razor/src/Shared/Microsoft.AspNetCore.Razor.Test.Common/Language/IntegrationTests/IntegrationTestBase.cs	237	both-edited	IntegrationTestBase.CompileToAssembly
+dotnet/roslyn	d0276fbb546f	src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/LanguageServerProjectLoader.cs	191	both-edited	LanguageServerProjectLoader.ReloadProjectAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Completion/Delegation/DelegatedCompletionHelper.cs	343	both-edited	DelegatedCompletionHelper.FormatCSharpCompletionItemAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Formatting/Passes/CSharpFormattingPass.CSharpDocumentGenerator.cs	92	both-edited	CSharpFormattingPass.CSharpDocumentGenerator.Generator
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Formatting/Passes/CSharpOnTypeFormattingPass.cs	46	both-edited	CSharpOnTypeFormattingPass.ExecuteAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Formatting/Passes/CSharpOnTypeFormattingPass.cs	135	both-edited	CSharpOnTypeFormattingPass.RenderSourceMappings
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeLens/RemoteCodeLensService.cs	25	both-edited	RemoteCodeLensService.GetCodeLensAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Debugging/RemoteDataTipRangeService.cs	25	both-edited	RemoteDataTipRangeService.GetDataTipRangeAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Debugging/RemoteDebugInfoService.cs	59	both-edited	RemoteDebugInfoService.ResolveBreakpointRangeAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Debugging/RemoteDebugInfoService.cs	30	both-edited	RemoteDebugInfoService.ValidateBreakableRangeAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Diagnostics/RemoteDiagnosticsService.cs	57	both-edited	RemoteDiagnosticsService.GetRazorDiagnostics
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/DocumentHighlight/RemoteDocumentHighlightService.cs	29	both-edited	RemoteDocumentHighlightService.GetHighlightsAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/DocumentSymbols/RemoteDocumentSymbolService.cs	25	both-edited	RemoteDocumentSymbolService.GetDocumentSymbolsAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Hover/RemoteHoverService.cs	33	both-edited	RemoteHoverService.GetHoverAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/InlayHints/RemoteInlayHintService.cs	34	both-edited	RemoteInlayHintService.GetInlayHintsAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/InlineCompletion/RemoteInlineCompletionService.cs	25	both-edited	RemoteInlineCompletionService.GetInlineCompletionInfoAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Rename/RemoteRenameService.cs	98	both-edited	RemoteRenameService.GetPrepareRenameRangeAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/SelectionRanges/RemoteSelectionRangeService.cs	25	both-edited	RemoteSelectionRangeService.GetSelectionRangesAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/SignatureHelp/RemoteSignatureHelpService.cs	29	both-edited	RemoteSignatureHelpService.GetSignatureHelpsAsync
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	350	both-edited	CSharpCodeActionTests.AddDebuggerDisplay
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	408	both-edited	CSharpCodeActionTests.AddDebuggerDisplay_CodeBlockOnSingleLine
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	230	both-edited	CSharpCodeActionTests.ConvertBetweenRegularAndVerbatimInterpolatedString_CodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	250	both-edited	CSharpCodeActionTests.ConvertBetweenRegularAndVerbatimInterpolatedString_CodeBlock2
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	270	both-edited	CSharpCodeActionTests.ConvertBetweenRegularAndVerbatimString_CodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	290	both-edited	CSharpCodeActionTests.ConvertBetweenRegularAndVerbatimString_CodeBlock2
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	210	both-edited	CSharpCodeActionTests.ConvertConcatenationToInterpolatedString_CodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	310	both-edited	CSharpCodeActionTests.ConvertPlaceholderToInterpolatedString_CodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	330	both-edited	CSharpCodeActionTests.ConvertToInterpolatedString_CodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	16	both-edited	CSharpCodeActionTests.GenerateConstructor
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	84	both-edited	CSharpCodeActionTests.IntroduceLocal
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	131	both-edited	CSharpCodeActionTests.IntroduceLocal_All
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	458	both-edited	CSharpCodeActionTests.RemoveUnusedVariable_Local
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/CSharpCodeActionTests.cs	51	both-edited	CSharpCodeActionTests.UseExpressionBodiedMember
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConstructorTests.cs	455	both-edited	GenerateConstructorTests.GenerateConstructor_ForClassInCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConstructorTests.cs	57	both-edited	GenerateConstructorTests.GenerateConstructor_ForClassInCodeBlock_WithoutParameter
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConstructorTests.cs	19	both-edited	GenerateConstructorTests.GenerateConstructor_FromCodeBlock_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConstructorTests.cs	173	both-edited	GenerateConstructorTests.GenerateConstructor_FromRazor_InOtherFile
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConstructorTests.cs	275	both-edited	GenerateConstructorTests.GenerateConstructor_FromRazor_InOtherFile_NoField
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConstructorTests.cs	224	both-edited	GenerateConstructorTests.GenerateConstructor_FromRazor_InOtherFile_Property
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConstructorTests.cs	323	both-edited	GenerateConstructorTests.GenerateConstructor_FromRazor_InOtherRazorFile
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConstructorTests.cs	413	both-edited	GenerateConstructorTests.GenerateConstructor_FromRazor_InOtherRazorFile_NoField
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConstructorTests.cs	368	both-edited	GenerateConstructorTests.GenerateConstructor_FromRazor_InOtherRazorFile_Property
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConstructorTests.cs	106	both-edited	GenerateConstructorTests.GenerateConstructor_WithoutCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConversionTests.cs	14	both-edited	GenerateConversionTests.GenerateExplicitConversion_FromCodeBlock_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConversionTests.cs	50	both-edited	GenerateConversionTests.GenerateExplicitConversion_FromExplicitExpression_WithoutCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateConversionTests.cs	75	both-edited	GenerateConversionTests.GenerateExplicitConversion_FromRazor_InOtherFile
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateDeconstructMethodTests.cs	14	both-edited	GenerateDeconstructMethodTests.GenerateDeconstructMethod_FromCodeBlock_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateDeconstructMethodTests.cs	79	both-edited	GenerateDeconstructMethodTests.GenerateDeconstructMethod_FromRazor_InOtherFile
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateDeconstructMethodTests.cs	50	both-edited	GenerateDeconstructMethodTests.GenerateDeconstructMethod_WithoutCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateFieldTests.cs	154	both-edited	GenerateFieldTests.GenerateConstField_FromCodeBlock_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateFieldTests.cs	18	both-edited	GenerateFieldTests.GenerateField_FromCodeBlock_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateFieldTests.cs	106	both-edited	GenerateFieldTests.GenerateField_FromRazor_InOtherFile
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateFieldTests.cs	51	both-edited	GenerateFieldTests.GenerateReadonlyField_FromCodeBlock_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	16	both-edited	GenerateMethodTests.GenerateMethod_FromCodeBlock_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	82	both-edited	GenerateMethodTests.GenerateMethod_FromCodeBlock_ExistingCodeBlock_ExpressionBodiedMethod1
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	110	both-edited	GenerateMethodTests.GenerateMethod_FromCodeBlock_ExistingCodeBlock_ExpressionBodiedMethod2
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	316	both-edited	GenerateMethodTests.GenerateMethod_FromCodeBlock_ExistingCodeBlock_WithBlankLineBeforeCloseBrace
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	48	both-edited	GenerateMethodTests.GenerateMethod_FromCodeBlock_ExistingCodeBlock_WithParameter
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	350	both-edited	GenerateMethodTests.GenerateMethod_FromCodeBlock_MultipleCodeBlocks_UsesFirstCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	236	both-edited	GenerateMethodTests.GenerateMethod_FromImplicitExpression_EmptyCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	263	both-edited	GenerateMethodTests.GenerateMethod_FromImplicitExpression_EmptyCodeBlock_UsesConfiguredIndentSize
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	138	both-edited	GenerateMethodTests.GenerateMethod_FromImplicitExpression_ExistingCodeBlock_WithParameter
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	292	both-edited	GenerateMethodTests.GenerateMethod_FromImplicitExpression_SingleLineCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	168	both-edited	GenerateMethodTests.GenerateMethod_FromImplicitExpression_WithoutCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	189	both-edited	GenerateMethodTests.GenerateMethod_FromImplicitExpression_WithoutCodeBlock_CodeBlockBraceOnNextLine
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	213	both-edited	GenerateMethodTests.GenerateMethod_FromImplicitExpression_WithoutCodeBlock_UsesTabsWhenConfigured
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	378	both-edited	GenerateMethodTests.GenerateMethod_FromRazor_InOtherFile
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	429	both-edited	GenerateMethodTests.GenerateMethod_FromRazor_InOtherFile_WithUsing
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateMethodTests.cs	484	both-edited	GenerateMethodTests.GenerateMethod_FromRazor_InOtherRazorFile
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GeneratePropertyTests.cs	17	both-edited	GeneratePropertyTests.GenerateProperty_FromCodeBlock_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GeneratePropertyTests.cs	72	both-edited	GeneratePropertyTests.GenerateProperty_FromRazor_InOtherFile
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateTypeTests.cs	15	both-edited	GenerateTypeTests.GenerateType_FromCodeBlock_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateTypeTests.cs	76	both-edited	GenerateTypeTests.GenerateType_FromCodeBlock_ExistingCodeBlock_Interface
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateTypeTests.cs	47	both-edited	GenerateTypeTests.GenerateType_FromCodeBlock_ExistingCodeBlock_Struct
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateTypeTests.cs	103	both-edited	GenerateTypeTests.GenerateType_FromCodeBlock_InNewFile
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateTypeTests.cs	140	both-edited	GenerateTypeTests.GenerateType_FromRazor_InOtherFile
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateTypeTests.cs	188	both-edited	GenerateTypeTests.GenerateType_WithoutCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/GenerateTypeTests.cs	213	both-edited	GenerateTypeTests.GenerateType_WithoutCodeBlock_CodeBlockBraceOnNextLine
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostGoToDefinitionEndpointTest.cs	64	both-edited	CohostGoToDefinitionEndpointTest.CSharp_MetadataReference
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostGoToDefinitionEndpointTest.cs	163	both-edited	CohostGoToDefinitionEndpointTest.Component_FromCSharp
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostGoToImplementationEndpointTest.cs	116	both-edited	CohostGoToImplementationEndpointTest.Component_FromCSharp
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	317	both-edited	CohostRoslynCodeActionTest.GenerateConstructor_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	277	both-edited	CohostRoslynCodeActionTest.GenerateConstructor_NoCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	204	both-edited	CohostRoslynCodeActionTest.GenerateDeconstructMethod_NoCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	627	both-edited	CohostRoslynCodeActionTest.GenerateField_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	592	both-edited	CohostRoslynCodeActionTest.GenerateField_NoCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	106	both-edited	CohostRoslynCodeActionTest.GenerateMethod_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	153	both-edited	CohostRoslynCodeActionTest.GenerateMethod_ExistingCodeBlock_UsesTabsWhenConfigured
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	25	both-edited	CohostRoslynCodeActionTest.GenerateMethod_NoCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	63	both-edited	CohostRoslynCodeActionTest.GenerateMethod_NoCodeBlock_CodeBlockBraceOnNextLine
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	548	both-edited	CohostRoslynCodeActionTest.GenerateProperty_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	242	both-edited	CohostRoslynCodeActionTest.GenerateProperty_NoCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	446	both-edited	CohostRoslynCodeActionTest.GenerateType_ExistingCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	493	both-edited	CohostRoslynCodeActionTest.GenerateType_ExistingCodeBlock_DifferentGenericArity
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	365	both-edited	CohostRoslynCodeActionTest.GenerateType_NoCodeBlock
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostRoslynCodeActionTest.cs	403	both-edited	CohostRoslynCodeActionTest.GenerateType_NoCodeBlock_CodeBlockBraceOnNextLine
+dotnet/roslyn	fc3ff7d15a83	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Completion/Delegation/DelegatedCompletionHelper.cs	343	both-edited	DelegatedCompletionHelper.FormatCSharpCompletionItemAsync
+dotnet/roslyn	fc3ff7d15a83	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/FindAllReferences/RemoteFindAllReferencesService.cs	41	both-edited	RemoteFindAllReferencesService.FindAllReferencesAsync
+dotnet/roslyn	fc3ff7d15a83	src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/LanguageClient/Cohost/HtmlRequestInvoker.cs	34	both-edited	HtmlRequestInvoker.MakeHtmlLspRequestAsync
+dotnet/roslyn	48a80e0e3dc9	src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/AutoLoadProjectsInitializer.cs	31	both-edited	AutoLoadProjectsInitializer.OnInitializedAsync
+dotnet/roslyn	e157666672c1	src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/LanguageClient/Cohost/CohostSemanticTokensRegistration.cs	22	both-edited	CohostSemanticTokensRegistration.GetRegistrations
+dotnet/roslyn	e157666672c1	src/Razor/src/Razor/src/Microsoft.VisualStudioCode.RazorExtension/SemanticTokens/CohostSemanticTokensRegistration.cs	20	both-edited	CohostSemanticTokensRegistration.GetRegistrations
+dotnet/roslyn	3ed4bf1d0fd6	src/Compilers/CSharp/Portable/Binder/DecisionDagBuilder.cs	244	both-edited	namespace Microsoft%2ECodeAnalysis%2ECSharp/DecisionDagBuilder.Tests.SequenceTests
+dotnet/roslyn	e54a51f60922	src/Compilers/CSharp/Portable/FlowAnalysis/NullableWalker_Patterns.cs	968	both-edited	namespace Microsoft%2ECodeAnalysis%2ECSharp/NullableWalker.VisitSwitchExpressionCore
+dotnet/roslyn	e54a51f60922	src/Compilers/CSharp/Portable/Symbols/Source/SourceMemberContainerSymbol.cs	241	both-edited	namespace Microsoft%2ECodeAnalysis%2ECSharp%2ESymbols/SourceMemberContainerTypeSymbol.MakeModifiers
+dotnet/roslyn	036e7a58b9d4	src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer.UnitTests/LspFileChangeWatcherTests.cs	45	both-edited	LspFileChangeWatcherTests.CreatingDirectoryWatchRequestsDirectoryWatch
+dotnet/roslyn	036e7a58b9d4	src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer.UnitTests/LspFileChangeWatcherTests.cs	75	both-edited	LspFileChangeWatcherTests.CreatingFileWatchRequestsFileWatch

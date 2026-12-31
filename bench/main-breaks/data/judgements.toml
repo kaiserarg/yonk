@@ -24,6 +24,15 @@ repo = "temporalio/temporal"
 merge = "633096acc15cbaeb6f4d450a191717ed3837afb0"
 index = 2
 kind = "both-edited"
+symbol = "quotasSuite.TestVisibilityAPIs"
+verdict = "wrong"
+reason = "both sides added the same two entries, which the merge has once"
+
+[[finding]]
+repo = "temporalio/temporal"
+merge = "633096acc15cbaeb6f4d450a191717ed3837afb0"
+index = 3
+kind = "both-edited"
 symbol = "NewConfig"
 verdict = "wrong"
 reason = "each side added its own settings"
@@ -31,7 +40,7 @@ reason = "each side added its own settings"
 [[finding]]
 repo = "temporalio/temporal"
 merge = "633096acc15cbaeb6f4d450a191717ed3837afb0"
-index = 3
+index = 4
 kind = "both-edited"
 symbol = "NewMutableState"
 verdict = "wrong"

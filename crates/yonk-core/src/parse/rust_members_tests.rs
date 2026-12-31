@@ -220,7 +220,7 @@ fn subcommands_added_on_both_sides_merge_cleanly() {
 }
 
 /// Dogfood: two branches each add a subcommand to the real
-/// `crates/yonk/src/main.rs` (a `mod` line, a `Cmd` variant and its arm):
+/// `crates/yonk/src/lib.rs` (a `mod` line, a `Cmd` variant and its arm):
 /// the merge is clean and keeps both, ours first.
 ///
 /// The parse wall-clock cap is off (only the tick limits apply), so the
@@ -233,15 +233,15 @@ fn subcommands_added_to_the_real_main_rs_merge_cleanly() {
 }
 
 fn subcommands_added_to_the_real_main_rs_body() {
-    let path = crate::test_support::manifest_dir().join("../yonk/src/main.rs");
-    let base = std::fs::read_to_string(&path).expect("read main.rs");
+    let path = crate::test_support::manifest_dir().join("../yonk/src/lib.rs");
+    let base = std::fs::read_to_string(&path).expect("read lib.rs");
     let ents = assert_tiles(rust(), &base);
     let last = |owner: &str| {
         ents.iter()
             .rev()
             .find(|e| e.kind == Method && e.name.starts_with(&format!("{owner}.")))
             .map(|e| e.span.end)
-            .unwrap_or_else(|| panic!("main.rs: no {owner} members"))
+            .unwrap_or_else(|| panic!("lib.rs: no {owner} members"))
     };
     let (variant_at, arm_at) = (last("Cmd"), last("run"));
     let mod_at = ents

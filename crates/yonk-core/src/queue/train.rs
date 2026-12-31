@@ -16,6 +16,10 @@
 //! 5. The result of a cancelled run is ignored, even a pass.
 //! 6. The overlap rule covers the whole train: a slot takes no PR that
 //!    overlaps a PR of another slot, or an earlier PR that was left out.
+//! 7. A run that couldn't test ([`Error::Untested`]) has no verdict. At the
+//!    head, that error ends the train. In a later slot, that slot and those
+//!    after it are dropped; the ones before it finish, and nothing new starts
+//!    until they have. Then the error is returned.
 //!
 //! The train lives only in memory; the queue state is as with
 //! [`super::engine::step`]. A backend with a
@@ -23,11 +27,13 @@
 //! tested with [`Backend::test_report`].
 
 use super::engine::{
-    apply, build_batch, conclude, judge, Backend, Built, Entry, Failed, Failure, Flaky, Judged,
-    MainWatch, Options, Progress, Quick, State, Step, Ticket, Verdict,
+    apply, build_batch, conclude, judge, must_wait, remove_waiting, Backend, Built, Entry, Failed,
+    Failure, Flaky, Judged, MainWatch, Options, Progress, Quick, State, Step, Ticket, Verdict,
 };
+use std::time::Instant;
+
 use super::size::Sizes;
-use super::Result;
+use super::{Error, Result};
 use crate::failure::Report;
 
 /// The batches under test, the head first. Keep one per run of the queue, and
@@ -39,6 +45,8 @@ pub struct Train {
     started: usize,
     /// The most that may be started; `None` sets no limit.
     max: Option<usize>,
+    /// Why a later slot could not be tested, until the slots ahead are done.
+    untested: Option<Error>,
 }
 
 /// What one [`Train::advance`] did.
@@ -67,6 +75,8 @@ enum Run {
         candidate: String,
         /// `None` for a serial backend, which tests when it is waited for.
         ticket: Option<Ticket>,
+        /// When the first run was started.
+        began: Instant,
         retried: u32,
         flaky: Option<Flaky>,
     },
@@ -135,7 +145,9 @@ impl Train {
     /// end. `state` is the queue as just loaded. It changes only when
     /// [`Turn::Progress`] is returned, as by
     /// [`step_reported`](super::engine::step_reported). On error nothing
-    /// landed, `state` is unchanged and every run is cancelled.
+    /// landed, `state` is unchanged and every run is cancelled. After
+    /// [`Error::Untested`] the batches count as not started: wait, then call
+    /// again.
     pub fn advance(
         &mut self,
         state: &mut State,
@@ -144,11 +156,27 @@ impl Train {
         options: &Options,
         watch: &mut MainWatch,
     ) -> Result<Turn> {
+        // Those that ended before this call: they keep counting.
+        let finished = self.started - self.slots.len();
         let turn = self.turn(state, backend, sizes, options, watch);
-        if turn.is_err() {
+        if let Err(e) = &turn {
             self.drop_from(backend, 0);
+            if e.is_untested() {
+                self.started = finished;
+            }
         }
         turn
+    }
+
+    /// The queue was paused: cancel every run but the head's, whose test may
+    /// end. Returns whether there is something left to do for the head: while
+    /// there is, call [`Train::advance`] with a train of one slot, so that
+    /// nothing new starts. A head that passed can't land and is forgotten.
+    pub fn finish_head(&mut self, backend: &mut dyn Backend) -> bool {
+        let passed = |s: &Slot| matches!(s.run, Run::Passed { .. });
+        let keep = usize::from(!self.slots.first().is_some_and(passed));
+        self.drop_from(backend, keep);
+        !self.slots.is_empty()
     }
 
     /// Cancel every run and forget every verdict.
@@ -180,12 +208,22 @@ impl Train {
         watch: &mut MainWatch,
     ) -> Result<Turn> {
         if self.slots.is_empty() && state.entries.is_empty() {
-            watch.held.clear();
+            self.untested = None;
+            watch.clear();
             apply(state, &Step::Idle);
             return Ok(progress(Step::Idle));
         }
+        if self.slots.is_empty() {
+            if let Some(untested) = self.untested.take() {
+                return Err(untested);
+            }
+        }
         let tip = backend.tip()?;
         watch.refresh(&tip, state);
+        // The train is empty then: a batch that fails ends it.
+        if let Some((progress, report)) = watch.send_back(state) {
+            return Ok(Turn::Progress(progress, report));
+        }
         if let Some(head) = self.slots.first() {
             if head.base != tip {
                 self.drop_from(backend, 0);
@@ -247,7 +285,7 @@ impl Train {
         let Some(at) = self.slots.iter().skip(1).position(|s| !holds_urgent(s)) else {
             return;
         };
-        let view = self.view(state, at + 1, watch, broken);
+        let view = self.view(state, at + 1, backend, watch, broken);
         let waiting = state.urgent.iter().any(|&pr| {
             let in_a_slot = self
                 .slots
@@ -261,12 +299,18 @@ impl Train {
     }
 
     /// The queue as the slot after the first `slots` ones sees it: without held
-    /// PRs, the PRs of those slots and the PRs that must wait for one of them.
-    fn view(&self, state: &State, slots: usize, watch: &MainWatch, broken: bool) -> State {
+    /// and waiting PRs, the PRs of those slots and the PRs that must wait for one of them.
+    fn view(
+        &self,
+        state: &State,
+        slots: usize,
+        backend: &dyn Backend,
+        watch: &MainWatch,
+        broken: bool,
+    ) -> State {
         let mut view = state.clone();
-        for (pr, _) in &watch.held {
-            view.remove(*pr);
-        }
+        watch.remove_held(&mut view);
+        remove_waiting(&mut view, backend);
         let mut ahead: Vec<&Entry> = self.slots[..slots]
             .iter()
             .flat_map(|s| &s.entries)
@@ -308,7 +352,7 @@ impl Train {
                 sizes.batch,
             ),
         };
-        while self.slots.len() < length && !self.spent() {
+        while self.slots.len() < length && !self.spent() && self.untested.is_none() {
             let base = match self.slots.last() {
                 None => tip.to_string(),
                 Some(last) => match last.candidate() {
@@ -316,7 +360,7 @@ impl Train {
                     None => break,
                 },
             };
-            let view = self.view(state, self.slots.len(), watch, broken);
+            let view = self.view(state, self.slots.len(), backend, watch, broken);
             let prs = view.next_batch(max_batch);
             if prs.is_empty() {
                 break;
@@ -325,10 +369,18 @@ impl Train {
             let mut apart = Quick::at(&base);
             let head = self.slots.is_empty();
             let quick = if head { &mut watch.quick } else { &mut apart };
-            let built = build_batch(&view, backend, &prs, &base, options, quick)?;
+            let built = match build_batch(&view, backend, &prs, &base, options, quick) {
+                // The quick check couldn't run: the slots ahead still can land.
+                Err(e) if e.is_untested() && !head => {
+                    self.untested = Some(e);
+                    break;
+                }
+                built => built?,
+            };
             let quick_passed = apart.passed;
             let (entries, run) = match built {
                 Built::Candidate { entries, commit } => {
+                    let began = Instant::now();
                     let ticket = match parallel {
                         true => Some(backend.start_test(
                             &base,
@@ -341,6 +393,7 @@ impl Train {
                     let run = Run::Testing {
                         candidate: commit,
                         ticket,
+                        began,
                         retried: 0,
                         flaky: None,
                     };
@@ -349,6 +402,8 @@ impl Train {
                 Built::Failed { entries, failure } => {
                     (entries.into_iter().cloned().collect(), Run::Failed(failure))
                 }
+                // Choose again without it. This ends, as in `step_reported`.
+                Built::Eject(judged) if must_wait(&judged, backend) => continue,
                 Built::Eject(judged) => {
                     let entries = prs.iter().filter_map(|&pr| view.entry(pr));
                     (entries.cloned().collect(), Run::Rejected(judged))
@@ -367,14 +422,17 @@ impl Train {
 
     /// Wait for one run to end, and note its result.
     fn wait(&mut self, backend: &mut dyn Backend, options: &Options) -> Result<()> {
-        let (at, verdict, report) = if backend.parallel_limit() > 1 {
-            let (done, verdict, report) = backend.next_result()?;
+        let parallel = backend.parallel_limit() > 1;
+        // A serial backend tests during this call.
+        let called = Instant::now();
+        let (at, tested) = if parallel {
+            let (done, tested) = backend.next_result()?;
             let of_done = |slot: &Slot| matches!(slot.run, Run::Testing { ticket, .. } if ticket == Some(done));
             // A cancelled run has no slot.
             let Some(at) = self.slots.iter().position(of_done) else {
                 return Ok(());
             };
-            (at, verdict, report)
+            (at, tested)
         } else {
             let Some(Slot {
                 base,
@@ -385,20 +443,32 @@ impl Train {
             else {
                 return Ok(());
             };
-            let (verdict, report) =
-                backend.test_report(base, candidate, &refs(entries), options.test_timeout)?;
-            (0, verdict, report)
+            let tested = backend.test_report(base, candidate, &refs(entries), options.test_timeout);
+            (0, tested)
+        };
+        let (verdict, report) = match tested {
+            Err(e) if e.is_untested() && at > 0 => {
+                self.started -= self.slots.len() - at;
+                self.drop_from(backend, at + 1);
+                // Its run is over, so there is nothing to cancel.
+                self.slots.truncate(at);
+                self.untested = Some(e);
+                return Ok(());
+            }
+            tested => tested?,
         };
         let slot = &mut self.slots[at];
         let Run::Testing {
             candidate,
             ticket,
+            began,
             retried,
             flaky,
         } = &mut slot.run
         else {
             return Ok(());
         };
+        let took = if parallel { *began } else { called }.elapsed();
         let reason = match verdict {
             Verdict::Pass => {
                 slot.run = Run::Passed {
@@ -413,7 +483,7 @@ impl Train {
         if let [one] = &slot.entries[..] {
             if *retried < options.retries {
                 *retried += 1;
-                flaky.get_or_insert(Flaky { pr: one.pr, reason });
+                flaky.get_or_insert_with(|| Flaky::first(one.pr, reason, report.as_ref(), took));
                 // The old ticket's run is over; without a new one the slot
                 // must not be left pointing at it.
                 if ticket.take().is_some() {
@@ -427,10 +497,12 @@ impl Train {
                 return Ok(());
             }
         }
+        let candidate = std::mem::take(candidate);
         slot.run = Run::Failed(Failure {
             reason,
             report,
             failed: Failed::Tests,
+            tested: Some(candidate),
         });
         self.drop_from(backend, at + 1);
         Ok(())
@@ -467,15 +539,16 @@ impl Train {
         }
         // Testing main takes a while, and nobody is ejected on a base that is
         // no longer main: run it first, then look at main again.
-        if matches!(judged.0.step, Step::Ejected { .. }) {
+        if let Step::Ejected { pr, .. } = judged.0.step {
+            let waits = |e: Error| e.waited_for_by(pr);
             let tested = match judged.2 {
-                Failed::No => false,
+                Failed::No | Failed::Batch { .. } => false,
                 Failed::Quick => {
-                    watch.quick_main_fails(backend, options)?;
+                    watch.quick_main_fails(backend, options).map_err(waits)?;
                     true
                 }
                 Failed::Tests => {
-                    watch.main_fails(backend, &tip, options)?;
+                    watch.main_fails(backend, &tip, options).map_err(waits)?;
                     true
                 }
             };
@@ -498,7 +571,7 @@ mod tests {
     use std::collections::{BTreeSet, VecDeque};
     use std::time::Duration;
 
-    use super::super::engine::{step_reported, Build, Event, Outcome, Touch};
+    use super::super::engine::{step_reported, Build, Ended, Event, Outcome, Touch, Waiting};
     use super::super::error::bail;
     use super::*;
 
@@ -517,6 +590,9 @@ mod tests {
         passed: BTreeSet<(String, String)>,
         landed: Vec<String>,
         rejects: BTreeSet<u64>,
+        /// PRs that must wait, and those that a build found waiting.
+        waits: BTreeSet<u64>,
+        waiting: Vec<Waiting>,
         quick_bad: BTreeSet<u64>,
         quick: bool,
         /// A batch ends before any of these that is not its first PR.
@@ -529,6 +605,12 @@ mod tests {
         /// Serial runs: PRs whose tests fail.
         bad: BTreeSet<u64>,
         serial_runs: usize,
+        /// The next run that ends could not test.
+        outage: bool,
+        /// Main can't be tested.
+        main_outage: bool,
+        /// This many quick checks run before one that can't.
+        quick_outage: Option<usize>,
     }
 
     fn holds(commit: &str, pr: u64) -> bool {
@@ -541,6 +623,17 @@ mod tests {
         }
 
         fn build(&mut self, tip: &str, batch: &[&Entry]) -> Result<Build> {
+            if let Some(e) = batch.iter().find(|e| self.waits.contains(&e.pr)) {
+                self.waiting.push(Waiting {
+                    pr: e.pr,
+                    head: e.head.clone(),
+                    reason: "waits".into(),
+                });
+                return Ok(Build::Reject {
+                    pr: e.pr,
+                    reason: "waits".into(),
+                });
+            }
             if let Some(e) = batch.iter().find(|e| self.rejects.contains(&e.pr)) {
                 return Ok(Build::Reject {
                     pr: e.pr,
@@ -567,6 +660,9 @@ mod tests {
         }
 
         fn test_main(&mut self, _: &str, _: Option<Duration>) -> Result<Option<Verdict>> {
+            if self.main_outage {
+                return Err(Error::untested("CI is down", &[]));
+            }
             if self.moves_in_main_test {
                 self.tip = "x".into();
             }
@@ -587,6 +683,11 @@ mod tests {
             _: &[&Entry],
             _: Option<Duration>,
         ) -> Result<(Verdict, Option<Report>)> {
+            match &mut self.quick_outage {
+                Some(0) => return Err(Error::untested("CI is down", &[])),
+                Some(left) => *left -= 1,
+                None => {}
+            }
             let bad = self.quick_bad.iter().any(|&pr| holds(candidate, pr));
             let verdict = match bad {
                 true => Verdict::Fail("quick check failed".into()),
@@ -597,6 +698,10 @@ mod tests {
 
         fn quick_test_main(&mut self, _: &str, _: Option<Duration>) -> Result<Option<Verdict>> {
             Ok(Some(Verdict::Pass))
+        }
+
+        fn waiting(&self) -> Vec<Waiting> {
+            self.waiting.clone()
         }
 
         fn parallel_limit(&self) -> usize {
@@ -618,11 +723,14 @@ mod tests {
             Ok(Ticket(ticket))
         }
 
-        fn next_result(&mut self) -> Result<(Ticket, Verdict, Option<Report>)> {
+        fn next_result(&mut self) -> Result<Ended> {
             let Some((ticket, pass)) = self.results.pop_front() else {
                 bail!("no run ended");
             };
             self.running.remove(&ticket);
+            if std::mem::take(&mut self.outage) {
+                return Ok((Ticket(ticket), Err(Error::untested("CI is down", &[]))));
+            }
             let candidate = &self.started[ticket as usize - 1];
             let verdict = match pass {
                 true => {
@@ -632,7 +740,7 @@ mod tests {
                 }
                 false => Verdict::Fail("tests failed".into()),
             };
-            Ok((Ticket(ticket), verdict, None))
+            Ok((Ticket(ticket), Ok((verdict, None))))
         }
 
         fn cancel(&mut self, ticket: Ticket) -> Result<()> {
@@ -772,6 +880,49 @@ mod tests {
         assert!(r.fake.landed.is_empty());
         r.ends(4, true);
         r.lands("m+2");
+    }
+
+    #[test]
+    fn a_waiting_pr_keeps_its_place_and_blocks_no_slot() {
+        let mut r = run(4, 1, 3);
+        // One that overlaps it may go first.
+        r.state.entries[2].touches = r.state.entries[1].touches.clone();
+        r.fake.waits.insert(2);
+        r.ends(1, true);
+        assert_eq!(r.fake.started, ["m+1", "m+1+3", "m+1+3+4"]);
+        r.lands("m+1");
+        r.ends(2, true);
+        r.lands("m+1+3");
+        r.ends(3, true);
+        r.lands("m+1+3+4");
+        assert!(r.fake.cancelled.is_empty());
+        assert_eq!(r.step(), Progress::Done(Step::Idle.into()));
+        assert_eq!(r.queued(), [2]);
+        assert_eq!(r.state.log.len(), 3, "{:?}", r.state.log);
+    }
+
+    #[test]
+    fn a_waiting_pr_is_left_out_of_a_serial_batch() {
+        let mut r = run(3, 8, 1);
+        r.fake.waits.extend([1, 2]);
+        let mut step = || {
+            let (state, fake) = (&mut r.state, &mut r.fake);
+            let done = step_reported(state, fake, 8, &r.options, &mut r.watch);
+            done.unwrap().0
+        };
+        assert!(matches!(
+            step(),
+            Progress::Done(Outcome { step: Step::Landed { commit, .. }, .. }) if commit == "m+3"
+        ));
+        assert_eq!(step(), Progress::Done(Step::Idle.into()));
+        assert_eq!(r.queued(), [1, 2]);
+
+        // Another head of it is looked at afresh.
+        r.fake.waits.clear();
+        r.state.entries[0].head = "new".into();
+        assert_eq!(r.advance().unwrap(), Turn::Waiting);
+        r.lands("m+3+1");
+        assert_eq!(r.queued(), [2]);
     }
 
     #[test]
@@ -1028,6 +1179,137 @@ mod tests {
         }
     }
 
+    impl Run {
+        /// The next advance can't test, and changes nothing.
+        #[track_caller]
+        fn untested(&mut self) {
+            let before = self.state.clone();
+            let err = self.advance().unwrap_err();
+            assert!(err.is_untested(), "{err}");
+            assert_eq!(self.state, before);
+            assert!(self.fake.running.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_outage_of_the_head_ends_the_train_without_a_verdict() {
+        let mut r = run(3, 1, 3);
+        r.train = Train::limited(3);
+        for down in 0..3 {
+            r.fake.outage = true;
+            r.fake.results.push_back((3 * down + 1, false));
+            r.untested();
+            assert!(!r.train.is_done(), "an outage uses up no step");
+        }
+        // CI is back: the same batches again.
+        assert_eq!(r.fake.started[6..], ["m+1", "m+1+2", "m+1+2+3"]);
+        for (ticket, commit) in [(10, "m+1"), (11, "m+1+2"), (12, "m+1+2+3")] {
+            r.ends(ticket, true);
+            r.lands(commit);
+        }
+        assert!(r.train.is_done());
+    }
+
+    #[test]
+    fn an_outage_of_a_later_slot_lets_the_ones_ahead_land_first() {
+        let mut r = run(3, 1, 3);
+        r.train = Train::limited(3);
+        r.fake.outage = true;
+        r.ends(2, false);
+        assert_eq!(r.fake.cancelled, [3], "the slot behind it");
+        // Nothing new starts meanwhile.
+        r.ends(1, true);
+        assert_eq!(r.fake.started.len(), 3);
+        r.lands("m+1");
+        r.untested();
+        assert_eq!(r.queued(), [2, 3]);
+        r.ends(4, true);
+        assert_eq!(r.fake.started[3..], ["m+1+2", "m+1+2+3"]);
+        r.lands("m+1+2");
+        r.ends(5, true);
+        r.lands("m+1+2+3");
+        assert!(r.train.is_done());
+    }
+
+    #[test]
+    fn an_outage_behind_a_failing_head_ejects_only_the_head() {
+        let mut r = run(2, 1, 2);
+        r.fake.outage = true;
+        r.ends(2, false);
+        r.ends(1, false);
+        r.ejects(1);
+        r.untested();
+        r.ends(3, true);
+        r.lands("m+2");
+    }
+
+    #[test]
+    fn an_outage_on_a_retry_is_no_flaky_run_and_uses_up_no_retry() {
+        let mut r = run(1, 1, 2);
+        r.options.retries = 1;
+        r.ends(1, false);
+        r.fake.outage = true;
+        r.fake.results.push_back((2, false));
+        r.untested();
+        // CI is back. The failure before doesn't count: this is a first run.
+        r.ends(3, true);
+        match r.step() {
+            Progress::Done(outcome) => {
+                assert!(matches!(outcome.step, Step::Landed { .. }), "{outcome:?}");
+                assert_eq!(outcome.flaky, None);
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // And the one retry is still there.
+        let mut r = run(1, 1, 2);
+        r.options.retries = 1;
+        r.ends(1, false);
+        r.fake.outage = true;
+        r.fake.results.push_back((2, false));
+        r.untested();
+        r.ends(3, false);
+        r.ends(4, true);
+        r.lands("m+1");
+        assert_eq!(r.fake.started, ["m+1"; 4]);
+    }
+
+    #[test]
+    fn an_outage_on_the_test_of_main_ejects_nobody() {
+        let mut r = run(2, 1, 2);
+        r.fake.main_outage = true;
+        r.ends(1, false);
+        r.untested();
+        r.fake.main_outage = false;
+        r.ends(3, false);
+        r.ejects(1);
+    }
+
+    #[test]
+    fn an_outage_in_the_quick_check_of_a_later_slot_keeps_the_head() {
+        let mut r = run(2, 1, 2);
+        r.fake.quick = true;
+        r.fake.quick_outage = Some(1);
+        r.ends(1, true);
+        assert_eq!(r.fake.started, ["m+1"]);
+        r.lands("m+1");
+        r.untested();
+        r.fake.quick_outage = None;
+        r.ends(2, true);
+        r.lands("m+1+2");
+    }
+
+    #[test]
+    fn the_outage_of_a_cancelled_run_is_ignored() {
+        let mut r = run(3, 1, 3);
+        r.ends(2, false);
+        assert_eq!(r.fake.cancelled, [3]);
+        r.fake.outage = true;
+        r.ends(3, false);
+        r.ends(1, true);
+        r.lands("m+1");
+    }
+
     #[test]
     fn an_error_cancels_every_run_and_keeps_the_state() {
         let mut r = run(3, 1, 3);
@@ -1081,5 +1363,49 @@ mod tests {
             .log
             .iter()
             .any(|e| matches!(e, Event::Ejected { pr: 2, .. })));
+    }
+
+    /// Paused: only the head's test may end, and a pass is forgotten.
+    #[test]
+    fn a_pause_lets_only_the_head_finish() {
+        // Another run ended when the pause is seen.
+        let mut r = run(4, 1, 3);
+        r.ends(2, true);
+        assert!(r.train.finish_head(&mut r.fake));
+        assert_eq!(r.fake.cancelled, [3], "the second has ended");
+        r.sizes = Sizes { batch: 1, train: 1 };
+        r.ends(1, true);
+        assert!(!r.train.finish_head(&mut r.fake));
+        assert_eq!(r.fake.started.len(), 3, "nothing new");
+        assert!(r.fake.landed.is_empty() && r.fake.running.is_empty());
+        assert_eq!(r.queued(), [1, 2, 3, 4]);
+        // Resumed: all are tested again.
+        r.ends(4, true);
+        r.lands("m+1");
+
+        // A failure of the head counts.
+        let mut r = run(2, 1, 2);
+        r.ends(1, false);
+        assert!(r.train.finish_head(&mut r.fake));
+        r.ejects(1);
+        assert!(!r.train.finish_head(&mut r.fake));
+        assert_eq!(r.queued(), [2]);
+    }
+
+    /// In a draining queue, a train goes past the PRs that joined later.
+    #[test]
+    fn prs_left_out_keep_their_places_and_block_nobody() {
+        let mut r = run(4, 1, 3);
+        r.state.entries[2].touches = r.state.entries[1].touches.clone();
+        let out = vec![(2, "h2".to_string()), (4, "old".to_string())];
+        for landing in ["m+1", "m+1+3", "m+1+3+4"] {
+            r.watch.leave_out(out.clone());
+            r.ends(r.fake.landed.len() as u64 + 1, true);
+            r.watch.leave_out(out.clone());
+            r.lands(landing);
+        }
+        r.watch.leave_out(out);
+        assert_eq!(r.step(), Progress::Done(Step::Idle.into()));
+        assert_eq!(r.queued(), [2]);
     }
 }

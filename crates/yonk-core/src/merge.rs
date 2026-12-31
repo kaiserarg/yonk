@@ -66,6 +66,20 @@
 //! that replace `git merge` (the merge driver, the Node binding) diff with
 //! histogram, so for them every fallback already is `git merge`'s result.
 //!
+//! Git's clean text wins: when the entity merge is clean, git's line merge
+//! (either one, as above) is clean too and the texts differ, git's text is the
+//! result ([`MergeReport::git_text_taken`]). So where git merges cleanly the
+//! answer is git's text or a conflict, never a third text: a unit put in
+//! another place than git's was three wrong clean merges on December 30, 2026.
+//! Git's text is not taken where a check finds it broken: the tests above, a
+//! definition out of its scope, a definition, statement or import that both
+//! sides added and git has twice, a change on the
+//! wrong side of a look-alike comment, a name that lost its binding, or a text
+//! that doesn't parse. Then the entity merge's text stands if the same checks
+//! find nothing in it, else the whole file conflicts. One difference stays by
+//! the owner's decision: the entity merge drops blank lines that git leaves
+//! where a side deleted a definition (`git_text::only_tidier`).
+//!
 //! A broken local, loop or `catch` variable (`checks::locals_ecma`) forces no
 //! conflict by itself. But top-level code is folded into the definition before
 //! it, so if one side deletes that definition and both edit the code, the
@@ -153,7 +167,9 @@ pub enum MergeStrategy {
     /// Parsed into entities, found no structural change (no entity added,
     /// deleted, moved or renamed), git's line merge was clean, and no
     /// definition both sides changed was caught by `entity_caught`, so git's
-    /// output was returned byte for byte.
+    /// output was returned byte for byte. Or the entity merge was clean with
+    /// another text than git's, and git's was taken
+    /// ([`MergeReport::git_text_taken`]); a structured merge too.
     GitIdentical,
     /// Whole-file line-level merge, for the given reason.
     Line(FallbackReason),
@@ -211,9 +227,8 @@ pub struct MergeReport {
     /// Conflict blocks git's whole-file line merge leaves on the same inputs,
     /// when the merge already knows it without extra work: trivial and
     /// git-identical merges (0), line fallbacks (their own count), entity
-    /// merges that ran the line merge first because nothing was added,
-    /// deleted, moved or renamed, and entity conflicts (which always ask
-    /// git's line merge, see [`FallbackReason::EntityConflict`]). `None`
+    /// merges and structured merges (which are compared with git's, but for the
+    /// formats that keep their own rule). `None`
     /// means finding out takes one more line merge, which callers that need
     /// it (stats) run themselves.
     pub line_conflicts: Option<usize>,
@@ -250,6 +265,11 @@ pub struct MergeReport {
     /// break Yonk kept as a conflict, `breaks == 1`): the dotted key. `None`
     /// for every other merge. See [`Self::config_break_finding`].
     pub config_break: Option<String>,
+    /// Yonk's own merge was clean, and so was git's with another text: git's
+    /// text is the result (see "Git's clean text wins" in the module docs).
+    /// The strategy is then [`MergeStrategy::GitIdentical`]. Recorded in
+    /// `stats.jsonl` as `git_text_taken`.
+    pub git_text_taken: bool,
 }
 
 impl MergeReport {
@@ -372,6 +392,8 @@ pub fn merge_files_traced(
             MergeStrategy::Trivial,
         ));
     }
+    // Git's line merge of the file runs once, whoever asks for it.
+    let _runs = git_text::Scope::new(base, ours, theirs);
     let fallback = |reason| Ok(line_report(base, ours, theirs, &opts.line, reason));
     if let Some(r) = crate::structured::merge_report(path, base, ours, theirs, opts) {
         return Ok(r);
@@ -411,12 +433,27 @@ pub fn merge_files_traced(
         });
     }
     let grouped = Some([gb, go, gt]);
-    let calls = Default::default();
     let traced = trace.as_deref_mut();
-    let r = entity_merge(lang, src, parses, grouped, calls, opts, traced)?;
+    let r = merge_with_empty_ends(lang, src, parses, grouped, opts, traced)?;
     let r = whole_file_rules(lang, src, parses, &opts.line, r, trace.as_deref_mut());
-    let r = refuse_delete_against_move(lang, src, parses, &opts.line, r, trace.as_deref_mut());
-    Ok(refuse_misplaced(lang, src, &opts.line, r, trace))
+    let mut r = refuse_delete_against_move(lang, src, parses, &opts.line, r, trace.as_deref_mut());
+    // A version with an error the grammar let pass (a Python `def` without a
+    // body) has units that don't hold what they seem to, so a clean result
+    // can have code where neither side put it: the line merge decides, as for
+    // any syntax error. A conflict stays: the line merge could clear one that
+    // is right, such as an edit in a class whose `class` line is gone.
+    if matches!(r.outcome, MergeOutcome::Clean(_)) && crate::parse::missed_error(lang, parses) {
+        if let Some(trace) = trace.as_deref_mut() {
+            *trace = Default::default();
+        }
+        let reason = FallbackReason::ParseError;
+        r = git_line_report(lang, base, ours, theirs, &opts.line, reason);
+    }
+    let r = refuse_misplaced(lang, src, &opts.line, r, trace.as_deref_mut());
+    let r = refuse_lost_using(lang, src, parses, &opts.line, r, trace.as_deref_mut());
+    Ok(refuse_renamed_member(
+        lang, src, parses, &opts.line, r, trace,
+    ))
 }
 
 /// [`crate::parse::dotted_must_stay_whole`], asked only when a version
@@ -446,6 +483,58 @@ fn parse_failure_reason<T>(results: &[Result<T, ParseError>]) -> FallbackReason 
     }
 }
 
+/// The entity merge, with the closer of an empty class that one side added as
+/// a unit of its own, so the other side's code can't land between its braces.
+/// The loose code around such a class then pairs with less, and one side's
+/// delete or edit of it can pass for code the other side added. So when that
+/// result is in doubt ([`split_end::Doubt`]), the merge without those units
+/// runs too, and the less doubtful one stands.
+fn merge_with_empty_ends(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    grouped: Option<[Vec<Entity>; 3]>,
+    opts: &MergeOptions,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> Result<MergeReport, MergeError> {
+    let Sources { base, ours, theirs } = src;
+    let [pb, po, pt] = parses.map(|p| p.entities.as_slice());
+    let calls = Default::default();
+    if !split_end::splits_empty([(pb, base), (po, ours), (pt, theirs)]) {
+        return entity_merge(lang, src, parses, grouped, calls, false, opts, trace);
+    }
+    let doubt = |r: &MergeReport| match &r.outcome {
+        MergeOutcome::Clean(text) => split_end::doubt(lang, src, [pb, po, pt], text),
+        MergeOutcome::Conflict { .. } => split_end::Doubt::Conflict,
+    };
+    let run = |grouped, empty_ends| {
+        let mut own = trace.is_some().then(crate::provenance::Trace::default);
+        let calls = Default::default();
+        entity_merge(
+            lang,
+            src,
+            parses,
+            grouped,
+            calls,
+            empty_ends,
+            opts,
+            own.as_mut(),
+        )
+        .map(|r| (doubt(&r), r, own))
+    };
+    let mut best = run(grouped.clone(), true)?;
+    if best.0 != split_end::Doubt::None {
+        let without = run(grouped, false)?;
+        if without.0 < best.0 {
+            best = without;
+        }
+    }
+    if let (Some(trace), Some(own)) = (trace, best.2) {
+        *trace = own;
+    }
+    Ok(best.1)
+}
+
 /// The entity merge of a supported file, from its parses. With `grouped`
 /// (each version's entities with repeated top-level statements kept, see
 /// `groups`), those statements are units of their own, paired by order
@@ -453,12 +542,16 @@ fn parse_failure_reason<T>(results: &[Result<T, ParseError>]) -> FallbackReason 
 /// or come out clean but doubtful, it runs again without them, from the
 /// plain parse's entities: exactly the merge without groups. That run gets
 /// the `calls` the first one found in the groups (empty in the first).
+/// `empty_ends` keeps the closer of an empty class one side added as a unit
+/// of its own (see [`merge_with_empty_ends`]).
+#[allow(clippy::too_many_arguments)]
 fn entity_merge(
     lang: Language,
     src: Sources,
     parses: [&Parsed; 3],
     grouped: Option<[Vec<Entity>; 3]>,
     mut calls: [Vec<groups::Call>; 3],
+    empty_ends: bool,
     opts: &MergeOptions,
     mut trace: Option<&mut crate::provenance::Trace>,
 ) -> Result<MergeReport, MergeError> {
@@ -530,7 +623,7 @@ fn entity_merge(
     let kept = [&b, &o, &t].iter().any(|v| v.iter().any(groups::grouped));
     macro_rules! retry {
         () => {
-            entity_merge(lang, src, parses, None, calls, opts, trace)
+            entity_merge(lang, src, parses, None, calls, empty_ends, opts, trace)
         };
     }
     // Each version's named entities, before folding: the code itself,
@@ -549,7 +642,7 @@ fn entity_merge(
     // Section comments are units of their own only while that is safe for
     // all three versions (see `comments`).
     let openers = comments::openers(lang);
-    let ends = split_end::split_ends([&b, &o, &t]);
+    let ends = split_end::split_ends([(&b, base), (&o, ours), (&t, theirs)], empty_ends);
     let shared_closers =
         [(&b, base), (&o, ours), (&t, theirs)].map(|(v, s)| split_end::shared_closers(v, s));
     let member_closer_moved =
@@ -624,7 +717,7 @@ fn entity_merge(
     // Whether a definition both sides changed gets such a key or case when
     // merged by itself. Git's line merge of the file can hide that: it may put
     // one of the entries in similar code that a side added elsewhere.
-    let unit_doubles = |changes: &[EntityChange]| {
+    let units_hold = |changes: &[EntityChange], wrong: UnitCheck| {
         changes.iter().any(|c| {
             if !c.ours.change.is_changed() || !c.theirs.change.is_changed() {
                 return false;
@@ -640,9 +733,10 @@ fn entity_merge(
                 return false;
             };
             let m = line_merge(b, o, t, &opts.line);
-            m.is_clean() && doubled_key(lang, c.kind, [b, o, t], &m.text)
+            m.is_clean() && wrong(lang, c.kind, [b, o, t], &m.text)
         })
     };
+    let unit_doubles = |changes: &[EntityChange]| units_hold(changes, doubled_key);
     // Git can attach an addition or an edit to the preceding container, or
     // leave a conflict that replaces its header without replacing its body.
     let check_parents = |r: MergeReport, changes: &[EntityChange], mixed: bool| {
@@ -688,7 +782,8 @@ fn entity_merge(
             localized::localized(lang, src, parses, units, changes, &opts.line, whole_units).filter(
                 |m| {
                     let size = opts.line.marker_size;
-                    !unit_doubles(changes)
+                    // A misplaced list item conflicts in the localized result.
+                    !units_hold(changes, repeated_key)
                         && !renamed_doubles(&m.text)
                         && safe_parent_conflict(lang, src, units, changes, &m.text, size).is_some()
                 },
@@ -781,6 +876,11 @@ fn entity_merge(
     if contested {
         let r = contested_line_report(lang, src, &opts.line, FallbackReason::Ambiguous);
         return checked(Ok(r), &changes);
+    }
+    // The units can't show that one side deleted the decorator the other
+    // side's new definition took over: git's line merge decides.
+    if decorators::deleted_and_taken_over(lang, &changes, [&b, &o, &t], src) {
+        return checked(git_fallback(FallbackReason::Ambiguous), &changes);
     }
     // A folded call belongs to the unit next to it, which a side can change:
     // the units then can't say what the other side did to it, and folding
@@ -965,6 +1065,7 @@ fn entity_merge(
                 refused_clean: false,
                 config_clash: None,
                 config_break: None,
+                git_text_taken: false,
             });
         }
         line_conflicts = Some(lm.conflicts);
@@ -1024,7 +1125,18 @@ fn entity_merge(
                 parsed: parses,
             };
             let members = m.deep.then_some(m.members.as_slice());
-            validate::validate(&inputs, &m.text, &m.nested, &m.top_level, members)
+            // Not wrong for sure, but git's line merge knows better.
+            if validate::loose_line_rewritten(inputs.loose) {
+                return Err(Rejection::MisplacedCode);
+            }
+            let result = validate::validate(&inputs, &m.text, &m.nested, &m.top_level, members)?;
+            let units: [&[Entity]; 3] = [&b, &o, &t];
+            if detached_comments::miscounted(lang, &changes, units, src, &m.text)
+                || detached_comments::reworded_above_added(lang, &changes, &pb.entities, units, src)
+            {
+                return Err(Rejection::MisplacedCode);
+            }
+            Ok(result)
         })
     };
     let mut valid = validated(&merged);
@@ -1094,16 +1206,27 @@ fn entity_merge(
         line_conflicts = Some(lm.conflicts);
     }
     counts.conflicted = merged.conflicted;
-    let entity_report = |outcome| MergeReport {
-        outcome,
-        strategy: MergeStrategy::Entity,
-        entities: Some(counts),
-        line_conflicts,
-        import_sets: merged.import_sets,
-        breaks: 0,
-        refused_clean: false,
-        config_clash: None,
-        config_break: None,
+    // What a check finds broken in a clean text, git's or Yonk's, and whether
+    // the entities show that it hides a conflict (see `entity_caught`).
+    let git_breaks = |text: &str| {
+        breaks_parsed(lang, src, parses, text) + literal_clashes(lang, &changes, [&b, &o, &t], src)
+    };
+    let git_caught = |text: &str| {
+        !mixed.is_empty()
+            || delete_against_move(&changes, &b, src, text)
+            || doubles(text)
+            || unit_doubles(&changes)
+            || entity_caught(
+                lang,
+                &changes,
+                [&b, &o, &t],
+                src,
+                &cores,
+                &opts.line,
+                &loose_kept,
+                &placed,
+                text,
+            )
     };
 
     if merged.conflicts == 0 {
@@ -1136,6 +1259,7 @@ fn entity_merge(
                         go_interface_methods::doubled(lang, [base, ours, theirs], text)
                             || go_struct_fields::doubled(lang, [base, ours, theirs], text)
                             || doubled_name(lang, [base, ours, theirs], text)
+                            || (lang.name() == "csharp" && doubles(text))
                             || redefines(text)
                             || !copies_left(&changes, [&b, &o, &t], src, &cores, &opts.line)
                                 .is_empty()
@@ -1180,6 +1304,7 @@ fn entity_merge(
                         refused_clean: false,
                         config_clash: None,
                         config_break: None,
+                        git_text_taken: false,
                     })
                 }
                 _ => rivals_fall_back(),
@@ -1258,6 +1383,7 @@ fn entity_merge(
                 refused_clean: false,
                 config_clash: None,
                 config_break: None,
+                git_text_taken: false,
             });
         }
         // A unit that shares a line with others, or parses in no wrap, was not
@@ -1290,6 +1416,7 @@ fn entity_merge(
                 refused_clean: lm.is_clean(),
                 config_clash: None,
                 config_break: None,
+                git_text_taken: false,
             });
         }
         // The merge of a definition can be clean by itself while a side moved
@@ -1330,13 +1457,94 @@ fn entity_merge(
                 refused_clean: lm.is_clean(),
                 config_clash: None,
                 config_break: None,
+                git_text_taken: false,
             });
         }
+        let text = sorted.unwrap_or(merged.text);
+        // Git's clean text wins over another clean text (see the module docs).
+        let lm = git
+            .take()
+            .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
+        line_conflicts = Some(lm.conflicts);
+        let units = [&b[..], &o[..], &t[..]];
+        let git = agreed_clean(lm, src, openers, &opts.line)
+            .filter(|git| *git != text && !is_histogram_text(src, &opts.line, &text))
+            .filter(|git| !git_text::only_tidier(&changes, units, src, git, &text));
+        let mut taken = false;
+        let text = match git {
+            None => text,
+            Some(git) => {
+                // What the text alone shows, whoever merged it.
+                let broken = |text: &str| {
+                    !placed(text, &renamed_containers(&changes, units))
+                        || doubles(text)
+                        || openers.is_some_and(|openers| {
+                            comments::misplaced([base, ours, theirs], text, openers)
+                        })
+                        || redefines(text)
+                        || git_text::imported_twice(lang, [base, ours, theirs], text)
+                        || (validate::may_lose_names(lang, src, parses, &changes)
+                            && !unbound::unresolved(lang, &changes, units, src, parses, text)
+                                .is_empty())
+                };
+                // `git_caught` compares git's text with the entities, which
+                // Yonk's own text was made from.
+                match git_breaks(&git) {
+                    0 if !broken(&git)
+                        && !git_caught(&git)
+                        && !git_text::added_twice(
+                            &changes,
+                            units,
+                            &po.entities,
+                            src,
+                            &git,
+                            &text,
+                        ) =>
+                    {
+                        taken = true;
+                        git
+                    }
+                    breaks if breaks_parsed(lang, src, parses, &text) > 0 || broken(&text) => {
+                        let whole = whole_file_conflict(base, ours, theirs, &opts.line);
+                        counts.conflicted = whole.conflicted;
+                        return Ok(MergeReport {
+                            outcome: MergeOutcome::Conflict {
+                                merged: whole.text,
+                                conflicts: whole.conflicts,
+                            },
+                            strategy: MergeStrategy::Entity,
+                            entities: Some(counts),
+                            line_conflicts,
+                            import_sets: 0,
+                            breaks,
+                            refused_clean: breaks == 0,
+                            config_clash: None,
+                            config_break: None,
+                            git_text_taken: false,
+                        });
+                    }
+                    _ => text,
+                }
+            }
+        };
         if let Some(tr) = trace.as_deref_mut() {
             tr.record(lang, &changes, [&b, &o, &t], src, &merged.conflicted_at);
         }
-        let text = sorted.unwrap_or(merged.text);
-        return Ok(entity_report(MergeOutcome::Clean(text)));
+        return Ok(MergeReport {
+            outcome: MergeOutcome::Clean(text),
+            strategy: match taken {
+                true => MergeStrategy::GitIdentical,
+                false => MergeStrategy::Entity,
+            },
+            entities: Some(counts),
+            line_conflicts,
+            import_sets: if taken { 0 } else { merged.import_sets },
+            breaks: 0,
+            refused_clean: false,
+            config_clash: None,
+            config_break: None,
+            git_text_taken: taken,
+        });
     }
     // Never add a conflict git would not have: when git's line merge is
     // clean, return it, unless it is one of the false clean merges git makes
@@ -1357,25 +1565,9 @@ fn entity_merge(
         line_conflicts = Some(lm.conflicts);
         let myers_clean = lm.is_clean();
         if let Some(text) = agreed_clean(lm, src, openers, &opts.line) {
-            caught = breaks_parsed(lang, src, parses, &text)
-                + literal_clashes(lang, &changes, [&b, &o, &t], src);
+            caught = git_breaks(&text);
             if caught == 0 {
-                if mixed.is_empty()
-                    && !delete_against_move(&changes, &b, src, &text)
-                    && !doubles(&text)
-                    && !unit_doubles(&changes)
-                    && !entity_caught(
-                        lang,
-                        &changes,
-                        [&b, &o, &t],
-                        src,
-                        &cores,
-                        &opts.line,
-                        &loose_kept,
-                        &placed,
-                        &text,
-                    )
-                {
+                if !git_caught(&text) {
                     return Ok(report(
                         MergeOutcome::Clean(text),
                         MergeStrategy::Line(FallbackReason::EntityConflict),
@@ -1433,6 +1625,7 @@ fn entity_merge(
         refused_clean: refused && caught == 0,
         config_clash: None,
         config_break: None,
+        git_text_taken: false,
     })
 }
 
@@ -1459,6 +1652,20 @@ fn git_clean(
     };
     let h = line_merge(base, ours, theirs, &histogram);
     h.is_clean().then_some(h.text)
+}
+
+/// Whether `text` is what the histogram merge `git merge` runs gives, for a
+/// caller whose own line diff is another one.
+fn is_histogram_text(src: Sources, opts: &line::MergeOptions, text: &str) -> bool {
+    if opts.diff_algorithm == line::DiffAlgorithm::Histogram {
+        return false;
+    }
+    let histogram = line::MergeOptions {
+        diff_algorithm: line::DiffAlgorithm::Histogram,
+        ..*opts
+    };
+    let h = line_merge(src.base, src.ours, src.theirs, &histogram);
+    h.is_clean() && h.text == text
 }
 
 /// [`git_clean`] after an entity conflict, except where stand-alone comments
@@ -2583,6 +2790,7 @@ fn report(outcome: MergeOutcome, strategy: MergeStrategy) -> MergeReport {
         refused_clean: false,
         config_clash: None,
         config_break: None,
+        git_text_taken: false,
     }
 }
 
@@ -2730,7 +2938,14 @@ fn whole_file_rules(
     // that moved and checks for copies itself (`Values::stays`).
     let mut followed = false;
     let Some(text) = offered("line_endings", line_endings::merge(texts, opts, lang))
-        .or_else(|| offered("same_edit", same_edit::merge(texts, opts, lang)))
+        .or_else(|| {
+            // Not for C#, whose verbatim strings and `foreach` and `lock`
+            // headers it doesn't know: the larger side's lines around the
+            // shared ones can change what those mean.
+            let known = lang.name() != "csharp";
+            let text = known.then(|| same_edit::merge(texts, opts, lang));
+            offered("same_edit", text.flatten())
+        })
         .or_else(|| {
             let text = offered("moved", moved::merge(lang, src, parses, opts));
             followed = text.is_some();
@@ -2769,6 +2984,12 @@ fn whole_file_rules(
     if refused {
         return r;
     }
+    // A caller with another line diff can get here where `git merge` is clean:
+    // then git's text or the conflict, no third text.
+    let lm = line_merge(src.base, src.ours, src.theirs, opts);
+    if git_clean(lm, src.base, src.ours, src.theirs, opts).is_some_and(|git| git != text) {
+        return r;
+    }
     if let Some(trace) = trace {
         trace.entities.clear();
     }
@@ -2801,6 +3022,103 @@ fn refuse_misplaced(
         return r;
     }
     refused(src, opts, r, trace)
+}
+
+/// `r`, or its clean text with a conflict where a C# `using` was that one
+/// side removed and code of the other side may need
+/// ([`lost_using_csharp`]). Every path that parsed the versions ends here:
+/// git's line merge drops the `using` too.
+fn refuse_lost_using(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    let MergeOutcome::Clean(text) = &r.outcome else {
+        return r;
+    };
+    let Sources { base, ours, theirs } = src;
+    let (merged, conflicts) =
+        match lost_using_csharp::check(lang, [base, ours, theirs], parses, text, opts) {
+            None => return r,
+            Some(lost_using_csharp::Lost::Unplaced) => return refused(src, opts, r, trace),
+            Some(lost_using_csharp::Lost::Conflict(merged, conflicts)) => (merged, conflicts),
+        };
+    if let Some(trace) = trace {
+        for e in trace.entities.iter_mut().filter(|e| e.kind == "import") {
+            e.decision = crate::provenance::Decision::Conflict;
+        }
+    }
+    let line_conflicts = r
+        .line_conflicts
+        .unwrap_or_else(|| line_merge(base, ours, theirs, opts).conflicts);
+    MergeReport {
+        outcome: MergeOutcome::Conflict { merged, conflicts },
+        // Not git's text any more.
+        strategy: match r.strategy {
+            MergeStrategy::GitIdentical => MergeStrategy::Entity,
+            strategy => strategy,
+        },
+        entities: r.entities.map(|n| EntityCounts {
+            conflicted: n.conflicted + conflicts,
+            ..n
+        }),
+        line_conflicts: Some(line_conflicts),
+        refused_clean: line_conflicts == 0 && r.breaks == 0,
+        ..r
+    }
+}
+
+/// `r`, or its clean text with a conflict where one side's code uses a member
+/// under the name that the other side changed wherever the file has it, and
+/// git conflicts too ([`renamed_member`]).
+fn refuse_renamed_member(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    let MergeOutcome::Clean(text) = &r.outcome else {
+        return r;
+    };
+    let Sources { base, ours, theirs } = src;
+    let texts = [base, ours, theirs];
+    let mut line_conflicts = 0;
+    // What taking either side in git's conflicts gives; `None` when git is
+    // clean, whose text is then as good as this one.
+    let git = || {
+        let lm = line_merge(base, ours, theirs, opts);
+        line_conflicts = lm.conflicts;
+        let picks = line_picks(&lm.text, opts.marker_size).unwrap_or_default();
+        git_clean(lm, base, ours, theirs, opts)
+            .is_none()
+            .then_some(picks)
+    };
+    let Some(found) = renamed_member::check(lang, texts, parses, text, opts, git) else {
+        return r;
+    };
+    if let Some(trace) = trace {
+        let hit = |name: &String| found.entities.contains(name);
+        for e in trace.entities.iter_mut().filter(|e| hit(&e.name)) {
+            e.decision = crate::provenance::Decision::Conflict;
+        }
+    }
+    MergeReport {
+        outcome: MergeOutcome::Conflict {
+            merged: found.text,
+            conflicts: found.conflicts,
+        },
+        entities: r.entities.map(|n| EntityCounts {
+            conflicted: n.conflicted + found.conflicts,
+            ..n
+        }),
+        line_conflicts: Some(line_conflicts),
+        ..r
+    }
 }
 
 /// Whether one side deleted a definition that the other moved, so `merged`,
@@ -2963,7 +3281,7 @@ fn literal_clashes(
 
 /// Line-level merge with the default labels and the given style and size.
 fn line_merge(base: &str, ours: &str, theirs: &str, opts: &line::MergeOptions) -> line::LineMerge {
-    line::merge_lines_with_options(base, ours, theirs, &Labels::default(), opts)
+    git_text::whole_lines(base, ours, theirs, opts)
 }
 
 /// Name of the unit holding everything after the last named entity.
@@ -3159,10 +3477,17 @@ fn units_with_ends(
                         .rposition(|b| !b.is_ascii_whitespace())
                         .is_some_and(|i| bytes[prev.span.start + i] == b'{')
             });
+        // The closer split off the header of a class only one side added.
+        let added_end = split_closer
+            && closers_only
+            && out
+                .last()
+                .is_some_and(|prev| split_ends.contains(family(&prev.name)));
         match out.last_mut() {
             Some(prev)
                 if (!(closers_only || block_closer(text, prev))
                     || ordered_end
+                    || added_end
                     || split_end
                     || open_header)
                     && gap.is_none()
@@ -4956,7 +5281,16 @@ fn merge_units(
                 awaiting = false;
             } else if c.kind != EntityKind::Method {
                 let top_level = c.kind != EntityKind::Interstitial;
-                if awaiting && top_level && !split_end::leads_with_closer(&out.text[len_before..]) {
+                // Top-level code that is no definition is misplaced there
+                // too: `if (x) {...}` in a class parses as a method.
+                let loose = c.name == HEADER
+                    || c.name.starts_with(comments::COMMENT)
+                    || c.name.starts_with(BLOCK_OPEN);
+                let wrote = &out.text[len_before..];
+                if awaiting
+                    && (top_level || (loose && !wrote.trim().is_empty()))
+                    && !split_end::leads_with_closer(wrote)
+                {
                     out.misplaced = true;
                 }
                 let open = |at: Option<usize>, set: &HashSet<usize>| at.map(|i| set.contains(&i));
@@ -5391,8 +5725,14 @@ fn refuse_doubled(
 /// literal (`local_literal`), a case twice in one `switch` (`local_cases`),
 /// a method twice in one Go interface (`go_interface_methods`), a field twice
 /// in one Go struct (`go_struct_fields`) or a name twice in another list
-/// ([`doubled_name`]) where no input does.
+/// ([`doubled_name`]) where no input does, or has an item of a named list
+/// back, twice or lost (`array_fields`).
 fn doubled_entry(lang: Language, texts: [&str; 3], merged: &str) -> bool {
+    repeated_entry(lang, texts, merged) || array_fields::misplaced(lang, texts, merged)
+}
+
+/// [`doubled_entry`] without the items of lists.
+fn repeated_entry(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     local_literal::doubled(lang, texts, merged)
         || local_cases::doubled(lang, texts, merged)
         || go_interface_methods::doubled(lang, texts, merged)
@@ -5410,6 +5750,8 @@ fn doubled_name(lang: Language, texts: [&str; 3], merged: &str) -> bool {
         || doubled_members_ecma::doubled(lang, texts, merged)
         || doubled_bindings_ecma::doubled(lang, texts, merged)
         || doubled_members_java::doubled(lang, texts, merged)
+        || doubled_members_csharp::doubled(lang, texts, merged)
+        || doubled_methods::doubled(lang, texts, merged)
         || doubled_members_python::doubled(lang, texts, merged)
         || doubled_decls_go::doubled(lang, texts, merged)
 }
@@ -5417,10 +5759,19 @@ fn doubled_name(lang: Language, texts: [&str; 3], merged: &str) -> bool {
 /// [`doubled_entry`] for one unit of `kind`. Imports hold no literals and no
 /// `switch`: save the parse.
 fn doubled_key(lang: Language, kind: EntityKind, texts: [&str; 3], merged: &str) -> bool {
+    repeated_key(lang, kind, texts, merged)
+        || (kind != EntityKind::Import && array_fields::misplaced(lang, texts, merged))
+}
+
+/// [`doubled_key`] without the items of lists.
+fn repeated_key(lang: Language, kind: EntityKind, texts: [&str; 3], merged: &str) -> bool {
     kind != EntityKind::Import
-        && (doubled_entry(lang, texts, merged)
+        && (repeated_entry(lang, texts, merged)
             || keyed_list_items::doubled(lang, kind, texts, merged))
 }
+
+/// Whether the clean merge of one unit is wrong, such as [`doubled_key`].
+type UnitCheck = fn(Language, EntityKind, [&str; 3], &str) -> bool;
 
 /// [`unit_merge`] before its result is checked for misplaced list items and
 /// slid insertions.
@@ -5466,7 +5817,11 @@ fn unit_merge_unchecked(
     if let Some(text) = decorators::merge(texts, opts, lang) {
         return (line::LineMerge { text, conflicts: 0 }, None);
     }
-    match reindent::merge(texts, names, opts, lang) {
+    // Not for C#: it would re-indent the text in a verbatim string (`@"..."`).
+    let reindented = (lang.name() != "csharp")
+        .then(|| reindent::merge(texts, names, opts, lang))
+        .flatten();
+    match reindented {
         Some((text, side)) => (line::LineMerge { text, conflicts: 0 }, Some(side)),
         None => match header::merge(texts, names, lang, kind, opts) {
             Some(text) => (line::LineMerge { text, conflicts: 0 }, None),
@@ -6114,19 +6469,25 @@ fn whole_conflict(
 
 mod header;
 
+mod array_fields;
 mod beside_statement; // bead yonk-cw5k9.2
 mod both_added_statements; // bead yonk-bmcju
 mod comments;
 pub(crate) use comments::COMMENT;
 mod decorators;
 mod deleted_parent; // bead yonk-89pk
+mod detached_comments;
 mod doubled_bindings_ecma; // bead yonk-t1d6n
 mod doubled_decls_go; // bead yonk-t1d6n
 mod doubled_definitions; // bead yonk-cw5k9
+pub(crate) mod doubled_members_csharp;
 mod doubled_members_ecma; // bead yonk-t1d6n
+pub(crate) use doubled_members_ecma::known_member_name;
 mod doubled_members_java; // bead yonk-t1d6n
 mod doubled_members_python; // bead yonk-t1d6n
 mod doubled_members_rust; // bead yonk-t1d6n
+mod doubled_methods;
+pub(crate) mod git_text;
 mod go_interface_methods; // bead yonk-iwa9h
 mod go_list_items; // bead yonk-cw5k9.66
 mod go_map_keys; // bead yonk-ww9aa
@@ -6141,12 +6502,14 @@ mod line_endings; // bead yonk-cw5k9.2
 mod list_append; // bead yonk-slg.24
 mod list_removals; // bead yonk-cw5k9.2
 mod local_cases; // bead yonk-dmeoz
+mod local_cases_csharp;
 mod local_cases_go; // bead yonk-dmeoz
 mod local_cases_java; // bead yonk-dmeoz
 mod local_cases_python; // bead yonk-dmeoz
 mod local_cases_rust; // bead yonk-dmeoz
 mod local_literal; // bead yonk-a1pyn
 mod localized; // bead yonk-pbxqb
+mod lost_using_csharp;
 mod moved;
 mod moved_in_body; // bead yonk-cw5k9.45
 mod name_list_items; // bead yonk-cw5k9.41
@@ -6156,6 +6519,7 @@ mod realigned_literal; // bead yonk-cw5k9.2
 mod reflowed; // bead yonk-cw5k9.2
 mod reindent;
 mod renamed_beside; // bead yonk-cw5k9.43
+mod renamed_member;
 mod same_edit; // bead yonk-cw5k9.2
 mod same_statement; // bead yonk-ba6r
 mod shared_line;
@@ -8899,7 +9263,8 @@ main()
                 theirs: format!("{go}\nfunc c() int {{\n\treturn 3\n}}\n"),
                 strategy: MergeStrategy::Entity,
                 entities: counts(4, 1, 1, 0, 0),
-                line_known: false,
+                // A clean entity merge is compared with git's.
+                line_known: true,
             },
             Case {
                 name: "entity: both edit one function differently",

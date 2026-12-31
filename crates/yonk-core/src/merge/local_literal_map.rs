@@ -9,7 +9,7 @@
 //! `'n'`) are not seen as one key. A pair that isn't a bare array, such as
 //! `['n', 1] as const`, is not read.
 
-use super::{Entry, Role};
+use super::{value, Entry};
 use crate::parse::named_children;
 use tree_sitter::Node;
 
@@ -49,5 +49,5 @@ fn entry<'a>(key: Node, src: &'a str) -> Option<Entry<'a>> {
         "number" => ("map number", text),
         _ => return None,
     };
-    Some((key, Role::Value))
+    Some(value(key))
 }

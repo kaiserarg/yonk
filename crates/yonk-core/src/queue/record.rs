@@ -17,10 +17,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::audit_ref::{lease, RefLog, AUDIT_REF};
-use super::engine::{self, Backend, Build, State, Ticket, Verdict};
+use super::engine::{self, Backend, Blamed, Build, Ended, State, Ticket, Verdict, Waiting};
 use super::error::{bail, Context};
-use super::git::{Check, Git, GitBackend};
+use super::git::{head_name, Check, Git, GitBackend};
+use super::pause::Gate;
 use super::policy::{Applied, GitQueue, REFUSED};
+use super::verify::NOT_CONFIRMED;
 use super::{state, Error, Result};
 use crate::audit::{AuditLog, CheckRun, CheckStatus, Entry, EventKind};
 use crate::failure::Report;
@@ -172,9 +174,13 @@ impl Record {
         strict: bool,
     ) -> Result<()> {
         let last = self.notes().last.get(&entry.pr).cloned();
-        // The policy refuses before anything runs on a candidate, and maybe
-        // before it is built: what is noted is from an earlier one.
-        let checks = match last.filter(|_| !reason.starts_with(REFUSED)) {
+        // The policy and the verify command refuse before anything runs on a
+        // candidate, and maybe before it is built: what is noted is from an
+        // earlier one.
+        let refused = [REFUSED, NOT_CONFIRMED]
+            .iter()
+            .any(|r| reason.starts_with(r));
+        let checks = match last.filter(|_| !refused) {
             Some((base, candidate)) => {
                 let ran = backend.strict_check.is_some() && candidate.is_some();
                 let strict = match strict {
@@ -193,7 +199,8 @@ impl Record {
             pr: Some(entry.pr),
             branch: branch_of(&heads, backend, entry.pr, &entry.head),
             target: backend.main.clone(),
-            commit: entry.head.clone(),
+            // The log takes no blank one, and that must not stop the run.
+            commit: head_name(&entry.head),
             files,
             checks,
             policies: self.applied.of(entry.pr),
@@ -407,29 +414,26 @@ impl<B: GitQueue> RecordBackend<B> {
             return Ok(false);
         }
         let commit = log.extend(&loaded, entries)?;
+        let gate = Gate::open(backend, remote, tip, candidate)?;
         let main_lease = format!("--force-with-lease={main}:{tip}");
         let main_spec = format!("{candidate}:{main}");
         let log_lease = lease(&loaded);
         let log_spec = format!("{commit}:{AUDIT_REF}");
-        let pushed = git.run(&[
-            "push",
-            "--quiet",
-            "--atomic",
-            &main_lease,
-            &log_lease,
-            remote,
-            &main_spec,
-            &log_spec,
-        ]);
+        let mut args = vec!["push", "--quiet", "--atomic", &main_lease, &log_lease];
+        args.extend(gate.lease());
+        args.extend([remote, &main_spec, &log_spec]);
+        args.extend(gate.spec());
+        let pushed = git.run(&args);
         match pushed {
             Ok(_) => {
                 log.saw(&commit);
                 git.run(&["update-ref", GitBackend::TRACK, candidate])?;
                 Ok(true)
             }
-            // Refused because one of the two moved, or a real failure?
+            // Refused because one of them moved, or a real failure? After a
+            // pause that came meanwhile, the caller reads the queue again.
             Err(e) => {
-                let moved = log.current()? != loaded.commit;
+                let moved = log.current()? != loaded.commit || gate.moved(git, remote)?;
                 if moved || self.inner.tip()? != tip {
                     return Ok(false);
                 }
@@ -523,6 +527,20 @@ impl<B: GitQueue> Backend for RecordBackend<B> {
         self.inner.explain_build(tip, entry, build)
     }
 
+    fn blame(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&engine::Entry],
+        timeout: Option<Duration>,
+    ) -> Result<Vec<Blamed>> {
+        self.inner.blame(tip, candidate, batch, timeout)
+    }
+
+    fn waiting(&self) -> Vec<Waiting> {
+        self.inner.waiting()
+    }
+
     fn parallel_limit(&self) -> usize {
         self.inner.parallel_limit()
     }
@@ -541,18 +559,20 @@ impl<B: GitQueue> Backend for RecordBackend<B> {
         Ok(ticket)
     }
 
-    fn next_result(&mut self) -> Result<(Ticket, Verdict, Option<Report>)> {
-        let result = self.inner.next_result()?;
-        let took = self.git_backend().slots.took(result.0);
+    fn next_result(&mut self) -> Result<Ended> {
+        let (ticket, tested) = self.inner.next_result()?;
+        let took = self.git_backend().slots.took(ticket);
         let mut notes = self.record.notes();
-        if let Some((candidate, started)) = notes.started.remove(&result.0) {
+        let started = notes.started.remove(&ticket);
+        // A run that could not test has no result to note.
+        if let (Some((candidate, started)), Ok((verdict, _))) = (started, &tested) {
             // It may have ended a while ago.
             let took = took.unwrap_or_else(|| started.elapsed());
-            let run = check_run(TESTS, status(&result.1), Some(took));
+            let run = check_run(TESTS, status(verdict), Some(took));
             notes.runs.entry(candidate).or_default().push(run);
         }
         drop(notes);
-        Ok(result)
+        Ok((ticket, tested))
     }
 
     fn cancel(&mut self, ticket: Ticket) -> Result<()> {

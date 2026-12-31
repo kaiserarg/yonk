@@ -457,6 +457,22 @@ fn policy_of_the_base_commit_denies() {
 }
 
 #[test]
+fn a_denied_submodule_bump_fails_the_policy_step() {
+    const DENY: &str = r#"{"rules":[{"name":"no-vendor","effect":"deny","paths":["vendor/"]}]}"#;
+    let f = Fixture::new(&pipeline(&[POLICY]));
+    f.write(".yonk/policy.json", DENY);
+    f.commit("policy");
+    f.feature(&[("notes.txt", "x\n")]);
+    let link = format!("160000,{},vendor/lib", "1".repeat(40));
+    f.git(&["update-index", "--add", "--cacheinfo", &link]);
+    f.git(&["commit", "-q", "-m", "submodule"]);
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 1, "{report}");
+    let detail = detail(&report, 0);
+    assert!(detail.contains("no-vendor") && detail.contains("vendor/lib"), "{report}");
+}
+
+#[test]
 fn a_missing_or_malformed_policy_fails_when_required() {
     let cases: [(Option<&str>, &str); 2] = [(None, "failed"), (Some("{nope"), "errored")];
     for (rules, status) in cases {

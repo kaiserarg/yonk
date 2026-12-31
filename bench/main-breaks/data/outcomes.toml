@@ -47,12 +47,9 @@ why = "names both files that import the deleted hook"
 
 [[break]]
 candidate = "5104754018966296247a85cd4116e35dbe02aec9"
-flagged = false
+flagged = true
 conflict = false
-why = "a string in an indexed access type is read as a use now, but not when the type is imported through an index file that passes it on under a new name (platformComponents from api-types), as here"
-catchable = true
-catchable_why = "a string in a TypeScript indexed access type can only name a member; report it when the member is gone from every file and the other side added the lookup"
-bead = "yonk-z9wn5.15"
+why = "names the lookup by the old name in the added test; the index file that passes the type on under a new name is in neither change, and is read from the merged tree"
 
 [[break]]
 candidate = "f233b5d7c869faf0b89b6af334e28b04fd9a47f5"
@@ -100,9 +97,11 @@ why = "names the lost embedded sync.Mutex and the added calls of Lock and Unlock
 
 [[break]]
 candidate = "07a9611f4b814f5f267d33f76f71758f559c1365"
-flagged = true
+flagged = false
 conflict = false
-why = "names the old field at all four added uses. The field itself is in a dependency; the check sees the rename because the same change renamed a field of that name in this repo's own config"
+why = "the field was renamed in a dependency, whose code is not in the merge. It was flagged before only because the same change renamed a field of that name in another struct of this repo; the check no longer takes one for the other"
+catchable = false
+catchable_why = "needs the code of an outside package"
 
 [[break]]
 candidate = "62fa02ae00529049c623b90d807c818b9b5acc59"

@@ -73,13 +73,21 @@
 //! `package.json` or `tsconfig.json`. Not reported are a union of keys
 //! (`T['a' | 'b']`), a generic root (`T<X>['b']`), a qualified one
 //! (`ns.T['b']`), default and namespace imports, a relative import of a barrel
-//! file, a chain of barrels, and an unseen barrel that keeps the name `T` or
-//! renames it in any other way.
+//! file of the merge, a chain of barrels of the merge, and an unseen barrel
+//! that keeps the name `T` or renames it in any other way. The barrels that the
+//! merge did not change are followed from a relative import or a `tsconfig.json`
+//! path if the merged tree can be read ([`Follower`]): then nothing is guessed.
+//!
+//! Generated types can be larger than [`MAX_FILE_BYTES`], and no other check
+//! reads such a file. Up to [`MAX_TYPES_BYTES`], `T` may be in it
+//! ([`Context::large`]), if the merge has an added lookup of a key that the
+//! file named in base and no longer names.
 
+use super::through_ecma::{export, Export, Follower};
 use super::{
-    mentions, node_field, parse_with_tree, plain_string, unwrapped, uses_ts, walk, FileAnalysis,
-    FileVersions, Finding, FindingKind, MergeSide, RepoFiles, TreeRef, BASE, MAX_FILE_BYTES,
-    MERGED,
+    mentions, node_field, parse_with_tree, plain_string, unwrapped, uses_ts, walk, Context,
+    FileAnalysis, FileVersions, Finding, FindingKind, MergeSide, RepoFiles, TreeRef, BASE,
+    MAX_FILE_BYTES, MERGED,
 };
 use crate::Language;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -196,9 +204,14 @@ impl<'f> File<'f, '_> {
 }
 
 /// Run this check over the analyzed files (see [`super::run`]).
-pub(super) fn run(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+pub(super) fn run<'a>(
+    files: &[FileAnalysis<'a>],
+    opaque: &[&str],
+    context: &Context<'a>,
+    out: &mut Vec<Finding>,
+) {
     const_keys(files, opaque, out);
-    type_members(files, opaque, out);
+    type_members(files, opaque, context, out);
 }
 
 /// Uses of a key that a constant object lost.
@@ -1437,7 +1450,7 @@ pub(super) fn resolves_to(
 /// The paths, without extension, of the files the relative import `source` in
 /// the file at `importer` can name: the file itself or the `index` of a
 /// directory. `None` for a package or a path alias.
-fn stems(importer: &str, source: &str) -> Option<Vec<String>> {
+pub(super) fn stems(importer: &str, source: &str) -> Option<Vec<String>> {
     if !(matches!(source, "." | "..") || source.starts_with("./") || source.starts_with("../")) {
         return None;
     }
@@ -1521,7 +1534,7 @@ struct Use<'a> {
 
 /// What a type name refers to in a file.
 #[derive(Clone, Copy)]
-enum Binding<'a> {
+pub(super) enum Binding<'a> {
     /// A top-level interface or type alias of the file.
     Here,
     /// `import { imported as name } from 'source'`.
@@ -1541,8 +1554,16 @@ fn has_types(lang: Language) -> bool {
     matches!(lang, Language::TypeScript | Language::Tsx)
 }
 
+/// The most bytes of a file with types that only this check reads.
+const MAX_TYPES_BYTES: usize = 4 * 1024 * 1024;
+
 /// Lookups of a member that an interface or a type alias lost.
-fn type_members(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>) {
+fn type_members<'a>(
+    files: &[FileAnalysis<'a>],
+    opaque: &[&str],
+    context: &Context<'a>,
+    out: &mut Vec<Finding>,
+) {
     // Each file's lookups in the merge, if some side doesn't have that text.
     let mut merged: Vec<(usize, Vec<Lookup>)> = Vec::new();
     for (i, f) in files.iter().enumerate() {
@@ -1561,6 +1582,23 @@ fn type_members(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>)
     if merged.is_empty() {
         return;
     }
+    let large: Vec<FileAnalysis> = context
+        .large
+        .iter()
+        .filter(|f| may_have_lost(f, &merged))
+        .filter_map(types_only)
+        .collect();
+    // Without the merged texts of the files that are read here after all.
+    let opaque: Vec<&str> = opaque
+        .iter()
+        .filter(|t| !large.iter().any(|f| std::ptr::eq(f.src[MERGED], **t)))
+        .copied()
+        .collect();
+    let files: Vec<&FileAnalysis> = files.iter().chain(&large).collect();
+    let (files, opaque) = (&files[..], &opaque[..]);
+    let follower = context
+        .repo
+        .map(|repo| Follower::new(files, &context.changed, repo));
     for side in [MergeSide::Ours, MergeSide::Theirs] {
         let (x, y) = (side.version(), side.other().version());
         let wanted: BTreeSet<&[&str]> = merged
@@ -1600,7 +1638,10 @@ fn type_members(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>)
 
         let mut uses: Vec<Use> = Vec::new();
         for (i, found) in &merged {
-            uses.extend(lost_uses(files, *i, y, found, &lost, opaque).unwrap_or_default());
+            uses.extend(
+                lost_uses(files, *i, y, found, &lost, opaque, follower.as_ref())
+                    .unwrap_or_default(),
+            );
         }
         for f in files.iter().filter(|f| has_types(f.lang)) {
             drop_declared(f, &mut uses);
@@ -1623,6 +1664,51 @@ fn type_members(files: &[FileAnalysis], opaque: &[&str], out: &mut Vec<Finding>)
             }
         }
     }
+}
+
+fn versions<'a>(f: &FileVersions<'a>) -> [&'a str; 4] {
+    [f.base, f.ours, f.theirs, f.merged]
+}
+
+/// Whether a type in the large file `f` may have lost a member that one of the
+/// lookups `found` names: a cheap test before it is parsed.
+fn may_have_lost(f: &FileVersions, found: &[(usize, Vec<Lookup>)]) -> bool {
+    let keys: HashSet<&str> = found
+        .iter()
+        .flat_map(|(_, found)| found)
+        .filter_map(|l| l.keys.last().copied())
+        .collect();
+    versions(f).iter().all(|t| t.len() <= MAX_TYPES_BYTES)
+        && keys
+            .iter()
+            .any(|key| mentions(f.base, key) && !mentions(f.merged, key))
+}
+
+/// The analysis of a TypeScript file that the other checks don't read: only its
+/// texts and trees are known. `None` if a version has a syntax error.
+fn types_only<'a>(f: &FileVersions<'a>) -> Option<FileAnalysis<'a>> {
+    let lang = Language::from_path(Path::new(f.path)).filter(|l| has_types(*l))?;
+    let src = versions(f);
+    for (v, text) in src.iter().enumerate() {
+        // One tree at a time: each takes many times its text.
+        if !src[..v].contains(text) {
+            parse_with_tree(lang, text).ok()?;
+        }
+    }
+    Some(FileAnalysis {
+        path: Some(f.path),
+        lang,
+        src,
+        entities: Default::default(),
+        defs: Default::default(),
+        simple: Default::default(),
+        refs: Default::default(),
+        words: Default::default(),
+        trees: Default::default(),
+        reparse: true,
+        errors: [false; 4],
+        csharp: Default::default(),
+    })
 }
 
 /// The lookups in version `v` of `f`; `None` if it can't be read.
@@ -1728,7 +1814,7 @@ fn is_ignored(before: &str) -> bool {
 /// The members at the paths `wanted` that `side` removed from the top-level
 /// declarations of `files[home]`, and that the merge lacks as well.
 fn lost_members<'a>(
-    files: &[FileAnalysis<'a>],
+    files: &[&FileAnalysis<'a>],
     home: usize,
     side: MergeSide,
     wanted: &BTreeSet<&[&'a str]>,
@@ -1822,12 +1908,13 @@ fn lost_members<'a>(
 /// Those of `found`, the lookups in the merge's `files[user]`, that are of one
 /// of the `lost` members and that version `y` has too.
 fn lost_uses<'u, 'a: 'u>(
-    files: &[FileAnalysis<'a>],
+    files: &[&FileAnalysis<'a>],
     user: usize,
     y: usize,
     found: &'u [Lookup<'a>],
     lost: &[LostMember<'a>],
     opaque: &[&str],
+    follower: Option<&Follower>,
 ) -> Option<Vec<Use<'u>>> {
     let f = files.get(user)?;
     let mut homes: HashMap<&[&str], Vec<&LostMember>> = HashMap::new();
@@ -1867,11 +1954,27 @@ fn lost_uses<'u, 'a: 'u>(
             names.push(imported);
             if source.starts_with('.') {
                 target = only_target(files, f.path, source);
-                if target.is_none() {
+                if target.is_none() && follower.is_none() {
                     continue;
                 }
             }
         }
+        // Where the merged tree says that the import leads, by the home and the
+        // name there; asked once, and only if nothing else knows.
+        let mut led: Option<Option<(usize, String)>> = None;
+        let mut led_to = |l: &LostMember| {
+            let Binding::Import { imported, source } = binding else {
+                return false;
+            };
+            let found = led.get_or_insert_with(|| {
+                let is_home = |home: usize, name: &str| {
+                    lost.iter()
+                        .any(|l| l.exported && l.home == home && l.name == name)
+                };
+                follower?.follow(f.path?, (imported, source), &is_home)
+            });
+            matches!(found, Some((home, name)) if *home == l.home && name == l.name)
+        };
         // Whether a package or alias import is the type of a file: the same for
         // all its members.
         let mut leads: HashMap<(usize, &str), bool> = HashMap::new();
@@ -1885,14 +1988,16 @@ fn lost_uses<'u, 'a: 'u>(
                     Binding::Import { imported, .. } if target.is_some() => {
                         l.exported && target == Some(l.home) && l.name == imported
                     }
+                    Binding::Import { source, .. } if source.starts_with('.') => led_to(l),
                     Binding::Import { imported, source } => {
-                        l.exported
-                            && keys.len() >= 2
+                        keys.len() >= 2
+                            && l.exported
                             && imported != "default"
                             && *leads.entry((l.home, l.name)).or_insert_with(|| {
                                 leads_to(files, f.path, (imported, source), l, opaque)
                                     .unwrap_or(false)
                             })
+                            || led_to(l)
                     }
                 });
             if let Some(home) = home {
@@ -1913,7 +2018,7 @@ fn lost_uses<'u, 'a: 'u>(
 
 /// The one file of the merge that the relative import `source` in the file at
 /// `importer` names.
-fn only_target(files: &[FileAnalysis], importer: Option<&str>, source: &str) -> Option<usize> {
+fn only_target(files: &[&FileAnalysis], importer: Option<&str>, source: &str) -> Option<usize> {
     let mut found = files.iter().enumerate().filter(|(_, g)| {
         let path = g.path.map(without_d);
         uses_ts(g.lang) && resolves_to(importer, source, path.as_deref()) == Some(true)
@@ -2094,7 +2199,7 @@ fn entries<'t, 'a>(body: Node<'t>, src: &'a str) -> Option<Entries<'t, 'a>> {
 /// What the type `name` is in a file; `None` if nothing there binds it, more
 /// than one thing does (a type parameter may shadow it), or something else
 /// than [`Binding`] has.
-fn binding<'a>(tree: &Tree, src: &'a str, name: &str) -> Option<Binding<'a>> {
+pub(super) fn binding<'a>(tree: &Tree, src: &'a str, name: &str) -> Option<Binding<'a>> {
     let mut count = 0;
     let mut sole = None;
     walk(tree, |node| {
@@ -2167,7 +2272,7 @@ const WORKSPACES: [&str; 5] = ["apps", "packages", "libs", "examples", "projects
 /// file at `importer`, is the type that lost the member, as far as the paths,
 /// the names and the barrels of the merge can tell.
 fn leads_to(
-    files: &[FileAnalysis],
+    files: &[&FileAnalysis],
     importer: Option<&str>,
     (imported, source): (&str, &str),
     lost: &LostMember,
@@ -2233,7 +2338,7 @@ fn leads_to(
 
 /// Whether no file of the merge but `files[home]` is what an import of the
 /// path `target` can name.
-fn is_only_file(files: &[FileAnalysis], target: &str, home: usize) -> bool {
+fn is_only_file(files: &[&FileAnalysis], target: &str, home: usize) -> bool {
     !files.iter().enumerate().any(|(i, f)| {
         i != home
             && f.path
@@ -2246,7 +2351,7 @@ fn is_only_file(files: &[FileAnalysis], target: &str, home: usize) -> bool {
 /// file called `file` as `imported`. If the merge has the barrel, it must say
 /// so; if not, only a name that joins both is proof.
 fn barrels_lead(
-    files: &[FileAnalysis],
+    files: &[&FileAnalysis],
     folder: &str,
     imported: &str,
     file: &str,
@@ -2296,7 +2401,7 @@ enum Leads {
 /// What the merge's `barrel` exports as `imported`. Other barrels it
 /// re-exports from are not followed.
 fn barrel_leads(
-    files: &[FileAnalysis],
+    files: &[&FileAnalysis],
     barrel: &FileAnalysis,
     imported: &str,
     lost: &LostMember,
@@ -2306,74 +2411,19 @@ fn barrel_leads(
         return Leads::Elsewhere;
     };
     let is_home = |source: &str| only_target(files, barrel.path, source) == Some(lost.home);
-    // `export { "a" as "b" }` is allowed.
-    let named =
-        |node: Node, field: &str| node_field(node, field, src).map(|n| n.trim_matches(['"', '\'']));
-    let mut explicit = false;
-    let mut stars = Vec::new();
-    let root = tree.root_node();
-    let mut c = root.walk();
-    for statement in root.named_children(&mut c) {
-        if statement.kind() != "export_statement" {
-            // A declaration file may export it without saying so.
-            if declares(statement, src, imported) {
-                return Leads::Elsewhere;
-            }
-            continue;
-        }
-        let source = statement
-            .child_by_field_name("source")
-            .map(|s| plain_string(s, src).unwrap_or_default());
-        let mut c = statement.walk();
-        for part in statement.children(&mut c) {
-            match part.kind() {
-                "*" => stars.extend(source),
-                "namespace_export" => {
-                    let name = part.named_child(0).and_then(|n| src.get(n.byte_range()));
-                    if name.map(|n| n.trim_matches(['"', '\''])) == Some(imported) {
-                        return Leads::Elsewhere;
-                    }
-                }
-                "export_clause" => {
-                    let mut c = part.walk();
-                    for spec in part.named_children(&mut c) {
-                        let name = named(spec, "name");
-                        if named(spec, "alias").or(name) != Some(imported) {
-                            continue;
-                        }
-                        let from = match (source, name) {
-                            (Some(source), Some(name)) => Some((name, source)),
-                            (None, Some(name)) => match binding(&tree, src, name) {
-                                Some(Binding::Import { imported, source }) => {
-                                    Some((imported, source))
-                                }
-                                _ => None,
-                            },
-                            _ => None,
-                        };
-                        if !from.is_some_and(|(name, source)| name == lost.name && is_home(source))
-                        {
-                            return Leads::Elsewhere;
-                        }
-                        explicit = true;
-                    }
-                }
-                _ if declares(part, src, imported) => return Leads::Elsewhere,
-                _ => {}
-            }
-        }
-    }
-    let star_is_home = || matches!(stars[..], [source] if is_home(source));
-    if explicit || imported == lost.name && star_is_home() {
-        Leads::Home
-    } else {
-        Leads::Unknown
+    match export(&tree, src, imported) {
+        Export::From { name, source } if name == lost.name && is_home(source) => Leads::Home,
+        Export::Unclear | Export::From { .. } => Leads::Elsewhere,
+        Export::Stars(stars) => match stars[..] {
+            [source] if imported == lost.name && is_home(source) => Leads::Home,
+            _ => Leads::Unknown,
+        },
     }
 }
 
 /// Whether the statement or declaration `node` declares `name`, as a type or
 /// as anything else.
-fn declares(mut node: Node, src: &str, name: &str) -> bool {
+pub(super) fn declares(mut node: Node, src: &str, name: &str) -> bool {
     // `declare ..`, and `namespace N {}`, which is an expression.
     while matches!(node.kind(), "ambient_declaration" | "expression_statement") {
         let mut c = node.walk();

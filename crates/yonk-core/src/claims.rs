@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::file_lock::{Lock, LockError};
+use crate::parse::same_name;
 
 /// Default claim lifetime: two hours.
 pub const DEFAULT_TTL_SECS: u64 = 2 * 60 * 60;
@@ -80,11 +81,12 @@ impl Target {
     }
 
     /// True when two targets cover some common code: the paths match and
-    /// either symbol is unset or both symbols match.
+    /// either symbol is unset or both symbols match, in any spelling of a
+    /// member's name (`C.'k'` and `C.k`).
     pub fn overlaps(&self, other: &Target) -> bool {
         self.path == other.path
             && match (&self.symbol, &other.symbol) {
-                (Some(a), Some(b)) => a == b,
+                (Some(a), Some(b)) => same_name(&self.path, a, b),
                 _ => true,
             }
     }
@@ -225,7 +227,7 @@ impl Claim {
     fn overlaps(&self, t: &Target) -> bool {
         self.path == t.path
             && match (&self.symbol, &t.symbol) {
-                (Some(a), Some(b)) => a == b,
+                (Some(a), Some(b)) => same_name(&self.path, a, b),
                 _ => true,
             }
     }
@@ -534,10 +536,27 @@ mod tests {
             ("a.rs", "b.rs", false),
             ("a.rs::f", "b.rs::f", false),
             ("./a.rs::f", "a.rs::f", true),
+            // One member, as its key and as the source or an older board has it.
+            ("a.ts::C.k", "a.ts::C.'k'", true),
+            ("a.ts::C[\"k\"]", "a.ts::C.'k'", true),
+            ("a.ts::C.\"a-b\"", "a.ts::C.'a-b'", true),
+            ("a.ts::C.'j'", "a.ts::C.'k'", false),
+            ("a.ts::C.k", "b.ts::C.'k'", false),
+            ("a.py::C.k", "a.py::C.'k'", false),
         ];
         for (a, b, want) in cases {
             assert_eq!(t(a).overlaps(&t(b)), want, "{a} vs {b}");
             assert_eq!(t(b).overlaps(&t(a)), want, "{b} vs {a}");
+            let held = Claim {
+                agent: "a1".into(),
+                branch: "b".into(),
+                path: t(a).path,
+                symbol: t(a).symbol,
+                intent: Intent::Replace,
+                created_at: 0,
+                ttl_secs: 1,
+            };
+            assert_eq!(held.clashes(&[t(b)], Intent::Replace), want, "{a} vs {b}");
         }
     }
 

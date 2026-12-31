@@ -21,7 +21,8 @@ use yonk_core::queue::ci_files::CI_FILES;
 use yonk_core::queue::engine::{Event, State, LOG_LIMIT, QUICK_FAILED};
 use yonk_core::queue::git::Git;
 use yonk_core::queue::policy::REFUSED;
-use yonk_core::queue::state::{self, QUEUE_REF};
+use yonk_core::queue::state::{self, FlakyLanding, QUEUE_REF};
+use yonk_core::queue::verify::NOT_CONFIRMED;
 
 use crate::json_out;
 
@@ -30,6 +31,9 @@ use crate::json_out;
 const PAGE: usize = 200;
 /// `yonk ci` queues changes under ids above this one, and may use one again.
 const CI_IDS: u64 = 1_000_000_000;
+/// Flaky tests, and pull requests of each, that the text names.
+const SHOWN_TESTS: usize = 10;
+const SHOWN_PRS: usize = 5;
 /// How [`state::main_message`] marks what a test of main found.
 const MAIN: &str = "Yonk-Main: ";
 
@@ -273,7 +277,8 @@ enum Cause {
     Tests,
     /// It changes the files that say how it is tested (`--ci-changes`).
     CiFiles,
-    /// It could not be tried: already on main, or its head is missing.
+    /// It could not be tried: already on main, its head is missing, or the
+    /// verify command did not confirm it.
     Other,
     Unknown,
     /// Refused by the repository's policy.
@@ -316,7 +321,7 @@ impl Cause {
             Some(Cause::CiFiles)
         } else if conflict().is_some() {
             Some(Cause::Conflict)
-        } else if missing || untried.contains(&reason) {
+        } else if missing || untried.contains(&reason) || reason.starts_with(NOT_CONFIRMED) {
             Some(Cause::Other)
         } else {
             None
@@ -395,6 +400,8 @@ struct Tally {
     waits: BTreeMap<Key, Option<i64>>,
     /// Saves in the period whose events are unknown.
     unmatched: u64,
+    /// Tries in the period that could not test, through no fault of a PR.
+    untested: u64,
 }
 
 impl Tally {
@@ -466,22 +473,149 @@ impl Tally {
         });
     }
 
-    /// How many pull requests landed only after a retry. `at` is the latest
-    /// save.
-    fn after_retry(&self, git: &Git, at: &str) -> Result<u64> {
+    /// The pull requests that landed only after a retry, and their failures.
+    /// `at` is the latest save.
+    fn after_retry(&self, git: &Git, at: &str) -> Result<(u64, Flakes)> {
         let mut found = BTreeSet::new();
+        let mut records = BTreeMap::new();
         let mut at = (!self.landings.is_empty()).then(|| at.to_string());
         while let Some(start) = at.take() {
             // This returns the latest ones only: go on before the oldest, as
             // long as that is in the period.
-            let flaky = state::flaky_landings(git, &start)?;
-            let landings = flaky.iter().map(|(commit, _)| self.landings.get(commit));
-            for landing in landings {
+            for record in state::flaky_records(git, &start)? {
+                let landing = self.landings.get(&record.commit);
                 found.extend(landing.iter().flat_map(|l| &l.prs));
                 at = landing.and_then(|l| l.before.clone());
+                if let Some(landing) = landing {
+                    records.insert(record.commit.clone(), (&landing.prs, record));
+                }
             }
         }
-        Ok(found.len() as u64)
+        Ok((found.len() as u64, Flakes::of(records.into_values())))
+    }
+}
+
+/// A test that failed, and passed on the same commit.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct FlakyTest {
+    name: String,
+    failures: u64,
+    prs: BTreeSet<u64>,
+    last: i64,
+}
+
+/// The failures that passed on a retry.
+#[derive(Debug, Default)]
+struct Flakes {
+    failures: u64,
+    /// Most failures first, then the latest.
+    tests: Vec<FlakyTest>,
+    /// Failures whose report names no test.
+    names_unknown: u64,
+    /// Failing tests that reports counted but did not name.
+    omitted: u64,
+    /// The test time of the first runs that say it; `None` if none does.
+    secs: Option<u64>,
+    time_unknown: u64,
+}
+
+impl Flakes {
+    fn of<'a>(records: impl Iterator<Item = (&'a Vec<Key>, FlakyLanding)>) -> Flakes {
+        let mut out = Flakes::default();
+        let mut tests: BTreeMap<String, FlakyTest> = BTreeMap::new();
+        for (prs, record) in records {
+            out.failures += 1;
+            match record.secs {
+                Some(secs) => out.secs = Some(out.secs.unwrap_or(0).saturating_add(secs)),
+                None => out.time_unknown += 1,
+            }
+            out.omitted = out.omitted.saturating_add(record.tests_omitted);
+            out.names_unknown += u64::from(record.tests.is_empty());
+            // A report may name a test twice: it failed once.
+            for name in record.tests.iter().collect::<BTreeSet<_>>() {
+                let test = tests.entry(name.clone()).or_default();
+                test.failures += 1;
+                test.prs.extend(prs.iter().map(|key| key.0));
+                test.last = test.last.max(record.time);
+            }
+        }
+        out.tests = tests
+            .into_iter()
+            .map(|(name, test)| FlakyTest { name, ..test })
+            .collect();
+        // Stable: equal ones stay in the order of their names.
+        out.tests
+            .sort_by_key(|t| std::cmp::Reverse((t.failures, t.last)));
+        out
+    }
+
+    fn to_json(&self) -> Value {
+        let tests: Vec<Value> = self
+            .tests
+            .iter()
+            .map(|t| {
+                json!({"name": t.name, "failures": t.failures,
+                       "pull_requests": t.prs, "last": t.last})
+            })
+            .collect();
+        json!({
+            "failures": self.failures,
+            "tests": tests,
+            "names_unknown": self.names_unknown,
+            "tests_omitted": self.omitted,
+            "first_runs": {"seconds": self.secs, "unknown": self.time_unknown},
+        })
+    }
+
+    /// Empty if nothing was flaky. `now` is the end of the period.
+    fn to_text(&self, now: i64) -> String {
+        if self.failures == 0 {
+            return String::new();
+        }
+        let took = match (self.secs, self.time_unknown) {
+            (None, _) => "unknown".to_string(),
+            (Some(secs), 0) => duration(secs.try_into().unwrap_or(i64::MAX)),
+            (Some(secs), n) => format!(
+                "at least {} (unknown for {n})",
+                duration(secs.try_into().unwrap_or(i64::MAX))
+            ),
+        };
+        let mut out = format!(
+            "flaky tests: {} passed on a retry; test time of the first runs: {took}\n",
+            count(self.failures, "failure", "failures")
+        );
+        for test in self.tests.iter().take(SHOWN_TESTS) {
+            let mut prs: Vec<String> = test.prs.iter().map(|pr| format!("#{pr}")).collect();
+            if prs.len() > SHOWN_PRS {
+                let more = prs.len() - SHOWN_PRS;
+                prs.truncate(SHOWN_PRS);
+                prs.push(format!("{more} more"));
+            }
+            out.push_str(&format!(
+                "  {:>3}x  {}  ({}; last {} ago)\n",
+                test.failures,
+                test.name.replace(char::is_control, "?"),
+                prs.join(", "),
+                duration(now.saturating_sub(test.last))
+            ));
+        }
+        if self.tests.len() > SHOWN_TESTS {
+            let more = self.tests.len() - SHOWN_TESTS;
+            out.push_str(&format!("  {more} more tests: see --json\n"));
+        }
+        if self.names_unknown > 0 {
+            out.push_str(&format!(
+                "  {:>3}x  test names unknown\n",
+                self.names_unknown
+            ));
+        }
+        if self.omitted > 0 {
+            out.push_str(&format!(
+                "  {} failing tests were not named in their reports\n",
+                self.omitted
+            ));
+        }
+        out
     }
 }
 
@@ -618,6 +752,7 @@ fn collect(
         if in_period {
             let mark = main_mark(&save.message);
             tally.marks.extend(mark.map(|mark| (save.time, mark)));
+            tally.untested += u64::from(state::outage_in(&save.message).is_some());
         } else if before.is_none() {
             before = Some((save.id.clone(), state.log.clone()));
         }
@@ -700,18 +835,25 @@ fn collect(
         ));
     }
     let prs: BTreeSet<&Key> = tally.landings.values().flat_map(|l| &l.prs).collect();
+    let (after_retry, flaky) = match tally.batches {
+        0 => (None, Flakes::default()),
+        _ => {
+            let (n, flaky) = tally.after_retry(git, at)?;
+            (Some(n), flaky)
+        }
+    };
     Ok(Report {
         history: Some(history),
         landed: prs.len() as u64,
         batches: tally.batches,
-        after_retry: match tally.batches {
-            0 => None,
-            _ => Some(tally.after_retry(git, at)?),
-        },
+        after_retry,
+        flaky,
+        to,
         median: median(&waits),
         longest: waits.last().copied(),
         unknown_waits,
         sent_back: tally.sent_back,
+        untested: tally.untested,
         main_held,
         notes,
     })
@@ -740,7 +882,11 @@ struct Report {
     median: Option<i64>,
     longest: Option<i64>,
     unknown_waits: u64,
+    flaky: Flakes,
+    /// The end of the period.
+    to: i64,
     sent_back: BTreeMap<Cause, u64>,
+    untested: u64,
     main_held: Held,
     notes: Vec<String>,
 }
@@ -772,7 +918,9 @@ impl Report {
                 "batches": self.batches,
                 "after_retry": self.after_retry,
             },
+            "flaky": self.flaky.to_json(),
             "sent_back": sent_back,
+            "could_not_test": self.untested,
             "main_held": {
                 "seconds": self.main_held.secs,
                 "at_least": self.main_held.at_least,
@@ -808,6 +956,10 @@ impl Report {
             .filter(|(cause, _, n)| *cause < Cause::CiFiles || *n > 0)
             .collect();
         rows.extend(causes.iter().map(|(_, row, n)| (&**row, n.to_string())));
+        // Rare, and nobody's failure.
+        if self.untested > 0 {
+            rows.push(("tries without CI", self.untested.to_string()));
+        }
         let held = duration(self.main_held.secs);
         let held = match self.main_held.at_least {
             true => format!("at least {held}"),
@@ -821,6 +973,7 @@ impl Report {
         for (name, value) in rows {
             out.push_str(&format!("  {name:<27}{value}\n"));
         }
+        out.push_str(&self.flaky.to_text(self.to));
         for note in &self.notes {
             out.push_str(&format!("note: {note}\n"));
         }
@@ -854,13 +1007,59 @@ fn duration(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use yonk_core::queue::engine::BrokenMain;
+    use yonk_core::queue::engine::{BrokenMain, Flaky};
+
+    fn flaky(reason: &str, tests: &[&str]) -> Flaky {
+        Flaky {
+            pr: 1,
+            reason: reason.into(),
+            tests: tests.iter().map(|t| t.to_string()).collect(),
+            tests_omitted: 0,
+            secs: Some(1),
+        }
+    }
 
     fn sent_back(n: usize) -> Event {
         Event::Ejected {
             pr: n as u64,
             reason: "tests failed (exit status: 1)".into(),
         }
+    }
+
+    #[test]
+    fn a_message_keeps_the_first_run_and_at_most_twenty_names() {
+        let names: Vec<String> = (0..25).map(|i| format!("t{i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut first = flaky("tests\nfailed", &names);
+        first.tests_omitted = 2;
+        let message = state::flaky_message("abc", &first);
+        // The first line an older yonk reads is as it was.
+        let old = message.lines().find(|l| l.starts_with("Yonk-Flaky: "));
+        assert_eq!(old, Some("Yonk-Flaky: abc tests failed"));
+        let kept = message.matches("\"t").count() - message.matches("\"tests\"").count();
+        assert_eq!(kept, state::FLAKY_TEST_LIMIT, "{message}");
+        assert!(message.contains("\"omitted\":7"), "{message}");
+    }
+
+    #[test]
+    fn flaky_tests_are_sorted_and_the_text_names_ten() {
+        let prs = vec![key(3, "c")];
+        let record = |i: u64, tests: &[String]| FlakyLanding {
+            commit: format!("c{i}"),
+            time: i64::try_from(i).unwrap(),
+            tests: tests.to_vec(),
+            ..FlakyLanding::default()
+        };
+        let many: Vec<String> = (0..12).map(|i| format!("t{i:02}")).collect();
+        let records = [record(1, &many), record(2, &many[11..])];
+        let flakes = Flakes::of(records.into_iter().map(|r| (&prs, r)));
+        assert_eq!(flakes.tests[0].name, "t11");
+        assert_eq!(flakes.tests[0].failures, 2);
+        assert_eq!(flakes.to_json()["tests"].as_array().unwrap().len(), 12);
+        let text = flakes.to_text(100);
+        assert!(text.contains("  2 more tests: see --json\n"), "{text}");
+        assert!(!text.contains("t10"), "{text}");
+        assert!(text.contains("of the first runs: unknown"), "{text}");
     }
 
     #[test]
@@ -916,6 +1115,10 @@ mod tests {
             ("already on main", Some(Cause::Other)),
             ("no common history with main", Some(Cause::Other)),
             ("head 0123abcd not found", Some(Cause::Other)),
+            (
+                "not confirmed: the pull request is not open",
+                Some(Cause::Other),
+            ),
             ("PR # conflicts with main", None),
             ("policy: a.py: denied by rule r", Some(Cause::Policy)),
             ("flaked", None),
@@ -939,7 +1142,11 @@ mod tests {
         assert_eq!(broken, Some(Mark::Broken("abc".into())));
         let passed = main_mark(&state::main_message("abc", None));
         assert_eq!(passed, Some(Mark::Passed("abc".into())));
-        for other in ["run", "enqueue #1", &state::flaky_message("abc", "ok")] {
+        for other in [
+            "run",
+            "enqueue #1",
+            &state::flaky_message("abc", &flaky("ok", &[])),
+        ] {
             assert_eq!(main_mark(other), None, "{other}");
         }
     }

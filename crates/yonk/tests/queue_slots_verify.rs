@@ -110,7 +110,8 @@ exit 1
         backend.start_test(&base, head, &[&batch], None).unwrap();
     }
     for _ in 0..2 {
-        let (_, verdict, report) = backend.next_result().unwrap();
+        let (_, tested) = backend.next_result().unwrap();
+        let (verdict, report) = tested.unwrap();
         assert_eq!(verdict, Verdict::Pass, "{report:?}");
     }
     // Each run selected the test of its own change.

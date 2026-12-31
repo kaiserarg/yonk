@@ -20,7 +20,8 @@
 //! `*Tests.java`, `*TestCase.java`) under `src/test/`. Imports resolve
 //! against every source root found from the files' `package` clauses, so a
 //! test under `src/test/java` sees the classes of `src/main/java` (the
-//! mirror layout), and every file sees its own package without importing it.
+//! mirror layout), and every file sees its own package without importing it,
+//! except that code under `src/main/` does not see classes of `src/test/`.
 //! A fully qualified name used without an import (`com.acme.util.Strings`
 //! in `com.acme.util.Strings.shout(..)` or `new com.acme.geo.Circle(..)`)
 //! binds its class's simple name, as an import of that class would. Such a
@@ -1291,6 +1292,13 @@ pub(super) fn in_test_tree(path: &str) -> bool {
     path.starts_with("src/test/") || path.contains("/src/test/")
 }
 
+/// Whether the Java file `path` may use classes of `src/test/`: all code but
+/// `src/main/`, as other source sets (Gradle's `src/integrationTest/`) are
+/// often given the output of the tests.
+pub(super) fn sees_test_tree(path: &str) -> bool {
+    in_test_tree(path) || !(path.starts_with("src/main/") || path.contains("/src/main/"))
+}
+
 impl LangSupport for Java {
     /// Surefire's default includes, under a `src/test/` tree.
     fn is_test(&self, path: &str) -> bool {
@@ -1390,7 +1398,7 @@ impl LangSupport for Java {
         else {
             return Vec::new();
         };
-        let with_tests = in_test_tree(path);
+        let with_tests = sees_test_tree(path);
         package_files(rel, repo, with_tests)
             .into_iter()
             .filter(|f| f != path)

@@ -16,8 +16,10 @@ use serde_json::json;
 use yonk_core::queue::ci_files::CI_FILES;
 use yonk_core::queue::engine::{Event, State};
 use yonk_core::queue::git::Git;
+use yonk_core::queue::pause::Pause;
 use yonk_core::queue::state;
 
+use super::pause;
 use crate::json_out;
 
 const FIRST_PAUSE: Duration = Duration::from_secs(5);
@@ -58,8 +60,9 @@ enum Outcome {
 }
 
 enum Poll {
-    /// Still in the queue, which holds this many PRs.
-    Queued(usize),
+    /// Still in the queue, which holds this many PRs, and what is said about
+    /// its pause, if it is in one.
+    Queued(usize, Option<Paused>),
     Left(Outcome),
     /// Not queued, and nothing says it ever was.
     Unknown,
@@ -67,12 +70,22 @@ enum Poll {
     NotJoined,
 }
 
+/// The queue is paused.
+struct Paused {
+    pause: Pause,
+    /// For a person: what it means for this PR.
+    line: String,
+}
+
 pub fn run(git: &Git, remote: Option<&str>, args: &WaitArgs) -> Result<ExitCode> {
-    let outcome = wait(git, remote, args)?;
+    let (outcome, paused) = wait(git, remote, args)?;
     if args.json {
-        print_json(args.pr, &outcome);
+        print_json(args.pr, &outcome, paused.as_ref());
     } else {
         print_text(args.pr, &outcome);
+        if let Some(paused) = paused {
+            println!("{}", paused.line);
+        }
     }
     Ok(match outcome {
         Outcome::Landed { .. } => ExitCode::SUCCESS,
@@ -81,7 +94,8 @@ pub fn run(git: &Git, remote: Option<&str>, args: &WaitArgs) -> Result<ExitCode>
     })
 }
 
-fn wait(git: &Git, remote: Option<&str>, args: &WaitArgs) -> Result<Outcome> {
+/// The outcome and, if it is [`Outcome::TimedOut`], the pause the queue is in.
+fn wait(git: &Git, remote: Option<&str>, args: &WaitArgs) -> Result<(Outcome, Option<Paused>)> {
     let pr = args.pr;
     let start = Instant::now();
     // `None` when there is no limit, or one too far away to represent.
@@ -98,6 +112,8 @@ fn wait(git: &Git, remote: Option<&str>, args: &WaitArgs) -> Result<Outcome> {
     let mut pause = FIRST_PAUSE;
     let mut seen = false;
     let mut told_joining = false;
+    // The last thing said about a pause.
+    let mut told_pause: Option<String> = None;
     let mut read = false;
     let mut failures = 0;
     // What ends the current part of the wait: joining, then the outcome.
@@ -117,7 +133,7 @@ fn wait(git: &Git, remote: Option<&str>, args: &WaitArgs) -> Result<Outcome> {
             failures = 0;
         }
         match polled {
-            Ok(Poll::Left(outcome)) => return Ok(outcome),
+            Ok(Poll::Left(outcome)) => return Ok((outcome, None)),
             Ok(Poll::Unknown) => bail!(
                 "#{pr} is not queued, and no recent queue event names it; \
                  run `yonk queue enqueue --pr {pr}` first"
@@ -134,13 +150,21 @@ fn wait(git: &Git, remote: Option<&str>, args: &WaitArgs) -> Result<Outcome> {
                     eprintln!("waiting for #{pr} to join the queue");
                 }
             }
-            Ok(Poll::Queued(_)) if deadline.is_some_and(|d| now >= d) => {
-                return Ok(Outcome::TimedOut)
+            Ok(Poll::Queued(_, paused)) if deadline.is_some_and(|d| now >= d) => {
+                return Ok((Outcome::TimedOut, paused))
             }
-            Ok(Poll::Queued(queued)) => {
+            Ok(Poll::Queued(queued, paused)) => {
                 if !seen {
                     seen = true;
                     eprintln!("waiting for #{pr} ({queued} queued)");
+                }
+                let line = paused.map(|paused| paused.line);
+                if line != told_pause {
+                    match &line {
+                        Some(line) => eprintln!("{line}"),
+                        None => eprintln!("the queue is no longer paused"),
+                    }
+                    told_pause = line;
                 }
             }
             Err(e) => {
@@ -173,8 +197,12 @@ fn poll(
     let stored = state::load(git, remote)?;
     // Queued wins over the log: a landing of the PR's old head may be logged
     // while its new head waits.
-    if is_queued(&stored.state, pr) {
-        return Ok(Poll::Queued(stored.state.entries.len()));
+    if let Some(entry) = stored.state.entries.iter().find(|e| e.pr == pr) {
+        let paused = stored.pause.map(|pause| Paused {
+            line: pause::describe_for(&pause, pr, &entry.head),
+            pause,
+        });
+        return Ok(Poll::Queued(stored.state.entries.len(), paused));
     }
     if !seen {
         match joining {
@@ -266,14 +294,17 @@ fn print_text(pr: u64, outcome: &Outcome) {
     }
 }
 
-fn print_json(pr: u64, outcome: &Outcome) {
+fn print_json(pr: u64, outcome: &Outcome, paused: Option<&Paused>) {
     let (name, commit, reason) = match outcome {
         Outcome::Landed { commit } => ("landed", Some(commit), None),
         Outcome::Ejected { reason } => ("ejected", None, Some(reason)),
         Outcome::Dequeued => ("dequeued", None, None),
         Outcome::TimedOut => ("timeout", None, None),
     };
-    let doc = json!({"pr": pr, "outcome": name, "commit": commit, "reason": reason});
+    let mut doc = json!({"pr": pr, "outcome": name, "commit": commit, "reason": reason});
+    if let Some(paused) = paused {
+        doc["pause"] = pause::to_json(&paused.pause);
+    }
     json_out::print(&json_out::stamp("queue-wait", doc));
 }
 

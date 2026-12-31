@@ -30,7 +30,8 @@
 //! and `@retry(5)`).
 
 use super::{line, line_merge};
-use crate::Language;
+use crate::matching::{EntityChange, Sources};
+use crate::{Entity, Language};
 
 /// The languages whose decorators this merges. Elsewhere (Java
 /// annotations) the order and combination carry more meaning, and the line
@@ -78,6 +79,109 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
     decorators.iter().for_each(|d| out.push_str(d));
     out.push_str(&body.text);
     Some(out)
+}
+
+/// Whether one side deleted a decorator (annotation, attribute) that the
+/// other side's added definition took over: ours adds a method between
+/// `@Test` and `size()`, so `@Test` is now the first line of the new method,
+/// and theirs deletes `@Test`. By units both sides took it off `size()` and
+/// ours' method brings it back, clean; by lines the edits touch. Where both
+/// sides' additions took it over, each keeps what it wrote: not a clash.
+pub(super) fn deleted_and_taken_over(
+    lang: Language,
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources,
+) -> bool {
+    let sources = [src.base, src.ours, src.theirs];
+    let of = |version: usize, index: Option<usize>| -> Option<Vec<&str>> {
+        let span = units[version].get(index?)?.span.clone();
+        Some(leading(sources[version].get(span)?, lang))
+    };
+    // The base unit of each unit of a side; built only when needed.
+    let origins = |version: usize| -> Vec<Option<usize>> {
+        let mut out = vec![None; units[version].len()];
+        for c in changes {
+            let side = if version == 1 { &c.ours } else { &c.theirs };
+            if let Some(slot) = side.index.and_then(|i| out.get_mut(i)) {
+                *slot = c.base;
+            }
+        }
+        out
+    };
+    let mut sides: Option<[Vec<Option<usize>>; 2]> = None;
+    changes.iter().any(|c| {
+        if !c.ours.change.is_changed() || !c.theirs.change.is_changed() {
+            return false;
+        }
+        let (Some(b), Some(o), Some(t)) =
+            (of(0, c.base), of(1, c.ours.index), of(2, c.theirs.index))
+        else {
+            return false;
+        };
+        let mut lost = b;
+        lost.retain(|d| !o.contains(d) && !t.contains(d));
+        if lost.is_empty() {
+            return false;
+        }
+        let sides = sides.get_or_insert_with(|| [origins(1), origins(2)]);
+        // Whether the units a side put right above this one took `d` over:
+        // those it added, or the nearest other one if it moved there.
+        let taken = |version: usize, index: Option<usize>, d: &str| {
+            let above = c.base.and_then(|i| i.checked_sub(1));
+            for i in (0..index.unwrap_or(0)).rev() {
+                let origin = sides[version - 1].get(i).copied().flatten();
+                if origin.is_some() && origin == above {
+                    return false;
+                }
+                let has = |v, i| of(v, i).is_some_and(|all| all.contains(&d));
+                if has(version, Some(i)) && !has(0, origin) {
+                    return true;
+                }
+                if origin.is_some() {
+                    return false;
+                }
+            }
+            false
+        };
+        lost.iter()
+            .any(|d| taken(1, c.ours.index, d) != taken(2, c.theirs.index, d))
+    })
+}
+
+/// The decorators, annotations and attributes above the definition in
+/// `unit`, trimmed, comments between them left out. One that never closes
+/// ends the list.
+fn leading(unit: &str, lang: Language) -> Vec<&str> {
+    let python = lang == Language::Python;
+    let marks = |code: &str| {
+        code.starts_with('@')
+            || (!python && code.starts_with("#["))
+            || (lang.name() == "csharp" && code.starts_with('['))
+    };
+    let mut out = Vec::new();
+    let mut open: Option<(usize, Scan)> = None;
+    let mut at = 0;
+    for l in unit.split_inclusive('\n') {
+        let start = at;
+        at += l.len();
+        let code = l.trim();
+        let (start, mut scan) = match open.take() {
+            Some(open) => open,
+            None if marks(code) => (start, Scan::new(python)),
+            None if code.is_empty() || is_comment(code) => continue,
+            None => break,
+        };
+        if scan.line(l).is_none() {
+            break;
+        }
+        if scan.closed() {
+            out.extend(unit.get(start..at).map(str::trim));
+        } else {
+            open = Some((start, scan));
+        }
+    }
+    out
 }
 
 /// The 3-way merge of a value that only one side may change.

@@ -113,10 +113,10 @@ pub(crate) fn resolve(path: &str, src: &str, name: &str) -> Result<Resolved, Res
         Outline::Unsupported { .. } => return Err(ResolveError::Unsupported(path.to_string())),
     };
     let all = show::flat(&items);
-    let hits = match show::lookup(&all, name) {
+    let hits = match show::lookup(Some(lang), &all, name) {
         Lookup::Found(item) => return Ok(resolved(lang, item, repeats(&all, item))),
         Lookup::Ambiguous(items) => items,
-        Lookup::Missing => first_of_several(&all, name),
+        Lookup::Missing => first_of_several(lang, &all, name),
     };
     match hits[..] {
         [] => Err(ResolveError::Missing {
@@ -172,11 +172,11 @@ fn repeats(all: &[&Item], first: &Item) -> Vec<(String, usize, usize)> {
 
 /// What `f#1` means: what `f` does, but only the first of several. None for
 /// any other name.
-fn first_of_several<'a>(all: &[&'a Item], name: &str) -> Vec<&'a Item> {
+fn first_of_several<'a>(lang: Language, all: &[&'a Item], name: &str) -> Vec<&'a Item> {
     let Some(name) = name.strip_suffix("#1") else {
         return Vec::new();
     };
-    let mut hits = match show::lookup(all, name) {
+    let mut hits = match show::lookup(Some(lang), all, name) {
         Lookup::Found(item) => vec![item],
         Lookup::Ambiguous(items) => items,
         Lookup::Missing => Vec::new(),
@@ -190,7 +190,7 @@ fn resolved(lang: Language, item: &Item, repeats: Vec<(String, usize, usize)>) -
         lang,
         label: item.label,
         name: item.name.clone(),
-        ident: show::last_part(&item.name).to_string(),
+        ident: item.word().to_string(),
         range: item.bytes.clone(),
         start: item.start,
         end: item.end,
@@ -435,7 +435,7 @@ mod property {
 
     fn page() -> impl Strategy<Value = Page> {
         (
-            select(&["ts", "py", "java"][..]),
+            select(&["ts", "py", "java", "cs"][..]),
             prop::bool::weighted(0.3),
             prop::bool::weighted(0.3),
             prop::collection::vec(node(3), 1..6),
@@ -522,8 +522,8 @@ mod property {
             if !n.name.is_ascii() {
                 self.seen.insert("non-ASCII name");
             }
-            // Java has no top-level functions.
-            if n.class || (top && self.ext == "java") {
+            // Java and C# have no top-level functions.
+            if n.class || (top && matches!(self.ext, "java" | "cs")) {
                 self.class(n, depth, &name, bare);
             } else {
                 let kind = if top { "function" } else { "member" };
@@ -550,7 +550,7 @@ mod property {
                 self.seen.insert("doc comment");
             }
             if n.deco && deco {
-                self.put(indent, "@Dec");
+                self.put(indent, if self.ext == "cs" { "[Dec]" } else { "@Dec" });
                 self.seen.insert("decorator");
             }
         }
@@ -576,7 +576,7 @@ mod property {
                     self.put(indent, &format!("def {id}(a{k}):"));
                     self.put(indent + 1, "return 1");
                 }
-                "java" => {
+                "java" | "cs" => {
                     self.put(indent, &format!("int {id}(T{k} a) {{"));
                     self.put(indent + 1, "return 1;");
                     self.put(indent, "}");
@@ -606,7 +606,7 @@ mod property {
             // class nested twice.
             let whole = match self.ext {
                 "ts" => depth >= 1,
-                "java" => depth >= 2,
+                "java" | "cs" => depth >= 2,
                 _ => false,
             };
             self.whole += usize::from(whole);
@@ -904,10 +904,11 @@ mod property {
     #[test]
     fn generator_reaches_every_outcome() {
         // What to see, and in how many of 256 cases at least.
-        const WHAT: [(&str, u32); 17] = [
+        const WHAT: [(&str, u32); 18] = [
             ("ts", 40),
             ("py", 40),
             ("java", 40),
+            ("cs", 40),
             ("nested class", 85),
             ("overload", 80),
             ("decorator", 110),

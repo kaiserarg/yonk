@@ -19,7 +19,7 @@
 //!   imported. If its `Map` is another class, a repeat may conflict.
 //! - A plain `Map` more than [`MAX_AROUND`] syntax nodes deep is not judged.
 
-use super::{Entry, Key, Role, Rules};
+use super::{value, Entry, Key, Rules};
 use crate::parse::named_children;
 use std::collections::HashSet;
 use tree_sitter::Node;
@@ -72,7 +72,7 @@ fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
     Some(
         keys.into_iter()
             .filter(|&(_, plain)| !plain || plain_entry)
-            .map(|(key, _)| (key, Role::Value))
+            .map(|(key, _)| value(key))
             .collect(),
     )
 }

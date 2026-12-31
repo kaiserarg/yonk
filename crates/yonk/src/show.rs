@@ -21,6 +21,8 @@ use anyhow::{anyhow, bail, Result};
 use clap::Args;
 use serde_json::json;
 use yonk_core::checks::identifier_offsets;
+pub(crate) use yonk_core::parse::last_part;
+use yonk_core::parse::member_key;
 use yonk_core::{EntityKind, Language};
 
 use crate::outline::{self, Item, Outline};
@@ -100,7 +102,7 @@ pub(crate) fn show(args: &ShowArgs) -> Result<Shown> {
         Outline::Unparsed { error, .. } => bail!("{path}: {error}, no entities"),
     };
     let all = flat(items);
-    let found = match lookup(&all, name) {
+    let found = match lookup(lang, &all, name) {
         Lookup::Found(item) => item,
         Lookup::Ambiguous(candidates) => {
             let mut out = format!("yonk show: `{name}` is ambiguous in {path}; use one of:\n");
@@ -195,13 +197,34 @@ pub(crate) enum Lookup<'a> {
 /// numbered repeat (`C.f#2`) answers to the name without its number too, so
 /// `f` never silently means the first of an overload set (bead yonk-0qlup);
 /// `C.f`, a full name, still does. A number in the query is never dropped.
-pub(crate) fn lookup<'a>(all: &[&'a Item], name: &str) -> Lookup<'a> {
+/// When nothing matches, a TS/JS member still answers to the other spellings
+/// of its name: `C."k"`, `['k']` and `'k'` find `C.k` ([`member_key`]).
+pub(crate) fn lookup<'a>(lang: Option<Language>, all: &[&'a Item], name: &str) -> Lookup<'a> {
+    let found = lookup_key(all, name);
+    if !matches!(found, Lookup::Missing) {
+        return found;
+    }
+    let Some(key) = lang.and_then(|l| member_key(l, name)) else {
+        return Lookup::Missing;
+    };
+    // Only a member's name can be in quotes, not a function's.
+    let members: Vec<&Item> = all
+        .iter()
+        .copied()
+        .filter(|i| i.kind == EntityKind::Method)
+        .collect();
+    lookup_key(&members, &key)
+}
+
+fn lookup_key<'a>(all: &[&'a Item], name: &str) -> Lookup<'a> {
     let full = |i: &Item| i.name == name || i.display == name;
     let same = |key: &str| key == name || base(key) == name;
+    // C#: `Type.Member` for a type in a block namespace.
+    let plain = |i: &Item| i.cs.as_ref().is_some_and(|c| c.plain == name);
     let last = |i: &Item| same(last_part(&i.name));
     let member =
         |i: &Item| bare_member(&i.name).is_some_and(|(head, last)| same(&head) || same(last));
-    let tiers: [&dyn Fn(&Item) -> bool; 3] = [&full, &last, &member];
+    let tiers: [&dyn Fn(&Item) -> bool; 4] = [&full, &plain, &last, &member];
     let hits: Vec<&Item> = tiers
         .iter()
         .map(|tier| all.iter().copied().filter(|i| tier(i)).collect::<Vec<_>>())
@@ -237,12 +260,6 @@ fn bare_member(name: &str) -> Option<(String, &str)> {
         .find_map(|p| last.strip_prefix(p))?;
     let head = &name[..name.len() - last.len()];
     Some((format!("{head}{bare}"), bare))
-}
-
-/// `Counter.inc` -> `inc`, `if TYPE_CHECKING/foo` -> `foo`.
-pub(crate) fn last_part(name: &str) -> &str {
-    let tail = name.rsplit('/').next().unwrap_or(name);
-    tail.rsplit('.').next().unwrap_or(tail)
 }
 
 /// Up to `n` entity names closest to `query`: names containing it first,
@@ -309,7 +326,7 @@ pub(crate) fn callers(
     target: &Item,
     src: &str,
 ) -> Vec<String> {
-    let word = last_part(&target.name);
+    let word = target.word();
     let call = matches!(target.kind, EntityKind::Function | EntityKind::Method);
     let uses = Uses {
         src,
@@ -326,7 +343,7 @@ pub(crate) fn callers(
             .map_or(item.bytes.end, |m| m.bytes.start);
         let in_target = std::ptr::eq(item, target);
         if !in_target && uses.within(item.bytes.start..own_end) {
-            out.push(item.name.clone());
+            out.push(item.printed().to_string());
         }
         let skip_members = in_target;
         for m in &item.members {
@@ -421,6 +438,7 @@ mod tests {
         let top = "function f(a: string): void;\nfunction f(a: any) {}\n";
         // A `#1` the source spells is part of the name, not a repeat's number.
         let quoted = "class C {\n  \"a#1\"() {}\n}\n";
+        let spelled = "class C {\n  constructor() {}\n  ['constructor']() {}\n  'k'(a: string): void;\n  [\"k\"](a: any) {}\n  get \"g\"() { return 1; }\n  \"x.y\"() {}\n  0x1() {}\n}\nfunction f() {}\n";
         let title = "describe('v1.fix#3', () => {});\n";
         let cases: &[(&str, &str, &str, &[&str])] = &[
             ("a.ts", overloads, "f", &["C.f", "C.f#2"]),
@@ -437,7 +455,43 @@ mod tests {
             ("a.ts", top, "f", &["f"]),
             ("a.ts", top, "f#2", &["f#2"]),
             ("a.ts", quoted, "a", &[]),
-            ("a.ts", quoted, "\"a#1\"", &["C.\"a#1\""]),
+            ("a.ts", quoted, "\"a#1\"", &["C.'a#1'"]),
+            ("a.ts", quoted, "'a#1'", &["C.'a#1'"]),
+            ("a.ts", quoted, "['a#1']", &["C.'a#1'"]),
+            ("a.ts", quoted, "C.\"a#1\"", &["C.'a#1'"]),
+            ("a.ts", quoted, "C[\"a#1\"]", &["C.'a#1'"]),
+            ("a.ts", quoted, "'a'", &[]),
+            ("a.ts", spelled, "k", &["C.k", "C.k#2"]),
+            ("a.ts", spelled, "'k'", &["C.k", "C.k#2"]),
+            ("a.ts", spelled, "\"k\"", &["C.k", "C.k#2"]),
+            ("a.ts", spelled, "['k']", &["C.k", "C.k#2"]),
+            ("a.ts", spelled, "C.k", &["C.k"]),
+            ("a.ts", spelled, "C.'k'", &["C.k"]),
+            ("a.ts", spelled, "C.\"k\"", &["C.k"]),
+            ("a.ts", spelled, "C['k']", &["C.k"]),
+            ("a.ts", spelled, "C.['k']", &["C.k"]),
+            ("a.ts", spelled, "'k'#2", &["C.k#2"]),
+            ("a.ts", spelled, "\"k\"#2", &["C.k#2"]),
+            ("a.ts", spelled, "['k']#2", &["C.k#2"]),
+            ("a.ts", spelled, "C.'k'#2", &["C.k#2"]),
+            ("a.ts", spelled, "C[\"k\"]#2", &["C.k#2"]),
+            ("a.ts", spelled, "'k'#3", &[]),
+            ("a.ts", spelled, "D.'k'", &[]),
+            ("a.ts", spelled, "'g'", &["C.get g"]),
+            ("a.ts", spelled, "C.\"g\"", &["C.get g"]),
+            ("a.ts", spelled, "C.get 'g'", &["C.get g"]),
+            ("a.ts", spelled, "\"x.y\"", &["C.'x.y'"]),
+            ("a.ts", spelled, "'x.y'", &["C.'x.y'"]),
+            ("a.ts", spelled, "C['x.y']", &["C.'x.y'"]),
+            ("a.ts", spelled, "y", &[]),
+            ("a.ts", spelled, "0x1", &["C.1"]),
+            ("a.ts", spelled, "C[1]", &["C.1"]),
+            // The function `f` is not a member, so no name in quotes.
+            ("a.ts", spelled, "'f'", &[]),
+            // A method, not the constructor.
+            ("a.ts", spelled, "['constructor']", &["C.['constructor']"]),
+            ("a.ts", spelled, "C['constructor']", &["C.['constructor']"]),
+            ("a.py", methods, "A.'m'", &[]),
             ("a.test.js", title, "fix", &[]),
             ("a.ts", overloads, "", &[]),
             ("a.ts", overloads, "#", &[]),
@@ -451,7 +505,7 @@ mod tests {
                 panic!("{path}: no entities in {src}");
             };
             let all = flat(&items);
-            let got: Vec<&str> = match lookup(&all, query) {
+            let got: Vec<&str> = match lookup(lang, &all, query) {
                 Lookup::Found(i) => vec![&i.name],
                 Lookup::Ambiguous(hits) => hits.iter().map(|i| i.name.as_str()).collect(),
                 Lookup::Missing => Vec::new(),
@@ -537,6 +591,8 @@ mod property {
         }
     }
 
+    const TS: Option<Language> = Some(Language::TypeScript);
+
     // ---- outlines and queries ----
 
     /// Entity names from small pools, so that they repeat.
@@ -553,6 +609,7 @@ mod property {
             prop_oneof![
                 4 => select(&["x", "inc", "get", "имя"][..]),
                 2 => Just("x#2"),
+                2 => select(&["'a.b'", "'a#1'", "'a-b'#2"][..]),
             ],
         )
             .prop_map(|(owner, prefix, last)| format!("{owner}{prefix}{last}"))
@@ -578,6 +635,7 @@ mod property {
                 display,
                 start: 0,
                 end: 0,
+                cs: None,
                 bytes: 0..0,
                 members: Vec::new(),
             }
@@ -615,6 +673,8 @@ mod property {
         PlainLast,
         BareFull,
         BareLast,
+        Spelled,
+        SpelledFull,
         Delete,
         Insert,
         Replace,
@@ -634,6 +694,8 @@ mod property {
                 Ask::PlainLast => return plain(last).to_string(),
                 Ask::BareFull => return format!("{owner}{bare}"),
                 Ask::BareLast => return bare.to_string(),
+                Ask::Spelled => return spell(bare, at),
+                Ask::SpelledFull => return format!("{owner}{}", spell(bare, at)),
                 Ask::Delete => drop(chars.remove(i)),
                 Ask::Insert => chars.insert(i, 'ж'),
                 Ask::Replace => chars[i] = 'q',
@@ -652,6 +714,8 @@ mod property {
             4 => Just(Ask::PlainLast),
             2 => Just(Ask::BareFull),
             2 => Just(Ask::BareLast),
+            3 => Just(Ask::Spelled),
+            3 => Just(Ask::SpelledFull),
             1 => Just(Ask::Delete),
             1 => Just(Ask::Insert),
             1 => Just(Ask::Replace),
@@ -673,8 +737,58 @@ mod property {
 
     // ---- references ----
 
-    /// `A.B.x` -> (`A.B.`, `x`).
+    /// The names in the pools, as keys and without their quotes.
+    const NAMES: [(&str, &str); 7] = [
+        ("x", "x"),
+        ("inc", "inc"),
+        ("get", "get"),
+        ("имя", "имя"),
+        ("'a.b'", "a.b"),
+        ("'a#1'", "a#1"),
+        ("'a-b'", "a-b"),
+    ];
+
+    /// Every way to write the name `text` that needs no escape.
+    fn spellings(text: &str) -> [String; 4] {
+        [
+            format!("'{text}'"),
+            format!("\"{text}\""),
+            format!("['{text}']"),
+            format!("[\"{text}\"]"),
+        ]
+    }
+
+    /// The last part `last` of a name, in one of its spellings.
+    fn spell(last: &str, at: Index) -> String {
+        let Some((key, text)) = NAMES.iter().find(|(key, _)| last.starts_with(key)) else {
+            return last.to_string();
+        };
+        format!("{}{}", at.get(&spellings(text)), &last[key.len()..])
+    }
+
+    /// `query` with its last name spelled as the key, if it is spelled in
+    /// another way.
+    fn keyed(query: &str) -> Option<String> {
+        ["", "#2"].iter().find_map(|number| {
+            let name = query.strip_suffix(number)?;
+            NAMES.iter().find_map(|(key, text)| {
+                spellings(text).iter().find_map(|s| {
+                    let head = name.strip_suffix(s.as_str())?;
+                    let whole = head.is_empty() || head.ends_with(['.', '/', ' ']);
+                    (whole && s != key).then(|| format!("{head}{key}{number}"))
+                })
+            })
+        })
+    }
+
+    /// `A.B.x` -> (`A.B.`, `x`), `C.'a.b'` -> (`C.`, `'a.b'`).
     fn split(name: &str) -> (&str, &str) {
+        if let Some(at) = name.find("'a.b'") {
+            let start = ["get ", "set ", "field "]
+                .iter()
+                .find(|a| name[..at].ends_with(**a));
+            return name.split_at(at - start.map_or(0, |a| a.len()));
+        }
         name.split_at(name.rfind(['/', '.']).map_or(0, |i| i + 1))
     }
 
@@ -701,13 +815,27 @@ mod property {
         }
     }
 
-    /// `x#2` -> `x`. The pools have no private `#x`.
+    /// `x#2` -> `x`. The pools have no other number, and no private `#x`.
     fn plain(last: &str) -> &str {
-        last.split('#').next().unwrap_or(last)
+        last.strip_suffix("#2").unwrap_or(last)
     }
 
     /// The level reached, and the ids of every item at it.
     fn reference(all: &[&Item], query: &str) -> (Option<usize>, Vec<usize>) {
+        let (best, hits) = by_key(all, query);
+        let Some(key) = keyed(query).filter(|_| best.is_none()) else {
+            return (best, hits);
+        };
+        // Another spelling names a member only.
+        let members: Vec<&Item> = all
+            .iter()
+            .copied()
+            .filter(|i| i.kind == EntityKind::Method)
+            .collect();
+        by_key(&members, &key)
+    }
+
+    fn by_key(all: &[&Item], query: &str) -> (Option<usize>, Vec<usize>) {
         let best = all.iter().filter_map(|i| level(i, query)).min();
         let hits = all
             .iter()
@@ -750,7 +878,7 @@ mod property {
         if display.contains(&query) {
             return 0;
         }
-        levenshtein(&query, &display).min(levenshtein(split(&query).1, split(&display).1))
+        levenshtein(&query, &display).min(levenshtein(last_part(&query), last_part(&display)))
     }
 
     /// The sorted scores of every name `closest` may offer, and how many of
@@ -886,7 +1014,7 @@ mod property {
                 1 => "found",
                 _ => "ambiguous",
             };
-            prop_assert_eq!(outcome(lookup(&all, &query)), (tag, hits));
+            prop_assert_eq!(outcome(lookup(TS, &all, &query)), (tag, hits));
         }
 
         #[test]
@@ -903,7 +1031,7 @@ mod property {
             items.insert(place.index(items.len() + 1), twin);
             let all = flat(&items);
 
-            let (tag, hits) = outcome(lookup(&all, &name));
+            let (tag, hits) = outcome(lookup(TS, &all, &name));
             prop_assert_eq!(tag, "ambiguous");
             prop_assert!(ids.iter().all(|id| hits.contains(id)), "{:?}", hits);
 
@@ -912,7 +1040,7 @@ mod property {
             let (owner, last) = split(&name);
             let bare = bare(last).unwrap_or(last);
             for query in [last.to_string(), bare.to_string(), format!("{owner}{bare}")] {
-                let (tag, hits) = outcome(lookup(&all, &query));
+                let (tag, hits) = outcome(lookup(TS, &all, &query));
                 prop_assert_eq!(hits.contains(&ids[0]), hits.contains(&ids[1]));
                 prop_assert!(tag != "missing", "{}", query);
             }
@@ -960,11 +1088,11 @@ mod property {
             mentions(Some(&query), "x", true);
             if let Outline::Entities { items, .. } = source.outline() {
                 let all = flat(&items);
-                lookup(&all, &query);
+                lookup(TS, &all, &query);
                 closest(&all, &query, n);
                 for item in &all {
                     for name in [&item.name, &item.display] {
-                        let shown = match lookup(&all, name) {
+                        let shown = match lookup(TS, &all, name) {
                             Lookup::Found(i) => std::ptr::eq(i, *item),
                             Lookup::Ambiguous(list) => list.iter().any(|i| std::ptr::eq(*i, *item)),
                             Lookup::Missing => false,
@@ -1012,7 +1140,7 @@ mod property {
                 |((items, query), (word, text), source)| {
                     let all = flat(&items);
                     let (level, _) = reference(&all, &query);
-                    match lookup(&all, &query) {
+                    match lookup(TS, &all, &query) {
                         Lookup::Found(_) => count(level.unwrap(), true),
                         Lookup::Ambiguous(hits) => {
                             count(3, true);

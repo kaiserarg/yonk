@@ -243,6 +243,7 @@ against its schema, and the exact shapes are pinned by snapshot tests in
   "fallback_reason": null,
   "clean": true,
   "conflicts": 0,
+  "git_text_taken": false,
   "findings": [
     {
       "path": "src/a.ts",
@@ -260,10 +261,11 @@ against its schema, and the exact shapes are pinned by snapshot tests in
 | `path` | The repository path used for language detection. |
 | `output` | Where the merged text was written. |
 | `language` | `typescript`, `tsx`, `javascript`, `python`, `go` or `other`. |
-| `strategy` | `trivial` (one side unchanged), `entity` (merged function by function), `git-identical` (no structural change; git's own clean result) or `line` (whole-file line merge). |
+| `strategy` | `trivial` (one side unchanged), `entity` (merged function by function), `git-identical` (git's own clean result: no structural change, or see `git_text_taken`) or `line` (whole-file line merge). |
 | `fallback_reason` | For `line`: `unsupported-language`, `too-large`, `parse-error`, `parse-cancelled` (a parse over its time or work budget), `invalid-result`, `ambiguous` or `entity-conflict`; otherwise `null`. |
 | `clean` | `true` when no conflict markers remain. |
 | `conflicts` | Number of conflict blocks left. |
+| `git_text_taken` | `true` when git and Yonk both merged cleanly with different texts, so git's text is the result. |
 | `findings` | Semantic-check findings (see `yonk check --json`); always `[]` when the merge left conflicts. |
 | `dry_run` | `true` with `--dry-run`: the merge ran in memory and nothing was written to `output`. |
 
@@ -345,6 +347,7 @@ that plan are listed, and the exit code is 4 when there are any.
   "skipped_lines": 0,
   "breaks_caught": 0,
   "clean_merges_refused": 0,
+  "git_text_taken": 0,
   "views": 3,
   "view_bytes": 900,
   "view_git_bytes": 12900,
@@ -363,7 +366,8 @@ twice). `clean_merges_refused` counts merges git would have merged cleanly
 where Yonk kept a conflict on structure alone, with no semantic finding (an
 edit to a definition the other side deleted or moved, a keyed statement
 added twice, overlapping edits git lined up differently); they are not
-breaks caught. The
+breaks caught. `git_text_taken` counts merges where git and Yonk both merged
+cleanly with different texts, so git's text was the result. The
 `by_strategy` keys are the stats file's names (`entity`, `line:parse-error`,
 ...). `views` counts agent-mode views (`yonk diff` and `yonk diff --entity`
 in agent or JSON output), `view_bytes` what they printed and

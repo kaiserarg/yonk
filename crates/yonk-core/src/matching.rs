@@ -12,6 +12,8 @@
 //!    it never decides Unchanged vs Modified and never reaches merged output.
 //!    Each language pack may set its own options
 //!    ([`MatchOptions::for_language`]).
+//!    A function or method both sides replaced in place, each under another
+//!    name, needs less similarity to be a rename on both.
 //! 3. Entities added on both sides with the same key are matched to each other.
 //! 4. A matched entity whose text is unchanged but whose position relative to
 //!    the other matched entities changed is [`Change::Moved`].
@@ -27,6 +29,7 @@ use crate::merge::COMMENT;
 use crate::parse::BLOCK_SEP;
 use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 /// The source text of the three versions, which entity spans index into.
@@ -213,6 +216,14 @@ pub fn match_entities_with(
         base,
         ours,
         theirs,
+        &mut ours_group,
+        &mut theirs_group,
+    );
+    pair_both_renamed(
+        &mut groups,
+        src,
+        [base, ours, theirs],
+        opts,
         &mut ours_group,
         &mut theirs_group,
     );
@@ -430,6 +441,209 @@ fn unpair_out_of_deleted(
             g.clear_side(sel);
         }
     }
+}
+
+/// Pair a function or method that both sides replaced in place, each under a
+/// new name of its own, with both replacements. Each may score below the
+/// rename threshold, as when a short test is renamed and its assertions
+/// rewritten. Read as a delete on both sides plus two additions, the merge
+/// would keep both rewrites of one method, where git conflicts.
+///
+/// The place is evidence that a single rename lacks, so half of what sets the
+/// method apart from the rest of the file is enough ([`kept_words`]). Two
+/// unrelated methods added where both sides deleted one stay additions, also
+/// when they share the header and `return x;` that every function there has.
+fn pair_both_renamed(
+    groups: &mut [Group],
+    src: Sources,
+    [base, ours, theirs]: [&[Entity]; 3],
+    opts: &MatchOptions,
+    ours_group: &mut [Option<usize>],
+    theirs_group: &mut [Option<usize>],
+) {
+    let callable = |e: &Entity| matches!(e.kind, EntityKind::Function | EntityKind::Method);
+    let lost: Vec<usize> = (0..base.len())
+        .filter(|&bi| {
+            groups[bi].ours.is_none() && groups[bi].theirs.is_none() && callable(&base[bi])
+        })
+        .collect();
+    if lost.is_empty() {
+        return;
+    }
+    // A name both sides added is one addition (see the caller).
+    let added = |side: &[Entity], group: &[Option<usize>], other: &[Entity]| -> Vec<usize> {
+        let taken: HashSet<_> = other.iter().map(Entity::key).collect();
+        (0..side.len())
+            .filter(|&i| {
+                group[i].is_none() && callable(&side[i]) && !taken.contains(&side[i].key())
+            })
+            .collect()
+    };
+    let added_ours = added(ours, ours_group, theirs);
+    let added_theirs = added(theirs, theirs_group, ours);
+    if added_ours.is_empty() || added_theirs.is_empty() {
+        return;
+    }
+    let code = |from: &str, e: &Entity| {
+        let body = normalize(&opts.normalize_body(text(from, e)), &e.name);
+        let body = normalize_test_call(body, &e.name);
+        match body.split_once('\u{0}') {
+            Some((_, after)) => after.to_owned(),
+            None => body,
+        }
+    };
+    // Counted for the first addition in place of a lost method, if any.
+    let word_uses = OnceCell::new();
+    // The additions of one side that stand where it lost `bi`, with how much
+    // of its code they kept.
+    let replacements = |bi: usize, was: &str, sel: SideSel| -> Vec<(f64, usize)> {
+        let (side, from, added) = match sel {
+            SideSel::Ours => (ours, src.ours, &added_ours),
+            SideSel::Theirs => (theirs, src.theirs, &added_theirs),
+        };
+        // The nearest named entities around `bi` that the side still has.
+        let kept = |i: usize| groups[i].side(sel).filter(|_| is_named(&base[i]));
+        let after = (0..bi).rev().find_map(kept);
+        let before = (bi + 1..base.len()).find_map(kept);
+        // Whether most of the base's other functions have a word of `was` too.
+        let usual = |word: &str| {
+            let (functions, uses) = word_uses.get_or_init(|| {
+                let mut functions = 0;
+                let mut uses: HashMap<String, usize> = HashMap::new();
+                for e in base.iter().filter(|e| callable(e)) {
+                    functions += 1;
+                    let code = code(src.base, e);
+                    for word in words(&code).into_iter().collect::<HashSet<_>>() {
+                        *uses.entry(word.to_owned()).or_default() += 1;
+                    }
+                }
+                (functions, uses)
+            });
+            // Neither count includes the lost method itself.
+            let others = uses.get(word).map_or(0, |n| n - 1);
+            2 * others > functions - 1
+        };
+        added
+            .iter()
+            .copied()
+            .filter(|&si| {
+                after.map_or(true, |a| a < si)
+                    && before.map_or(true, |b| si < b)
+                    && side[si].kind == base[bi].kind
+                    && same_container(groups, base, side, bi, si, sel)
+                    && !has_members(side, si)
+            })
+            .map(|si| (kept_words(was, &code(from, &side[si]), &usual), si))
+            .filter(|&(score, _)| score >= REPLACED_THRESHOLD)
+            .collect()
+    };
+    let mut found: Vec<(f64, usize, usize, usize)> = Vec::new();
+    for bi in lost {
+        if has_members(base, bi) {
+            continue;
+        }
+        let was = code(src.base, &base[bi]);
+        let by_ours = replacements(bi, &was, SideSel::Ours);
+        if by_ours.is_empty() {
+            continue;
+        }
+        for (t_score, ti) in replacements(bi, &was, SideSel::Theirs) {
+            for &(o_score, oi) in &by_ours {
+                found.push((o_score + t_score, bi, oi, ti));
+            }
+        }
+    }
+    // Best score first; ties in source order so the result is deterministic.
+    found.sort_by(|x, y| {
+        y.0.total_cmp(&x.0)
+            .then((x.1, x.2, x.3).cmp(&(y.1, y.2, y.3)))
+    });
+    for (_, bi, oi, ti) in found {
+        if groups[bi].ours.is_none() && ours_group[oi].is_none() && theirs_group[ti].is_none() {
+            groups[bi].set_side(SideSel::Ours, oi, true);
+            groups[bi].set_side(SideSel::Theirs, ti, true);
+            ours_group[oi] = Some(bi);
+            theirs_group[ti] = Some(bi);
+        }
+    }
+}
+
+/// Share of a method's own words that must survive on each side for two
+/// different methods in its place to be its renames (see [`kept_words`]).
+const REPLACED_THRESHOLD: f64 = 0.5;
+
+/// How many different words of its own a replacement must keep. In a file with
+/// few other functions nothing tells boilerplate (`const`, `return`, a type)
+/// from the rest, and a few such words say nothing.
+const REPLACED_MIN_WORDS: usize = 5;
+
+/// Whether `base[bi]` and `side[si]` stand in the same container, which the
+/// side may have renamed.
+fn same_container(
+    groups: &[Group],
+    base: &[Entity],
+    side: &[Entity],
+    bi: usize,
+    si: usize,
+    sel: SideSel,
+) -> bool {
+    fn container(e: &Entity) -> &str {
+        e.name.rfind(['.', '/']).map_or("", |at| &e.name[..at])
+    }
+    let (was, is) = (container(&base[bi]), container(&side[si]));
+    was == is
+        || base
+            .iter()
+            .zip(groups)
+            .filter(|(e, _)| is_named(e) && e.name == was)
+            .filter_map(|(_, g)| side.get(g.side(sel)?))
+            .any(|e| e.name == is)
+}
+
+/// Whether other entities are members of `entities[i]` (a nested suite).
+fn has_members(entities: &[Entity], i: usize) -> bool {
+    let name = entities[i].name.as_str();
+    entities.iter().any(|e| {
+        e.name
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with('.'))
+    })
+}
+
+/// The words of a piece of code, in order.
+fn words(code: &str) -> Vec<&str> {
+    code.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Share of the method's own words in `was` that `is` still has, in order. Its
+/// own are those that are not `usual`, in most of the file's other functions
+/// too: what two functions of one file have in common anyway is no evidence.
+/// By word, so a short method that changed a value on every line still counts
+/// as kept, and of `was` alone, so a rewrite may add as much as it likes. Long
+/// code, where words are slow and lines say enough, is compared by the lines
+/// that have a word of its own. 0.0 below [`REPLACED_MIN_WORDS`].
+fn kept_words(was: &str, is: &str, usual: &dyn Fn(&str) -> bool) -> f64 {
+    const MAX_WORDS: usize = 1000;
+    let mut a = words(was);
+    a.retain(|w| !usual(w));
+    let own: HashSet<&str> = a.iter().copied().collect();
+    let mut b = words(is);
+    b.retain(|w| own.contains(w));
+    if b.iter().collect::<HashSet<_>>().len() < REPLACED_MIN_WORDS {
+        return 0.0;
+    }
+    if a.len().max(b.len()) > MAX_WORDS {
+        let lines = |code| -> Vec<&str> {
+            str::lines(code)
+                .map(str::trim)
+                .filter(|l| words(l).iter().any(|w| own.contains(w)))
+                .collect()
+        };
+        (a, b) = (lines(was), lines(is));
+    }
+    lcs_len(&a, &b) as f64 / a.len() as f64
 }
 
 /// First index of each key. Parsed files have unique keys; with duplicates

@@ -177,6 +177,7 @@ fn merge_one(path: &Path, b: &str, o: &str, t: &str, opts: &MergeOptions) -> Mer
                 refused_clean: false,
                 config_clash: None,
                 config_break: None,
+                git_text_taken: false,
             }
         }
     }

@@ -13,7 +13,7 @@ use std::process::Stdio;
 
 use super::engine::{Build, Entry};
 use super::error::{bail, Context, Result};
-use super::git::{one_line, Git, GitBackend, Method};
+use super::git::{head_not_found, one_line, Git, GitBackend, Method};
 use super::Error;
 
 /// What a run does with a pull request that changes files under
@@ -189,7 +189,7 @@ impl GitBackend<'_> {
         for e in batch {
             if !self.have_head(e)? {
                 // As `merge_batch` says it. Not left to that: it fetches again.
-                return reject(e.pr, format!("head {} not found", e.head));
+                return reject(e.pr, head_not_found(e));
             }
             match self.ci_files_of(tip, e) {
                 Ok(files) if files.is_empty() => {}

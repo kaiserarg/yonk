@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use yonk_core::failure::Report;
-use yonk_core::queue::engine::{Backend, Build, Entry, Step, Verdict};
+use yonk_core::queue::engine::{Backend, Blamed, Build, Entry, Step, Verdict, Waiting};
 use yonk_core::queue::git::{Git, GitBackend};
 use yonk_core::queue::policy::GitQueue;
 use yonk_core::queue::Result as QueueResult;
@@ -200,6 +200,20 @@ impl<B: Backend> Backend for WatchBackend<B> {
 
     fn explain_build(&mut self, tip: &str, entry: &Entry, build: &Build) -> Option<Report> {
         self.call(|b| b.explain_build(tip, entry, build))
+    }
+
+    fn blame(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> QueueResult<Vec<Blamed>> {
+        self.call(|b| b.blame(tip, candidate, batch, timeout))
+    }
+
+    fn waiting(&self) -> Vec<Waiting> {
+        self.inner.waiting()
     }
 
     /// Never the inner `land`: only this run's tip moves.

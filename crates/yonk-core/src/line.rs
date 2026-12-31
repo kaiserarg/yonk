@@ -650,6 +650,21 @@ pub(crate) fn diff_hunks(
         .collect()
 }
 
+/// The hunks from `a` to `b`, as [`diff_ranges`] gives them for lines, for
+/// texts cut up in another way.
+pub(crate) fn token_hunks(
+    a: &[&str],
+    b: &[&str],
+) -> Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+    let mut interner: HashMap<&str, u32> = HashMap::with_capacity(a.len() / 4);
+    let ai = intern(&mut interner, a);
+    let bi = intern(&mut interner, b);
+    diff_alg(&ai, &bi, DiffAlgorithm::Myers)
+        .iter()
+        .map(|h| (h.a0..h.a1, h.b0..h.b1))
+        .collect()
+}
+
 /// Map each line to an id shared across all three versions.
 fn intern<'a>(table: &mut HashMap<&'a str, u32>, lines: &[&'a str]) -> Vec<u32> {
     lines

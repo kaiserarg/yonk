@@ -1,0 +1,1162 @@
+{
+"repo": "dotnet/roslyn",
+"tool": "mergiraf",
+"skipped": 0,
+"merges": [
+{
+"commit": "3d6fc62ed7cc302c08ea2446c039b61cce2fa72c"
+},
+{
+"commit": "542d71d29d5417c9bd8910eebed4f9ff6acdd402"
+},
+{
+"commit": "b97b6e1e50f775c9b633021af989f05732f20798"
+},
+{
+"commit": "ef9b9e27c25d3687dea931f1357d1a5eb5e941d3"
+},
+{
+"commit": "0002aaa50980be48907ce8d5c104c6332684ac3c"
+},
+{
+"commit": "e8baa584e065da4d66c5b76f5d9457942f8751fb"
+},
+{
+"commit": "43c27c63d3c6dc6b4b1c12be33d3ed88f0a7a66a"
+},
+{
+"commit": "e77b3364a809f3be3c10809ca5502468118cfb5f"
+},
+{
+"commit": "6f6afc7f47bee1ccee853a08504dbda122f0ad6a"
+},
+{
+"commit": "91632c85487cc6aa53e707a91c37636eb044ebd2"
+},
+{
+"commit": "533badf092d97d800615b5afeb70dcddb2e1ebff"
+},
+{
+"commit": "c40ba18afebda3ca29ab832fdb4ada18e5466a7b",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Completion/CompletionListMerger.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentCompletionEndpointTest.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.Workspaces.UnitTests/Completion/CompletionListMergerTest.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Completion/CompletionListMerger.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentCompletionEndpointTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.Workspaces.UnitTests/Completion/CompletionListMergerTest.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "25ec55e3a912300b4b4dcfc93ca7d2da05f74dd8",
+"git_conflicted_files": [
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentCompletionEndpointTest.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentCompletionEndpointTest.cs"
+]
+},
+{
+"commit": "a4de870d0e2e1396b92350373e2a4f605f17924a",
+"clean_diffs": [
+{
+"path": "src/ProjectData/Microsoft.NET.ProjectData.Tasks/ProjectDataWriter.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "60137637498c2fa681e6ad0cb79417bce5b03300"
+},
+{
+"commit": "c03ef9130c371d8250a06486f58b8a1508455017"
+},
+{
+"commit": "d8a3c5e89f3e2fb721484c9601def76ab2b3855a",
+"git_conflicted_files": [
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.FormattingShared.UnitTests/DocumentFormattingTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.FormattingShared.UnitTests/DocumentFormattingTest.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "b907b90240f9f22873227aa510794dd280d61f57"
+},
+{
+"commit": "7493dcf929d42728e618b832990060de1fc189bb"
+},
+{
+"commit": "f8979635ffd51501a5773d74d41a7a2507c394cf",
+"git_conflicted_files": [
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.DotNetFormat.UnitTests/RazorFormatterTest.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.DotNetFormat.UnitTests/RazorFormatterTest.cs"
+]
+},
+{
+"commit": "15c31c2bd9bcb5c7e048759205b84cb0c67837c2"
+},
+{
+"commit": "56e7466a847c94f2e86b54b79bcd89925208ddc8",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/DocumentMapping/RazorEditService_UsingDirectives.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/DocumentMapping/RazorEditService_UsingDirectives.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "e522bb186f3739ac7af8ecf06d74ce6f6dbb4b02"
+},
+{
+"commit": "9a645915c24e97cc74cfc01fda4c79e35cb9fa50",
+"clean_diffs": [
+{
+"path": "src/Razor/src/Compiler/Microsoft.CodeAnalysis.Razor.Compiler/src/Language/Components/ComponentNodeWriter.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "a7627a9ad43981c71aa7fe084dddf10cc3e8772a",
+"clean_diffs": [
+{
+"path": "src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/LoadedProject.Target.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "d4e68b6c60f195a000c7b6bb868d9e1b5071187e"
+},
+{
+"commit": "cfa484cd82fae469b3bafd2953ae0e95baa6770f",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Formatting/CohostOnTypeFormattingEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Formatting/CohostRangeFormattingEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Formatting/RazorFormattingOptions.cs",
+"src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/LanguageClient/Cohost/CohostInlineCompletionEndpoint.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Formatting/CohostOnTypeFormattingEndpoint.cs",
+"matches_human": true
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Formatting/CohostRangeFormattingEndpoint.cs",
+"matches_human": true
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Formatting/RazorFormattingOptions.cs",
+"matches_human": true
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/LanguageClient/Cohost/CohostInlineCompletionEndpoint.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "ea1fb25566c41498031f1a6f112e4ec75155fa33"
+},
+{
+"commit": "ab8b74dbbb247588403bcf2721dcfcbb43f2edc5"
+},
+{
+"commit": "ac773cbf87931f7fbb80274e2541c22d6bd36c11",
+"clean_diffs": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/RazorLSPTextViewConnectionListener.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "b2f6e4df3448a173276438b1f3ed7ca8f01b0f4e",
+"git_conflicted_files": [
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentPullDiagnosticsTest.cs",
+"src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostDocumentPullDiagnosticsTest.cs",
+"src/Razor/src/Razor/test/Microsoft.VisualStudioCode.RazorExtension.UnitTests/Endpoints/CohostDocumentPullDiagnosticsTest.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostDocumentPullDiagnosticsTest.cs",
+"src/Razor/src/Razor/test/Microsoft.VisualStudioCode.RazorExtension.UnitTests/Endpoints/CohostDocumentPullDiagnosticsTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentPullDiagnosticsTest.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "bb79a699359d8a5d4e4889e989fdf7e69268fab4"
+},
+{
+"commit": "989ab67b5ca6e9a8bf87c6d1a89a9bbe162b4076"
+},
+{
+"commit": "569f672193bc44628cc9ff749066ec02deccafb3",
+"yonk_conflicted_files": [
+"src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/LanguageServerProjectLoader.cs"
+]
+},
+{
+"commit": "3f115344eb2638be26bbcfd020d92f30a199e606",
+"yonk_conflicted_files": [
+"src/LanguageServer/Protocol/LspOptionsStorage.cs"
+]
+},
+{
+"commit": "853e72d6e5b0a354136ef7934b4b9bb57d99fbca",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/Passes/CSharpFormattingPass.CSharpDocumentGenerator.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/Passes/CSharpFormattingPass.CSharpDocumentGenerator.cs"
+]
+},
+{
+"commit": "595da3c83b33048f5882d8dc14161b28bda875bd",
+"git_conflicted_files": [
+"src/VisualStudio/Core/Test.Next/Services/ServiceHubServicesTests_Telemetry.cs",
+"src/VisualStudio/VisualStudioDiagnosticsToolWindow/OptionPages/PerformanceLoggersPage.cs",
+"src/VisualStudio/VisualStudioDiagnosticsToolWindow/PerfMargin/PerfMarginPanel.cs",
+"src/Workspaces/Remote/ServiceHub/Services/ProcessTelemetry/RemoteProcessTelemetryService.cs"
+],
+"yonk_conflicted_files": [
+"src/VisualStudio/Core/Test.Next/Services/ServiceHubServicesTests_Telemetry.cs",
+"src/VisualStudio/VisualStudioDiagnosticsToolWindow/OptionPages/PerformanceLoggersPage.cs",
+"src/VisualStudio/VisualStudioDiagnosticsToolWindow/PerfMargin/PerfMarginPanel.cs",
+"src/Workspaces/Remote/ServiceHub/Services/ProcessTelemetry/RemoteProcessTelemetryService.cs"
+]
+},
+{
+"commit": "b4511751d915f76ad633491ca9a43702f7277c9d",
+"git_conflicted_files": [
+"src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer.UnitTests/MiscellaneousFiles/FileBasedProgramsWorkspaceTests.cs"
+],
+"yonk_conflicted_files": [
+"src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer.UnitTests/MiscellaneousFiles/FileBasedProgramsWorkspaceTests.cs"
+],
+"clean_diffs": [
+{
+"path": "src/LanguageServer/Protocol/Extensions/ProtocolConversions.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "0ab110fbb02bff4a256c20129670f6c5d347efed",
+"clean_diffs": [
+{
+"path": "src/LanguageServer/Protocol/Workspaces/LspWorkspaceManager.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "e75762d8b68f54ab703af4aee8980847b24b7c4d"
+},
+{
+"commit": "e8ce6c81187e53699218020dbdf75f389ed3c99d",
+"git_conflicted_files": [
+"src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/IntegrationTests/CSharpPreviewLanguageFeaturesIntegrationTest_Legacy.cs",
+"src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/TestFiles/IntegrationTests/CSharp15LanguageFeaturesIntegrationTest/CollectionExpressionArguments/TestComponent.decl.codegen.cs",
+"src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/TestFiles/IntegrationTests/CSharp15LanguageFeaturesIntegrationTest/ExtensionIndexers/TestComponent.decl.codegen.cs",
+"src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/TestFiles/IntegrationTests/CSharp15LanguageFeaturesIntegrationTest/LabeledBreakAndContinue/TestComponent.decl.codegen.cs",
+"src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/TestFiles/IntegrationTests/CSharp15LanguageFeaturesIntegrationTest/StringLiteralAttributeOnUnionParameter/TestComponent.decl.codegen.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/IntegrationTests/CSharpPreviewLanguageFeaturesIntegrationTest_Legacy.cs",
+"src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/TestFiles/IntegrationTests/CSharp15LanguageFeaturesIntegrationTest/CollectionExpressionArguments/TestComponent.decl.codegen.cs",
+"src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/TestFiles/IntegrationTests/CSharp15LanguageFeaturesIntegrationTest/ExtensionIndexers/TestComponent.decl.codegen.cs",
+"src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/TestFiles/IntegrationTests/CSharp15LanguageFeaturesIntegrationTest/LabeledBreakAndContinue/TestComponent.decl.codegen.cs",
+"src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/TestFiles/IntegrationTests/CSharp15LanguageFeaturesIntegrationTest/StringLiteralAttributeOnUnionParameter/TestComponent.decl.codegen.cs"
+]
+},
+{
+"commit": "5aa8721295b38901c25e88da44aa8dbc732f8b78"
+},
+{
+"commit": "5c2ea026366ba2c3f37ccbc9dfe96d172c0a290c"
+},
+{
+"commit": "3081dbacaf6b29fadb93adfa84e3a660058d8949",
+"git_conflicted_files": [
+"src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer.ProcessHost.UnitTests/Workspaces/AutoLoadProjectsTests.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Extensions/SolutionExtensions.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/UriExtensions.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Extensions/SolutionExtensions.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/UriExtensions.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer.ProcessHost.UnitTests/Workspaces/AutoLoadProjectsTests.cs",
+"matches_human": true
+}
+],
+"clean_diffs": [
+{
+"path": "src/LanguageServer/Protocol/Extensions/ProtocolConversions.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "4cf318db5b93ad80eccd7848703994c0f3ad35e0",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/CodeActions/CohostCodeActionsResolveEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Formatting/CohostDocumentFormattingEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Formatting/CohostOnTypeFormattingEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Formatting/CohostRangeFormattingEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/OnAutoInsert/CohostOnAutoInsertEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/AutoInsert/RemoteAutoInsertService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/CSharp/CSharpCodeActionResolver.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/CSharp/ICSharpCodeActionResolver.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/CSharp/UnformattedRemappingCSharpCodeActionResolver.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/CodeActionResolveService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/ICodeActionResolveService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/RemoteCodeActionsService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Completion/RemoteCompletionService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/CSharpFormatter.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/Passes/CSharpFormattingPass.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentCompletionEndpointTest.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Formatting/CohostOnTypeFormattingEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/OnAutoInsert/CohostOnAutoInsertEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/AutoInsert/RemoteAutoInsertService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/CSharp/CSharpCodeActionResolver.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/CSharp/UnformattedRemappingCSharpCodeActionResolver.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/CodeActionResolveService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/RemoteCodeActionsService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Completion/RemoteCompletionService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/CSharpFormatter.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentCompletionEndpointTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/CodeActions/CohostCodeActionsResolveEndpoint.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Formatting/CohostDocumentFormattingEndpoint.cs",
+"matches_human": true
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Formatting/CohostRangeFormattingEndpoint.cs",
+"matches_human": true
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/CSharp/ICSharpCodeActionResolver.cs",
+"matches_human": true
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/ICodeActionResolveService.cs",
+"matches_human": true
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/Passes/CSharpFormattingPass.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "2bdb3a3e397679e5d2f43cd6313e2d304c5af573"
+},
+{
+"commit": "1e69326b89bab0aec8f4b53e7b854b721f937cc4"
+},
+{
+"commit": "9ef71f57117980fb2ad3b21abca0b35dbaa1a307"
+},
+{
+"commit": "42c3a118da517eba2b8eed9bdf7d00f7492f709a",
+"git_conflicted_files": [
+"src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/Formatting/FormattingLogTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/Formatting/FormattingLogTest.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "c702796f664dcce87c0ba2d9d2c3629690dd632a",
+"git_conflicted_files": [
+"src/Razor/src/Compiler/perf/Microsoft.AspNetCore.Razor.Microbenchmarks.Generator/RazorBenchmarks.cs",
+"src/Razor/src/Razor/benchmarks/Microsoft.AspNetCore.Razor.Microbenchmarks/Formatting/DocumentFormattingBenchmark.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/OnAutoInsert/CohostOnAutoInsertEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/AutoInsert/RemoteAutoInsertService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/Razor/CreateComponentCodeActionResolver.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/Razor/ExtractToCodeBehindCodeActionResolver.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/Razor/ExtractToCssCodeActionResolver.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/NestedFiles/RemoteAddNestedFileService.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Compiler/perf/Microsoft.AspNetCore.Razor.Microbenchmarks.Generator/RazorBenchmarks.cs",
+"src/Razor/src/Razor/benchmarks/Microsoft.AspNetCore.Razor.Microbenchmarks/Formatting/DocumentFormattingBenchmark.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/OnAutoInsert/CohostOnAutoInsertEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/AutoInsert/RemoteAutoInsertService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/Razor/ExtractToCodeBehindCodeActionResolver.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/Razor/CreateComponentCodeActionResolver.cs",
+"matches_human": true
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/Razor/ExtractToCssCodeActionResolver.cs",
+"matches_human": true
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/NestedFiles/RemoteAddNestedFileService.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "8f17639c870c05a34c5833f07a091f69f20972ea",
+"git_conflicted_files": [
+"src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/Formatting/OnTypeFormattingTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/Formatting/OnTypeFormattingTest.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "31722b8bfc51250630db7c7dbf45f7513a0e2409"
+},
+{
+"commit": "a6ff3a2738708b9c260aba27048368db7a09d03a"
+},
+{
+"commit": "d97fe4ecaefa68da88923574a97871db152b1f64",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/DocumentMapping/IDocumentMappingServiceExtensions.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/FindAllReferences/FindAllReferencesHelper.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/FindAllReferences/RemoteFindAllReferencesService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/Passes/CSharpFormattingPass.CSharpDocumentGenerator.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/Passes/HtmlFormattingPass.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Formatting/DocumentFormattingTest.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/DocumentMapping/IDocumentMappingServiceExtensions.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/FindAllReferences/FindAllReferencesHelper.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/FindAllReferences/RemoteFindAllReferencesService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/Passes/CSharpFormattingPass.CSharpDocumentGenerator.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Formatting/Passes/HtmlFormattingPass.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Formatting/DocumentFormattingTest.cs",
+"matches_human": true
+}
+],
+"clean_diffs": [
+{
+"path": "src/Razor/src/Compiler/Microsoft.AspNetCore.Mvc.Razor.Extensions/test/IntegrationTests/CodeGenerationIntegrationTest.cs",
+"git_matches_human": false,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/IntegrationTests/CodeGenerationIntegrationTest.cs",
+"git_matches_human": false,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/IntegrationTests/ComponentCodeGenerationTestBase.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostFindAllReferencesEndpointTest.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Shared/Microsoft.AspNetCore.Razor.Test.Common/Language/IntegrationTests/IntegrationTestBase.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "37d71dc6564c098fbdfc6911c2b18fe645c358a7",
+"yonk_conflicted_files": [
+"src/VisualStudio/Core/Def/Watson/FaultReporter.cs"
+]
+},
+{
+"commit": "de181ebad854fc87f566fc44ae9249319af73c65"
+},
+{
+"commit": "1eed42fe9dda34ad677f22acc0f38c032129c33b",
+"git_conflicted_files": [
+"src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/IntegrationTests/ComponentCodeGenerationTestBase.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/IntegrationTests/ComponentCodeGenerationTestBase.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "cfb0a3adeac5373aab533634e7b227de9126ccec"
+},
+{
+"commit": "6b87901e63212157e3a22acc39483912dcbc0353",
+"clean_diffs": [
+{
+"path": "src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/IntegrationTests/ComponentCodeGenerationTestBase.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "340b31edfd3739d31f40587c3f9c35e5f6d0185e"
+},
+{
+"commit": "8ab70c8822e0f520aac724895b1161e5a8298025",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Diagnostics/CohostDocumentPullDiagnosticsEndpointBase.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Diagnostics/CohostDocumentPullDiagnosticsHelpers.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/SemanticTokens/RazorSemanticTokensInfoService.cs",
+"src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/OrganizeUsingsCommand.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Diagnostics/CohostDocumentPullDiagnosticsEndpointBase.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/SemanticTokens/RazorSemanticTokensInfoService.cs",
+"src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/OrganizeUsingsCommand.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Diagnostics/CohostDocumentPullDiagnosticsHelpers.cs",
+"matches_human": true
+}
+],
+"clean_diffs": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Completion/RazorCompletionListProvider.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Shared/Microsoft.AspNetCore.Razor.Test.Common/Language/IntegrationTests/IntegrationTestBase.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "45b1ac948526b77d9f3a5f6d64714c997d56f534"
+},
+{
+"commit": "76234ec6a1ba46f05b8b07dbeaeb7e39c5054810",
+"git_conflicted_files": [
+"src/Compilers/CSharp/Portable/Errors/ErrorFacts.cs",
+"src/Compilers/CSharp/Portable/Errors/MessageID.cs"
+],
+"yonk_conflicted_files": [
+"src/Compilers/CSharp/Portable/Errors/ErrorFacts.cs",
+"src/Compilers/CSharp/Portable/Errors/MessageID.cs"
+],
+"clean_diffs": [
+{
+"path": "src/Compilers/CSharp/Portable/Binder/Binder.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Compilers/CSharp/Portable/FlowAnalysis/NullableWalker.DebugVerifier.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "1e531bdfbe4073a8e99a640739c019c16ab7b938"
+},
+{
+"commit": "e7ca92c8add9151365d05c016595701d672e8c56"
+},
+{
+"commit": "7b690ac437cd90c23a52051a85634df958495d82",
+"clean_diffs": [
+{
+"path": "src/Compilers/CSharp/Portable/Binder/Binder_Expressions.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Compilers/CSharp/Portable/FlowAnalysis/NullableWalker.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Compilers/CSharp/Portable/Symbols/NamedTypeSymbol.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "c89de20223edf180c9f7b0f4e2135e1ce45092f5"
+},
+{
+"commit": "820f876d94fdbd52b298fdc4cf6950c156143be2",
+"clean_diffs": [
+{
+"path": "src/Compilers/CSharp/Portable/FlowAnalysis/NullableWalker.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "be1f70f33d08a5cd95f77319f589d70c3c91059f",
+"git_conflicted_files": [
+"src/Compilers/CSharp/Portable/Binder/Binder_Expressions.cs",
+"src/Compilers/CSharp/Portable/Binder/Binder_Invocation.cs",
+"src/Compilers/CSharp/Portable/FlowAnalysis/NullableWalker.cs"
+],
+"yonk_conflicted_files": [
+"src/Compilers/CSharp/Portable/Binder/Binder_Expressions.cs",
+"src/Compilers/CSharp/Portable/Binder/Binder_Invocation.cs",
+"src/Compilers/CSharp/Portable/FlowAnalysis/NullableWalker.cs"
+],
+"clean_diffs": [
+{
+"path": "src/Compilers/CSharp/Portable/Lowering/LocalRewriter/LocalRewriter.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Compilers/CSharp/Portable/Symbols/MethodSymbol.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Compilers/CSharp/Portable/Symbols/NamedTypeSymbol.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "31567a210c2c58f8f88b81736df9cf2259b2689c"
+},
+{
+"commit": "e798629fd3a69fe3bbd4c23d9c6239409bb05b35"
+},
+{
+"commit": "0063d6706499a2781fd43a63e42a78a34ee7fae2"
+},
+{
+"commit": "8ed45675341440f8bbe02b7460cf51a6cbdfd31c",
+"git_conflicted_files": [
+"src/Analyzers/Core/CodeFixes/MakeMethodAsynchronous/AbstractMakeMethodAsynchronousCodeFixProvider.cs"
+],
+"yonk_conflicted_files": [
+"src/Analyzers/Core/CodeFixes/MakeMethodAsynchronous/AbstractMakeMethodAsynchronousCodeFixProvider.cs"
+]
+},
+{
+"commit": "3328a37c46b2e9fad039bcb773f2f4ebb0bf80a7",
+"clean_diffs": [
+{
+"path": "src/Razor/src/Shared/Microsoft.AspNetCore.Razor.Test.Common/Language/IntegrationTests/IntegrationTestBase.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "d0276fbb546f0c2ce481f2f82a70deade3f17bb0"
+},
+{
+"commit": "d03b6d8648e516716a7e3f278280e82592c9ad50",
+"git_conflicted_files": [
+"src/Compilers/CSharp/Portable/Errors/ErrorCode.cs",
+"src/Compilers/CSharp/Portable/Errors/ErrorFacts.cs"
+],
+"yonk_conflicted_files": [
+"src/Compilers/CSharp/Portable/Binder/Binder_Statements.cs",
+"src/Compilers/CSharp/Portable/Errors/ErrorCode.cs",
+"src/Compilers/CSharp/Portable/Errors/ErrorFacts.cs"
+]
+},
+{
+"commit": "edc9849934313fea23d6d139bd93d8153c216c20",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Diagnostics/RazorTranslateDiagnosticsService.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/AddUsingTests.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Diagnostics/RazorTranslateDiagnosticsService.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/CodeActions/AddUsingTests.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "4a6d2616a8a78b638f2689392b0aa05f6024a991",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/DocumentMapping/IDocumentMappingServiceExtensions.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/DocumentMapping/IDocumentMappingServiceExtensions.cs"
+]
+},
+{
+"commit": "2bcf21d5a325ce679e1e158673ad8f67f225654f",
+"git_conflicted_files": [
+"src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/LanguageServerWorkspaceFactory.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/LanguageServerWorkspaceFactory.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "16af15851f0305f8dc7b1fb53192b9b3d0be78d3",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/SemanticTokens/AbstractRazorSemanticTokensInfoService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/DocumentMapping/RemoteDocumentMappingService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/DocumentMapping/RemoteSpanMappingService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/ProjectSystem/RemoteProjectSnapshot.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/SemanticTokens/CSharpSemanticTokensProvider.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/SemanticTokens/AbstractRazorSemanticTokensInfoService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/SemanticTokens/CSharpSemanticTokensProvider.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/DocumentMapping/RemoteDocumentMappingService.cs",
+"matches_human": true
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/DocumentMapping/RemoteSpanMappingService.cs",
+"matches_human": true
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/ProjectSystem/RemoteProjectSnapshot.cs",
+"matches_human": true
+}
+],
+"clean_diffs": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Completion/Delegation/DelegatedCompletionHelper.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Formatting/Passes/CSharpFormattingPass.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Diagnostics/RazorTranslateDiagnosticsService.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Diagnostics/RemoteDiagnosticsService.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/DocumentSymbols/RemoteDocumentSymbolService.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/FoldingRanges/FoldingRangeService.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Rename/RemoteRenameService.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/SpellCheck/SpellCheckService.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "bb9d9c771048bf315203bef93ad93666827091d4",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/RemoteWorkspaceProvider.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/RemoteWorkspaceProvider.cs",
+"src/Razor/src/Razor/test/Microsoft.AspNetCore.Razor.Test.Common.Tooling/Mef/TestComposition.cs"
+]
+},
+{
+"commit": "8ac35e1a1e4aab92b8846b946275bd81d6ee69b4",
+"git_conflicted_files": [
+"src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/Logging/LspLogMessageLogger.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/Logging/LspLogMessageLogger.cs",
+"matches_human": true
+}
+],
+"clean_diffs": [
+{
+"path": "src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/AutoLoadProjectsInitializer.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "fc3ff7d15a8335c2cda71f6ea8a214c495547f4a",
+"git_conflicted_files": [
+"src/Razor/src/Razor/benchmarks/Microsoft.AspNetCore.Razor.Microbenchmarks/Formatting/DocumentFormattingBenchmark.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/CallHierarchy/CohostPrepareCallHierarchyEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/TypeHierarchy/CohostPrepareTypeHierarchyEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/DocumentSymbols/RemoteDocumentSymbolService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/GoToDefinition/RemoteGoToDefinitionService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/GoToImplementation/RemoteGoToImplementationService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/InlayHints/RemoteInlayHintService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/NestedFiles/RemoteAddNestedFileService.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/RazorDocumentServiceBase.cs",
+"src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/LanguageClient/Cohost/CohostDocumentPullDiagnosticsEndpoint.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/benchmarks/Microsoft.AspNetCore.Razor.Microbenchmarks/Formatting/DocumentFormattingBenchmark.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/InlayHints/RemoteInlayHintService.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/CallHierarchy/CohostPrepareCallHierarchyEndpoint.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/TypeHierarchy/CohostPrepareTypeHierarchyEndpoint.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/DocumentSymbols/RemoteDocumentSymbolService.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/GoToDefinition/RemoteGoToDefinitionService.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/GoToImplementation/RemoteGoToImplementationService.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/NestedFiles/RemoteAddNestedFileService.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/RazorDocumentServiceBase.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/LanguageClient/Cohost/CohostDocumentPullDiagnosticsEndpoint.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "48a80e0e3dc95bcd769d9f03586e8e95c58d546a"
+},
+{
+"commit": "e157666672c1d390cf853f547f0d116fadeb1772",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Protocol/LspInitializationHelpers.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Protocol/LspInitializationHelpers.cs",
+"matches_human": true
+}
+],
+"clean_diffs": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/LanguageClient/Cohost/CohostSemanticTokensRegistration.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.VisualStudioCode.RazorExtension/SemanticTokens/CohostSemanticTokensRegistration.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "df1664520b7098c42b4ffcb2208d3a7502c45a1e",
+"git_conflicted_files": [
+"src/Tools/CompilerGeneratorTools/Source/CSharpSyntaxGenerator/SourceWriter.cs"
+],
+"yonk_conflicted_files": [
+"src/Tools/CompilerGeneratorTools/Source/CSharpSyntaxGenerator/SourceWriter.cs"
+],
+"clean_diffs": [
+{
+"path": "src/Compilers/CSharp/Portable/Generated/CSharpSyntaxGenerator/CSharpSyntaxGenerator.SourceGenerator/Syntax.xml.Syntax.Generated.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "1a3a3ef7a0cf5d1d03e1f02cb6d7198cadfe90f4"
+},
+{
+"commit": "9555fc9801c93bbaff0a0f856cc52ae53d9b9ede"
+},
+{
+"commit": "3ed4bf1d0fd6dbeba1810e76392a954472a98035",
+"git_conflicted_files": [
+"src/Compilers/CSharp/Portable/Binder/PatternExplainer.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Compilers/CSharp/Portable/Binder/PatternExplainer.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "616a8f1a2c62d1002150959b9d2ddea14afb9e67",
+"git_conflicted_files": [
+"src/Compilers/CSharp/Portable/Errors/MessageID.cs"
+],
+"yonk_conflicted_files": [
+"src/Compilers/CSharp/Portable/Errors/MessageID.cs"
+],
+"clean_diffs": [
+{
+"path": "src/Compilers/CSharp/Portable/Symbols/NamedTypeSymbol.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "9439474b3ad076b64c133749360f50d6d998c1ec",
+"yonk_conflicted_files": [
+"src/Compilers/CSharp/Portable/Binder/Binder_Operators.cs"
+],
+"clean_diffs": [
+{
+"path": "src/Compilers/CSharp/Portable/Binder/Binder_Expressions.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Compilers/CSharp/Portable/FlowAnalysis/NullableWalker.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "e54a51f60922ce64def8b059408813a4a614a2a6",
+"git_conflicted_files": [
+"src/Compilers/CSharp/Portable/Errors/MessageID.cs",
+"src/Compilers/CSharp/Portable/Symbols/Source/SourceMemberContainerSymbol.cs",
+"src/Compilers/CSharp/Portable/Utilities/TypeUnionValueSet.cs",
+"src/Compilers/CSharp/Portable/Utilities/ValueSetFactory.UnionTypeTypeUnionValueSetFactory.cs",
+"src/Compilers/CSharp/Test/CSharp15/UnionsTests.cs"
+],
+"yonk_conflicted_files": [
+"src/Compilers/CSharp/Portable/Errors/MessageID.cs",
+"src/Compilers/CSharp/Portable/Utilities/ValueSetFactory.UnionTypeTypeUnionValueSetFactory.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Compilers/CSharp/Portable/Symbols/Source/SourceMemberContainerSymbol.cs",
+"matches_human": false
+},
+{
+"path": "src/Compilers/CSharp/Portable/Utilities/TypeUnionValueSet.cs",
+"matches_human": false
+},
+{
+"path": "src/Compilers/CSharp/Test/CSharp15/UnionsTests.cs",
+"matches_human": false
+}
+],
+"clean_diffs": [
+{
+"path": "src/Compilers/CSharp/Portable/Symbols/NamedTypeSymbol.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "62cac79407b62d715d574a39fedaf8e3a7b3f63b",
+"yonk_conflicted_files": [
+"src/Compilers/CSharp/Portable/Binder/Binder_Operators.cs"
+],
+"clean_diffs": [
+{
+"path": "src/Compilers/CSharp/Portable/Symbols/Source/SourceMemberMethodSymbol.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "e5e851c83e8b4614e298e6874012934ca8795b00",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/CodeActions/CohostCodeActionsResolveEndpoint.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/CodeActions/CohostCodeActionsResolveEndpoint.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "847682176cfbc49662580006ade42489ef3ad58d",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/FoldingRange/CohostFoldingRangeEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Rename/CohostPrepareRenameEndpoint.cs",
+"src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/LanguageClient/Cohost/CohostWrapWithTagEndpoint.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentCompletionEndpointTest.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentCompletionResolveEndpointTest.cs",
+"src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostSnippetCompletionTest.cs",
+"src/Razor/src/Razor/test/Microsoft.VisualStudioCode.RazorExtension.UnitTests/Endpoints/CohostCodeLensEndpointTest.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentCompletionEndpointTest.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Endpoints/CohostDocumentCompletionResolveEndpointTest.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/FoldingRange/CohostFoldingRangeEndpoint.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.CohostingShared/Rename/CohostPrepareRenameEndpoint.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/src/Microsoft.VisualStudio.LanguageServices.Razor/LanguageClient/Cohost/CohostWrapWithTagEndpoint.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/CohostSnippetCompletionTest.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/test/Microsoft.VisualStudioCode.RazorExtension.UnitTests/Endpoints/CohostCodeLensEndpointTest.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "e59c747ac4c3db6ec20b96f0d4ae6370ed1812bb",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/DocumentMapping/RazorEditService.CSharpMember.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/DocumentMapping/RazorEditService.CSharpMember.cs"
+]
+},
+{
+"commit": "48629b22e6092f22f3667a3ccecc0d8a7d07bdab",
+"git_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/RemoteServices.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Remote.Razor.UnitTests/CodeActions/HtmlCodeActionProviderTest.cs",
+"src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Remote.Razor.UnitTests/CodeActions/HtmlCodeActionResolverTest.cs"
+],
+"yonk_conflicted_files": [
+"src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/CodeActions/RemoteServices.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Remote.Razor.UnitTests/CodeActions/HtmlCodeActionProviderTest.cs",
+"matches_human": false
+},
+{
+"path": "src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Remote.Razor.UnitTests/CodeActions/HtmlCodeActionResolverTest.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "036e7a58b9d4348a62b6854544274551ae17ae8c"
+},
+{
+"commit": "5c8ee766534208444c0b89a38aa4db18681ab5cd"
+},
+{
+"commit": "03c8686246540928c4184ed19c1286a57381c649"
+},
+{
+"commit": "ac5d143570a7ec963ddfdb513fb033be41795ede",
+"clean_diffs": [
+{
+"path": "src/LanguageServer/Protocol/RoslynLanguageServer.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "b7972c79187fba1f2ed195d9351618e42e7da5b9"
+},
+{
+"commit": "c4c8472e45aed1701591b9877e760c28c229c121"
+},
+{
+"commit": "a82e82339c56cedec5e2dc7d2fbdec6a3457af19"
+}
+]
+}

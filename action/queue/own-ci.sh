@@ -3,17 +3,32 @@
 # workflow: a test command for `yonk queue run`.
 #
 # Pushes the candidate to the branch `yonk-queue/<commit>`, starts the workflow
-# there, waits for that run and deletes the branch. Exits 0 only if the run
-# succeeded; otherwise it prints the failed jobs and the end of their logs.
+# there, waits for that run and deletes the branch. The exit codes, and what
+# the queue does then:
+#
+#   0   the run succeeded
+#   1   the run failed: the failed jobs and the end of their logs are printed
+#   75  nothing could be tested, because GitHub could not be reached or somebody
+#       cancelled the run: nobody is sent back, and the queue tries again
+#   78  the setup is wrong, such as a missing workflow, trigger or permission:
+#       the queue stops, and nobody is sent back
+#
+# A pull request that changes `.github/workflows` can be the reason that a run
+# doesn't start. Then it is a failure (1), or that pull request would hold up
+# the queue for good; the queue tests main before it blames anyone.
 #
 # Everything comes in through the environment:
 #
 #   YONK_QUEUE_CANDIDATE  the commit to test (set by the queue)
+#   YONK_QUEUE_BASE       the main it was built on (set by the queue)
+#   YONK_QUEUE_PRS        the pull requests in it; empty for main itself (set by
+#                         the queue)
 #   YONK_QUEUE_WORKFLOW   the workflow's file name, such as `ci.yml`; it needs a
 #                         `workflow_dispatch` trigger, on the default branch too
 #   YONK_QUEUE_REMOTE     the remote to push the branch to (default `origin`)
 #   YONK_QUEUE_POLL       seconds between two looks at the run (default 15)
-#   GH_TOKEN              token with `actions: write` (or GITHUB_TOKEN)
+#   GH_TOKEN              token with `actions: write` (or GITHUB_TOKEN), and in a private
+#                         repository `checks: read`: see `over_time`
 #   GITHUB_REPOSITORY     owner/name    (set by GitHub Actions)
 #   GITHUB_API_URL        the REST API  (set by GitHub Actions)
 #
@@ -40,6 +55,7 @@ commit="${YONK_QUEUE_CANDIDATE:-}"
 workflow="${YONK_QUEUE_WORKFLOW:-}"
 workflow="${workflow#.github/workflows/}"
 branch="yonk-queue/$commit"
+readonly failed=1 no_ci=75 bad_setup=78
 
 # Filter text from outside: no token, no control characters, and nothing that
 # the runner would take for a workflow command (`::name::` or `##[name]`).
@@ -87,8 +103,33 @@ pause() {
   [ $? -gt 128 ]
 }
 
+# Whether the pull requests in the candidate change a workflow.
+changes_workflows() {
+  if [ -z "${YONK_QUEUE_PRS:-}" ] || ! [[ "${YONK_QUEUE_BASE:-}" =~ ^[0-9a-f]{40,64}$ ]]; then
+    return 1
+  fi
+  git diff --quiet --no-ext-diff "$YONK_QUEUE_BASE" "$commit" -- .github/workflows 2>/dev/null
+  [ $? -eq 1 ]
+}
+
 # Set by `work`, read by `cleanup`.
-pushed='' run='' finished=''
+pushed='' run='' finished='' last=''
+
+# Say $2, as the last line of all, and return $1. The queue shows that line.
+quit() {
+  last="$2"
+  return "$1"
+}
+
+# The same for a run that didn't start: a failure if the pull requests can be
+# the reason.
+quit_unstarted() {
+  if changes_workflows; then
+    quit "$failed" "$2; the pull request changes .github/workflows, which can be the reason"
+  else
+    quit "$1" "$2"
+  fi
+}
 
 # shellcheck disable=SC2317,SC2329 # run by the trap in `work`
 cleanup() {
@@ -109,11 +150,26 @@ cleanup() {
     fi
   fi
   rm -rf "$tmp"
+  [ -z "$last" ] || say "$last"
 }
 
 stopped() {
   say 'stopped before the tests ended'
   return 1
+}
+
+# Say why the branch could not be pushed.
+unpushed() {
+  local reason
+  reason="$(why)"
+  case "$reason" in
+    # GitHub lets no token of a workflow push a changed workflow.
+    *'refusing to allow'*workflow*)
+      quit_unstarted "$bad_setup" "could not push $branch: $reason" ;;
+    *'ermission to '*denied* | *'ermission denied'* | *'uthentication failed'* | *'error: 403'* | *'error: 401'*)
+      quit "$bad_setup" "could not push $branch: the token needs the permission \`contents: write\` ($reason)" ;;
+    *) quit "$no_ci" "could not push $branch: $reason" ;;
+  esac
 }
 
 # Start the workflow on the branch and set $run.
@@ -122,8 +178,8 @@ dispatch() {
   for try in 1 2 3 4; do
     pushed=1
     if ! push "$commit:refs/heads/$branch"; then
-      say "could not push $branch: $(why)"
-      return 1
+      unpushed
+      return
     fi
     pause 0.01 || { stopped; return 1; }
     if answer="$(github --method POST "$api/workflows/$workflow/dispatches" --input - \
@@ -133,8 +189,8 @@ dispatch() {
         run="$answer"
         return 0
       fi
-      say "no run found: GitHub did not say which run of $workflow it started"
-      return 1
+      quit "$bad_setup" "no run found: GitHub did not say which run of $workflow it started"
+      return
     fi
     reason="$(why)"
     case "$reason" in
@@ -146,14 +202,19 @@ dispatch() {
   done
   case "$reason" in
     *"does not have 'workflow_dispatch'"*)
-      say "$workflow has no \`workflow_dispatch\` trigger: add it under \`on:\` ($reason)" ;;
+      quit_unstarted "$bad_setup" "$workflow has no \`workflow_dispatch\` trigger: add it under \`on:\` ($reason)" ;;
+    # Before the permissions: a rate limit is also a 403.
+    *'rate limit'* | *'HTTP 429'* | *'HTTP 5'[0-9][0-9]* | *'No ref found'*)
+      quit "$no_ci" "could not start $workflow: $reason" ;;
     *'Resource not accessible'* | *'must have admin rights'*)
-      say "the token may not start workflows: it needs the permission \`actions: write\` ($reason)" ;;
+      quit "$bad_setup" "the token may not start workflows: it needs the permission \`actions: write\` ($reason)" ;;
     *'HTTP 404'*)
-      say "GitHub finds no workflow $workflow on the default branch of $repo, or the token may not see it ($reason)" ;;
-    *) say "could not start $workflow: $reason" ;;
+      quit_unstarted "$bad_setup" "GitHub finds no workflow $workflow on the default branch of $repo, or the token may not see it ($reason)" ;;
+    # Another answer from GitHub, such as a bad token or a disabled workflow.
+    *'HTTP 4'[0-9][0-9]*) quit_unstarted "$bad_setup" "could not start $workflow: $reason" ;;
+    # No answer at all.
+    *) quit "$no_ci" "could not start $workflow: $reason" ;;
   esac
-  return 1
 }
 
 # Wait for $run and set $conclusion. A few failed requests in a row are
@@ -166,8 +227,8 @@ watch() {
         (.path // "none" | split("@")[0]), .status, (.conclusion // "none")] | @tsv')"; then
       errors=$((errors + 1))
       if [ "$errors" -ge 5 ]; then
-        say "could not read run $run: $(why)"
-        return 1
+        quit "$no_ci" "could not read run $run: $(why)"
+        return
       fi
       continue
     fi
@@ -213,6 +274,25 @@ explain() {
   [ -z "$names" ] || say "failed jobs: $names"
 }
 
+# Whether GitHub cancelled the run because a job passed its `timeout-minutes`:
+# it calls that `cancelled` too, but says so in an annotation. A token that may
+# not read those (`checks: read`, in a private repository) finds nothing.
+# The "of" matters: "... exceeded the maximum execution time while awaiting a
+# runner for 24h0m0s" is about a job that no runner took, which is an outage.
+over_time() {
+  local ids id
+  ids="$(github --paginate "$api/runs/$run/jobs?per_page=100" \
+    --jq '.jobs[] | select(.conclusion == "cancelled") | .id')" || return 1
+  while IFS= read -r id; do
+    [[ "$id" =~ ^[0-9]+$ ]] || continue
+    if [ -n "$(github "${api%/actions}/check-runs/$id/annotations" </dev/null \
+      --jq '.[].message | select(contains("exceeded the maximum execution time of"))')" ]; then
+      return 0
+    fi
+  done < <(head -n 20 <<<"$ids")
+  return 1
+}
+
 work() {
   local conclusion=''
   trap cleanup EXIT
@@ -220,24 +300,36 @@ work() {
   local top
   top="$(git worktree list --porcelain 2>"$tmp/err" | sed -n '1s/^worktree //p')"
   if [ -z "$top" ] || ! cd "$top"; then
-    say "can't find the repository: $(why)"
-    return 1
+    quit "$bad_setup" "can't find the repository: $(why)"
+    return
   fi
-  dispatch || return 1
+  dispatch || return
   say "testing $commit with $workflow: ${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/$run"
-  watch || return 1
+  watch || return
   if [ "$conclusion" = success ]; then
     say "run $run succeeded"
     return 0
   fi
+  local result="run $run of $workflow did not succeed: $conclusion"
+  case "$conclusion" in
+    startup_failure)
+      quit_unstarted "$no_ci" "$result"
+      return ;;
+    cancelled)
+      if ! over_time; then
+        quit "$no_ci" "$result"
+        return
+      fi
+      result+=' (a job ran past its time limit)' ;;
+  esac
   explain
-  say "run $run of $workflow did not succeed: $conclusion"
-  return 1
+  say "$result"
+  return "$failed"
 }
 
 die() {
   say "$1"
-  exit 1
+  exit "${2:-$bad_setup}"
 }
 
 # All of these end up in URLs or refs, so only plain names get through.
@@ -253,11 +345,11 @@ die() {
 [ -n "$token" ] || die 'no token: set GH_TOKEN'
 command -v gh >/dev/null || die 'gh is not installed'
 
-tmp="$(mktemp -d)" || die 'no temporary directory'
+tmp="$(mktemp -d)" || die 'no temporary directory' "$no_ci"
 # shellcheck disable=SC2094 # one pipe, both ends
 if ! mkfifo "$tmp/alive" || ! exec 9<>"$tmp/alive" 3<"$tmp/alive" 4>"$tmp/alive" 9>&-; then
   rm -rf "$tmp"
-  die 'could not make a pipe'
+  die 'could not make a pipe' "$no_ci"
 fi
 
 stop=''

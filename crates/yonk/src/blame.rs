@@ -39,7 +39,7 @@ use clap::Args;
 use serde_json::{json, Value};
 use yonk_core::claims::Target;
 use yonk_core::matching::{match_entities_with, Change, MatchOptions, Sources};
-use yonk_core::parse::parse_entities;
+use yonk_core::parse::{member_key, parse_entities};
 use yonk_core::{Entity, EntityKind, Language};
 
 #[derive(Args, Debug)]
@@ -308,6 +308,10 @@ pub(crate) fn walk(
     let Some(ents) = head.entities.as_ref() else {
         bail!("{path} does not parse at {tip}");
     };
+    // A TS/JS member may be asked for as the source spells it: `C['k']`.
+    let key = member_key(lang, symbol)
+        .filter(|k| find(ents, symbol).is_none() && find(ents, k).is_some());
+    let symbol = key.as_deref().unwrap_or(symbol);
     if find(ents, symbol).is_none() {
         bail!("no entity {symbol:?} in {path} at {tip}");
     }

@@ -408,7 +408,7 @@ pub(super) fn preserves_lines(docs: [&Body<'_>; 4]) -> bool {
     })
 }
 
-fn compose_fallback_ok(b: &str, o: &str, t: &str, m: &str) -> bool {
+pub(super) fn compose_fallback_ok(b: &str, o: &str, t: &str, m: &str) -> bool {
     let [Some(b), Some(o), Some(t), Some(m)] = [b, o, t, m].map(parse) else {
         return false;
     };

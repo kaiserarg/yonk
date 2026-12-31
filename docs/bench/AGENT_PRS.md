@@ -405,24 +405,32 @@ vscode `613fe2ad5a63` (`agentService.ts` keeps a call to a method the other side
 deleted) and litellm `ad95a9a7cd0a` (`vertex_ai.py` gives one class a field twice,
 with different types). Yonk should have kept the conflict in both.
 
-### The losses, on the 16 repos of the full bench
+### The losses, on all 19 repos of the full bench
 
-The full bench finished on 16 of the 19 repos, not on BerriAI/litellm,
-getsentry/sentry or microsoft/vscode. This table is why Yonk leaves files that a
-rival merges there; the columns are those of the first table on this page. Only
-the results with a hand verdict are counted in the last three, which is a part of
-weave's and Mergiraf's.
+The full bench finished on all 19 repos (1,354 merges and pairs, none skipped;
+[its totals](../BENCHMARK.md#the-full-bench-on-the-repos-that-finished)). There
+Yonk adds 11 conflicts over git, weave 52 and Mergiraf 3, and Yonk catches 4
+breaks that git merges clean. It also has one false clean merge that no column
+of that run counts, because git merges the file clean too: litellm
+`906ed3cad5cf`, `tests/e2e/proxy_client.py`, where both sides add the same
+helpers and the merged file defines them twice. weave and Mergiraf are right to
+conflict there. Yonk conflicts on it since
+([the replay](../BENCHMARK.md#2026-12-30-the-open-wrong-clean-merges-replayed-on-main-cd3e0519)).
+
+This table is why Yonk leaves files that a rival merges there; the columns are
+those of the first table on this page. Only the results with a hand verdict are
+counted in the last three, which is a part of weave's and Mergiraf's.
 
 | Why Yonk leaves it | Files | weave merges | Mergiraf merges | Checked right | False clean | Unsure |
 |---|--:|--:|--:|--:|--:|--:|
-| same_entity_both_sides | 25 | 6 | 24 | 11 | 4 | 0 |
-| toplevel_region | 13 | 7 | 12 | 8 | 6 | 0 |
+| same_entity_both_sides | 37 | 8 | 35 | 18 | 6 | 2 |
+| toplevel_region | 14 | 8 | 13 | 10 | 6 | 0 |
 | same_entity_both_sides / nested_insert | 7 | 7 | 2 | 7 | 2 | 0 |
 | crossfile_kept | 5 | 1 | 4 | 3 | 2 | 0 |
-| structured_clash / json_config | 5 | 3 | 2 | 3 | 0 | 0 |
+| structured_clash / json_config | 5 | 3 | 2 | 3 | 1 | 0 |
+| delete_vs_edit | 4 | 0 | 4 | 2 | 1 | 1 |
+| parse_error | 3 | 2 | 1 | 1 | 1 | 0 |
 | same_entity_both_sides / both_inserted | 3 | 3 | 0 | 2 | 0 | 0 |
-| parse_error | 2 | 1 | 1 | 1 | 1 | 0 |
 | structured_clash / gha_pins | 2 | 0 | 2 | 1 | 0 | 0 |
-| delete_vs_edit | 1 | 0 | 1 | 1 | 0 | 0 |
 | structured_clash / requirements | 1 | 1 | 0 | 1 | 0 | 0 |
 | structured_clash / toml_config | 1 | 0 | 1 | 0 | 0 | 1 |

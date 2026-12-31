@@ -7,6 +7,15 @@
 //! joined with `&&`: a failed install fails the test. Everything taken from the
 //! repository enters the YAML through [`quote`] and the shell through
 //! [`sh_quote`].
+//!
+//! With `--test-workflow` the queue starts the repository's own CI workflow
+//! instead. That file is the team's: it is only read, by the small YAML reader
+//! at the end of this module (the triggers and each job's `if`, no more).
+//!
+//! With `--app-client-id` as well, the `run` job pushes as a GitHub App of the
+//! organization, with a token that it gets for its own OIDC token: no key is
+//! stored. No code of a pull request may run in that job, so it needs
+//! `--test-workflow`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -22,6 +31,11 @@ use crate::verify_cmd::RunCmd;
 
 /// The workflow file, relative to the repository root.
 const WORKFLOW_PATH: &str = ".github/workflows/yonk-queue.yml";
+
+/// The action that trades the job's OIDC token for the App's, v3.5.0: the first
+/// version that needs no private key. Pinned, because it sees that token.
+const APP_TOKEN_ACTION: &str =
+    "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0";
 
 /// Allows the workflow's events in a public repository, where GitHub blocks
 /// `pull_request_target` unless a policy allows it. The rule lists every event
@@ -55,6 +69,16 @@ pub struct InitArgs {
     /// must install what the tests need.
     #[arg(long, value_name = "CMD")]
     pub test_cmd: Option<String>,
+    /// Test each merge with this workflow of the repository, such as `ci.yml`,
+    /// instead of a command: the job that can push to main then runs no pull
+    /// request code. It needs a `workflow_dispatch` trigger.
+    #[arg(long, value_name = "FILE", conflicts_with = "test_cmd")]
+    pub test_workflow: Option<String>,
+    /// Land as this GitHub App of your organization, with no stored key: the
+    /// workflow gets the App's token with its own OIDC token (in GitHub's
+    /// public preview). For a protected main; needs `--test-workflow`.
+    #[arg(long, value_name = "ID")]
+    pub app_client_id: Option<String>,
     /// Set by the global `--dry-run`: print the workflow, write nothing.
     #[arg(skip)]
     pub dry_run: bool,
@@ -67,6 +91,17 @@ pub fn run(start: &Path, main: Option<&str>, args: &InitArgs) -> Result<ExitCode
     for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
         std::env::remove_var(var);
     }
+    let app = args.app_client_id.as_deref();
+    if let Some(id) = app {
+        if args.test_workflow.is_none() {
+            bail!(
+                "--app-client-id needs --test-workflow: with a test command, the pull requests' \
+                 code runs in the job that can ask for the App's token, and could push anything \
+                 to main"
+            );
+        }
+        check_client_id(id)?;
+    }
     let mut git = Git {
         repo: start.to_path_buf(),
     };
@@ -77,19 +112,35 @@ pub fn run(start: &Path, main: Option<&str>, args: &InitArgs) -> Result<ExitCode
     git.repo.clone_from(&root);
 
     let main = main_branch(&git, main)?;
-    let cmds = test_commands(&root)?;
-    let test = match &args.test_cmd {
-        Some(cmd) if cmd.trim().is_empty() => {
-            bail!("`--test-cmd` is blank; the queue must test what it lands")
+    let (cmds, workflow, warnings) = match &args.test_workflow {
+        Some(file) => {
+            let own = own_workflow(&root, file)?;
+            let test = format!("test-workflow: {}", quote(&own.name)?);
+            (
+                Vec::new(),
+                render(&root, &main, &[], &test, app)?,
+                own.warnings,
+            )
         }
-        Some(cmd) => cmd.clone(),
-        None if cmds.is_empty() => bail!(
-            "no tests found, and a queue that tests nothing would land anything; \
-             pass the command that tests this repository with --test-cmd"
-        ),
-        None => test_command(&root, &cmds)?,
+        None => {
+            let cmds = test_commands(&root)?;
+            let test = match &args.test_cmd {
+                Some(cmd) if cmd.trim().is_empty() => {
+                    bail!("`--test-cmd` is blank; the queue must test what it lands")
+                }
+                Some(cmd) => cmd.clone(),
+                None if cmds.is_empty() => bail!(
+                    "no tests found, and a queue that tests nothing would land anything; \
+                     pass the command that tests this repository with --test-cmd"
+                ),
+                None => test_command(&root, &cmds)?,
+            };
+            let test = quote(&test).context("the test command can't go in the workflow")?;
+            let test = format!("test-command: {test}");
+            let workflow = render(&root, &main, &cmds, &test, None)?;
+            (cmds, workflow, Vec::new())
+        }
     };
-    let workflow = render(&root, &main, &cmds, &test)?;
 
     if args.dry_run {
         print!("{workflow}");
@@ -104,8 +155,39 @@ pub fn run(start: &Path, main: Option<&str>, args: &InitArgs) -> Result<ExitCode
         write_workflow(&path, &workflow, args.force)?;
         println!("wrote {}", path.display());
     }
-    notes(&main, &cmds, args.test_cmd.is_some());
+    for warning in warnings {
+        eprintln!("yonk queue init: warning: {warning}");
+    }
+    notes(&main, &cmds, args.test_cmd.is_some(), app.is_some());
+    if args.test_workflow.is_none() {
+        if let Some(name) = pull_request_workflow(&root) {
+            eprintln!(
+                "\nyonk queue init: note: to test merges in your own CI, away from the token \
+                 that can push, pass --test-workflow {name}"
+            );
+        }
+    }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Refuse what can't be a client ID, above all the App's numeric ID, which
+/// GitHub doesn't take without a private key. The value is not repeated: it
+/// could be a key that was pasted by mistake.
+fn check_client_id(id: &str) -> Result<()> {
+    if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+        bail!(
+            "--app-client-id is the App's numeric App ID; pass its Client ID, which is next to \
+             it on the App's settings page and starts with `Iv`"
+        );
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+    if id.is_empty() || id.len() > 64 || !id.chars().all(plain) {
+        bail!(
+            "--app-client-id is not a Client ID: copy it from the App's settings page; it \
+             starts with `Iv`"
+        );
+    }
+    Ok(())
 }
 
 /// The branch PRs land on: the flag, else what the repository says.
@@ -182,21 +264,78 @@ fn branch_filter(branch: &str) -> String {
     }
 }
 
-fn render(root: &Path, main: &str, cmds: &[RunCmd], test: &str) -> Result<String> {
+/// `test` is the `run` step's input that says how a merge is tested. `app` is
+/// the client ID of the App that pushes; only with the repository's own workflow.
+fn render(
+    root: &Path,
+    main: &str,
+    cmds: &[RunCmd],
+    test: &str,
+    app: Option<&str>,
+) -> Result<String> {
+    let own_ci = test.starts_with("test-workflow:");
     // The installs run in the test command, not in the checkout.
     let toolchains: String = toolchain_steps(root, cmds)?
         .into_iter()
         .filter(|step| step.starts_with("      - uses: "))
         .collect();
+    let (warning, actions, install) = if own_ci {
+        (
+            "# The queued pull requests are tested by your own workflow, so no job here runs\n\
+             # their code next to the token that can push.",
+            "\n  actions: write               # start the workflow that tests a merge\
+             \n  checks: read                 # see that a job ran past its time limit",
+            String::new(),
+        )
+    } else {
+        (
+            "# `run` executes the code of the queued pull requests in a job that can write to\n\
+             # this repository: never queue one from a fork.",
+            "",
+            format!(
+                r#"      # The test command installs into the worktree it tests; Git must not take
+      # that for a change.
+      - name: Ignore installed files
+        run: |
+          mkdir -p .git/info
+          printf '%s\n' 'node_modules/' '*.egg-info/' >> .git/info/exclude
+{toolchains}"#
+            ),
+        )
+    };
+    // A job's `permissions` replace the workflow's, so they name all it needs.
+    // The App's token does the pushing: the job's own only has to read.
+    let (rights, app_step, app_token) = match app {
+        Some(id) => (
+            r#"    permissions:
+      contents: read             # the App pushes, not this job's own token
+      pull-requests: write       # comment on PRs and remove the label
+      actions: write             # start the workflow that tests a merge
+      id-token: write            # get the App's token; no key is stored
+"#,
+            format!(
+                r#"      # Trades this job's OIDC token for the App's. It lasts one hour.
+      - id: app-token
+        uses: {APP_TOKEN_ACTION}
+        with:
+          client-id: {}
+          permission-contents: write
+          # If pull requests may change workflows; the App needs it too.
+          # permission-workflows: write
+"#,
+                quote(id)?
+            ),
+            "\n          token: ${{ steps.app-token.outputs.token }}",
+        ),
+        None => ("", String::new(), ""),
+    };
     let filter = quote(&branch_filter(main))?;
     let main = quote(main)?;
-    let test = quote(test).context("the test command can't go in the workflow")?;
     Ok(format!(
         r#"# Lands pull requests labeled `queue` once their merge onto main passes the tests.
 # Written by `yonk queue init`; add --force to write it again.
 #
-# `run` executes the code of the queued pull requests in a job that can write to
-# this repository: never queue one from a fork.
+{warning}
 name: Yonk queue
 on:
   pull_request_target:
@@ -205,16 +344,16 @@ on:
     branches:
       - {filter}
   workflow_dispatch:
-    inputs:                      # the Yonk GitHub App names the pull request to queue
+    inputs:                      # a run started for one pull request
       pr:
         description: Pull request to queue
       head:
         description: Its head commit
 permissions:
   contents: write              # push to main and refs/yonk/queue
-  pull-requests: write         # comment on PRs and remove the label
+  pull-requests: write         # comment on PRs and remove the label{actions}
 env:
-  YONK_APP: 'false'              # 'true' with the Yonk GitHub App: it queues a labelled PR once its required checks and reviews are done
+  YONK_APP: 'false'              # 'true': the label queues nothing; a run started for the pull request does
 jobs:
   entry:                       # label added: enqueue; removed, PR closed, new commits or new base: dequeue
     if: inputs.pr != '' || github.event.action == 'closed' || github.event.label.name == 'queue' || ((github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.base)) && contains(github.event.pull_request.labels.*.name, 'queue'))
@@ -229,7 +368,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Check that the pull request is as the App saw it
+      - name: Check that the pull request is as it was when this run was asked for
         if: env.YONK_APP == 'true' && inputs.pr != ''
         env:
           GH_TOKEN: ${{{{ github.token }}}}
@@ -259,23 +398,17 @@ jobs:
     if: ${{{{ !failure() && !cancelled() && (github.event_name != 'pull_request_target' || (github.event.action == 'labeled' && github.event.label.name == 'queue')) }}}}
     runs-on: ubuntu-latest
     concurrency: yonk-queue    # one run at a time
-    steps:
-      - uses: actions/checkout@v4
+{rights}    steps:
+{app_step}      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      # The test command installs into the worktree it tests; Git must not take
-      # that for a change.
-      - name: Ignore installed files
-        run: |
-          mkdir -p .git/info
-          printf '%s\n' 'node_modules/' '*.egg-info/' >> .git/info/exclude
-{toolchains}      - uses: kaiserarg/yonk/action/queue@main
+          fetch-depth: 0{app_token}
+{install}      - uses: kaiserarg/yonk/action/queue@main
         with:
           command: run
           main: {main}
           # Sends back a PR that `yonk check` finds would break main, even if the tests pass.
           strict-check: true
-          test-command: {test}
+          {test}
           # Test up to 4 batches at once (give each its own ports and caches by
           # YONK_QUEUE_SLOT), and make batches smaller while tests often fail.
           # parallel: 4
@@ -285,7 +418,7 @@ jobs:
 }
 
 /// What is left for a person, on stderr: a dry run prints only YAML on stdout.
-fn notes(main: &str, cmds: &[RunCmd], own_test_cmd: bool) {
+fn notes(main: &str, cmds: &[RunCmd], own_test_cmd: bool, app: bool) {
     if own_test_cmd {
         eprintln!(
             "yonk queue init: note: --test-cmd runs in a fresh worktree of each merge, so it \
@@ -299,15 +432,43 @@ fn notes(main: &str, cmds: &[RunCmd], own_test_cmd: bool) {
              `test-command` if they have dependencies"
         );
     }
+    let (key, fork) = if app {
+        (
+            format!(
+                "Let the App push to {main:?}. This is in GitHub's public preview, and only for
+     organizations:
+     a. In the organization's settings, make a GitHub App that can be installed only on this
+        account, with the repository permission Contents: Read and write. If pull requests may
+        change workflows, also give it Workflows: Read and write, and take the `# ` off
+        `permission-workflows` in the file. Don't make a private key.
+     b. Install the App on this repository only.
+     c. In the App's settings, under Workload federation, add a policy: this repository, the
+        workflow file {WORKFLOW_PATH}, the repository's default branch, and
+        the events pull_request_target, push and workflow_dispatch.
+     d. In the repository's rulesets, add the App as a bypass actor, with the mode Exempt, to
+        the one that restricts updates of {main:?}. Keep reviews and checks in a second ruleset
+        that the App doesn't bypass.
+     The App's token lasts one hour: a run of the queue that takes longer can't land any more."
+            ),
+            "your workflow runs its code with your secrets.",
+        )
+    } else {
+        (
+            format!(
+                "If {main:?} is protected, the workflow's own token can't push to it. Store the token of
+     a GitHub App or a person allowed to bypass the protection as a secret, and pass it as
+     `token` to `actions/checkout` in the `run` job."
+            ),
+            "the `run` job executes its code with a write token.",
+        )
+    };
     eprintln!(
         "\nLeft for you to do:
   1. Commit {WORKFLOW_PATH} to the repository's default branch.
   2. Create the label that queues a pull request:
        gh label create queue --description \"Land this with the merge queue\"
-  3. If {main:?} is protected, the workflow's own token can't push to it. Store the token of
-     a GitHub App or a person allowed to bypass the protection as a secret, and pass it as
-     `token` to `actions/checkout` in the `run` job.
-Never queue a pull request from a fork: the `run` job executes its code with a write token."
+  3. {key}
+Never queue a pull request from a fork: {fork}"
     );
     eprintln!(
         "
@@ -319,9 +480,549 @@ blocks `pull_request_target` there by default. Run this once, as an admin of the
     );
 }
 
+const WORKFLOWS: &str = ".github/workflows/";
+
+/// What `--test-workflow` needs from the workflow it names.
+struct OwnWorkflow {
+    /// The file's name, as the Action takes it.
+    name: String,
+    warnings: Vec<String>,
+}
+
+/// Whether the Action takes `name` as `test-workflow`.
+fn workflow_name(name: &str) -> bool {
+    (name.ends_with(".yml") || name.ends_with(".yaml"))
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// Read `file` (a name in `.github/workflows`, or its path from the root) and
+/// check that the queue can start it. Nothing is written.
+fn own_workflow(root: &Path, file: &str) -> Result<OwnWorkflow> {
+    let name = file.strip_prefix(WORKFLOWS).unwrap_or(file);
+    if name.contains('/') || name.contains('\\') {
+        bail!("{file:?} is not in {WORKFLOWS}, the only place GitHub runs workflows from");
+    }
+    if !workflow_name(name) {
+        bail!(
+            "{name:?} is not a name the queue takes: letters, digits, `_`, `.` and `-`, \
+             ending in .yml or .yaml"
+        );
+    }
+    let path = format!("{WORKFLOWS}{name}");
+    if path == WORKFLOW_PATH {
+        bail!("{path} is the queue's own workflow; name the one that runs your tests");
+    }
+    let full = root.join(&path);
+    if !full.is_file() {
+        bail!("there is no {path}; --test-workflow names a workflow of this repository");
+    }
+    let text = std::fs::read_to_string(&full).with_context(|| format!("reading {path}"))?;
+    let on = triggers(&text);
+    if !on
+        .events
+        .iter()
+        .any(|(event, _)| event == "workflow_dispatch")
+    {
+        bail!(
+            "{path} has no `workflow_dispatch` trigger, so the queue can't start it. \
+             Nothing was changed. {}\nPut that on the default branch, then run this again.",
+            on.lines_to_add()
+        );
+    }
+
+    let mut warnings = Vec::new();
+    for job in pull_request_only_jobs(&text) {
+        warnings.push(format!(
+            "job `{job}` of {path} has `if: github.event_name == 'pull_request'`: it is skipped \
+             when the queue starts the workflow, and a skipped job doesn't fail the merge"
+        ));
+    }
+    if on
+        .events
+        .iter()
+        .any(|(e, filters)| e == "push" && runs_on_queue_branches(filters))
+    {
+        warnings.push(format!(
+            "the `push` trigger of {path} isn't limited to branches: with an app or personal \
+             token in `actions/checkout`, the queue's temporary branch starts it a second time. \
+             Add `branches: [<your main branch>]` under `push:`"
+        ));
+    }
+    Ok(OwnWorkflow {
+        name: name.to_string(),
+        warnings,
+    })
+}
+
+/// The first workflow by name, other than the queue's, that runs on pull
+/// requests. Only for a hint, so what can't be read is passed over.
+fn pull_request_workflow(root: &Path) -> Option<String> {
+    let mut names: Vec<String> = std::fs::read_dir(root.join(WORKFLOWS))
+        .ok()?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| workflow_name(name) && !WORKFLOW_PATH.ends_with(&format!("/{name}")))
+        .collect();
+    names.sort();
+    names.into_iter().find(|name| {
+        std::fs::read_to_string(root.join(WORKFLOWS).join(name)).is_ok_and(|text| {
+            triggers(&text)
+                .events
+                .iter()
+                .any(|(event, _)| event == "pull_request")
+        })
+    })
+}
+
+/// Whether a `push` trigger with these filters also runs on `yonk-queue/**`.
+fn runs_on_queue_branches(filters: &Yaml) -> bool {
+    let names = |key| filters.get(key).map(Yaml::strings);
+    match (names("branches"), names("branches-ignore")) {
+        (Some(only), _) => only
+            .iter()
+            .any(|b| *b == "**" || b.starts_with("yonk-queue")),
+        (None, Some(ignored)) => !ignored
+            .iter()
+            .any(|b| *b == "**" || b.starts_with("yonk-queue")),
+        // Only tags: no branch starts it.
+        (None, None) => filters.get("tags").is_none() && filters.get("tags-ignore").is_none(),
+    }
+}
+
+/// The jobs whose `if` asks for a pull request event and not for the queue's.
+fn pull_request_only_jobs(text: &str) -> Vec<String> {
+    let top = entries(&significant(text));
+    let Some((_, inline, block)) = top.into_iter().find(|(key, ..)| key == "jobs") else {
+        return Vec::new();
+    };
+    let Yaml::Map(jobs) = value(&inline, &block) else {
+        return Vec::new();
+    };
+    jobs.into_iter()
+        .filter(|(_, job)| {
+            job.get("if").map(Yaml::strings).is_some_and(|cond| {
+                let cond: String = cond.concat().split_whitespace().collect();
+                let cond = cond.replace('"', "'");
+                cond.contains("github.event_name=='pull_request'")
+                    && !cond.contains("workflow_dispatch")
+            })
+        })
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// How `on:` is written, which decides what to add to it.
+enum Form {
+    Missing,
+    One(String),
+    FlowList(Vec<String>),
+    BlockList,
+    FlowMap,
+    BlockMap,
+}
+
+struct Triggers {
+    /// Each event with its filters.
+    events: Vec<(String, Yaml)>,
+    form: Form,
+}
+
+impl Triggers {
+    fn lines_to_add(&self) -> String {
+        const ADD: &str = "workflow_dispatch";
+        const NOTE: &str = "# lets the merge queue start it";
+        match &self.form {
+            Form::Missing => format!("Add:\n\non:\n  {ADD}:  {NOTE}"),
+            Form::One(event) => {
+                format!("Replace `on: {event}` with:\n\non:\n  {event}:\n  {ADD}:  {NOTE}")
+            }
+            Form::FlowList(events) => format!(
+                "Add it to the list:\n\non: [{}]",
+                events
+                    .iter()
+                    .map(String::as_str)
+                    .chain([ADD])
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Form::BlockList => format!("Add under `on:`:\n\n  - {ADD}  {NOTE}"),
+            Form::FlowMap => format!("Add `{ADD}: {{}}` inside the braces of `on:`."),
+            Form::BlockMap => format!("Add under `on:`:\n\n  {ADD}:  {NOTE}"),
+        }
+    }
+}
+
+fn triggers(text: &str) -> Triggers {
+    let top = entries(&significant(text));
+    let Some((_, inline, block)) = top.into_iter().find(|(key, ..)| key == "on") else {
+        return Triggers {
+            events: Vec::new(),
+            form: Form::Missing,
+        };
+    };
+    let flow = inline.starts_with(['[', '{']);
+    let node = value(&inline, &block);
+    let none = || Yaml::Map(Vec::new());
+    let (events, form) = match node {
+        Yaml::Scalar(event) if !event.is_empty() => {
+            (vec![(event.clone(), none())], Form::One(event))
+        }
+        Yaml::Scalar(_) => (Vec::new(), Form::Missing),
+        Yaml::List(items) => {
+            let names: Vec<String> = items
+                .iter()
+                .flat_map(Yaml::strings)
+                .map(String::from)
+                .collect();
+            let events = names.iter().map(|n| (n.clone(), none())).collect();
+            let form = if flow {
+                Form::FlowList(names)
+            } else {
+                Form::BlockList
+            };
+            (events, form)
+        }
+        Yaml::Map(events) => (events, if flow { Form::FlowMap } else { Form::BlockMap }),
+    };
+    Triggers { events, form }
+}
+
+/// The part of YAML a workflow's triggers and job conditions are written in:
+/// block and flow collections, quoted and plain scalars, block scalars.
+/// Anchors and aliases are not followed.
+#[derive(Debug, PartialEq)]
+enum Yaml {
+    Scalar(String),
+    List(Vec<Yaml>),
+    Map(Vec<(String, Yaml)>),
+}
+
+impl Yaml {
+    fn get(&self, key: &str) -> Option<&Yaml> {
+        match self {
+            Yaml::Map(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// The scalar itself, or the scalars of a list.
+    fn strings(&self) -> Vec<&str> {
+        match self {
+            Yaml::Scalar(s) => vec![s],
+            Yaml::List(items) => items.iter().flat_map(Yaml::strings).collect(),
+            Yaml::Map(_) => Vec::new(),
+        }
+    }
+}
+
+/// The lines that say something: no blank lines, comments or document marks.
+fn significant(text: &str) -> Vec<&str> {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .filter(|line| {
+            let t = line.trim();
+            !t.is_empty() && !t.starts_with('#') && *line != "---"
+        })
+        .collect()
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+fn is_item(line: &str) -> bool {
+    let t = line.trim_start();
+    t == "-" || t.starts_with("- ")
+}
+
+/// `text` without a comment outside quotes.
+fn uncommented(text: &str) -> &str {
+    let mut quote = None;
+    let mut before = ' ';
+    for (i, c) in text.char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '#' && before.is_whitespace() => return text[..i].trim_end(),
+            // A quote only opens a scalar, it can't be inside a plain one.
+            None if matches!(c, '"' | '\'') && !before.is_alphanumeric() => quote = Some(c),
+            None => {}
+        }
+        before = c;
+    }
+    text.trim_end()
+}
+
+fn unquoted(text: &str) -> String {
+    let text = text.trim();
+    for quote in ['"', '\''] {
+        if let Some(inner) = text.strip_prefix(quote).and_then(|t| t.strip_suffix(quote)) {
+            return inner.replace("''", "'");
+        }
+    }
+    text.to_string()
+}
+
+/// `key: rest` as `(key, rest)`.
+fn key_value(text: &str) -> Option<(String, &str)> {
+    let text = text.trim();
+    let (key, rest) = text
+        .match_indices(':')
+        .map(|(i, _)| (&text[..i], &text[i + 1..]))
+        .find(|(_, rest)| rest.is_empty() || rest.starts_with(char::is_whitespace))?;
+    Some((unquoted(key), uncommented(rest.trim_start())))
+}
+
+/// The keys of a block mapping, each with what follows on its line and the
+/// lines that belong to it.
+fn entries<'a>(lines: &[&'a str]) -> Vec<(String, String, Vec<&'a str>)> {
+    let Some(at) = lines.first().map(|l| indent(l)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String, Vec<&str>)> = Vec::new();
+    for &line in lines {
+        // A list may sit at the indentation of its key.
+        let own = indent(line) <= at && !is_item(line);
+        match (own, key_value(line)) {
+            (true, Some((key, rest))) => out.push((key, rest.to_string(), Vec::new())),
+            _ => {
+                if let Some(last) = out.last_mut() {
+                    last.2.push(line);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The value written as `inline` after a key or `-`, with its `block` below.
+fn value(inline: &str, block: &[&str]) -> Yaml {
+    let rest = || block.iter().map(|l| uncommented(l.trim()));
+    if inline.starts_with(['[', '{']) {
+        let text: Vec<&str> = [inline].into_iter().chain(rest()).collect();
+        return flow(&mut text.join(" ").chars().peekable());
+    }
+    if inline.starts_with(['|', '>']) {
+        let text: Vec<&str> = block.iter().map(|l| l.trim()).collect();
+        return Yaml::Scalar(text.join(" "));
+    }
+    // A plain or quoted scalar, which may go on over more lines.
+    if !inline.is_empty() && !inline.starts_with(['&', '!']) {
+        let text: Vec<&str> = [inline].into_iter().chain(rest()).collect();
+        return Yaml::Scalar(unquoted(&text.join(" ")));
+    }
+    let Some(first) = block.first() else {
+        return Yaml::Scalar(String::new());
+    };
+    if is_item(first) {
+        let at = indent(first);
+        let mut items: Vec<Vec<&str>> = Vec::new();
+        for &line in block {
+            if indent(line) <= at && is_item(line) {
+                items.push(vec![line]);
+            } else if let Some(item) = items.last_mut() {
+                item.push(line);
+            }
+        }
+        return Yaml::List(
+            items
+                .iter()
+                .map(|item| {
+                    let head = uncommented(item[0].trim_start()[1..].trim_start());
+                    value(head, &item[1..])
+                })
+                .collect(),
+        );
+    }
+    if key_value(first).is_none() {
+        // A scalar or flow collection that starts on the line below its key.
+        let head = uncommented(first.trim());
+        return value(head, &block[1..]);
+    }
+    Yaml::Map(
+        entries(block)
+            .into_iter()
+            .map(|(key, inline, block)| (key, value(&inline, &block)))
+            .collect(),
+    )
+}
+
+/// One flow value: `[a, b]`, `{k: v}` or a scalar.
+fn flow(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Yaml {
+    while chars.next_if(|c| c.is_whitespace()).is_some() {}
+    let Some(open) = chars.next_if(|c| matches!(c, '[' | '{')) else {
+        let mut text = String::new();
+        let mut quote = None;
+        while let Some(&c) = chars.peek() {
+            match quote {
+                Some(q) if c == q => quote = None,
+                Some(_) => {}
+                None if matches!(c, ',' | ']' | '}') => break,
+                // `key: value` ends the key; `refs:x` does not.
+                None if c == ':' => {
+                    let mut after = chars.clone();
+                    after.next();
+                    if text.ends_with(['\'', '"'])
+                        || after.peek().map_or(true, |n| n.is_whitespace())
+                    {
+                        break;
+                    }
+                }
+                None if matches!(c, '"' | '\'') && text.trim().is_empty() => quote = Some(c),
+                None => {}
+            }
+            text.push(c);
+            chars.next();
+        }
+        return Yaml::Scalar(unquoted(&text));
+    };
+    let (mut list, mut map) = (Vec::new(), Vec::new());
+    loop {
+        while chars.next_if(|c| c.is_whitespace() || *c == ',').is_some() {}
+        match chars.peek() {
+            None => break,
+            Some(']' | '}') => {
+                chars.next();
+                break;
+            }
+            Some(_) => {}
+        }
+        if open == '[' {
+            list.push(flow(chars));
+        } else {
+            let Yaml::Scalar(key) = flow(chars) else {
+                break;
+            };
+            while chars.next_if(|c| c.is_whitespace()).is_some() {}
+            let value = match chars.next_if_eq(&':') {
+                Some(_) => flow(chars),
+                None => Yaml::Scalar(String::new()),
+            };
+            map.push((key, value));
+        }
+    }
+    if open == '[' {
+        Yaml::List(list)
+    } else {
+        Yaml::Map(map)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_form_of_on_names_its_events() {
+        for (text, events) in [
+            ("on: push\n", &["push"][..]),
+            ("\"on\": 'push' # c\n", &["push"]),
+            (
+                "on: [push, \"pull_request\"] # c\n",
+                &["push", "pull_request"],
+            ),
+            (
+                "on: [push,\n  workflow_dispatch]\n",
+                &["push", "workflow_dispatch"],
+            ),
+            (
+                "on:\n  - push\n  - workflow_dispatch\n",
+                &["push", "workflow_dispatch"],
+            ),
+            ("on:\n- push\njobs: {}\n", &["push"]),
+            (
+                "---\non:\n  push:\n    branches: [main]\n  # c\n  workflow_dispatch:\n",
+                &["push", "workflow_dispatch"],
+            ),
+            (
+                "on: {push: {branches: [main]}, workflow_dispatch: {}}\n",
+                &["push", "workflow_dispatch"],
+            ),
+            (
+                "on: {push, workflow_dispatch}\n",
+                &["push", "workflow_dispatch"],
+            ),
+            ("on:\n  [push]\n", &["push"]),
+            (
+                "name: workflow_dispatch\n# on: push\njobs:\n  on:\n    x: 1\n",
+                &[],
+            ),
+        ] {
+            let got: Vec<String> = triggers(text).events.into_iter().map(|e| e.0).collect();
+            assert_eq!(got, events, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn push_filters_that_let_the_queue_branches_through() {
+        for (push, runs) in [
+            ("", true),
+            ("    paths: [src]\n", true),
+            ("    branches: [main]\n", false),
+            ("    branches:\n      - main\n      - 'release/*'\n", false),
+            ("    branches: ['**']\n", true),
+            ("    branches-ignore: [wip]\n", true),
+            ("    branches-ignore: ['yonk-queue/**']\n", false),
+            ("    tags: ['v*']\n", false),
+        ] {
+            let on = triggers(&format!("on:\n  push:\n{push}"));
+            assert_eq!(runs_on_queue_branches(&on.events[0].1), runs, "{push:?}");
+        }
+    }
+
+    #[test]
+    fn jobs_that_only_run_for_a_pull_request() {
+        let text = "on: push
+jobs:
+  plain:
+    runs-on: x
+    steps:
+      - if: github.event_name == 'pull_request'
+        run: |
+          if: github.event_name == 'pull_request'
+  a:
+    if: github.event_name == 'pull_request'
+  b:
+    if: ${{ github.event_name==\"pull_request\" && true }} # c
+  c:
+    if: >-
+      github.event_name ==
+      'pull_request'
+  d:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+  e:
+    if: github.event_name == 'pull_request_target'
+";
+        assert_eq!(pull_request_only_jobs(text), ["a", "b", "c"]);
+    }
+
+    /// Any text is read or passed over; none is a panic.
+    #[test]
+    fn odd_text_does_not_panic() {
+        for text in [
+            "",
+            "on:",
+            "on: [",
+            "on: {",
+            "on: {[a]: 1}",
+            "on: {a: [}",
+            "on: ]",
+            "on: '",
+            "- a\n",
+            "on:\n  -\n",
+            "on:\n    a: 1\n  b: 2\n",
+            "jobs: x",
+            "jobs:\n  a: [",
+            "é: é # é",
+            "on: {\"a\":1}",
+            ": :",
+            "on: &a\n  push:\n",
+        ] {
+            triggers(text);
+            pull_request_only_jobs(text);
+        }
+    }
 
     #[test]
     fn branch_filters_match_only_the_branch() {

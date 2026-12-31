@@ -772,6 +772,7 @@
         "--run-skipped",
         "--learn",
         "--report <FILE>",
+        "--only <FILE>",
         "--dry-run",
         "--output-mode <OUTPUT_MODE>",
         "--budget <TOKENS>",
@@ -1047,6 +1048,8 @@
       "flags": [
         "--force",
         "--test-cmd <CMD>",
+        "--test-workflow <FILE>",
+        "--app-client-id <ID>",
         "--repo <REPO>",
         "--remote <REMOTE>",
         "--main <MAIN>",
@@ -1112,6 +1115,56 @@
       "json": false,
       "name": "queue dequeue",
       "usage": "yonk queue dequeue [OPTIONS] --pr <PR>",
+      "writes": "the queue ref refs/yonk/queue (and the remote's, with --remote)"
+    },
+    {
+      "about": "Stop landing, such as for a release or an incident. PRs can still join and leave the queue and keep their order, but `run` starts no batch and lands nothing until `yonk queue resume`, on every machine. A batch that is being tested may finish its test; if it passes, it is tested again after the resume",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused: `yonk queue status` shows the queue without changing it",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--reason <TEXT>",
+        "--drain",
+        "--by <NAME>",
+        "--repo <REPO>",
+        "--remote <REMOTE>",
+        "--main <MAIN>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "queue pause",
+      "usage": "yonk queue pause [OPTIONS] --reason <TEXT>",
+      "writes": "the queue ref refs/yonk/queue (and the remote's, with --remote)"
+    },
+    {
+      "about": "Let a paused queue land again. Start `yonk queue run` then: this doesn't",
+      "changes_files": true,
+      "dry_run": "refused",
+      "dry_run_note": "refused: `yonk queue status` shows the queue without changing it",
+      "exit_codes": {
+        "0": "success",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--by <NAME>",
+        "--repo <REPO>",
+        "--remote <REMOTE>",
+        "--main <MAIN>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": false,
+      "name": "queue resume",
+      "usage": "yonk queue resume [OPTIONS]",
       "writes": "the queue ref refs/yonk/queue (and the remote's, with --remote)"
     },
     {
@@ -1195,7 +1248,7 @@
       "writes": null
     },
     {
-      "about": "Build, test and land batches until the queue is empty. Exits 0 when done, 2 on an error and 3 when PRs are held because main fails its own tests",
+      "about": "Build, test and land batches until the queue is empty. Exits 0 when done or when the queue is paused, 2 on an error, 3 when PRs are held because main fails its own tests and 4 when the tests could not run (see `--test-cmd`)",
       "changes_files": true,
       "dry_run": "refused",
       "dry_run_note": "refused: `yonk queue run --watch-only` says what would land without changing anything",
@@ -1216,6 +1269,8 @@
         "--once",
         "--method <METHOD>",
         "--ci-changes <CI_CHANGES>",
+        "--reviews <FILE>",
+        "--verify-cmd <CMD>",
         "--strict-check",
         "--watch-only",
         "--fix-command <CMD>",

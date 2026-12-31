@@ -289,3 +289,67 @@ fn errors_are_reported_not_panics() {
     let bad_actor = repo.check("b", &["--actor", "robot"]);
     assert_eq!(bad_actor.status.code(), Some(2));
 }
+
+/// Point the submodule at `path` to the commit `id` and commit that.
+fn link(repo: &Repo, path: &str, id: &str) {
+    let info = format!("160000,{id},{path}");
+    repo.git(&["update-index", "--add", "--cacheinfo", &info]);
+    repo.git(&["commit", "-q", "-m", &format!("{path} at {id}")]);
+}
+
+#[test]
+fn a_submodule_is_a_changed_path() {
+    const VENDOR: &str =
+        r#"{"rules":[{"name":"no-vendor","effect":"deny","paths":["vendor/","moved.ts"]}]}"#;
+    const ID: [&str; 2] = [
+        "1111111111111111111111111111111111111111",
+        "2222222222222222222222222222222222222222",
+    ];
+    let repo = Repo::new("submodule", Some(VENDOR));
+    // `git diff` leaves this submodule out unless told not to.
+    repo.write(
+        ".gitmodules",
+        "[submodule \"lib\"]\n\tpath = vendor/lib\n\turl = ../lib\n\tignore = all\n",
+    );
+    repo.write("moved.ts", AUTH);
+    repo.commit("files");
+    link(&repo, "vendor/lib", ID[0]);
+
+    let start = |name: &str| repo.git(&["checkout", "-q", "-f", "-B", name, "main"]);
+    start("bump");
+    link(&repo, "vendor/lib", ID[1]);
+    start("add");
+    link(&repo, "vendor/new", ID[0]);
+    start("remove");
+    repo.git(&["update-index", "--force-remove", "vendor/lib"]);
+    repo.git(&["commit", "-q", "-m", "remove"]);
+    start("file-to-submodule");
+    repo.git(&["update-index", "--force-remove", "moved.ts"]);
+    link(&repo, "moved.ts", ID[0]);
+    start("elsewhere");
+    link(&repo, "third_party/lib", ID[0]);
+
+    for (head, path) in [
+        ("bump", "vendor/lib"),
+        ("add", "vendor/new"),
+        ("remove", "vendor/lib"),
+        ("file-to-submodule", "moved.ts"),
+    ] {
+        let out = repo.check(head, &["--json"]);
+        assert_eq!(out.status.code(), Some(1), "{head}: {out:?}");
+        let v = json(&out);
+        assert_eq!(v["changes"], 1, "{head}: {v}");
+        assert_eq!(v["violations"][0]["rule"], "no-vendor", "{head}: {v}");
+        assert_eq!(v["violations"][0]["path"], path, "{head}: {v}");
+    }
+    let out = repo.check("elsewhere", &["--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(json(&out)["changes"], 1);
+
+    // `--history` judges the same changes.
+    repo.git(&["checkout", "-q", "-f", "bump"]);
+    let out = repo.yonk(&[
+        "policy", "check", "--base", "bump", "--history", "1", "--json",
+    ]);
+    assert_eq!(json(&out)["changes"][0]["verdict"], "deny", "{out:?}");
+}

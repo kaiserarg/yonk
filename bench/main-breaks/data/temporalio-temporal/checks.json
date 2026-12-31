@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "temporalio/temporal",
- "yonk": "68584aedd0eb967742a37945dc1634ffeed89b63",
+ "yonk": "fe477b59bce2c6e161e17c0a14b9eefb337ca438",
  "breaks": [
   {
    "candidate": "a1d8c7249e8d4097d8903129fbb1f7432eb6773e",
@@ -194,6 +194,14 @@
      "line": 101
     },
     {
+     "path": "service/frontend/configs/quotas_test.go",
+     "kind": "both-edited",
+     "symbol": "quotasSuite.TestVisibilityAPIs",
+     "side": null,
+     "message": "both sides edited `quotasSuite.TestVisibilityAPIs`; the combined change was never seen by either side, review it",
+     "line": 86
+    },
+    {
      "path": "service/history/configs/config.go",
      "kind": "both-edited",
      "symbol": "NewConfig",
@@ -237,7 +245,6 @@
     "components/nexusoperations/workflow/commands_test.go",
     "go.mod",
     "service/frontend/configs/quotas.go",
-    "service/frontend/configs/quotas_test.go",
     "service/frontend/fx.go",
     "service/frontend/workflow_handler.go",
     "service/frontend/workflow_handler_test.go",

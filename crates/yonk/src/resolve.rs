@@ -126,7 +126,7 @@ use clap::{ArgGroup, Args, ValueEnum};
 use serde_json::{json, Value};
 use yonk_core::checks::{self, FindingKind};
 use yonk_core::packet::{self, EntityConflict, Packet};
-use yonk_core::parse::{parse_entities, parse_entities_many};
+use yonk_core::parse::{parse_entities, parse_entities_many, same_name};
 use yonk_core::{Entity, EntityKind, Language};
 
 use crate::absorbed::{later_conflicts, later_side, Guard, Kept, SideText};
@@ -244,6 +244,10 @@ fn plan(
             .find(|(i, _)| i == id)
             .map(|(_, n)| (*n).to_owned())
     };
+    let spelled = |e: &str| {
+        let mut names = packet.conflicts.iter().filter_map(|c| c.entity.as_deref());
+        names.find(|n| same_name(rel, n, e)).map(str::to_owned)
+    };
     if !args.fixes.is_empty() {
         let mut jobs: Vec<(Option<String>, String, Fix)> = Vec::new();
         for arg in &args.fixes {
@@ -286,6 +290,10 @@ fn plan(
         }
         Some(e) => match by_id(e) {
             Some(name) => Ok(vec![(Some(e.to_owned()), name, fix)]),
+            // `C['k']` as the source spells it, or as an older packet does.
+            None if spelled(e).is_some() => {
+                Ok(spelled(e).map(|n| (None, n, fix)).into_iter().collect())
+            }
             None => bail!("{rel} has no open conflict in `{e}` (open: {})", open()),
         },
         None => Ok(packet

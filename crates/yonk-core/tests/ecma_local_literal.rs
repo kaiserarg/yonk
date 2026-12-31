@@ -162,10 +162,13 @@ fn two_literals_in_one_function_are_not_mixed_up() {
 }
 
 #[test]
-fn unclear_keys_and_accessor_pairs_are_not_one_key() {
+fn spreads_other_computed_keys_and_accessor_pairs_are_not_one_key() {
     let base = fill(FUNCTION, "", "");
     for (first, last) in [
-        ("[k]: 1", "[k]: 9"),
+        ("[k]: 1", "[j]: 9"),
+        ("[k]: 1", "k: 9"),
+        ("[a.b]: 1", "[a.c]: 9"),
+        ("get [k]() { return 1; }", "set [k](v) {}"),
         ("...a", "...a"),
         ("get n() { return 1; }", "set n(v) {}"),
     ] {
@@ -174,6 +177,34 @@ fn unclear_keys_and_accessor_pairs_are_not_one_key() {
         let want = fill(FUNCTION, first, last);
         assert_clean(first, BOTH, [&base, &ours, &theirs], &want);
     }
+}
+
+/// The value of `k` isn't known, but both entries set the same property.
+#[test]
+fn one_computed_key_with_two_values_conflicts_wherever_the_literal_is() {
+    for (name, paths, shell) in SHELLS {
+        let base = fill(shell, "", "");
+        for (first, last) in [
+            ("[k]: \"n1\"", "[k]: \"n9\""),
+            ("[k]: \"n1\"", "[ (k) ]: \"n9\""),
+            ("[a.b]: \"n1\"", "[a['b']]: \"n9\""),
+            ("[k]: \"n1\"", "[k]() { return \"n9\"; }"),
+            ("get [k]() { return \"n1\"; }", "[k]: \"n9\""),
+        ] {
+            let ours = fill(shell, first, "");
+            let theirs = fill(shell, "", last);
+            assert_conflict(name, paths, [&base, &ours, &theirs], &[first, last]);
+        }
+    }
+}
+
+#[test]
+fn a_computed_key_that_an_input_repeats_is_left_alone() {
+    let base = fill(FUNCTION, "[k()]: 1", "[k()]: 9");
+    let ours = base.replace("return {", "return  {");
+    let theirs = base.replace("c3", "c4");
+    let want = ours.replace("c3", "c4");
+    assert_clean("base repeats it", BOTH, [&base, &ours, &theirs], &want);
 }
 
 #[test]

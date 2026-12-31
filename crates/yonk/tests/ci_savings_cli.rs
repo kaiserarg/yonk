@@ -110,3 +110,80 @@ fn json_and_errors() {
     let o = savings(dir.path(), &["--github", "a/b?c"]);
     assert_eq!(o.status.code(), Some(2));
 }
+
+/// Reads a history through a stand-in for `gh` whose first `failures` requests
+/// for the jobs of the one run say `error`. The answer, and how often the jobs
+/// were asked for.
+#[cfg(unix)]
+fn with_failing_jobs(tag: &str, failures: usize, error: &str) -> (Output, usize) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new(tag);
+    let runs = json!({"total_count": 1, "workflow_runs": [{
+        "id": 7, "path": ".github/workflows/ci.yml", "event": "push", "head_sha": "c",
+        "conclusion": "success", "run_started_at": "2026-12-20T00:00:00Z",
+        "updated_at": "2026-12-20T00:10:00Z",
+    }]});
+    let jobs = json!({"total_count": 1, "jobs": [{
+        "name": "a", "runner_name": "r", "conclusion": "success", "labels": ["ubuntu-latest"],
+        "started_at": "2026-12-20T00:00:00Z", "completed_at": "2026-12-20T00:10:00Z",
+    }]});
+    let gh = format!(
+        r#"#!/bin/sh
+case "$*" in
+  *"/runs/7/jobs"*)
+    echo x >> asked
+    if [ "$(wc -l < asked)" -le {failures} ]; then echo '{error}' >&2; exit 1; fi
+    echo '{jobs}' ;;
+  *"/actions/runs?"*) echo '{runs}' ;;
+  *"/actions/workflows"*) echo '{{"total_count": 0, "workflows": []}}' ;;
+  *"/contents/"*) echo 'on: push' ;;
+  *"/pulls?"*) echo '[]' ;;
+  *) echo '{{"default_branch": "main"}}' ;;
+esac
+"#
+    );
+    let bin = dir.path().join("gh");
+    fs::write(&bin, gh).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let o = Command::new(env!("CARGO_BIN_EXE_yonk"))
+        .args(["ci", "savings", "--github", "a/b", "--days", "1", "--json"])
+        .current_dir(dir.path())
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    let asked = fs::read_to_string(dir.path().join("asked")).unwrap();
+    (o, asked.lines().count())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_error_of_github_is_asked_again() {
+    let error = "gh: Server Error (HTTP 502)";
+    let (o, asked) = with_failing_jobs("ci-savings-502", 1, error);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    assert_eq!(asked, 2);
+    let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(doc["schema"], "yonk/ci-savings");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lasting_server_error_ends_and_a_refusal_is_not_asked_again() {
+    for (tag, error, times) in [
+        ("ci-savings-503", "gh: HTTP 503", 4),
+        ("ci-savings-404", "gh: Not Found (HTTP 404)", 1),
+    ] {
+        let (o, asked) = with_failing_jobs(tag, 99, error);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(2), "{err}");
+        assert!(err.contains(error), "{err}");
+        assert_eq!(asked, times, "{error}");
+    }
+}

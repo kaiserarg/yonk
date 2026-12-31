@@ -7,10 +7,11 @@ fails an ordinary merge for no reason.
 
 **Result: it flags 13 of 27 real breaks, and wrongly fails 0 of 200 ordinary
 merges.** In 3 more breaks yonk leaves the breaking file in conflict where git
-merges it cleanly. Of the 10 it misses, 1 look catchable.
+merges it cleanly. Of the 10 it misses, 0 look catchable.
 
 These are the same breaks and merges as in the first run, checked again with a newer
-yonk (0.0.1, commit `68584aedd0eb967742a37945dc1634ffeed89b63`):
+yonk (0.0.1, commit `fe477b59bce2c6e161e17c0a14b9eefb337ca438`, a build of the change that made
+`yonk check` follow index files):
 
 | | First run | Now |
 |---|--:|--:|
@@ -31,12 +32,12 @@ catch. The [second sample](second/README.md) has the same comparison.
 | microsoft/vscode | 4 | 3 | 1 | 0 | 0 | 3/4 (75%) |
 | vercel/next.js | 6 | 3 | 1 | 2 | 0 | 3/6 (50%) |
 | backstage/backstage | 1 | 0 | 0 | 0 | 1 | 0/1 (0%) |
-| supabase/supabase | 2 | 1 | 0 | 1 | 0 | 1/2 (50%) |
+| supabase/supabase | 2 | 2 | 0 | 0 | 0 | 2/2 (100%) |
 | home-assistant/core | 4 | 1 | 1 | 2 | 0 | 1/4 (25%) |
 | apache/airflow | 0 | 0 | 0 | 0 | 0 | 0/0 |
 | mlflow/mlflow | 0 | 0 | 0 | 0 | 0 | 0/0 |
 | kubernetes/kubernetes | 0 | 0 | 0 | 0 | 0 | 0/0 |
-| open-telemetry/opentelemetry-collector-contrib | 5 | 3 | 0 | 2 | 0 | 3/5 (60%) |
+| open-telemetry/opentelemetry-collector-contrib | 5 | 2 | 0 | 3 | 0 | 2/5 (40%) |
 | temporalio/temporal | 5 | 2 | 0 | 3 | 0 | 2/5 (40%) |
 | **All** | 27 | 13 | 3 | 10 | 1 | **13/27 (48%)** |
 
@@ -55,14 +56,14 @@ Counting also the 14 breaks where the second half is only a lint rule, a depende
 | mlflow/mlflow | 20 | 0 | 0 | 0 | 0 | 0 | 4 |
 | kubernetes/kubernetes | 20 | 0 | 0 | 0 | 0 | 0 | 4 |
 | open-telemetry/opentelemetry-collector-contrib | 20 | 0 | 0 | 0 | 0 | 0 | 0 |
-| temporalio/temporal | 20 | 0 | 0 | 0 | 0 | 0 | 4 |
-| **All** | 200 | 0 | 0 | 0 | 0 | 0 | 13 |
+| temporalio/temporal | 20 | 0 | 0 | 0 | 0 | 0 | 5 |
+| **All** | 200 | 0 | 0 | 0 | 0 | 0 | 14 |
 
 Merges failed by a wrong finding: **0/200 (0%)**.
 
 | Kind of finding | Number | Right | Wrong | Unclear |
 |---|--:|--:|--:|--:|
-| `both-edited` (does not fail the check) | 13 | 2 | 11 | 0 |
+| `both-edited` (does not fail the check) | 14 | 2 | 12 | 0 |
 
 ## Why main broke
 
@@ -107,11 +108,11 @@ With the 14 clashes that are filed under a lint rule, a dependency list or a gen
 | temporal | [`ceb1cc107`](https://github.com/temporalio/temporal/commit/ceb1cc1071b1fd37f8a2cd8ef5ed3e4333245cc2) | [`adf694f82`](https://github.com/temporalio/temporal/commit/adf694f823cfedb05d78fb955df92f5ac9c5a48c) | [`baa033892`](https://github.com/temporalio/temporal/commit/baa033892586df799bb48ceb03d947ac87c35a13) | `RegisterNamespace`: the first change added two calls of a test helper; the second gave that helper a new first parameter | flagged | names the call and the new parameter count |  |
 | temporal | [`281ae1fcf`](https://github.com/temporalio/temporal/commit/281ae1fcf103dd60364123660776f40cd0c3fcca) | [`ed67aadf6`](https://github.com/temporalio/temporal/commit/ed67aadf612b42d50347bb0bf3ec397229046984) | [`280a03492`](https://github.com/temporalio/temporal/commit/280a0349228c432c892824069c9ddbb33b6086da) | `OverrideDynamicConfig`: the first change moved the suite to a base type without the old helpers; the second added a test that uses them | missed | the methods still exist on the old base type; the suite no longer embeds it | no |
 | supabase | [`b0e31be89`](https://github.com/supabase/supabase/commit/b0e31be89a3fbc557fc9bcf1bc3a39507f4db2e4) | [`d11705ded`](https://github.com/supabase/supabase/commit/d11705ded0164a7463a7a15e5475bf8794fbe5b0) | [`e73811f1c`](https://github.com/supabase/supabase/commit/e73811f1c823a2a02de81ef872606da853b09fb9) | `useTrackExperimentExposure`: the first change deleted an unused hook file; the second added an import of it. Found through a follow-up commit that names both and the repair | flagged | names both files that import the deleted hook |  |
-| supabase | [`737b8595f`](https://github.com/supabase/supabase/commit/737b8595f2576d1887654e0d11b717737d5ebf2e) | [`d2ed60da2`](https://github.com/supabase/supabase/commit/d2ed60da2728a0aeffe1351463cab4bf56819541) | [`510475401`](https://github.com/supabase/supabase/commit/5104754018966296247a85cd4116e35dbe02aec9) | `AnalyticsResponse`: the first change renamed a generated API type; the second added a test that looks it up by the old name | missed | a string in an indexed access type is read as a use now, but not when the type is imported through an index file that passes it on under a new name (platformComponents from api-types), as here | yes, yonk-z9wn5.15 |
+| supabase | [`737b8595f`](https://github.com/supabase/supabase/commit/737b8595f2576d1887654e0d11b717737d5ebf2e) | [`d2ed60da2`](https://github.com/supabase/supabase/commit/d2ed60da2728a0aeffe1351463cab4bf56819541) | [`510475401`](https://github.com/supabase/supabase/commit/5104754018966296247a85cd4116e35dbe02aec9) | `AnalyticsResponse`: the first change renamed a generated API type; the second added a test that looks it up by the old name | flagged | names the lookup by the old name in the added test; the index file that passes the type on under a new name is in neither change, and is read from the merged tree |  |
 | opentelemetry-collector-contrib | [`f68e846f0`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/f68e846f003e2bc8787dd12f5b755b3490ec67da) | [`d69fe50d2`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/d69fe50d272b0e053d65179faef08524863e3f71) | [`488a12f31`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/488a12f31790920f8d8974dbbbff98a103450b02) | `tailSamplingSpanProcessor`: the first change added a test that casts the processor to its type; the second made the factory return another type | missed | the type still exists; the value now has another type | no |
 | opentelemetry-collector-contrib | [`489a35a76`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/489a35a76d8825bf018892f6be11856cf7925d6a) | [`e03d5214d`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/e03d5214d44ff17ff5200aa724965ca2a1033e91) | [`dbb4bd456`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/dbb4bd456583047ce754156ba3ee277e956c5544) | `NewIsRootSpanFactoryNew`: the first change added a test that calls a function; the second renamed that function | flagged | names the renamed function at the added uses; the changelog file (.yaml) that mentions the old name no longer hides it |  |
 | opentelemetry-collector-contrib | [`b61bcf64b`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/b61bcf64ba8378e0b2efc13bc4ddb6a592e7030f) | [`6a0b9159b`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/6a0b9159b7f0e952903bd5cb9c427b2b4a56ef07) | [`2ea82d958`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/2ea82d958cf06b196e80d5513f4a17adb1a36ee2) | `TraceData.Lock`: the first change removed the mutex embedded in TraceData; the second added a file that calls trace.Lock() | flagged | names the lost embedded sync.Mutex and the added calls of Lock and Unlock |  |
-| opentelemetry-collector-contrib | [`c9e3f1ab8`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/c9e3f1ab8cc431ca4c2970e188d8575706e43df9) | [`008704628`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/0087046281afca6f7607703841fd8cecbc778dae) | [`07a9611f4`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/07a9611f4b814f5f267d33f76f71758f559c1365) | `TLSSetting`: the first change updated a dependency that renamed a field, and all uses; the second added tests with the old field name | flagged | names the old field at all four added uses. The field itself is in a dependency; the check sees the rename because the same change renamed a field of that name in this repo's own config |  |
+| opentelemetry-collector-contrib | [`c9e3f1ab8`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/c9e3f1ab8cc431ca4c2970e188d8575706e43df9) | [`008704628`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/0087046281afca6f7607703841fd8cecbc778dae) | [`07a9611f4`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/07a9611f4b814f5f267d33f76f71758f559c1365) | `TLSSetting`: the first change updated a dependency that renamed a field, and all uses; the second added tests with the old field name | missed | the field was renamed in a dependency, whose code is not in the merge. It was flagged before only because the same change renamed a field of that name in another struct of this repo; the check no longer takes one for the other | no |
 | opentelemetry-collector-contrib | [`b4ee7bee7`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/b4ee7bee77c8fcbf36f6a92bd430ada982262fca) | [`20a49b7d9`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/20a49b7d9a3771ddce731f375d5f6d60690cb722) | [`765ed69d4`](https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/765ed69d45e1220dfedb7ebdad8df5d09c9e73a5) | `MaxSizeItems`: the first change updated a dependency that turned two number fields into pointers; the second added a test that assigns numbers | missed | the field's type changed in a dependency, whose code is not in the merge | no |
 | backstage | [`9e22c4b09`](https://github.com/backstage/backstage/commit/9e22c4b09b11cc6a6a5635b4f0c588fb4e01438b) | [`ecbec0988`](https://github.com/backstage/backstage/commit/ecbec098837c7e544bcda19ed28a44394a12b7c7) | [`394fa9f40`](https://github.com/backstage/backstage/commit/394fa9f40a3d600753f8eeefff5d6d4d1a0ebbeb) | `verifyRevocationClient`: the first change made a method take an object; the second, from a private fork, added tests that pass a string | error | not run: the second change is a cherry-pick from a private fork, with no pull request to take a base and head from |  |
 | next.js | [`202bba599`](https://github.com/vercel/next.js/commit/202bba5998789d038a007f1fc67b1d90ee89602e) | [`0b9fffb18`](https://github.com/vercel/next.js/commit/0b9fffb187e26102a983fb57f152c8311e47b0a1) | [`6ebc729c8`](https://github.com/vercel/next.js/commit/6ebc729c8012aa7e8bf84c1d651c08d9ddc5e4b7) | `active_worker_threads`: the first change added a required field to a Rust enum variant; the second added a crate whose test builds that variant without it | flagged | names the enum variant, the added field and the literal without it |  |
@@ -162,9 +163,10 @@ With the 14 clashes that are filed under a lint rule, a dependency list or a gen
   clash recorded before the run: `via_device` left the `DeviceInfo` type, while the
   device registry still knows it as deprecated and raises an error when core code
   passes it. Counting only the recorded clashes, it is 12 of 27.
-- **One of the 13 is found partly by luck.** `TLSSetting` was renamed in a dependency,
-  whose code the check doesn't see. It is flagged because the same change also renamed a
-  field of that name in the repo's own code.
+- **One break is no longer flagged.** `TLSSetting` was renamed in a dependency, whose code
+  the check doesn't see. An earlier run flagged it by luck, because the same change also
+  renamed a field of that name in another struct of the repo. The check no longer takes
+  one for the other. `AnalyticsResponse` is new, so the number is still 13.
 - **"Error"** is a run without a result. It counts in the total, never as a miss.
   The one error is a change from a private fork that has no pull request.
 - **Clashes with a lint rule, a dependency list or a generated file** are kept apart
@@ -187,10 +189,11 @@ With the 14 clashes that are filed under a lint rule, a dependency list or a gen
 
 None in this sample. The second sample has [three](second/README.md#false-alarms-now).
 
-## The one catchable miss
+## A type behind an index file
 
-Supabase's `AnalyticsResponse` (yonk-z9wn5.15). A string in an indexed access type is
-read as a use now, but the check loses the type when an index file passes it on:
+Supabase's `AnalyticsResponse` (yonk-z9wn5.15) was the one miss that looked catchable. It
+is flagged now. The check gets only the files that the merge changed, so it lost the type
+when an unchanged index file passed it on:
 
 ```ts
 // types/index.ts, the same in all three versions
@@ -201,7 +204,10 @@ import type { platformComponents } from '../types'
 type R = platformComponents['schemas']['AnalyticsResponse']
 ```
 
-Importing `components` from `'../types/platform'` directly is flagged.
+Such a file is now read from the merged tree and followed, for at most five files. Two more
+things hid this break: one version of `platform.d.ts` is over the 1 MiB that the checks
+read, and the test file has `importOriginal<typeof import('common')>()`, which the
+TypeScript grammar can't read.
 
 ## Files
 

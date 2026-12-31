@@ -420,7 +420,7 @@ fn relative<'s>(node: Node, src: &'s str) -> Option<&'s str> {
 fn called<'s>(call: Node, src: &'s str) -> Option<(&'s str, bool)> {
     let function = call.child_by_field_name("function")?;
     let is_require = match function.kind() {
-        "import" => false,
+        _ if crate::parse::is_import(function, src) => false,
         "identifier" if src.get(function.byte_range()) == Some("require") => true,
         _ => return None,
     };

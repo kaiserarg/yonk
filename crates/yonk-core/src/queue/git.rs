@@ -10,11 +10,15 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use super::blame::FailedBatch;
 use super::ci_files::{CiChanges, CI_FILES};
-use super::engine::{Backend, Build, Entry, Ticket, Touch, Verdict, QUICK_FAILED};
-use super::error::{bail, Context, Result};
+use super::engine::{
+    Backend, Blamed, Build, Ended, Entry, Ticket, Touch, Verdict, Waiting, QUICK_FAILED,
+};
+use super::error::{bail, Context, Error, Result};
 use super::nothing_lost::{self, Merged};
-use super::slots::{Run, Slots};
+use super::pause;
+use super::slots::{FailedRun, Run, Slots};
 use super::state;
 use crate::failure::{Report, Stage};
 use crate::verify::diff_entities;
@@ -120,7 +124,7 @@ impl Git {
         Ok(out.status.success())
     }
 
-    fn is_ancestor(&self, a: &str, b: &str) -> Result<bool> {
+    pub(super) fn is_ancestor(&self, a: &str, b: &str) -> Result<bool> {
         let st = self
             .command(&["merge-base", "--is-ancestor", a, b])
             .stdin(Stdio::null())
@@ -222,7 +226,7 @@ pub(super) fn temp_path(what: &str) -> PathBuf {
 /// with every process in its group. Without a limit and without `own_group` it
 /// stays in our own process group, so Ctrl-C reaches it. `tick` is called
 /// while it runs; an error from it kills the group and ends the wait.
-fn run_limited(
+pub(super) fn run_limited(
     cmd: &mut Command,
     limit: Option<Duration>,
     own_group: bool,
@@ -262,7 +266,7 @@ fn run_limited(
 }
 
 /// The most of a test log that is searched for failing tests, from its end.
-const LOG_READ: u64 = 64 * 1024 * 1024;
+pub(super) const LOG_READ: u64 = 64 * 1024 * 1024;
 /// The most of it that is shown at a time while the tests run, so that a
 /// command that never stops printing still meets its time limit.
 pub(super) const LOG_ECHO: u64 = 1024 * 1024;
@@ -278,7 +282,7 @@ pub(super) struct TestLog {
 
 impl TestLog {
     /// The log, and the handles for the command's stdout and stderr.
-    fn create() -> std::io::Result<(TestLog, File, File)> {
+    pub(super) fn create() -> std::io::Result<(TestLog, File, File)> {
         let path = temp_path("log");
         let mut options = File::options();
         options.append(true).create_new(true);
@@ -307,6 +311,11 @@ impl TestLog {
         let end = self.unseen.metadata().map_or(0, |m| m.len());
         let at = self.unseen.stream_position().unwrap_or(end);
         self.echo(end.saturating_sub(at));
+    }
+
+    /// Another handle on the whole log, which outlives this one.
+    pub(super) fn reader(&self) -> Option<File> {
+        File::open(&self.path).ok()
     }
 
     /// The end of the log, from the start of a line.
@@ -349,7 +358,7 @@ pub(super) fn log_report(stage: Stage, log: Option<&str>) -> Report {
 /// `text` without its well-formed color (`ESC[...m`) and erase (`ESC[...K`)
 /// codes, for the recognizers. Anything else stays for [`Report`] to clean: a
 /// greedier strip could eat the first letter of a secret, which hides it.
-fn strip_colors(text: &str) -> String {
+pub(super) fn strip_colors(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((before, after)) = rest.split_once("\x1b[") {
@@ -386,16 +395,48 @@ pub(super) fn kill_group(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// How a test command ended: the verdict, and the stage of a failure. `status`
-/// is `None` if the command ran past `timeout`.
+/// The exit code of a test command that could not test (`EX_TEMPFAIL`): no
+/// verdict, and nobody is blamed.
+pub const COULD_NOT_TEST: i32 = 75;
+/// The exit code of a test command that is set up wrong (`EX_CONFIG`): the
+/// queue stops, and nobody is blamed.
+pub const SET_UP_WRONG: i32 = 78;
+
+/// The last line in `log`, without what looks like a secret.
+pub(super) fn last_line(log: &TestLog) -> Option<String> {
+    let mut report = Report::new(Stage::Tests);
+    report.set_log(&log.text()?);
+    let mut last = report.log().lines().rev().map(one_line);
+    last.find(|line| !line.is_empty())
+}
+
+/// How a test command for `prs` ended: the verdict, and the stage of a
+/// failure. `status` is `None` if the command ran past `timeout`. An error if
+/// it says that it is not about the PRs, with the end of `log` as the reason.
 pub(super) fn outcome(
     status: Option<ExitStatus>,
     quick: bool,
     timeout: Option<Duration>,
-) -> (Verdict, Option<Stage>) {
+    prs: &[u64],
+    log: Option<&TestLog>,
+) -> Result<(Verdict, Option<Stage>)> {
+    let code = status.and_then(|s| s.code());
+    if let Some(code @ (COULD_NOT_TEST | SET_UP_WRONG)) = code {
+        let command = match quick {
+            true => "the quick check",
+            false => "the test command",
+        };
+        let said = log.and_then(last_line);
+        let said = said.unwrap_or_else(|| "it printed nothing".into());
+        if code == COULD_NOT_TEST {
+            let reason = format!("{command} could not test (exit code {code}): {said}");
+            return Err(Error::untested(reason, prs));
+        }
+        bail!("{command} is set up wrong (exit code {code}), so nobody is sent back: {said}");
+    }
     let limit = timeout.unwrap_or_default().as_secs_f64();
     let (stage, reason) = match (status, quick) {
-        (Some(status), _) if status.success() => return (Verdict::Pass, None),
+        (Some(status), _) if status.success() => return Ok((Verdict::Pass, None)),
         (Some(status), false) => (Stage::Tests, format!("tests failed ({status})")),
         (Some(status), true) => (Stage::Quick, format!("{QUICK_FAILED} ({status})")),
         (None, false) => (Stage::Timeout, format!("tests timed out after {limit} s")),
@@ -404,17 +445,18 @@ pub(super) fn outcome(
             format!("{QUICK_FAILED}: timed out after {limit} s"),
         ),
     };
-    (Verdict::Fail(reason), Some(stage))
+    Ok((Verdict::Fail(reason), Some(stage)))
 }
 
 /// A throwaway worktree in the temp dir, removed on drop.
-pub(super) struct Worktree {
+pub struct Worktree {
     repo: PathBuf,
     dir: PathBuf,
 }
 
 impl Worktree {
-    fn add(git: &Git, commit: &str) -> Result<Worktree> {
+    /// Check out `commit`.
+    pub fn add(git: &Git, commit: &str) -> Result<Worktree> {
         // Made before the `?`: when a `post-checkout` hook fails, `worktree
         // add` does too but keeps the worktree, so it must still be removed.
         let worktree = Worktree {
@@ -424,6 +466,11 @@ impl Worktree {
         let dir = worktree.dir.to_string_lossy();
         git.run(&["worktree", "add", "--quiet", "--detach", &dir, commit])?;
         Ok(worktree)
+    }
+
+    /// Where the files are.
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 }
 
@@ -446,16 +493,17 @@ fn test_command(
     dir: &Path,
     base: &str,
     candidate: &str,
-    prs: &str,
+    batch: &[&Entry],
     slot: Option<usize>,
 ) -> (Command, Option<TestLog>) {
+    let prs: Vec<String> = batch.iter().map(|e| e.pr.to_string()).collect();
     let mut cmd = Command::new("sh");
     cmd.arg("-c")
         .arg(test)
         .current_dir(dir)
         .env("YONK_QUEUE_BASE", base)
         .env("YONK_QUEUE_CANDIDATE", candidate)
-        .env("YONK_QUEUE_PRS", prs)
+        .env("YONK_QUEUE_PRS", prs.join(" "))
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .stdin(Stdio::null());
@@ -471,9 +519,8 @@ fn test_command(
     (cmd, log)
 }
 
-fn pr_list(batch: &[&Entry]) -> String {
-    let prs: Vec<String> = batch.iter().map(|e| e.pr.to_string()).collect();
-    prs.join(" ")
+fn numbers(batch: &[&Entry]) -> Vec<u64> {
+    batch.iter().map(|e| e.pr).collect()
 }
 
 /// An extra check on each PR: called with the repository, a commit the PR is
@@ -563,6 +610,9 @@ pub enum Method {
 /// How the trailer of a squash commit starts: `#<pr> <head>`.
 const SQUASHED: &str = "Yonk-Queue: ";
 
+/// The message of a [`GitBackend::with_heads`] commit.
+const HISTORY: &str = "history (yonk queue)";
+
 /// Longest title a squash commit takes.
 const TITLE_LIMIT: usize = 200;
 
@@ -606,8 +656,11 @@ impl GitBackend<'_> {
     pub(super) const TRACK: &'static str = "refs/yonk/main";
 
     /// Make sure `entry.head` is in the object database, fetching it from
-    /// the remote if needed.
+    /// the remote if needed. A head that is no commit id never is.
     pub(super) fn have_head(&self, entry: &Entry) -> Result<bool> {
+        if !is_commit_id(&entry.head) {
+            return Ok(false);
+        }
         if self.git.rev_parse(&entry.head)?.is_some() {
             return Ok(true);
         }
@@ -710,15 +763,15 @@ impl GitBackend<'_> {
 
     /// Run `test` in a throwaway worktree of `candidate`. The verdict
     /// comes only from how the command ended. Its output is shown on stderr,
-    /// and searched for the report of a failure if `want_report`.
+    /// and searched for the report of a failure if `batch` is one PR. It is
+    /// empty for main itself.
     fn run_tests(
         &self,
         test: TestCommand,
         base: &str,
         candidate: &str,
-        prs: &str,
+        batch: &[&Entry],
         timeout: Option<Duration>,
-        want_report: bool,
     ) -> Result<(Verdict, Option<Report>)> {
         // Other runs may be going on: see `Slots`.
         self.slots.check_stop()?;
@@ -727,10 +780,12 @@ impl GitBackend<'_> {
         let parallel = self.slots.limit() > 1;
         let slot = (self.slots.limit() > 1).then(|| self.slots.free().unwrap_or(0));
         let worktree = Worktree::add(self.git, candidate);
+        // A larger batch is split and tested again: no one is ejected yet.
+        let want_report = batch.len() == 1;
         let mut log = None;
         let status = worktree.as_ref().ok().map(|worktree| {
             let (mut cmd, created) =
-                test_command(test.cmd, &worktree.dir, base, candidate, prs, slot);
+                test_command(test.cmd, &worktree.dir, base, candidate, batch, slot);
             log = created;
             let status = run_limited(&mut cmd, timeout, parallel, || {
                 if let Some(log) = &mut log {
@@ -751,7 +806,11 @@ impl GitBackend<'_> {
         let status = status
             .context("no worktree to test in")?
             .context("running the test command")?;
-        let (verdict, stage) = outcome(status, test.quick, timeout);
+        let (verdict, stage) = outcome(status, test.quick, timeout, &numbers(batch), log.as_ref())?;
+        if stage.is_some() && !test.quick && self.slots.keeps_log_of(batch.len()) {
+            self.slots
+                .keep(FailedRun::new(candidate, status.is_none(), log.as_ref()));
+        }
         let report = stage.filter(|_| want_report).map(|stage| {
             let text = log.as_ref().and_then(TestLog::text);
             log_report(stage, text.as_deref())
@@ -768,10 +827,7 @@ impl GitBackend<'_> {
         batch: &[&Entry],
         timeout: Option<Duration>,
     ) -> Result<(Verdict, Option<Report>)> {
-        // A larger batch is split and tested again: no one is ejected yet.
-        let want_report = batch.len() == 1;
-        let prs = pr_list(batch);
-        self.run_tests(test, tip, candidate, &prs, timeout, want_report)
+        self.run_tests(test, tip, candidate, batch, timeout)
     }
 
     /// Run `test` on a commit with main's exact tree whose merge base with
@@ -789,7 +845,7 @@ impl GitBackend<'_> {
         let tree = format!("{tip}^{{tree}}");
         let msg = "Test main (yonk queue)";
         let main = commit(&["commit-tree", &tree, "-p", tip, "-p", &empty, "-m", msg])?;
-        Ok(self.run_tests(test, &empty, &main, "", timeout, false)?.0)
+        Ok(self.run_tests(test, &empty, &main, &[], timeout)?.0)
     }
 
     /// Merge `batch` onto `tip`: the result, how many PRs from the front of
@@ -809,7 +865,7 @@ impl GitBackend<'_> {
         for e in batch {
             let reject = |reason: String| Ok((Build::Reject { pr: e.pr, reason }, all, None));
             if !self.have_head(e)? {
-                return reject(format!("head {} not found", e.head));
+                return reject(head_not_found(e));
             }
             if self.git.is_ancestor(&e.head, tip)? {
                 return reject("already on main".into());
@@ -930,6 +986,26 @@ impl GitBackend<'_> {
         Ok(commits)
     }
 
+    /// The PRs of `candidate`, built on `tip`, with their heads. `None` if one
+    /// of its commits doesn't say.
+    pub(super) fn prs_in(&self, tip: &str, candidate: &str) -> Result<Option<Vec<(u64, String)>>> {
+        let range = format!("{tip}..{candidate}");
+        let mut prs = Vec::new();
+        for (id, message) in self.messages(&["--first-parent", &range, "--"])? {
+            if message.trim_end() == HISTORY {
+                continue;
+            }
+            if let Some(pr) = message.lines().next().and_then(queue_merge_pr) {
+                prs.push((pr, self.git.commit(&format!("{id}^2"))?));
+            } else if let Some((pr, head)) = squashed(&message) {
+                prs.push((pr, head.to_string()));
+            } else {
+                return Ok(None);
+            }
+        }
+        Ok(Some(prs))
+    }
+
     /// The heads of the PRs that main got as squash commits since `head`
     /// branched off, present in the repository. `Err` names a PR whose head
     /// can't be had: merging without it could undo what `head` did to it.
@@ -966,14 +1042,7 @@ impl GitBackend<'_> {
             return Ok(tip.to_string());
         }
         let tree = format!("{tip}^{{tree}}");
-        let mut args = vec![
-            "commit-tree",
-            &tree,
-            "-m",
-            "history (yonk queue)",
-            "-p",
-            tip,
-        ];
+        let mut args = vec!["commit-tree", &tree, "-m", HISTORY, "-p", tip];
         for head in heads {
             args.extend(["-p", head]);
         }
@@ -1216,6 +1285,7 @@ impl GitBackend<'_> {
     /// from one of the reasons the queue has itself.
     fn rejected_by_check(&self, tip: &str, entry: &Entry) -> bool {
         self.strict_check.is_some()
+            && is_commit_id(&entry.head)
             && matches!(self.git.rev_parse(&entry.head), Ok(Some(_)))
             && self
                 .history(tip, &entry.head)
@@ -1230,6 +1300,27 @@ impl GitBackend<'_> {
     }
 }
 
+/// Whether `head` is a full commit id. Whoever can push writes the heads in the
+/// queue's ref, and git takes one like `+a:b` or `--option` for more than a
+/// commit: none reaches git without this check.
+pub(super) fn is_commit_id(head: &str) -> bool {
+    matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `head` to show or record: quoted, on one line and never blank unless it is
+/// a commit id.
+pub(super) fn head_name(head: &str) -> String {
+    match is_commit_id(head) {
+        true => head.to_string(),
+        false => format!("{:?}", one_line(head)).replace("##[", "## ["),
+    }
+}
+
+/// Why `entry` is sent back if [`GitBackend::have_head`] says no.
+pub(super) fn head_not_found(entry: &Entry) -> String {
+    format!("head {} not found", head_name(&entry.head))
+}
+
 /// The PR and head of a squash commit of this queue, from its message.
 fn squashed(message: &str) -> Option<(u64, &str)> {
     let message = message.trim_end();
@@ -1237,9 +1328,8 @@ fn squashed(message: &str) -> Option<(u64, &str)> {
     let trailer = message.lines().next_back()?.strip_prefix(SQUASHED)?;
     let (pr, head) = trailer.strip_prefix('#')?.split_once(' ')?;
     let pr: u64 = pr.parse().ok()?;
-    let id = matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit());
     // A copy of the trailer in another commit, such as a revert, doesn't count.
-    (id && subject.ends_with(&format!("(#{pr})"))).then_some((pr, head))
+    (is_commit_id(head) && subject.ends_with(&format!("(#{pr})"))).then_some((pr, head))
 }
 
 /// The PR a commit of main was made from, by either [`Method`].
@@ -1333,6 +1423,29 @@ impl Backend for GitBackend<'_> {
         }
     }
 
+    /// The answer of the function given to [`Slots::blame_with`], if any.
+    fn blame(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<Vec<Blamed>> {
+        let (Some(culprits), Some(run)) = (self.slots.culprits(), self.slots.take(candidate))
+        else {
+            return Ok(Vec::new());
+        };
+        culprits(&FailedBatch {
+            base: tip,
+            candidate,
+            batch,
+            timeout,
+            timed_out: run.timed_out,
+            log: run.log.as_ref(),
+            backend: self,
+        })
+    }
+
     fn test_within(
         &mut self,
         tip: &str,
@@ -1378,7 +1491,7 @@ impl Backend for GitBackend<'_> {
             &worktree.dir,
             base,
             candidate,
-            &pr_list(batch),
+            batch,
             (self.slots.limit() > 1).then_some(slot),
         );
         // Its own group, so that it can be stopped with all it started.
@@ -1397,10 +1510,12 @@ impl Backend for GitBackend<'_> {
             started: Instant::now(),
             timeout,
             want_report: batch.len() == 1,
+            keep_log: self.slots.keeps_log_of(batch.len()),
+            prs: numbers(batch),
         }))
     }
 
-    fn next_result(&mut self) -> Result<(Ticket, Verdict, Option<Report>)> {
+    fn next_result(&mut self) -> Result<Ended> {
         self.slots.next()
     }
 
@@ -1411,27 +1526,25 @@ impl Backend for GitBackend<'_> {
 
     fn land(&mut self, tip: &str, candidate: &str) -> Result<bool> {
         let main = self.main_ref();
-        match self.remote.clone() {
-            None => self.git.update_ref(&main, candidate, Some(tip)),
-            Some(remote) => {
-                let lease = format!("--force-with-lease={main}:{tip}");
-                let spec = format!("{candidate}:{main}");
-                if self
-                    .git
-                    .run(&["push", "--quiet", &lease, &remote, &spec])
-                    .is_ok()
-                {
-                    self.git.run(&["update-ref", Self::TRACK, candidate])?;
-                    return Ok(true);
-                }
-                // Rejected because main moved, or a real failure?
-                if self.tip()? != tip {
-                    Ok(false)
-                } else {
-                    bail!("pushing {candidate} to {remote} {main} failed")
-                }
+        let Some(remote) = self.remote.clone() else {
+            return pause::land_local(self, tip, candidate);
+        };
+        for _ in 0..pause::TRIES {
+            let gate = pause::Gate::open(self, &remote, tip, candidate)?;
+            if gate.push(self.git, &remote, &main, tip, candidate)? {
+                self.git.run(&["update-ref", Self::TRACK, candidate])?;
+                return Ok(true);
+            }
+            // Rejected because main moved, because the queue was paused
+            // meanwhile, or a real failure?
+            if self.tip()? != tip {
+                return Ok(false);
+            }
+            if !gate.moved(self.git, &remote)? {
+                bail!("pushing {candidate} to {remote} {main} failed")
             }
         }
+        Ok(false)
     }
 }
 
@@ -1534,6 +1647,20 @@ impl Backend for QuickBackend<'_> {
         }
     }
 
+    fn blame(
+        &mut self,
+        tip: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<Vec<Blamed>> {
+        self.inner.blame(tip, candidate, batch, timeout)
+    }
+
+    fn waiting(&self) -> Vec<Waiting> {
+        self.inner.waiting()
+    }
+
     fn parallel_limit(&self) -> usize {
         self.inner.parallel_limit()
     }
@@ -1548,7 +1675,7 @@ impl Backend for QuickBackend<'_> {
         self.inner.start_test(base, candidate, batch, timeout)
     }
 
-    fn next_result(&mut self) -> Result<(Ticket, Verdict, Option<Report>)> {
+    fn next_result(&mut self) -> Result<Ended> {
         self.inner.next_result()
     }
 

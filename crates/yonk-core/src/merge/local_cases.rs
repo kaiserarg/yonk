@@ -25,7 +25,10 @@
 //!
 //! A language needs [`Rules`]: a module like [`ecma`] and an arm in [`rules`].
 
-use super::{local_cases_go, local_cases_java, local_cases_python, local_cases_rust};
+use super::{
+    doubled_members_csharp, local_cases_csharp, local_cases_go, local_cases_java,
+    local_cases_python, local_cases_rust,
+};
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
 use std::collections::{HashMap, HashSet};
@@ -55,6 +58,7 @@ fn rules(lang: Language) -> Option<&'static Rules> {
         _ => match lang.name() {
             "rust" => Some(&local_cases_rust::RULES),
             "java" => Some(&local_cases_java::RULES),
+            "csharp" => Some(&local_cases_csharp::RULES),
             _ => None,
         },
     }
@@ -69,6 +73,16 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     if rules.wraps.is_empty() || !merged.contains(rules.keyword) {
         return false;
     }
+    if lang.name() == "csharp" {
+        return doubled_members_csharp::in_any_branch(texts, merged, |texts, merged| {
+            unexplained(rules, lang, texts, merged)
+        });
+    }
+    unexplained(rules, lang, texts, merged)
+}
+
+/// [`doubled`] for a text that may hold a switch.
+fn unexplained(rules: &Rules, lang: Language, texts: [&str; 3], merged: &str) -> bool {
     // The inputs are parsed only when there is a repeat to explain.
     let Some(found) = repeats(rules, lang, merged).filter(|f| !f.is_empty()) else {
         return false;

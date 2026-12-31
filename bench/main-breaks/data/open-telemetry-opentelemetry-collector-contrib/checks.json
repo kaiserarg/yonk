@@ -1,7 +1,7 @@
 {
  "config": "5f79551b1ecefe5a650bab4b738bda36b5b0ba27d9e95ee2cef76e8c805953e8",
  "repo": "open-telemetry/opentelemetry-collector-contrib",
- "yonk": "68584aedd0eb967742a37945dc1634ffeed89b63",
+ "yonk": "fe477b59bce2c6e161e17c0a14b9eefb337ca438",
  "breaks": [
   {
    "candidate": "f233b5d7c869faf0b89b6af334e28b04fd9a47f5",
@@ -170,42 +170,9 @@
    "merge_base": "84aea483a132b68e2f843b4ff85ef6aae7a89fd8",
    "same_tree": true,
    "status": "ok",
-   "exit": 2,
+   "exit": 0,
    "files": 794,
-   "findings": [
-    {
-     "path": "exporter/coralogixexporter/logs_client_test.go",
-     "kind": "broken-reference",
-     "symbol": "TLSSetting",
-     "side": "ours",
-     "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
-     "line": 386
-    },
-    {
-     "path": "exporter/coralogixexporter/metrics_client_test.go",
-     "kind": "broken-reference",
-     "symbol": "TLSSetting",
-     "side": "ours",
-     "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
-     "line": 405
-    },
-    {
-     "path": "exporter/coralogixexporter/profiles_client_test.go",
-     "kind": "broken-reference",
-     "symbol": "TLSSetting",
-     "side": "ours",
-     "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
-     "line": 402
-    },
-    {
-     "path": "exporter/coralogixexporter/traces_client_test.go",
-     "kind": "broken-reference",
-     "symbol": "TLSSetting",
-     "side": "ours",
-     "message": "`TLSSetting` was renamed or deleted by ours, but theirs added 1 use of it that the merge kept",
-     "line": 390
-    }
-   ],
+   "findings": [],
    "conflicts": []
   },
   {

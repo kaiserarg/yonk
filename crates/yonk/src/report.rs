@@ -494,6 +494,7 @@ fn yonk_merge(path: &Path, b: &str, o: &str, t: &str) -> MergeReport {
                 refused_clean: false,
                 config_clash: None,
                 config_break: None,
+                git_text_taken: false,
             }
         }
     }

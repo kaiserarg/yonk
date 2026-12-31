@@ -12,7 +12,9 @@
     "to",
     "history",
     "landed",
+    "flaky",
     "sent_back",
+    "could_not_test",
     "main_held",
     "queued_to_landed",
     "notes"
@@ -99,6 +101,91 @@
         }
       }
     },
+    "flaky": {
+      "type": "object",
+      "description": "Failures of a first run whose commit passed on a retry and landed.",
+      "required": [
+        "failures",
+        "tests",
+        "names_unknown",
+        "tests_omitted",
+        "first_runs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tests": {
+          "type": "array",
+          "description": "Each test that failed and then passed, most failures first.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "failures",
+              "pull_requests",
+              "last"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "failures": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "pull_requests": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "last": {
+                "type": "integer",
+                "description": "When it was last saved, in Unix seconds."
+              }
+            }
+          }
+        },
+        "names_unknown": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Failures for which no test name is stored."
+        },
+        "tests_omitted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Failing tests that reports counted but did not name."
+        },
+        "first_runs": {
+          "type": "object",
+          "required": [
+            "seconds",
+            "unknown"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "seconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "description": "Test time of the first runs that store it; null if none does."
+            },
+            "unknown": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Failures whose test time is not stored."
+            }
+          }
+        }
+      }
+    },
     "sent_back": {
       "type": "object",
       "description": "A pull request counts each time it was sent back.",
@@ -159,6 +246,11 @@
           "description": "Refused by `.yonk/policy.json`."
         }
       }
+    },
+    "could_not_test": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How often a batch could not be tested, such as because CI was down. Nobody was sent back for it, so it is not in `sent_back`."
     },
     "main_held": {
       "type": "object",

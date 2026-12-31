@@ -51,7 +51,7 @@ use crate::checks::fields::{
     go_struct_members, py_class_fields, ts_class_fields, ts_object_members,
 };
 use crate::matching::{match_entities_with, Change, MatchOptions, Sources};
-use crate::parse::parse_with_tree;
+use crate::parse::{parse_with_tree, written_key};
 use crate::{Entity, EntityKind, Language};
 
 mod java; // bead yonk-bro7
@@ -512,7 +512,8 @@ fn contract_of<'c>(entity: &Entity, contracts: &'c [Contract]) -> Option<(&'c Co
         .get(from..)?
         .iter()
         .take_while(|c| c.name_at < entity.span.end)
-        .filter(|c| c.name == short);
+        // A contract's name is as written, `'k'`; the entity's is its key, `k`.
+        .filter(|c| c.name == short || written_key(&c.name).as_deref() == Some(short));
     let first = found.next()?;
     Some((first, found.next().is_some()))
 }
@@ -2009,6 +2010,16 @@ mod tests {
         ];
         for (path, base, tip, expected) in cases {
             assert_eq!(kinds(path, base, tip), want(expected), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_quoted_method_has_a_contract() {
+        for name in ["k", "'k'", "\"k\"", "['k']", "\"a-b\""] {
+            let base = format!("export class C {{\n  {name}(a: number) {{ return a; }}\n}}\n");
+            let tip = base.replace("a: number", "a: number, b: number");
+            let got = contract_changes("a.ts", &base, &tip, None).unwrap();
+            assert_eq!(got.len(), 1, "{name}: {got:?}");
         }
     }
 

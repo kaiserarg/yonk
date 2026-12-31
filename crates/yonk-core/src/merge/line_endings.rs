@@ -14,8 +14,8 @@
 //!   then a guess, and a lone `\r` may be data;
 //! - the LF merge conflicts, finds a break, or fell back to a line merge.
 
-use super::{entity_merge, refuse_misplaced, whole_file_rules, Sources};
 use super::{line, MergeOptions, MergeOutcome, MergeStrategy};
+use super::{merge_with_empty_ends, refuse_misplaced, whole_file_rules, Sources};
 use crate::Language;
 use std::borrow::Cow;
 
@@ -91,8 +91,7 @@ fn merge_lf(texts: [&str; 3], opts: &line::MergeOptions, lang: Language) -> Opti
         line: *opts,
     };
     let grouped = Some([gb, go, gt]);
-    let calls = Default::default();
-    let r = entity_merge(lang, src, parses, grouped, calls, &file_opts, None).ok()?;
+    let r = merge_with_empty_ends(lang, src, parses, grouped, &file_opts, None).ok()?;
     let r = whole_file_rules(lang, src, parses, opts, r, None);
     let r = refuse_misplaced(lang, src, opts, r, None);
     let sure = r.breaks == 0

@@ -14,7 +14,7 @@
 //! - A named type is taken for a struct. If it is a map (`M{k: 1, k: 9}`), a
 //!   variable `k` added by both sides conflicts, though it might compile.
 
-use super::{Entry, Key, Role, Rules};
+use super::{value, Entry, Key, Rules};
 use crate::checks::fields::go_struct_members;
 use crate::parse::named_children;
 use std::collections::HashSet;
@@ -59,7 +59,7 @@ fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
     if all_names && names.iter().any(|n| !seen.insert(*n)) && may_be_struct(node) {
         constants.extend(names.into_iter().map(|name| ("field", name)));
     }
-    Some(constants.into_iter().map(|k| (k, Role::Value)).collect())
+    Some(constants.into_iter().map(value).collect())
 }
 
 /// The names a struct type declares. Their sort is not that of a literal's
@@ -69,7 +69,7 @@ fn members<'a>(list: Node, src: &'a str) -> Vec<Entry<'a>> {
         .into_iter()
         .filter_map(|field| field.name)
         .filter(|&name| name != "_")
-        .map(|name| (("member", name), Role::Value))
+        .map(|name| value(("member", name)))
         .collect()
 }
 

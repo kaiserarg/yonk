@@ -18,6 +18,7 @@
     "skipped_lines": { "type": "integer", "minimum": 0 },
     "breaks_caught": { "type": "integer", "minimum": 0, "description": "Breaks in git's clean line merge that Yonk refused: semantic check findings and literal keys both sides added differently. Absent before yonk-k4fz." },
     "clean_merges_refused": { "type": "integer", "minimum": 0, "description": "Merges git would have merged cleanly where Yonk kept a conflict on structure alone, with no semantic finding; not counted in breaks_caught. Absent before yonk-k4fz." },
+    "git_text_taken": { "type": "integer", "minimum": 0, "description": "Merges where git and Yonk both merged cleanly with different texts, so git's text was the result. Absent in older versions." },
     "views": { "type": "integer", "minimum": 0, "description": "Agent-mode views recorded (`yonk diff` in agent or JSON output). Absent before yonk-5ns.9." },
     "view_bytes": { "type": "integer", "minimum": 0, "description": "Bytes those views printed. Absent before yonk-5ns.9." },
     "view_git_bytes": { "type": "integer", "minimum": 0, "description": "Estimated bytes the equivalent git output would have printed. Absent before yonk-5ns.9." },

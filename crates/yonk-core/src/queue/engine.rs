@@ -55,6 +55,22 @@
 //! from it would run ahead of the held PRs once main is good again.
 //! [`step`] and [`step_with`] never test main.
 //!
+//! # Who broke the batch
+//!
+//! A backend may know which PRs broke a batch whose full tests failed
+//! ([`Backend::blame`]). [`step_holding`] then splits the batch into the rest
+//! and the blamed PRs instead of two halves, and the next steps send the blamed
+//! ones back, one a step, with no more tests. The rest is a batch like any
+//! other: it lands only once its own full tests passed. A PR that is blamed
+//! wrongly is sent back; it never makes anything land.
+//!
+//! Nobody is blamed unless main passed its tests: if it fails them, or can't
+//! be tested, the batch is split in halves. So it is if the answer is empty, an
+//! error, the whole batch, or names a PR twice or one that isn't in the batch.
+//! Who is blamed is kept in [`MainWatch`] only, for one commit of main and one
+//! head: if the queue stops before they are sent back, or main moves, both
+//! parts are simply tested again. [`step`] and [`step_with`] never ask.
+//!
 //! # The quick check
 //!
 //! A backend may have a cheap command, such as a type check, next to the full
@@ -69,10 +85,18 @@
 //! quick check and the full tests say about main is kept apart, and each
 //! failure is judged by the command that failed. [`MainWatch`] remembers which
 //! heads passed alone on the current main, so they aren't checked again.
+//!
+//! # When the tests can't run
+//!
+//! A backend that can't test, because CI is down, returns
+//! [`Error::Untested`](super::Error::Untested), from any of its test methods.
+//! Like every error it leaves the state as it was: nothing lands, nobody is
+//! split off, held or ejected, and no retry is used up. The next step starts
+//! the same batch again.
 
 use crate::policy::ActorKind;
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::error::bail;
 use super::Result;
@@ -306,10 +330,34 @@ pub enum Verdict {
     Fail(String),
 }
 
+/// A PR that broke a batch, as [`Backend::blame`] tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blamed {
+    pub pr: u64,
+    /// Why it is sent back, in one line.
+    pub reason: String,
+    /// What failed because of it. The engine adds the commits it is about.
+    pub report: Report,
+}
+
 /// Names one run started with [`Backend::start_test`]. A backend never hands
 /// out the same ticket twice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Ticket(pub u64);
+
+/// A run that ended, and what [`Backend::test_report`] would have returned.
+pub type Ended = (Ticket, Result<(Verdict, Option<Report>)>);
+
+/// A queued PR that the backend won't build for now, such as one that needs a
+/// person's approval first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub pr: u64,
+    /// The head this is about; another head of the same PR doesn't wait.
+    pub head: String,
+    /// What it waits for.
+    pub reason: String,
+}
 
 /// Git, the test runner and the remote, as the engine sees them.
 pub trait Backend {
@@ -394,6 +442,30 @@ pub trait Backend {
     fn explain_build(&mut self, _tip: &str, _entry: &Entry, _build: &Build) -> Option<Report> {
         None
     }
+    /// The PRs that broke `candidate`, built on `tip` from `batch`: two or more
+    /// PRs whose full tests have just failed. None (the default) means that
+    /// this backend can't tell, and so does an error; the batch is then split
+    /// in halves. Tests that fail now and then are for the backend to rule
+    /// out: who is blamed gets no other run. A backend that wraps another
+    /// should pass this on.
+    fn blame(
+        &mut self,
+        _tip: &str,
+        _candidate: &str,
+        _batch: &[&Entry],
+        _timeout: Option<Duration>,
+    ) -> Result<Vec<Blamed>> {
+        Ok(Vec::new())
+    }
+    /// The PRs that wait for something. [`step_holding`] and
+    /// [`super::train::Train`] leave them in the queue, in their place, and go
+    /// past them. A build that finds that a PR must wait adds it here and
+    /// returns [`Build::Reject`] for it: it is then not ejected, and the next
+    /// batch is chosen without it. The default has none. A backend that wraps
+    /// another must pass this on, or those PRs are ejected.
+    fn waiting(&self) -> Vec<Waiting> {
+        Vec::new()
+    }
     /// How many test runs this backend can have at once. Above 1,
     /// [`super::train::Train`] tests with [`Backend::start_test`],
     /// [`Backend::next_result`] and [`Backend::cancel`], which must then all
@@ -415,7 +487,9 @@ pub trait Backend {
         bail!("this queue backend cannot run tests in parallel")
     }
     /// Wait for one started run to end. A cancelled run may still be reported.
-    fn next_result(&mut self) -> Result<(Ticket, Verdict, Option<Report>)> {
+    /// The outer error means that waiting failed; the inner one is the run's
+    /// own, such as [`Error::Untested`](super::Error::Untested).
+    fn next_result(&mut self) -> Result<Ended> {
         bail!("this queue backend cannot run tests in parallel")
     }
     /// Stop the run `ticket`; its result is not wanted any more.
@@ -444,7 +518,8 @@ pub enum Step {
         head: String,
         reason: String,
     },
-    /// The batch failed and was split for bisection.
+    /// The batch failed and was split: in halves, or into the rest and the
+    /// PRs that [`Backend::blame`] named.
     Split {
         left: Vec<u64>,
         right: Vec<u64>,
@@ -472,6 +547,26 @@ pub struct Flaky {
     pub pr: u64,
     /// Why the first run failed.
     pub reason: String,
+    /// The tests its report named as failing; empty if it named none.
+    pub tests: Vec<String>,
+    /// Failing tests the report counted but did not name.
+    pub tests_omitted: usize,
+    /// How long the first run took, in seconds.
+    pub secs: Option<u64>,
+}
+
+impl Flaky {
+    /// The first run of `pr`: it failed with `reason` and `report` after `took`.
+    pub(super) fn first(pr: u64, reason: String, report: Option<&Report>, took: Duration) -> Flaky {
+        let tests = report.map_or(&[][..], Report::tests);
+        Flaky {
+            pr,
+            reason,
+            tests: tests.iter().map(|t| t.name().to_string()).collect(),
+            tests_omitted: report.map_or(0, Report::tests_omitted),
+            secs: Some(took.as_secs()),
+        }
+    }
 }
 
 /// What one [`step_with`] did.
@@ -533,6 +628,21 @@ pub struct MainWatch {
     pub(super) held: Vec<(u64, String)>,
     /// Apart from `tested`: passing one command says nothing about the other.
     pub(super) quick: Quick,
+    /// See [`MainWatch::leave_out`].
+    left_out: Vec<(u64, String)>,
+    /// The PRs still to be sent back for breaking a batch.
+    blamed: Vec<SendBack>,
+}
+
+/// A PR to eject without another test, because it broke a batch.
+#[derive(Debug, Clone)]
+struct SendBack {
+    /// The tip of main that the batch was built on.
+    tip: String,
+    pr: u64,
+    head: String,
+    reason: String,
+    report: Option<Report>,
 }
 
 /// What the quick check found on one commit of main.
@@ -645,9 +755,57 @@ impl MainWatch {
         (self.quick.main == Some(Verdict::Pass)).then_some(&self.quick.tip)
     }
 
+    /// Until this is called again, go past these PRs, at these heads, and leave
+    /// them in their places: they wait for a draining queue to be resumed
+    /// ([`Pause::waiting`](super::pause::Pause::waiting)). Call it before every
+    /// step: a landing forgets it.
+    pub fn leave_out(&mut self, prs: Vec<(u64, String)>) {
+        self.left_out = prs;
+    }
+
+    /// Take the held PRs and those of [`MainWatch::leave_out`] out of `view`.
+    pub(super) fn remove_held(&self, view: &mut State) {
+        for (pr, _) in &self.held {
+            view.remove(*pr);
+        }
+        for (pr, head) in &self.left_out {
+            if view.entry(*pr).is_some_and(|e| e.head == *head) {
+                view.remove(*pr);
+            }
+        }
+    }
+
     /// The PRs held for the broken main, at these heads.
     pub fn held(&self) -> &[(u64, String)] {
         &self.held
+    }
+
+    /// Whether the next step only sends back a PR that broke the last batch,
+    /// and tests nothing.
+    pub fn sends_back(&self) -> bool {
+        !self.blamed.is_empty()
+    }
+
+    /// Eject the next PR that broke a batch. Call it after
+    /// [`MainWatch::refresh`], which forgets those that no longer count.
+    pub(super) fn send_back(&mut self, state: &mut State) -> Option<(Progress, Option<Report>)> {
+        if self.blamed.is_empty() {
+            return None;
+        }
+        let blamed = self.blamed.remove(0);
+        let step = Step::Ejected {
+            pr: blamed.pr,
+            head: blamed.head,
+            reason: blamed.reason,
+        };
+        apply(state, &step);
+        Some((Progress::Done(step.into()), blamed.report))
+    }
+
+    /// Nothing is queued, so nobody is held or to be sent back.
+    pub(super) fn clear(&mut self) {
+        self.held.clear();
+        self.blamed.clear();
     }
 
     /// The broken main that PRs are held for, if any.
@@ -721,8 +879,10 @@ impl MainWatch {
             }
             self.quick = Quick::at(tip);
         }
-        self.held
-            .retain(|(pr, head)| state.entry(*pr).is_some_and(|e| e.head == *head));
+        let queued = |pr: u64, head: &str| state.entry(pr).is_some_and(|e| e.head == head);
+        self.held.retain(|(pr, head)| queued(*pr, head));
+        self.blamed
+            .retain(|b| b.tip == tip && queued(b.pr, &b.head));
         self.quick
             .passed
             .retain(|head| state.entries.iter().any(|e| e.head == *head));
@@ -768,40 +928,70 @@ pub fn step_reported(
     watch: &mut MainWatch,
 ) -> Result<(Progress, Option<Report>)> {
     if state.entries.is_empty() {
-        watch.held.clear();
+        watch.clear();
         apply(state, &Step::Idle);
         return Ok((Progress::Done(Step::Idle.into()), None));
     }
     let tip = backend.tip()?;
     watch.refresh(&tip, state);
+    if let Some(sent_back) = watch.send_back(state) {
+        return Ok(sent_back);
+    }
     let known_broken = watch.tests_broken().or_else(|| watch.quick_broken());
     let known_broken = known_broken.is_some();
-    let mut view = state.clone();
-    for (pr, _) in &watch.held {
-        view.remove(*pr);
-    }
-    if known_broken {
-        view.splits.clear();
-    }
-    let prs = view.next_batch(if known_broken { 1 } else { max_batch });
-    if prs.is_empty() {
-        let Some(main) = watch.broken() else {
-            return Ok((Progress::Done(Step::Idle.into()), None));
-        };
-        state.splits.clear();
-        return Ok((Progress::Stopped(main), None));
-    }
-    let quick = &mut watch.quick;
-    let judged = attempt(&view, backend, &prs, tip.clone(), options, quick)?;
+    let judged = loop {
+        let mut view = state.clone();
+        watch.remove_held(&mut view);
+        remove_waiting(&mut view, backend);
+        if known_broken {
+            view.splits.clear();
+        }
+        let prs = view.next_batch(if known_broken { 1 } else { max_batch });
+        if prs.is_empty() {
+            let Some(main) = watch.broken() else {
+                return Ok((Progress::Done(Step::Idle.into()), None));
+            };
+            state.splits.clear();
+            return Ok((Progress::Stopped(main), None));
+        }
+        let quick = &mut watch.quick;
+        let judged = attempt(&view, backend, &prs, tip.clone(), options, quick)?;
+        // Ends: the PR was in the view, and is not in the next one.
+        if !must_wait(&judged, backend) {
+            break judged;
+        }
+    };
     conclude(state, backend, judged, &tip, known_broken, options, watch)
 }
 
+/// Take the PRs that wait out of `view`.
+pub(super) fn remove_waiting(view: &mut State, backend: &dyn Backend) {
+    for waiting in backend.waiting() {
+        if view
+            .entry(waiting.pr)
+            .is_some_and(|e| e.head == waiting.head)
+        {
+            view.remove(waiting.pr);
+        }
+    }
+}
+
+/// Whether the PR that `judged` ejects was not refused, but has to wait.
+pub(super) fn must_wait((outcome, _, failed): &Judged, backend: &dyn Backend) -> bool {
+    let (Step::Ejected { pr, head, .. }, Failed::No) = (&outcome.step, failed) else {
+        return false;
+    };
+    let waiting = backend.waiting();
+    waiting.iter().any(|w| w.pr == *pr && w.head == *head)
+}
+
 /// Record what was `judged` of a batch built on `tip`, the current tip of
-/// main: hold the PR instead of ejecting it if main fails too.
+/// main: hold the PR instead of ejecting it if main fails too, and split a
+/// batch by who broke it if the backend can tell.
 pub(super) fn conclude(
     state: &mut State,
     backend: &mut dyn Backend,
-    (outcome, report, failed): Judged,
+    (mut outcome, report, failed): Judged,
     tip: &str,
     known_broken: bool,
     options: &Options,
@@ -810,14 +1000,25 @@ pub(super) fn conclude(
     if let Step::Ejected { pr, head, .. } = &outcome.step {
         // Main is judged by the command that the PR failed.
         let broken = match failed {
-            Failed::No => None,
-            Failed::Quick => watch.quick_main_fails(backend, options)?,
-            Failed::Tests => watch.main_fails(backend, tip, options)?,
-        };
+            Failed::No | Failed::Batch { .. } => Ok(None),
+            Failed::Quick => watch.quick_main_fails(backend, options),
+            Failed::Tests => watch.main_fails(backend, tip, options),
+        }
+        .map_err(|e| e.waited_for_by(*pr))?;
         if let Some(main) = broken {
             watch.held.push((*pr, head.clone()));
             state.splits.clear();
             return Ok((Progress::Held { pr: *pr, main }, None));
+        }
+    }
+    let mut blamed = Vec::new();
+    if let (Step::Split { left, right, .. }, Failed::Batch { candidate, entries }) =
+        (&mut outcome.step, &failed)
+    {
+        blamed = who_broke(backend, tip, candidate, entries, options, watch)?;
+        if !blamed.is_empty() {
+            let is_blamed = |pr: &u64| blamed.iter().any(|b| b.pr == *pr);
+            (*right, *left) = entries.iter().map(|e| e.pr).partition(is_blamed);
         }
     }
     if known_broken {
@@ -827,15 +1028,66 @@ pub(super) fn conclude(
     if matches!(outcome.step, Step::Landed { .. } | Step::MainMoved) {
         *watch = MainWatch::default();
     }
+    // Only now: if the process ends before they are ejected, they are still
+    // queued, as the second part of the split.
+    watch.blamed = blamed;
     Ok((Progress::Done(outcome), report))
 }
 
-/// Which command a lone PR is being ejected for.
+/// Ask the backend who broke `candidate`, built on `tip` from `entries`. Empty
+/// if that can't be told for sure, or main isn't known to pass its tests.
+fn who_broke(
+    backend: &mut dyn Backend,
+    tip: &str,
+    candidate: &str,
+    entries: &[Entry],
+    options: &Options,
+    watch: &mut MainWatch,
+) -> Result<Vec<SendBack>> {
+    let batch: Vec<&Entry> = entries.iter().collect();
+    let Ok(mut answer) = backend.blame(tip, candidate, &batch, options.test_timeout) else {
+        return Ok(Vec::new());
+    };
+    let mut blamed = Vec::new();
+    for entry in entries {
+        if let Some(at) = answer.iter().position(|b| b.pr == entry.pr) {
+            let Blamed { reason, report, .. } = answer.swap_remove(at);
+            blamed.push(SendBack {
+                tip: tip.to_string(),
+                pr: entry.pr,
+                head: entry.head.clone(),
+                reason,
+                report: about(Some(report), tip, entry),
+            });
+        }
+    }
+    // What is left was named twice, or isn't in the batch.
+    if blamed.is_empty() || blamed.len() == entries.len() || !answer.is_empty() {
+        return Ok(Vec::new());
+    }
+    // As for a lone PR, but only a main that passed will do: the halves blame
+    // nobody yet.
+    let first = blamed[0].pr;
+    let broken = watch.main_fails(backend, tip, options);
+    broken.map_err(|e| e.waited_for_by(first))?;
+    if watch.passed() != Some(tip) {
+        return Ok(Vec::new());
+    }
+    Ok(blamed)
+}
+
+/// Which command a lone PR is being ejected for, or that a batch is split
+/// because of the full tests.
 pub(super) enum Failed {
     /// None: it can't be built, or nothing is ejected.
     No,
     Quick,
     Tests,
+    /// The full tests of `candidate`, which holds two or more `entries`.
+    Batch {
+        candidate: String,
+        entries: Vec<Entry>,
+    },
 }
 
 /// Run the quick check on `candidate`, built on `tip` from `entries`. Like the
@@ -864,7 +1116,8 @@ fn run_quick(
 
 /// A step with what goes along with it. The report is there only if the step
 /// ejects a PR and the backend can say why; [`Failed`] names a command only if
-/// it ejects a lone PR for failing that command.
+/// it ejects a lone PR for failing that command, or splits a batch for the full
+/// tests.
 pub(super) type Judged = (Outcome, Option<Report>, Failed);
 
 /// Why a batch failed.
@@ -873,6 +1126,8 @@ pub(super) struct Failure {
     pub(super) report: Option<Report>,
     /// The command that failed, if one ran.
     pub(super) failed: Failed,
+    /// The commit whose full tests failed, if that is what happened.
+    pub(super) tested: Option<String>,
 }
 
 /// What [`build_batch`] made of a batch.
@@ -961,6 +1216,7 @@ pub(super) fn build_batch<'a>(
                 reason: reason.clone(),
                 report,
                 failed: Failed::No,
+                tested: None,
             };
             Ok(Built::Failed { entries, failure })
         }
@@ -981,6 +1237,7 @@ pub(super) fn build_batch<'a>(
                         reason,
                         report,
                         failed: Failed::Quick,
+                        tested: None,
                     };
                     return Ok(Built::Failed { entries, failure });
                 }
@@ -1006,6 +1263,7 @@ pub(super) fn judge(
         reason,
         report,
         failed,
+        tested,
     } = match result {
         Ok((commit, flaky)) => {
             if !backend.land(&base, &commit)? {
@@ -1035,7 +1293,14 @@ pub(super) fn judge(
         right: right.to_vec(),
         reason,
     };
-    Ok((step.into(), None, Failed::No))
+    let failed = match tested {
+        Some(candidate) => Failed::Batch {
+            candidate,
+            entries: entries.iter().map(|&e| e.clone()).collect(),
+        },
+        None => Failed::No,
+    };
+    Ok((step.into(), None, failed))
 }
 
 /// Build and test `prs` on `tip`, and land them if green. `quick` holds what
@@ -1056,7 +1321,9 @@ fn attempt(
         Built::Eject(judged) => return Ok(judged),
     };
     let mut test = || backend.test_report(&tip, &candidate, &entries, options.test_timeout);
+    let started = Instant::now();
     let (mut verdict, mut report) = test()?;
+    let took = started.elapsed();
     let mut flaky = None;
     // Only a PR about to be ejected is worth another run: a larger batch is
     // split, and its halves are tested again anyway.
@@ -1065,7 +1332,7 @@ fn attempt(
             let Verdict::Fail(reason) = verdict else {
                 break;
             };
-            flaky.get_or_insert(Flaky { pr: one.pr, reason });
+            flaky.get_or_insert_with(|| Flaky::first(one.pr, reason, report.as_ref(), took));
             (verdict, report) = test()?;
         }
     }
@@ -1075,6 +1342,7 @@ fn attempt(
             reason,
             report,
             failed: Failed::Tests,
+            tested: Some(candidate),
         }),
     };
     judge(backend, tip, &entries, result)

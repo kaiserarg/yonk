@@ -176,7 +176,7 @@ impl Queue {
     /// Run `yonk queue` with `args` and kill it at `kill`.
     fn killed_at(&self, kill: Kill, args: &[&str]) {
         let at = match (kill.at, &self.remote) {
-            (Step::MoveMain, None) => "* update-ref refs/heads/main *",
+            (Step::MoveMain, None) => "* update-ref --stdin *",
             (Step::MoveMain, Some(_)) => "* push *:refs/heads/main *",
             (Step::StartSave, _) => "* hash-object *",
             (Step::MoveQueue, None) => "* update-ref refs/yonk/queue *",

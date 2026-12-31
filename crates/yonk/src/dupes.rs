@@ -57,6 +57,7 @@ use serde_json::{json, Value};
 use yonk_core::dupes::exclude::Exclude;
 use yonk_core::dupes::scan::{build_index, fingerprint_code, Loc, Origin, Scan, ScanOptions};
 use yonk_core::dupes::{similarity, DupesOptions, DEFAULT_MIN_TOKENS, DEFAULT_THRESHOLD};
+use yonk_core::parse::names_key;
 use yonk_core::Language;
 
 /// Version of the `--json` report.
@@ -513,13 +514,14 @@ fn similar_to(cwd: &Path, scan: &Scan, target: &str, args: &DupesArgs) -> Result
     let f = fns
         .iter()
         .find(|f| f.name == name)
+        .or_else(|| fns.iter().find(|f| names_key(&path, &f.name, name)))
         .ok_or_else(|| anyhow!("no function or method {name:?} in {path}"))?;
     let matches: Vec<Value> = scan
         .index
         .similar(&f.print, args.threshold)
         .into_iter()
         .filter_map(|(i, s)| scan.index.get(i).map(|e| (&e.loc, s)))
-        .filter(|(loc, _)| !(loc.path == path && loc.name == name))
+        .filter(|(loc, _)| !(loc.path == path && loc.name == f.name))
         .map(|(loc, s)| member(loc, s))
         .collect();
     let mut v = header(scan, args);

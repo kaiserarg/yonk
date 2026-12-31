@@ -1,0 +1,1438 @@
+{
+"repo": "AvaloniaUI/Avalonia",
+"tool": "mergiraf",
+"skipped": 0,
+"merges": [
+{
+"commit": "c8da11fa0d5ad244aea51edca1e15a3ca3f34c41"
+},
+{
+"commit": "87444d95827067d9cdc53bfcadaf2ec887a12131"
+},
+{
+"commit": "0dcdeab528e43b538f3d6917a80dc37b9155f854"
+},
+{
+"commit": "06b336d55df103be274e95ed44af90b16d831440"
+},
+{
+"commit": "e32cf66abd6c3bcab901f107bd40f3a7c286d8d6",
+"clean_diffs": [
+{
+"path": "src/Windows/Avalonia.Win32/Interop/UnmanagedMethods.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "b0a51cc7911a396889c9a59d66472d9497df4c3c"
+},
+{
+"commit": "9ef38bec6aee990d5b0752a474842ff99bcdd7ea"
+},
+{
+"commit": "9f175018f13f1806c91df6c365d889be77f24e9a"
+},
+{
+"commit": "e360abdd5504351e296c65ca014483ba46cc4d18",
+"git_conflicted_files": [
+"src/Avalonia.Native/AvaloniaNativePlatform.cs",
+"src/Avalonia.Native/AvaloniaNativePlatformExtensions.cs",
+"src/Avalonia.Native/PopupImpl.cs",
+"src/Avalonia.Native/WindowImpl.cs",
+"src/Avalonia.Native/WindowImplBase.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Native/AvaloniaNativePlatform.cs",
+"src/Avalonia.Native/AvaloniaNativePlatformExtensions.cs",
+"src/Avalonia.Native/PopupImpl.cs",
+"src/Avalonia.Native/WindowImpl.cs",
+"src/Avalonia.Native/WindowImplBase.cs"
+]
+},
+{
+"commit": "c956d50af2702eed7d22996cad7ca59265ab7cb5"
+},
+{
+"commit": "714f88ec55c935a12892d2ffcd2bb45d7b5b5b6f"
+},
+{
+"commit": "1aa1c17b1697b85443ed611e4a3d683dac273939"
+},
+{
+"commit": "384e090d109241202c7fe2c76e748536955433d2",
+"git_conflicted_files": [
+"src/Avalonia.Controls/TextBox.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Controls/TextBox.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "630bad15399eb5bc71c4dcd8c89a7459306140f8"
+},
+{
+"commit": "1183ef69d7bc20a2a254265701218050150fab8e"
+},
+{
+"commit": "5eeedbbf88787191adb9262b5689d65284a870b2"
+},
+{
+"commit": "94e709972b694a17d63103ab47dc9a0535a10858",
+"git_conflicted_files": [
+"src/Windows/Avalonia.Win32.Interop/Wpf/WpfTopLevelImpl.cs"
+],
+"yonk_conflicted_files": [
+"src/Windows/Avalonia.Win32.Interop/Wpf/WpfTopLevelImpl.cs"
+]
+},
+{
+"commit": "cd6415c8de245f943cd71fdb91efba9f3d1266c5",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/Rendering/Composition/Drawing/RenderDataDrawingContext.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "aa78d2fc06eb3f9417f86ce3c2975eef120616c7",
+"clean_diffs": [
+{
+"path": "src/Avalonia.X11/X11Window.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "1218a0ae510ac10d1e8010634e0bd088ad3ca02d",
+"git_conflicted_files": [
+"src/Avalonia.Controls/TopLevel.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Controls/TopLevel.cs",
+"matches_human": true
+}
+],
+"clean_diffs": [
+{
+"path": "src/Avalonia.X11/X11Window.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Linux/Avalonia.LinuxFramebuffer/FramebufferToplevelImpl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Windows/Avalonia.Win32.Interop/Wpf/WpfTopLevelImpl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "tests/Avalonia.UnitTests/CompositorTestServices.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "c302d82de3f17f7f416b680b11ab18a028759582"
+},
+{
+"commit": "e9d101ede18621c61eb16a017219da4d4a225405"
+},
+{
+"commit": "8a55ebde239e448f55674c535fdb154deae2849f"
+},
+{
+"commit": "65339723d3a882095b676e4d0dc64c3cb0e86de7"
+},
+{
+"commit": "45381c3792b00dc044db0b677d9e56ec2ce5c7f4",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls/ItemsControl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "439a5b8a3a612beee447818c7225b80bda9adc2e"
+},
+{
+"commit": "562e52078960a7dda193e0ed7e47f032dbe10789"
+},
+{
+"commit": "9f1e807716cf02af1d5fabae0599398901a637ff"
+},
+{
+"commit": "3ec3c0efd623be1e9922558c61fcdf301e3fb701",
+"git_conflicted_files": [
+"tests/Avalonia.Controls.UnitTests/VirtualizingStackPanelTests.cs"
+],
+"removed_vs_human": [
+{
+"path": "tests/Avalonia.Controls.UnitTests/VirtualizingStackPanelTests.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "92ef5240523ef728e09ed95fe703eaca3f460dc9",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls/ContextMenu.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "b557c3344af70cc5e883909d545a0dadb79f8490",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/StyledElement.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "53418f86912379c56b8c1af2f4f0373644ff74eb",
+"clean_diffs": [
+{
+"path": "src/Windows/Avalonia.Direct2D1/Media/DrawingContextImpl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "0d86e5b5b973e5dee35e3f22964369c0cb80697d"
+},
+{
+"commit": "7e2150ec5445ef7fecbd738d4bac19cb666cee29"
+},
+{
+"commit": "4c580ddd4b86f45339f5caff1526b8259e5bef43",
+"git_conflicted_files": [
+"tests/Avalonia.Base.UnitTests/VisualTree/MockRenderInterface.cs",
+"tests/Avalonia.Benchmarks/NullDrawingContextImpl.cs",
+"tests/Avalonia.Benchmarks/NullRenderingPlatform.cs",
+"tests/Avalonia.UnitTests/MockGlyphRun.cs",
+"tests/Avalonia.UnitTests/MockPlatformRenderInterface.cs"
+],
+"yonk_conflicted_files": [
+"tests/Avalonia.Base.UnitTests/VisualTree/MockRenderInterface.cs",
+"tests/Avalonia.Benchmarks/NullDrawingContextImpl.cs",
+"tests/Avalonia.Benchmarks/NullRenderingPlatform.cs",
+"tests/Avalonia.UnitTests/MockGlyphRun.cs",
+"tests/Avalonia.UnitTests/MockPlatformRenderInterface.cs"
+]
+},
+{
+"commit": "78529a747952d5b9ca0484f68dcbb8f38781d4ca"
+},
+{
+"commit": "5f9bc808269cd038b77ae4e58633854ea3844be3"
+},
+{
+"commit": "377844fc2e33f8d0ea17b5f486f02a99719a74ca",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls/ItemsControl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "506d05bac2619d0482234ed92698ca87ccdf8a85",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Diagnostics/Diagnostics/Controls/Application.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "556de33b04f866848719657f6a9290ded0ac4088"
+},
+{
+"commit": "4782e1bc11795b791ba24c940dbf00ca6df20a90",
+"git_conflicted_files": [
+"src/Avalonia.Base/Media/DrawingContext.cs",
+"src/Avalonia.Base/Platform/IDrawingContextImpl.cs",
+"src/Avalonia.Base/Rendering/Composition/Server/DrawingContextProxy.cs",
+"src/Skia/Avalonia.Skia/DrawingContextImpl.cs",
+"src/Windows/Avalonia.Direct2D1/Media/DrawingContextImpl.cs"
+],
+"yonk_conflicted_files": [
+"src/Windows/Avalonia.Direct2D1/Media/DrawingContextImpl.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Base/Media/DrawingContext.cs",
+"matches_human": false
+},
+{
+"path": "src/Avalonia.Base/Platform/IDrawingContextImpl.cs",
+"matches_human": false
+},
+{
+"path": "src/Avalonia.Base/Rendering/Composition/Server/DrawingContextProxy.cs",
+"matches_human": true
+},
+{
+"path": "src/Skia/Avalonia.Skia/DrawingContextImpl.cs",
+"matches_human": true
+}
+],
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/Media/PlatformDrawingContext.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "2701d686a916c100d90cde7c291472d53b38f2d3",
+"git_conflicted_files": [
+"tests/Avalonia.UnitTests/TestServices.cs"
+],
+"yonk_conflicted_files": [
+"tests/Avalonia.UnitTests/TestServices.cs"
+],
+"clean_diffs": [
+{
+"path": "tests/Avalonia.Benchmarks/Styling/ResourceBenchmarks.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "eabb4080099fb9283ede26acb9407004f15d0089"
+},
+{
+"commit": "32937f6ddac26eef76e95e1e4b64f33998219c2d"
+},
+{
+"commit": "3db7059d9870f4000fd6cdd3b7a8f84911229aba"
+},
+{
+"commit": "6b18f9e976c937a37b1911b1ed5cf21856ca981a"
+},
+{
+"commit": "44c3cdc5210e70962a9da8ae6997d21d24e9fe2c"
+},
+{
+"commit": "6ea98c8e6cc91eed06d06f0a451765f8eb33de2b"
+},
+{
+"commit": "2d7c55ccdcfb54401b2344bfdd30d5103aa6a159",
+"git_conflicted_files": [
+"src/Headless/Avalonia.Headless/HeadlessPlatformStubs.cs",
+"src/Headless/Avalonia.Headless/HeadlessPlatformThreadingInterface.cs",
+"src/Headless/Avalonia.Headless/HeadlessWindowImpl.cs"
+],
+"yonk_conflicted_files": [
+"src/Headless/Avalonia.Headless/HeadlessPlatformStubs.cs",
+"src/Headless/Avalonia.Headless/HeadlessPlatformThreadingInterface.cs",
+"src/Headless/Avalonia.Headless/HeadlessWindowImpl.cs"
+]
+},
+{
+"commit": "8b4fe1e13a38cd4f8fa80163ad8252ff6241cb10"
+},
+{
+"commit": "0c0fa94d0e92dea61227b71e889526fabc7713d2"
+},
+{
+"commit": "69295eb6cccad5844cb37f946e1c81b059f14d31"
+},
+{
+"commit": "773831ef4bfff750dc94ad1789b60220c88fc030",
+"clean_diffs": [
+{
+"path": "src/Avalonia.X11/X11Window.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "e76e85fdaf07a0fc6d9ff0a15a9806d698f75862"
+},
+{
+"commit": "c7c663d4a0ed4028ee41589a620a348c6c48f504",
+"git_conflicted_files": [
+"src/Avalonia.Controls/Presenters/ScrollContentPresenter.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Controls/Presenters/ScrollContentPresenter.cs"
+]
+},
+{
+"commit": "cdf09952b25a159ba49df24fd5b556617ca97af3",
+"clean_diffs": [
+{
+"path": "src/Avalonia.X11/X11Window.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "2ea7d94ec0f5c30e7951f416070d015b5cb8ac00"
+},
+{
+"commit": "c42aea87d155c1f878b5f6d0b570ba72d180d3ae"
+},
+{
+"commit": "7108484eaffaaa91c3d41b71ad7977a00442e4d7",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls/ItemsControl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "def3b742175a524f6d9d61b89f2e9e772c737f34"
+},
+{
+"commit": "a71b6dfa8509f965ce666e34f9bfec3d0f40092e",
+"git_conflicted_files": [
+"src/Android/Avalonia.Android/Platform/SkiaPlatform/TopLevelImpl.cs"
+],
+"yonk_conflicted_files": [
+"src/Android/Avalonia.Android/Platform/SkiaPlatform/TopLevelImpl.cs"
+]
+},
+{
+"commit": "80188994bdfb96ef3eb1e500b6e18b21697b810c"
+},
+{
+"commit": "1867d7f9e0329627420510c806db60e595716617"
+},
+{
+"commit": "80f3fadac4faa0558d974f6cd41b84b193286bd7"
+},
+{
+"commit": "a019e3dc811f2d28ff53ee9d8bda664ae1c76623"
+},
+{
+"commit": "0e71af842b93b2335505d33681b3ec24b658299c",
+"yonk_conflicted_files": [
+"src/Avalonia.Controls/Slider.cs"
+]
+},
+{
+"commit": "0b20b8e90f83e8e0caaccaa3fda68b5536a6664e"
+},
+{
+"commit": "2e6863081f3d4dffbbbd5cf1c5f2bedac26558cb"
+},
+{
+"commit": "3f46326948c994781f402cc6592adeae3e4fc510"
+},
+{
+"commit": "aa1aa33488b9c6d007c0ea993b5c8aff8fc543a1"
+},
+{
+"commit": "70330b58320ebdda88950353712e29885e1a481d"
+},
+{
+"commit": "da409f6857c40da7eab64389f501cbdbec9ac7dc",
+"git_conflicted_files": [
+"src/Android/Avalonia.Android/Platform/Storage/AndroidStorageItem.cs",
+"src/Avalonia.Base/Platform/Storage/FileIO/BclStorageFolder.cs",
+"src/Avalonia.Base/Platform/Storage/IStorageFolder.cs"
+],
+"yonk_conflicted_files": [
+"src/Android/Avalonia.Android/Platform/Storage/AndroidStorageItem.cs",
+"src/Avalonia.Base/Platform/Storage/FileIO/BclStorageFolder.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Base/Platform/Storage/IStorageFolder.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "0eb63c9214573a53f00e8fa0ada386d97606bbb0"
+},
+{
+"commit": "a9fd9c72730f1a5d16c6f01f0007c46750290ad0",
+"git_conflicted_files": [
+"samples/ControlCatalog/Pages/ComboBoxPage.xaml.cs",
+"src/Avalonia.Controls/ItemsControl.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Controls/Flyouts/MenuFlyout.cs",
+"src/Avalonia.Controls/ItemsControl.cs"
+],
+"removed_vs_human": [
+{
+"path": "samples/ControlCatalog/Pages/ComboBoxPage.xaml.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "bfb6315d6ba30f84684a48e58f4e696725221a35"
+},
+{
+"commit": "47eec7e46141cfc5c483247b24c8ad243db9cecb"
+},
+{
+"commit": "474573bdf4fa322a6d3b7c6d651646f84245d668",
+"git_conflicted_files": [
+"src/Avalonia.Controls/Flyouts/FlyoutBase.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Controls/Flyouts/FlyoutBase.cs"
+]
+},
+{
+"commit": "93c02747306f854dd3216eda4405a10fa51dbc7d",
+"git_conflicted_files": [
+"src/Avalonia.Controls/TopLevel.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Controls/TopLevel.cs",
+"matches_human": false
+}
+],
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls/AppBuilder.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "fa6fb50620a022da996c013c5ad284c777f81e2b"
+},
+{
+"commit": "cb79f733b323099651483896315cd8473ffaf763"
+},
+{
+"commit": "50b11709be1f963bb8f30a186e6c521c1a690a20"
+},
+{
+"commit": "6284e52210021d2f767450800439f987589578f9"
+},
+{
+"commit": "fc1a1c99a8d2f5b7a2aaaacd3df88e273021782d",
+"git_conflicted_files": [
+"src/Avalonia.Controls/Label.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Controls/Label.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "dd32380ee253eaa9fa2e858013f72e0cd3faf364",
+"git_conflicted_files": [
+"src/Skia/Avalonia.Skia/FontManagerImpl.cs"
+],
+"yonk_conflicted_files": [
+"src/Skia/Avalonia.Skia/FontManagerImpl.cs"
+]
+},
+{
+"commit": "bc74d041989920a008016ec00c87a676b2304948",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/StyledElement.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "7eb87949b6efc399ed3672ab9572d660d2356a32",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls/Control.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "2e4bcc919c6a0226e26de03c7cd75aeb47a974ca",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls/TopLevel.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "e3719ed5fe617d47141e89eefcd50e9f72fc60b1",
+"git_conflicted_files": [
+"src/Avalonia.Controls/ItemsControl.cs",
+"tests/Avalonia.Controls.UnitTests/VirtualizingStackPanelTests.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Controls/ItemsControl.cs"
+],
+"removed_vs_human": [
+{
+"path": "tests/Avalonia.Controls.UnitTests/VirtualizingStackPanelTests.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "72265fddb8f9a01d51cec93450e270fe04f586a2",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/StyledElement.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "754a51fa1a38db0e42c93b43ab77820bf897f519",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/StyledElement.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "8a59843ecf53269d50709b0eba6fc4c90670a134",
+"git_conflicted_files": [
+"src/Android/Avalonia.Android/Platform/SkiaPlatform/TopLevelImpl.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Android/Avalonia.Android/Platform/SkiaPlatform/TopLevelImpl.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "31658af367935d0354a517ff30a24706d95cf4c6",
+"git_conflicted_files": [
+"src/Avalonia.FreeDesktop/DBusSystemDialog.cs",
+"src/Avalonia.FreeDesktop/IX11InputMethod.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.FreeDesktop/DBusSystemDialog.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.FreeDesktop/IX11InputMethod.cs",
+"matches_human": false
+}
+],
+"clean_diffs": [
+{
+"path": "src/Avalonia.X11/X11Window.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "1895e25c3e085af6abd8674537c03fe55bfced91"
+},
+{
+"commit": "4bd3a8848db93759736f31fa14744b8e78aba880",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/StyledElement.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Avalonia.Controls/Control.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "efea5e7ef2ff7cacef16823f5b0869954ae8024a"
+},
+{
+"commit": "d483f998cc5b53b3b96f947a9b92585c221dadd5"
+},
+{
+"commit": "a3b50406b95c5bb0ba4d8ff4145d0cb9c4b702ff"
+},
+{
+"commit": "496585309fa9ddb05785f8c87f8229bafbf3335b"
+},
+{
+"commit": "d6bc037018f20823d6d2913bc3a1b49cf16e743b",
+"git_conflicted_files": [
+"src/Windows/Avalonia.Win32/OpenGl/Angle/AngleExternalObjectsFeature.cs"
+],
+"yonk_conflicted_files": [
+"src/Windows/Avalonia.Win32/OpenGl/Angle/AngleExternalObjectsFeature.cs"
+]
+},
+{
+"commit": "5be4862661a7938e15c380587242bb4f4852259a",
+"git_conflicted_files": [
+"src/Windows/Avalonia.Win32/Win32GlManager.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Windows/Avalonia.Win32/Win32GlManager.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "d16a45e17c278ea4693199284208c8867bbbde9d"
+},
+{
+"commit": "756d48ed0da4417b3167218fd2d02b5148cf2ad0",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls/ItemsControl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "a1c1d804a28fe3226794a52bd02074eec1e94d8e"
+},
+{
+"commit": "bb5c15ad8c8ee5adb82b0f51b71c5211cd4aa2eb"
+},
+{
+"commit": "3ed9a66b559a5f61cc9593ae1b881ca1d620b7c2"
+},
+{
+"commit": "82e38d3a07e22b9df823f9e6b621e12464ec71c1",
+"git_conflicted_files": [
+"src/Avalonia.X11/X11Window.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.X11/X11Window.cs"
+]
+},
+{
+"commit": "a9082b22ca3e13806438d68d2063f40dfda92cf5",
+"git_conflicted_files": [
+"src/Markup/Avalonia.Markup.Xaml.Loader/CompilerExtensions/Transformers/AvaloniaXamlIlDataContextTypeTransformer.cs"
+],
+"yonk_conflicted_files": [
+"src/Markup/Avalonia.Markup.Xaml.Loader/CompilerExtensions/Transformers/AvaloniaXamlIlDataContextTypeTransformer.cs"
+]
+},
+{
+"commit": "849d37039b3016b9eb5fe21b7934bb66fbccbed1",
+"git_conflicted_files": [
+"src/Avalonia.Base/Media/TextFormatting/TextFormatterImpl.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Base/Media/TextFormatting/TextFormatterImpl.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "62e2b94725d14119fd3b33ad606d81e3e0c4d2b8"
+},
+{
+"commit": "9ad338654773b83d841a164521e66aeeb77b096a"
+},
+{
+"commit": "df6319aff8eecd342c133a9e57c482f0dc6772ca",
+"clean_diffs": [
+{
+"path": "src/Windows/Avalonia.Win32.Interop/Wpf/WpfTopLevelImpl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "98619a54ffc2ee5825308edb6aaf097fa1799e4e",
+"clean_diffs": [
+{
+"path": "src/Avalonia.X11/X11Window.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "229337241323780ffa1e56b25c730c596b6c5b86"
+},
+{
+"commit": "46f6284d927a0bdc6bfca6c2f4d89875cad65ba6",
+"git_conflicted_files": [
+"src/Avalonia.FreeDesktop/DBusIme/DBusTextInputMethodBase.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.FreeDesktop/DBusIme/DBusTextInputMethodBase.cs"
+]
+},
+{
+"commit": "6cb4ee0a7342d71cb2b6d9bf5aabbe67803d3557",
+"yonk_conflicted_files": [
+"src/Avalonia.Controls/TopLevel.cs"
+]
+},
+{
+"commit": "3ac2f9275da6e95d83367eb7cf8f06ad07c2a96f"
+},
+{
+"commit": "6b90531d076c5f12ba7ce6eaecc8c1a96c770190",
+"git_conflicted_files": [
+"src/Avalonia.FreeDesktop/DBusSystemDialog.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.FreeDesktop/DBusSystemDialog.cs"
+]
+},
+{
+"commit": "2a21dbdc7e9d53245b37d429e555f42e5b8105f0"
+},
+{
+"commit": "3346f6dcefbdb239b440d8e076b7aa20ae15ebac"
+},
+{
+"commit": "ad8152ddc4c54984f588ef67779b8de29c7e1bec"
+},
+{
+"commit": "df51d8c835305288d982577b180fe85527bc0a54"
+},
+{
+"commit": "a9e48b0d5fb59d485b789bb6bccae245fb1dee5a",
+"clean_diffs": [
+{
+"path": "src/Avalonia.X11/X11Window.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "8ee47fa606649e99adc9aebdc7c7716291345697",
+"git_conflicted_files": [
+"samples/ControlCatalog/Pages/DialogsPage.xaml.cs",
+"src/Android/Avalonia.Android/AvaloniaMainActivity.cs"
+],
+"removed_vs_human": [
+{
+"path": "samples/ControlCatalog/Pages/DialogsPage.xaml.cs",
+"matches_human": false
+},
+{
+"path": "src/Android/Avalonia.Android/AvaloniaMainActivity.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "6277be5cfa2c92fc610f92e10a83c860f0071696",
+"clean_diffs": [
+{
+"path": "src/Windows/Avalonia.Direct2D1/Direct2D1Platform.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "ba13f293b3080e6a924c24eb0f202d6d4887ce0a",
+"clean_diffs": [
+{
+"path": "src/Windows/Avalonia.Direct2D1/Direct2D1Platform.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "2b4cd421960672530be739844b11d0f984430ce2",
+"git_conflicted_files": [
+"src/Avalonia.OpenGL/Egl/EglContext.cs",
+"src/Avalonia.X11/Glx/GlxContext.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.OpenGL/Egl/EglContext.cs",
+"matches_human": true
+},
+{
+"path": "src/Avalonia.X11/Glx/GlxContext.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "27f14d35810e2d8137baa7dca14b965f303dcc43"
+},
+{
+"commit": "93f5d6f0e563d18e784a2e1d932d4c3c3ac5d0ac",
+"clean_diffs": [
+{
+"path": "src/Avalonia.X11/X11Window.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "17e1d3739b5fc939b2d6910f0dd5ed70abf96a67"
+},
+{
+"commit": "702ad3ca906b9cbf555aa83af6f7b0d11c980c46"
+},
+{
+"commit": "00e2e87252fc68e7c62fc01b30a1332862eae958",
+"clean_diffs": [
+{
+"path": "src/Avalonia.X11/X11Platform.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "96fd5489ee4e6e4e018508fd37f4f64c733962d6"
+},
+{
+"commit": "e84193bdca82c26b6c444e32e50fb179286e9885"
+},
+{
+"commit": "a73b18a8eea4a6c47d269e76c87b27ca1d3bee33"
+},
+{
+"commit": "2efb72a3919a4d9ad94056143c00c3c72ddd68af"
+},
+{
+"commit": "cbde55783ab0341ac87a2d1a8f21fc0eede3047f",
+"git_conflicted_files": [
+"src/Avalonia.Base/Media/TextFormatting/TextFormatterImpl.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Base/Media/TextFormatting/TextFormatterImpl.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "c08cf2f209e2a7ad9c61376723abed219e2baf29",
+"git_conflicted_files": [
+"src/Avalonia.FreeDesktop/DBusMenuExporter.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.FreeDesktop/DBusMenuExporter.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "89ea8f796d25ca688dd86a99a9bdfcd78012fbf2"
+},
+{
+"commit": "d8b96522353325bd9c7d80473f787908dd7186c4",
+"git_conflicted_files": [
+"src/Avalonia.FreeDesktop/DBusIme/Fcitx/FcitxX11TextInputMethod.cs",
+"src/Avalonia.FreeDesktop/DBusMenuExporter.cs",
+"src/Avalonia.FreeDesktop/DBusTrayIconImpl.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.FreeDesktop/DBusMenuExporter.cs",
+"src/Avalonia.FreeDesktop/DBusTrayIconImpl.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.FreeDesktop/DBusIme/Fcitx/FcitxX11TextInputMethod.cs",
+"matches_human": true
+}
+]
+},
+{
+"commit": "54924fca0e1ee885cb133fd2994250ce9f71671a",
+"git_conflicted_files": [
+"src/Avalonia.Controls/Presenters/CarouselPresenter.cs",
+"src/Avalonia.Controls/Presenters/ItemVirtualizer.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Controls/Presenters/CarouselPresenter.cs",
+"src/Avalonia.Controls/Presenters/ItemVirtualizer.cs"
+]
+},
+{
+"commit": "565353bfca23e152e507a15c503610e5449de60c",
+"git_conflicted_files": [
+"src/Avalonia.Base/Media/Geometry.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Base/Media/Geometry.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "54013834e08ead8fb85c1420d1c36276a85449a7",
+"git_conflicted_files": [
+"src/Avalonia.Base/Media/TextFormatting/TextFormatterImpl.cs",
+"src/Avalonia.Base/Media/TextFormatting/TextLeadingPrefixCharacterEllipsis.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Base/Media/TextFormatting/TextFormatterImpl.cs",
+"matches_human": true
+},
+{
+"path": "src/Avalonia.Base/Media/TextFormatting/TextLeadingPrefixCharacterEllipsis.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "a8df4863f3485c12891d1fdc8c8c07edcea4473e",
+"git_conflicted_files": [
+"src/Avalonia.Controls/ComboBox.cs",
+"tests/Avalonia.Controls.UnitTests/Presenters/ItemsPresenterTests_Virtualization_Simple.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Controls/ComboBox.cs",
+"tests/Avalonia.Controls.UnitTests/Presenters/ItemsPresenterTests_Virtualization_Simple.cs"
+]
+},
+{
+"commit": "4ca0dbac6e493340648664439c4a494959f5a631",
+"git_conflicted_files": [
+"src/Avalonia.Base/Input/Gestures.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Base/Input/Gestures.cs",
+"matches_human": false
+}
+],
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls.DataGrid/DataGridRow.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Avalonia.Dialogs/Internal/ManagedFileChooserViewModel.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "a8c221e3e951e952c474ed7e05e234f7db0eb62b",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls.DataGrid/DataGrid.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "3c77202f4c1419edc169daf6832195dd49002120"
+},
+{
+"commit": "dfb3285e10bf48c9801d4ddc1e4efba24ff4de79",
+"clean_diffs": [
+{
+"path": "src/Browser/Avalonia.Browser/AvaloniaView.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Browser/Avalonia.Browser/BrowserTopLevelImpl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "d6d69d93e73901795cad66b82dc8f4b9c2f9d1d8"
+},
+{
+"commit": "a88bee10bb7d5067cb05c68afa2db3ba01ffc964",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls.DataGrid/DataGrid.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "73c1bb55b486ffa8d7ddedb668016c51b57c9a1e",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/Rendering/Composition/Server/ServerCompositionVisual.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "0a6a3e94e31ccbdf4eeffa29b6c2efd2d91486f2"
+},
+{
+"commit": "f6ac0401760a7309de7a200fc27c5b22c214fb37"
+},
+{
+"commit": "fe11dfe6e75e858f49681faa9ae2b95b9a9c526a"
+},
+{
+"commit": "a92bf0aaf11ce4dfc0f781e949ec5425032c1968",
+"git_conflicted_files": [
+"src/Avalonia.Base/Animation/AnimationInstance`1.cs",
+"src/Avalonia.Base/Data/InstancedBinding.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Base/Data/InstancedBinding.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Base/Animation/AnimationInstance`1.cs",
+"matches_human": true
+}
+],
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls/WindowBase.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Avalonia.Native/MacOSMountedVolumeInfoProvider.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "19316ddba830ce61b0047960b1dbda67e9a9c504",
+"clean_diffs": [
+{
+"path": "src/Windows/Avalonia.Win32/Interop/UnmanagedMethods.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Windows/Avalonia.Win32/WindowImpl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "f5e0869e481afb6fe66266f9a82327d5137ce458",
+"git_conflicted_files": [
+"tests/Avalonia.Markup.Xaml.UnitTests/Xaml/StyleIncludeTests.cs"
+],
+"yonk_conflicted_files": [
+"tests/Avalonia.Markup.Xaml.UnitTests/Xaml/StyleIncludeTests.cs"
+]
+},
+{
+"commit": "539311bb7dda82f52bce3b54dd11f30511359f6b"
+},
+{
+"commit": "cc038f85377c95f7dcb576445844167e6301ccbf"
+},
+{
+"commit": "afb6c6cb05a0c308e523da1bd61cf40f33f922d6",
+"clean_diffs": [
+{
+"path": "src/Windows/Avalonia.Win32/WindowImpl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "cb16e911cf7e23b3bdf6e95bfc0e319729e9a895",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/Rendering/Composition/Server/ServerCompositionTarget.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Avalonia.Base/Rendering/Composition/Server/ServerCompositionVisual.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "2f96acec65e5e7e42bf9be52afd55e0ee8e43570"
+},
+{
+"commit": "da142322f3d0c06fc0e2cd6edb691bb63a3887b0",
+"git_conflicted_files": [
+"src/Avalonia.Controls/Presenters/ItemsPresenter.cs",
+"tests/Avalonia.Controls.UnitTests/Presenters/ItemsPresenterTests_Virtualization_Simple.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Controls/Presenters/ItemsPresenter.cs",
+"tests/Avalonia.Controls.UnitTests/Presenters/ItemsPresenterTests_Virtualization_Simple.cs"
+]
+},
+{
+"commit": "5a191a57af9567a49db42a58118b2440b85a875e"
+},
+{
+"commit": "d7d5981d0aac3a7c5b42ac04168145bf62b80754"
+},
+{
+"commit": "f24d42cf1249a424bbdd31088bfb974a39c6bfd6",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Controls.DataGrid/DataGrid.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "3c592021326865a905e9261ce5ffda11fba8c1b6",
+"git_conflicted_files": [
+"src/Avalonia.Controls/TreeViewItem.cs",
+"tests/Avalonia.Controls.UnitTests/TreeViewTests.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Controls/TreeViewItem.cs"
+],
+"removed_vs_human": [
+{
+"path": "tests/Avalonia.Controls.UnitTests/TreeViewTests.cs",
+"matches_human": false
+}
+]
+},
+{
+"commit": "54af1b92ab0628399a9228ed6d1616ee1a7b9e2e",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/Media/BoxShadows.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "940c871575b2c76593b81053a7fe78e8d2de56d9",
+"git_conflicted_files": [
+"src/Avalonia.Base/Media/TextFormatting/Unicode/Grapheme.cs",
+"src/Avalonia.Base/Utilities/ReadOnlySlice.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Base/Media/TextFormatting/Unicode/Grapheme.cs",
+"src/Avalonia.Base/Utilities/ReadOnlySlice.cs"
+]
+},
+{
+"commit": "c1accad11a0b515fdb8f1b646da17e016c123def"
+},
+{
+"commit": "b68433b17a7f0bf930b8cc2c3a217b89fd963ebb"
+},
+{
+"commit": "77d23f256938fc4792f5b970616ec2646cb2a8ef"
+},
+{
+"commit": "1810a18d26ecfc43b09b8f4c2f94371c1976fc72",
+"yonk_conflicted_files": [
+"src/Avalonia.Base/Input/Gestures.cs"
+]
+},
+{
+"commit": "61a5d661d08207dec47f9c913184ef13dbec342c"
+},
+{
+"commit": "f52d30d412ce10c994411a5da6d1c3292e10d0a0",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Themes.Fluent/FluentTheme.xaml.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "83e649e7e99b389d22bd1d4b7d8724597fea752f"
+},
+{
+"commit": "abb7649824ebd9a145e7eb4d0b8a7edd3a8dec97",
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/Rendering/Composition/Server/ServerCompositionTarget.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Skia/Avalonia.Skia/DrawingContextImpl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+},
+{
+"commit": "f720fd3cf3270ad4bbc0daf83441e861727bb7f5"
+},
+{
+"commit": "2838429bb0c6c07aecc3bf122bb831866e8d93dd"
+},
+{
+"commit": "9fbd163b33c67c55d0620c3086b02c6263903b8d",
+"git_conflicted_files": [
+"src/Avalonia.Base/Input/Pointer.cs",
+"src/Avalonia.Controls/ComboBox.cs",
+"src/Avalonia.Controls/DateTimePickers/DateTimePickerPanel.cs",
+"src/Avalonia.Controls/Presenters/ScrollContentPresenter.cs",
+"src/Avalonia.Controls/Primitives/AdornerLayer.cs",
+"src/Avalonia.Controls/Repeater/RecyclePool.cs",
+"src/Avalonia.Controls/TreeView.cs",
+"src/Avalonia.Diagnostics/Diagnostics/Screenshots/FilePickerHandler.cs",
+"src/Avalonia.Diagnostics/Diagnostics/ViewModels/ControlDetailsViewModel.cs",
+"src/Avalonia.Native/AvaloniaNativeDragSource.cs",
+"src/Avalonia.ReactiveUI/AvaloniaActivationForViewFetcher.cs",
+"tests/Avalonia.Base.UnitTests/RenderTests_Culling.cs",
+"tests/Avalonia.Base.UnitTests/Rendering/DeferredRendererTests.cs",
+"tests/Avalonia.Base.UnitTests/Styling/SelectorTests_Template.cs",
+"tests/Avalonia.Controls.UnitTests/ButtonTests.cs",
+"tests/Avalonia.Controls.UnitTests/TreeViewTests.cs",
+"tests/Avalonia.Markup.UnitTests/Data/BindingTests_Self.cs",
+"tests/Avalonia.Markup.Xaml.UnitTests/MarkupExtensions/DynamicResourceExtensionTests.cs",
+"tests/Avalonia.Markup.Xaml.UnitTests/MarkupExtensions/ResourceIncludeTests.cs",
+"tests/Avalonia.Markup.Xaml.UnitTests/StyleIncludeTests.cs",
+"tests/Avalonia.Markup.Xaml.UnitTests/Xaml/ResourceDictionaryTests.cs"
+],
+"yonk_conflicted_files": [
+"src/Avalonia.Controls/ComboBox.cs",
+"src/Avalonia.Controls/Presenters/ScrollContentPresenter.cs",
+"src/Avalonia.Diagnostics/Diagnostics/ViewModels/ControlDetailsViewModel.cs",
+"src/Avalonia.Native/AvaloniaNativeDragSource.cs",
+"tests/Avalonia.Base.UnitTests/Styling/SelectorTests_Template.cs",
+"tests/Avalonia.Markup.UnitTests/Data/BindingTests_Self.cs",
+"tests/Avalonia.Markup.Xaml.UnitTests/MarkupExtensions/DynamicResourceExtensionTests.cs",
+"tests/Avalonia.Markup.Xaml.UnitTests/MarkupExtensions/ResourceIncludeTests.cs",
+"tests/Avalonia.Markup.Xaml.UnitTests/StyleIncludeTests.cs"
+],
+"removed_vs_human": [
+{
+"path": "src/Avalonia.Base/Input/Pointer.cs",
+"matches_human": true
+},
+{
+"path": "src/Avalonia.Controls/DateTimePickers/DateTimePickerPanel.cs",
+"matches_human": false
+},
+{
+"path": "src/Avalonia.Controls/Primitives/AdornerLayer.cs",
+"matches_human": false
+},
+{
+"path": "src/Avalonia.Controls/Repeater/RecyclePool.cs",
+"matches_human": false
+},
+{
+"path": "src/Avalonia.Controls/TreeView.cs",
+"matches_human": false
+},
+{
+"path": "src/Avalonia.Diagnostics/Diagnostics/Screenshots/FilePickerHandler.cs",
+"matches_human": true
+},
+{
+"path": "src/Avalonia.ReactiveUI/AvaloniaActivationForViewFetcher.cs",
+"matches_human": false
+},
+{
+"path": "tests/Avalonia.Base.UnitTests/RenderTests_Culling.cs",
+"matches_human": false
+},
+{
+"path": "tests/Avalonia.Base.UnitTests/Rendering/DeferredRendererTests.cs",
+"matches_human": false
+},
+{
+"path": "tests/Avalonia.Controls.UnitTests/ButtonTests.cs",
+"matches_human": false
+},
+{
+"path": "tests/Avalonia.Controls.UnitTests/TreeViewTests.cs",
+"matches_human": false
+},
+{
+"path": "tests/Avalonia.Markup.Xaml.UnitTests/Xaml/ResourceDictionaryTests.cs",
+"matches_human": false
+}
+],
+"clean_diffs": [
+{
+"path": "src/Avalonia.Base/Input/KeyboardDevice.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Avalonia.Base/Layout/AttachedLayout.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Avalonia.Controls.DataGrid/DataGridTemplateColumn.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Avalonia.X11/X11Window.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+},
+{
+"path": "src/Windows/Avalonia.Win32.Interop/Wpf/WpfTopLevelImpl.cs",
+"git_matches_human": true,
+"yonk_matches_human": false
+}
+]
+}
+]
+}

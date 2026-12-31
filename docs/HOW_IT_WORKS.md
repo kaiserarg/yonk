@@ -32,7 +32,10 @@ flowchart TD
     E -- "ambiguous" --> FB
     E -- clean --> V{"Result parses and keeps<br/>every block and statement?"}
     V -- no --> FB
-    V -- yes --> OUT["Clean merge (Entity)"]
+    V -- yes --> D{"Git's merge is clean too,<br/>with another text?"}
+    D -- no --> OUT["Clean merge (Entity)"]
+    D -- "yes, and no check<br/>finds it broken" --> GT["Use git's text<br/>(git_text_taken)"]
+    D -- "yes, but broken" --> YT["Yonk's text if the checks<br/>pass it, else a conflict"]
     E -- conflicts --> NW{"Is git's line merge clean,<br/>and not a false clean merge<br/>Yonk caught?"}
     NW -- yes --> GIT["Use git's result (EntityConflict)"]
     NW -- no --> C["Conflicts, scoped to the entities"]
@@ -312,9 +315,36 @@ A clean entity merge is not trusted until it passes three checks
 
 If any check fails, Yonk throws its result away and uses the line merge.
 
+A result that passes is then compared with Git's own merge of the whole file
+(`git merge-file`'s, or the histogram merge `git merge` runs). **Where Git's
+merge is clean, the answer is Git's text or a conflict, never a third text:**
+when both are clean and the texts differ, Yonk returns Git's. The merge is
+reported as `git-identical` with `git_text_taken` in `yonk merge --json`, and
+`yonk stats` counts it. The line merge runs once per file; `yonk stats` needs
+its result anyway.
+
+Git's text is not taken when a check finds it broken: the tests of step 8, a
+result that doesn't parse, a definition outside the block or class it belongs
+to, a definition, statement or import that both sides added and Git now has
+twice, or a name that lost
+its import. Then Yonk's text stands if the same checks find nothing in it, and
+the whole file is a conflict if they do.
+
+Two small differences from Git stay:
+
+- Yonk drops blank lines that Git leaves where a side deleted a definition;
+- Yonk drops the comma that Git leaves after the last member of a JSON object,
+  which makes the file invalid.
+
+The structured formats of step 2 follow the same rule, with their own checks (a
+key or package twice, a TOML key in the wrong table). Lockfiles and `go.sum`
+don't: a clean line merge is known to be wrong for them, so they keep their own
+merge ([`structured/mod.rs`](../crates/yonk-core/src/structured/mod.rs) gives
+the reason for each).
+
 ### 8. Never worse than git
 
-When the entity merge leaves conflicts but Git's line merge of the whole file
+Step 7 covers a clean entity merge; this step covers one with conflicts. When the entity merge leaves conflicts but Git's line merge of the whole file
 is clean (either `git merge-file`'s Myers merge or the histogram merge `git
 merge` runs), Yonk returns Git's clean result. Yonk never conflicts where Git
 would not, with one exception: Git's clean result is a false clean merge that
@@ -469,7 +499,7 @@ Yonk", so the benchmark never overstates what Yonk caught (bead yonk-k4fz).
 
 And one case where Yonk does not merge at all: a version that is not valid
 UTF-8 text. `yonk merge` then exits with status 2 without writing anything
-([`merge_cmd.rs`](../crates/yonk/src/merge_cmd.rs), [`main.rs`](../crates/yonk/src/main.rs)),
+([`merge_cmd.rs`](../crates/yonk/src/merge_cmd.rs), [`lib.rs`](../crates/yonk/src/lib.rs)),
 and Git treats a failing driver as a conflict, so the file is left as ours
 for a person to resolve. Never a clean merge.
 
