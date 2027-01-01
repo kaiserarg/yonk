@@ -169,6 +169,91 @@ fn a_shifted_value_conflicts() {
     assert_conflict_inside(HEADS[0], &base, &one, &other);
 }
 
+/// It counts on through older members without a value, back to the one with a
+/// value.
+#[test]
+fn a_shifted_value_further_back_conflicts() {
+    let list = |parts: &[&[&'static str]]| parts.concat();
+    let (n1, n2) = (["// One.", "// Two.", "// Three."], ["// Four.", "// Five."]);
+    let end = ["z = 90,"];
+    // `a` to `c` (`head` and `mid`), and what follows the comments after each.
+    let of = |head: &[&'static str], mid: &[&'static str], tail: &[&'static str]| {
+        list(&[head, &n1, mid, &n2, tail, &end])
+    };
+    let base = of(&["a = 1,"], &["b,", "c,"], &[]);
+    let one = of(&["a = 1,"], &["b,", "c,"], &["x,"]);
+    for other in [
+        of(&["a = 50,"], &["b,", "c,"], &[]),
+        of(&["a,"], &["b,", "c,"], &[]),
+        of(&[], &["b,", "c,"], &[]),
+        of(&["a = 1,"], &["b = 50,", "c,"], &[]),
+        of(&["a = 1,", "w = 50,"], &["b,", "c,"], &[]),
+    ] {
+        assert_conflict_inside(HEADS[0], &base, &one, &other);
+    }
+    // Two new ones, and a first member that had no value.
+    let two = of(&["a = 1,"], &["b,", "c,"], &["x,", "y,"]);
+    let moved = of(&["a = 50,"], &["b,", "c,"], &[]);
+    assert_conflict_inside(HEADS[0], &base, &two, &moved);
+    assert_conflict_inside(
+        HEADS[0],
+        &of(&["a,"], &["b,"], &[]),
+        &of(&["a,"], &["b,"], &["x,"]),
+        &of(&["a = 50,"], &["b,"], &[]),
+    );
+    // `one` drops a member, and `other` adds one with a value beside it.
+    assert_conflict_inside(
+        HEADS[0],
+        &list(&[&["a = 1,", "m,"], &n1, &["b,"], &n2, &end]),
+        &list(&[&["a = 1,"], &n1, &["b,"], &n2, &["x,"], &end]),
+        &list(&[&["a = 1,", "m,"], &n1, &["w = 50,", "b,"], &n2, &end]),
+    );
+    // `one` drops the member that stood between the two.
+    assert_conflict_inside(
+        HEADS[0],
+        &list(&[&n1, &["a = 1,"], &n2, &["b,"], &n1, &end]),
+        &list(&[&n1, &n2, &["b,", "x,"], &n1, &end]),
+        &list(&[&["w = 50,"], &n1, &["a = 1,"], &n2, &["b,"], &n1, &end]),
+    );
+    assert_conflict_inside(
+        HEADS[0],
+        &list(&[&["a,"], &n1, &n2, &["b,"], &end]),
+        &list(&[&n1, &n2, &["x,", "b,"], &end]),
+        &list(&[&["a,"], &n1, &["w = 50,"], &n2, &["b,"], &end]),
+    );
+}
+
+/// What a new member does not count from may change.
+#[test]
+fn a_value_that_does_not_count_merges_clean() {
+    let of = |a: &'static str, mid: &[&'static str], x: &[&'static str]| {
+        let (n1, n2) = (["// One.", "// Two."], ["// Three.", "// Four."]);
+        [&[a], &n1[..], mid, &n2, x, &["z = 90,"]].concat()
+    };
+    for (was, mid) in [
+        // A value between the two: an old one, one that `one` gives an old
+        // member, and a new one.
+        (["b = 5,", "c,"].as_slice(), ["b = 5,", "c,"].as_slice()),
+        (&["b,", "c,"], &["b = 5,", "c,"]),
+        (&["b,", "c,"], &["n = 5,", "b,", "c,"]),
+    ] {
+        let (base, other) = (of("a = 1,", was, &[]), of("a = 50,", was, &[]));
+        let one = of("a = 1,", mid, &["x,"]);
+        let want = of("a = 50,", mid, &["x,"]);
+        assert_clean(HEADS[0], &base, &one, &other, &want);
+    }
+    // Both sides change the value alike.
+    let (base, other) = (of("a = 1,", &["b,"], &[]), of("a = 50,", &["b,"], &[]));
+    let one = of("a = 50,", &["b,"], &["x,"]);
+    assert_clean(HEADS[0], &base, &one, &other, &one);
+    // No value changes: a member more in the middle of a plain list.
+    let base = of("a,", &["b,", "c,"], &[]);
+    let one = of("a,", &["b,", "c,"], &["x,"]);
+    let other = of("a,", &["w,", "b,", "c,"], &[]);
+    let want = of("a,", &["w,", "b,", "c,"], &["x,"]);
+    assert_clean(HEADS[0], &base, &one, &other, &want);
+}
+
 #[test]
 fn an_empty_enum_conflicts_between_the_braces() {
     assert_conflict_inside(HEADS[0], &[], &["a = 1,"], &["b = 2,"]);

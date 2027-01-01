@@ -934,9 +934,26 @@ fn rival_edits(base: &Declared, one: &Declared, other: &Declared) -> bool {
 
 /// Whether `one` adds an enum member without an initializer, or drops one,
 /// and `other` changes what its value counts from: the member of base before
-/// it, or what follows that member. A comment between the two hides this from
-/// git's line merge, and the value in the merge would be that of neither side.
+/// it, what follows that member, or the value that it counts from in turn
+/// ([`counts_from`]). A comment between the two hides this from git's line
+/// merge, and the value in the merge would be that of neither side.
 fn shifted_value(base: &Declared, one: &Declared, other: &Declared) -> bool {
+    // Without the members that `one` drops: nothing counts from them.
+    let kept = |d: &Declared| {
+        let gone = |k: &String| {
+            let has = |d: &Declared| d.members.iter().any(|(m, _)| m == k);
+            has(base) && !has(one)
+        };
+        Declared {
+            members: (d.members.iter().filter(|(k, _)| !gone(k)).cloned()).collect(),
+            implicit: d.implicit.clone(),
+            ..Declared::default()
+        }
+    };
+    if one.implicit.is_subset(&base.implicit) {
+        return false;
+    }
+    let (base, other) = (&kept(base), &kept(other));
     let at = |d: &Declared, key: &str| d.members.iter().position(|(k, _)| k == key);
     // The text of `key`, and the key after it; for `None`, the first key.
     fn after(d: &Declared, at: Option<usize>) -> (Option<&str>, Option<&str>) {
@@ -952,7 +969,9 @@ fn shifted_value(base: &Declared, one: &Declared, other: &Declared) -> bool {
             for (key, _) in one.members[..i].iter().rev() {
                 if let Some(was) = at(base, key) {
                     let is = at(other, key);
-                    return is.is_none() || after(base, Some(was)) != after(other, is);
+                    return is.is_none()
+                        || after(base, Some(was)) != after(other, is)
+                        || one.implicit.contains(key) && counts_from(base, one, other, key);
                 }
                 if !one.implicit.contains(key) {
                     return false;
@@ -960,6 +979,30 @@ fn shifted_value(base: &Declared, one: &Declared, other: &Declared) -> bool {
             }
             after(base, None) != after(other, None)
         })
+}
+
+/// Whether `other` changes the value that the member `key`, without one in
+/// `one`, counts from there: that of the nearest member before it with an
+/// initializer. Another member without one in between moves the count of all
+/// that follow it, and is no change.
+fn counts_from(base: &Declared, one: &Declared, other: &Declared, key: &str) -> bool {
+    let at = |d: &Declared, key: &str| d.members.iter().position(|(k, _)| k == key);
+    let before = |d: &Declared| at(d, key).unwrap_or(0);
+    let valued = (one.members[..before(one)].iter()).rposition(|(k, _)| !one.implicit.contains(k));
+    // Where the count starts in `one`, or the member of base before that if
+    // the start is new: what stands before it does not matter.
+    let stop = valued
+        .and_then(|v| (one.members[..=v].iter().rev()).find(|(k, _)| at(base, k).is_some()))
+        .map(|(k, _)| k.as_str());
+    let starts = valued.map(|v| one.members[v].0.as_str()) == stop;
+    let source = |d: &Declared| {
+        (d.members[..before(d)].iter().rev())
+            .find(|(k, _)| !d.implicit.contains(k) || Some(k.as_str()) == stop)
+            .map(|(k, text)| (k.clone(), starts.then(|| text.clone())))
+    };
+    let is = source(other);
+    // The same change on both sides is no clash.
+    is != source(base) && is != source(one)
 }
 
 /// Whether `one` adds a property named by a dotted string and `other` a member
