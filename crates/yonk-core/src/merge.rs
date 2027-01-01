@@ -1016,6 +1016,29 @@ fn entity_merge(
         (true, true) => Layout::Ours { other_moved: true },
         (false, true) => Layout::Theirs,
     };
+    // One side's layout can't show a definition that the other side moved into
+    // another class: when both sides moved units, git's line merge decides. It
+    // can keep the definition in both classes, or open a class twice: refused.
+    if nested && ours_reordered && theirs_reordered {
+        if let Some(moves) = moved_scope::moves(&changes, [&b, &o, &t]) {
+            let r = git_fallback(FallbackReason::Ambiguous)?;
+            let wrong = match &r.outcome {
+                MergeOutcome::Clean(text) => {
+                    moves.rival
+                        || !crate::parse::parse_entities(lang, text).is_ok_and(|merged| {
+                            let versions = [&pb.entities[..], &po.entities, &pt.entities];
+                            definitions_placed(versions, &merged, &moves.renamed)
+                        })
+                }
+                MergeOutcome::Conflict { .. } => false,
+            };
+            return if wrong {
+                Ok(refused(src, &opts.line, r, None))
+            } else {
+                checked(Ok(r), &changes)
+            };
+        }
+    }
     // Ours' layout can't show where theirs closed the container.
     if theirs_closer_moved && layout != Layout::Theirs {
         return checked(git_fallback(FallbackReason::Ambiguous), &changes);
@@ -6968,6 +6991,7 @@ mod localized; // bead yonk-pbxqb
 mod lost_using_csharp;
 mod moved;
 mod moved_in_body; // bead yonk-cw5k9.45
+mod moved_scope;
 mod name_list_items; // bead yonk-cw5k9.41
 mod narrow; // bead yonk-h5zr
 mod object_keys; // bead yonk-slg.23
