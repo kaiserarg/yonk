@@ -301,6 +301,11 @@ rules() {
   if ! answer="$(get --paginate "$api/rules/branches/$(enc "$main")?per_page=100" --jq '.[]
       | if .type == "required_status_checks"
         then .parameters.required_status_checks[] | ["check", .context, (.integration_id // "-")]
+        elif .type == "pull_request"
+        then [.type, "-", "-"], (.parameters // {}
+          | (select(.require_code_owner_review == true) | ["review", "owner", "-"]),
+            (select(.require_last_push_approval == true) | ["review", "approval by someone who did not push last", "-"]),
+            (select(.required_reviewers // [] | any(.minimum_approvals != 0)) | ["review", "approval by named reviewers", "-"]))
         else [.type, "-", "-"] end | @tsv')"; then
     report unknown "what the rulesets ask of \`$main\`: $(why)"
     return
@@ -321,6 +326,17 @@ rules() {
     fi
   }
   rule pull_request - 'requires a pull request'
+  # What `verify.sh` can and can't check of the reviews.
+  if [ "$(set_in_queue verify-entries)" != false ]; then
+    while IFS=$'\t' read -r type context app; do
+      [ "$type" = review ] || continue
+      if [ "$context" = owner ]; then
+        report ok "a ruleset on \`$main\` requires a code owner's approval, which the queue checks with the CODEOWNERS file of \`$main\`. It sends a pull request back if it can't tell: for an owner that is an e-mail address, and for a team if the token may not see it"
+      else
+        report problem "a ruleset on \`$main\` requires $context, which the queue can't check, so it sends every pull request back. Fix: remove that from the rule"
+      fi
+    done < <(sort -u <<<"$answer")
+  fi
   rule check - 'requires status checks'
   rule update - 'restricts updates'
 

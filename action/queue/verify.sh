@@ -24,8 +24,9 @@
 #   MAIN                the branch that pull requests land on
 #   LABEL               the queue label (default `queue`)
 #   FORKS               `true` lets pull requests from forks land
-#   YONK_QUEUE_VERIFY_TOKEN  token with `pull-requests: read` (or GH_TOKEN). Yonk
-#                       gives it to this command and to no other
+#   YONK_QUEUE_VERIFY_TOKEN  token with `pull-requests: read` (or GH_TOKEN), and
+#                       `contents: read` to check code owners. Yonk gives it to
+#                       this command and to no other
 #   YONK_QUEUE_VERIFY_PAUSE  seconds before GitHub is asked again (default 2)
 #   GITHUB_REPOSITORY   owner/name        (set by GitHub Actions)
 #   GITHUB_API_URL      the REST API      (set by GitHub Actions)
@@ -33,9 +34,11 @@
 #
 # One request reads all the pull requests, so that they are as they were at one
 # moment. GitHub's own `reviewDecision` is asked for as well as the branch's
-# rulesets, because this token can't read classic branch protection.
+# rulesets, because this token can't read classic branch protection. If a ruleset
+# requires a code owner's approval, `codeowners.sh` checks it with more requests,
+# and only for the pull requests that nothing else is wrong with.
 #
-# Needs bash and `gh`, nothing else.
+# Needs bash, awk and `gh`, nothing else.
 set +x # a caller's `bash -x` would print the token
 set -uo pipefail
 export LC_ALL=C
@@ -62,6 +65,8 @@ die() {
 command -v gh >/dev/null || die 'gh is not installed' "$bad_setup"
 tmp="$(mktemp -d)" || die 'no temporary directory' "$unknown"
 trap 'rm -rf "$tmp"' EXIT
+# shellcheck source=codeowners.sh
+. "$(dirname "${BASH_SOURCE[0]}")/codeowners.sh" || die 'codeowners.sh is missing' "$bad_setup"
 
 # github WHAT ARGS...: `gh api ARGS`, tried three times. The answer is left in
 # $tmp/out. Returns 4 if GitHub says that there is no such thing, and 5 if the
@@ -114,7 +119,7 @@ numbers="$(grep -oE '"pr": ?[0-9]+' <<<"$ENTRIES" | grep -oE '[0-9]+' | sort -nu
 # --- What the branch's rulesets require of a pull request's reviews: one line
 # per rule, as several can apply. Each part counts if any rule asks for it.
 
-approvals=0 REVIEWED=false HEAD_ONLY=false owners='' last='' teams=''
+approvals=0 REVIEWED=false HEAD_ONLY=false OWNERS=false last='' teams=''
 # shellcheck disable=SC2016 # jq's variables, not the shell's
 if github "the rules of \`$MAIN\`" --paginate "$api/rules/branches/$(encode "$MAIN")?per_page=100" --jq '
     def flag($name): .[$name] // false | if type == "boolean" then tostring else error("a rule is not as expected") end;
@@ -132,7 +137,7 @@ if github "the rules of \`$MAIN\`" --paginate "$api/rules/branches/$(encode "$MA
     REVIEWED=true
     if [ "$count" -gt "$approvals" ]; then approvals="$count"; fi
     if [ "$stale" = true ] || [ "$last_push" = true ]; then HEAD_ONLY=true; fi
-    if [ "$owner" = true ]; then owners="a code owner's approval"; fi
+    if [ "$owner" = true ]; then OWNERS=true; fi
     if [ "$last_push" = true ]; then last='approval by someone who did not push last'; fi
     if [ "$reviewers" = true ]; then teams='approval by named reviewers'; fi
   done <"$tmp/out"
@@ -140,7 +145,7 @@ elif [ $? -ne 5 ]; then
   die "GitHub finds no rules of \`$MAIN\` in $repo, or the token may not see them" "$bad_setup"
 fi
 UNCHECKED=''
-for what in "$owners" "$last" "$teams"; do
+for what in "$last" "$teams"; do
   if [ -n "$what" ]; then UNCHECKED+="${UNCHECKED:+ and }$what"; fi
 done
 export APPROVALS="$approvals" REVIEWED HEAD_ONLY UNCHECKED
@@ -153,6 +158,7 @@ query='query($owner: String!, $name: String!) { repository(owner: $owner, name: 
 for n in $numbers; do query+=" p$n: pullRequest(number: $n) { ...entry }"; done
 query+=' } } fragment entry on PullRequest {
   number state headRefOid baseRefName isCrossRepository headRepository { id } reviewDecision
+  author { login }
   labels(first: 100) { nodes { name } }
   timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { nodes {
     __typename
@@ -161,7 +167,7 @@ query+=' } } fragment entry on PullRequest {
   } }
   latestOpinionatedReviews(last: 100) {
     pageInfo { hasPreviousPage }
-    nodes { state authorCanPushToRepository commit { oid } author { login } }
+    nodes { state authorCanPushToRepository commit { oid } author { __typename login } }
   }
 }'
 query="${query//$'\n'/ }"
@@ -171,6 +177,8 @@ query="${query//$'\n'/ }"
 #   login     who added the label and has to be able to push; `-` to not ask
 #   refusal   what to drop the entry for if they can't push
 #   drop      what to drop the entry for anyway, or `-`
+# and for one that may land, what the check of the code owners needs: its number,
+# its head, its author, and the people whose approval counts.
 # shellcheck disable=SC2016 # jq's variables, not the shell's
 judge='
   if [.errors // [] | .[] | select(.type != "NOT_FOUND" or (.path | length) != 2)] != [] then
@@ -208,6 +216,9 @@ judge='
           | [$reviews[] | select(.state == "APPROVED")
               | select($ENV.HEAD_ONLY != "true"
                   or (.commit.oid // "" | ascii_downcase) == ($entry.head | ascii_downcase))] as $approvals
+          | ($pull.author.login // "-" | ascii_downcase) as $author
+          # The last one: an app can have the name of a person, and nobody
+          # approves their own.
           | ["-", $adder,
               drop("\($adder | tojson) added the `\($label)` label but can\u0027t push to the repo"),
               (if $ENV.UNCHECKED != "" then
@@ -221,7 +232,10 @@ judge='
               elif $pull.reviewDecision == null or $pull.reviewDecision == "APPROVED" then "-"
               elif $pull.reviewDecision == "CHANGES_REQUESTED" then
                 drop("GitHub says that changes were requested")
-              else drop("GitHub says that it still needs a review") end)]
+              else drop("GitHub says that it still needs a review") end),
+              ($entry.pr | tostring), $entry.head,
+              $author, ([$approvals[].author | select(.__typename == "User") | .login
+                  | ascii_downcase | select(. != $author)] | join(" "))]
         end
     end
   | join("\t")'
@@ -238,7 +252,7 @@ done
 mv "$tmp/out" "$tmp/judged"
 
 drop='' judged=0
-while IFS=$'\t' read -r _ login refusal why; do
+while IFS=$'\t' read -r _ login refusal why pr head author approvers; do
   judged=$((judged + 1))
   if [ "$login" != - ]; then
     [[ "$login" =~ ^[A-Za-z0-9_-]+(\[bot\])?$ ]] || die "a login is not valid: '$login'" "$unknown"
@@ -256,6 +270,10 @@ while IFS=$'\t' read -r _ login refusal why; do
       admin | write) ;;
       *) why="$refusal" ;;
     esac
+  fi
+  if [ "$why" = - ] && [ "$OWNERS" = true ] && ! owners_approved "$pr" "$head" "$author" "$approvers"; then
+    json_string refusal "$refusal"
+    why="{\"pr\":$pr,\"head\":\"$head\",\"reason\":$refusal}"
   fi
   if [ "$why" != - ]; then drop+="${drop:+,}$why"; fi
 done <"$tmp/judged"

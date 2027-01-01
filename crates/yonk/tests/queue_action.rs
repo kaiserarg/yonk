@@ -2625,6 +2625,182 @@ fn without_after_landing_nothing_is_started() {
     assert!(f.starts().is_empty() && log.is_empty(), "{log}");
 }
 
+const AGAIN: &str = "- name: Start the queue again";
+
+impl Fixture {
+    /// Run the Action's `run` with `stop-after` as the runner does: the queue
+    /// step, `between`, then the step that starts the workflow again, if its
+    /// `if` holds. Returns both results.
+    fn run_again(
+        &self,
+        inputs: &[(&str, &str)],
+        between: impl FnOnce(),
+    ) -> (Output, Option<Output>) {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            value(&block(&action(), AGAIN), "if"),
+            "${{ !cancelled() && inputs.command == 'run' && inputs.watch-only == 'false' \
+             && steps.queue.outcome == 'success' && steps.queue.outputs.again == 'true' }}"
+        );
+        let bin = self.tmp.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("gh"), DEPLOY_GH).unwrap();
+        std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let mut all = vec![("command", "run"), ("pr", ""), ("head", ""), ("token", TOKEN)];
+        all.extend([("max-batch", "1"), ("stop-after", "4")]);
+        for (k, v) in inputs {
+            all.retain(|(name, _)| name != k);
+            all.push((k, v));
+        }
+        let queue = self.action(&all);
+        let again = self.output("again=") == "true";
+        if !again || !queue.status.success() {
+            return (queue, None);
+        }
+        between();
+        let env = [
+            ("PATH", path.as_str()),
+            ("GITHUB_REPOSITORY", "o/r"),
+            ("GITHUB_WORKFLOW_REF", "o/r/.github/workflows/my-queue.yml@refs/heads/trunk"),
+        ];
+        let out = self.step(AGAIN, &all, "", &env);
+        assert!(!format!("{out:?}").contains(TOKEN), "{out:?}");
+        (queue, Some(out))
+    }
+
+    fn two_queued() -> Fixture {
+        let mut f = Fixture::new();
+        f.enqueue("1");
+        f.enqueue_file("2", "two.txt");
+        f
+    }
+}
+
+/// A test, which outlasts the limit of 4 second.
+const SLOW: (&str, &str) = ("test-command", "sleep 5");
+
+#[test]
+fn a_run_that_stops_for_the_time_starts_its_own_workflow_again() {
+    let f = Fixture::two_queued();
+    let (out, again) = f.run_again(&[SLOW], || {});
+    assert!(ok(&out).contains("stopped for the time limit of 4 s; 1 still queued: #2"));
+    ok(&again.expect("started again"));
+    // Its own file, on the branch it runs from.
+    let start = start_of("my-queue.yml").replace("ref=main", "ref=trunk");
+    assert_eq!(f.starts(), [start]);
+}
+
+#[test]
+fn a_run_with_nothing_left_or_no_limit_is_not_started_again() {
+    let f = Fixture::new();
+    let (out, again) = f.run_again(&[SLOW], || {});
+    assert!(ok(&out).contains("queue empty") && again.is_none());
+    f.enqueue("1");
+    let (out, again) = f.run_again(&[SLOW], || {});
+    assert!(ok(&out).contains("queue empty") && again.is_none());
+
+    let f = Fixture::two_queued();
+    let (out, again) = f.run_again(&[SLOW, ("stop-after", "")], || {});
+    assert!(ok(&out).contains("queue empty") && again.is_none());
+    assert!(f.starts().is_empty());
+}
+
+#[test]
+fn a_queue_that_is_paused_or_emptied_is_not_started_again() {
+    // Paused before the run, and while it tested.
+    let f = Fixture::two_queued();
+    ok(&f.action(&[("command", "pause"), ("pr", ""), ("head", ""), ("reason", "freeze")]));
+    let (out, again) = f.run_again(&[SLOW], || {});
+    assert!(ok(&out).contains("the queue is paused") && again.is_none());
+
+    let f = Fixture::two_queued();
+    // In the clone: the path of `origin` is relative.
+    let clone = f.clone_dir();
+    let pause = format!(
+        "sleep 5; cd '{}' && '{YONK}' queue --remote origin pause --reason freeze",
+        clone.display()
+    );
+    let (out, again) = f.run_again(&[("test-command", &pause)], || {});
+    assert!(ok(&out).contains("the queue is paused") && again.is_none());
+
+    // After the run ended.
+    let f = Fixture::two_queued();
+    let (_, again) = f.run_again(&[SLOW], || {
+        ok(&f.action(&[("command", "pause"), ("pr", ""), ("head", ""), ("reason", "freeze")]));
+    });
+    assert!(ok(&again.unwrap()).contains("the queue is paused"));
+    assert!(f.starts().is_empty());
+
+    let f = Fixture::two_queued();
+    let (_, again) = f.run_again(&[SLOW], || {
+        ok(&f.dequeue("2"));
+    });
+    assert!(ok(&again.unwrap()).contains("nothing is queued"));
+    assert!(f.starts().is_empty());
+
+    // What is queued still lands while the queue drains.
+    let f = Fixture::two_queued();
+    let drain = [("reason", "freeze"), ("drain", "true")];
+    let pause = [&[("command", "pause"), ("pr", ""), ("head", "")][..], &drain].concat();
+    ok(&f.action(&pause));
+    let (_, again) = f.run_again(&[SLOW], || {});
+    ok(&again.expect("started again"));
+    assert_eq!(f.starts().len(), 1);
+}
+
+#[test]
+fn a_run_that_cannot_test_or_gets_nowhere_is_not_started_again() {
+    let f = Fixture::two_queued();
+    let (out, again) = f.run_again(&[("test-command", "sleep 5; exit 75")], || {});
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    assert!(again.is_none());
+
+    // The first try fails, and the second does not fit: the next run would do
+    // just the same.
+    let f = Fixture::two_queued();
+    let (out, again) = f.run_again(&[("test-command", "sleep 5; exit 1")], || {});
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).is_empty() || !stderr(&out).contains("::error"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("was not enough to finish one batch"));
+    assert!(again.is_none() && f.queued() == [1, 2]);
+}
+
+#[test]
+fn a_queue_that_cannot_be_started_again_fails_and_says_why() {
+    for (refusal, why) in [
+        ("gh: Workflow does not have 'workflow_dispatch' trigger (HTTP 422)", "no `workflow_dispatch`"),
+        ("gh: Resource not accessible by integration (HTTP 403)", "`actions: write`"),
+        ("gh: Server Error\n::error::x (HTTP 500)", "gh: Server Error"),
+    ] {
+        let f = Fixture::two_queued();
+        std::fs::create_dir_all(f.tmp.join("bin")).unwrap();
+        std::fs::write(f.tmp.join("bin/refuse"), refusal).unwrap();
+        let (_, again) = f.run_again(&[SLOW], || {});
+        let again = again.unwrap();
+        assert!(!again.status.success());
+        let said = String::from_utf8_lossy(&again.stdout);
+        let errors: Vec<&str> = said.lines().filter(|l| l.starts_with("::error")).collect();
+        assert!(matches!(errors[..], [one] if one.contains(why)), "{said}");
+    }
+}
+
+/// A release from before the flag still runs the queue, with a warning.
+#[test]
+fn a_release_without_stop_after_still_runs_the_queue() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let (fake, log) = (f.tmp.join("old-yonk"), f.tmp.join("args"));
+    std::fs::write(&fake, "#!/bin/sh\nprintf '%s ' \"$@\" > \"$ARGS_LOG\"\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [("YONK", fake.to_str().unwrap()), ("ARGS_LOG", log.to_str().unwrap())];
+    let inputs = [("command", "run"), ("pr", ""), ("head", ""), ("stop-after", "3000")];
+    let out = ok(&f.step(QUEUE, &inputs, "", &env));
+    assert!(out.contains("no `--stop-after`"), "{out}");
+    let args = std::fs::read_to_string(&log).unwrap();
+    assert!(args.contains(" run ") && !args.contains("--stop-after"), "{args}");
+}
+
 const LEFT: &str = "- name: Find what is left to try";
 const TRIED: &str = "- name: Comment on what was tried";
 
@@ -2726,11 +2902,23 @@ impl GitHub {
         for (n, pr) in &before {
             let now = self.pr(*n);
             assert_eq!(now.labels, pr.labels, "#{n}");
-            assert_eq!(now.closes, 0, "#{n}");
+            assert_eq!(now.closes, pr.closes, "#{n}");
         }
         assert!(!log.contains(TOKEN), "{log}");
         assert!(!log.contains("::warning"), "{log}");
         Trial { out, log }
+    }
+
+    /// The clone is a new one, with only what the remote's branches hold.
+    fn fresh_checkout(&self) {
+        let old = self.f.clone_dir();
+        std::fs::rename(&old, self.f.tmp.join("old")).unwrap();
+        let origin = self.f.tmp.join("origin.git");
+        let mut cmd = Command::new("git");
+        let url = format!("file://{}", origin.display());
+        ok(&hermetic(cmd.args(["clone", "-q", &url]).arg(&old))
+            .output()
+            .unwrap());
     }
 
     fn trial(&self) -> Trial {
@@ -2922,17 +3110,35 @@ fn a_trial_fetches_a_head_that_is_only_on_github() {
     let head = g.f.head.clone();
     g.f.git(&["push", "-q", "origin", &format!("{head}:refs/pull/1/head")]);
     g.label(1, &head);
-    let old = g.f.clone_dir();
-    std::fs::rename(&old, g.f.tmp.join("old")).unwrap();
-    let origin = g.f.tmp.join("origin.git");
-    let mut cmd = Command::new("git");
-    let url = format!("file://{}", origin.display());
-    ok(&hermetic(cmd.args(["clone", "-q", &url]).arg(&old))
-        .output()
-        .unwrap());
+    g.fresh_checkout();
     let trial = g.trial();
     assert_eq!(trial.tested(), ["1"], "{:?}", trial.out);
     g.says_trial(1, "this would have landed.**");
+}
+
+/// The queue needs the heads of the squash commits on main that a pull request
+/// doesn't have yet, and their branches are gone.
+#[test]
+fn a_trial_has_the_heads_of_squashed_pull_requests() {
+    let Some(g) = GitHub::new() else { return };
+    let (one, two) = (g.f.head.clone(), g.head("two.txt"));
+    for (n, head) in [(1, &one), (2, &two)] {
+        let spec = format!("{head}:refs/pull/{n}/head");
+        g.f.git(&["push", "-q", "origin", &spec]);
+    }
+    squash_land(&g, |_| {});
+    g.label(2, &two);
+    g.fresh_checkout();
+    let here = |head: &str| {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C").arg(g.f.clone_dir()).args(["cat-file", "-e", head]);
+        hermetic(&mut cmd).output().unwrap().status.success()
+    };
+    assert!(!here(&one), "the clone must lack the head of #1");
+
+    let trial = g.trial();
+    assert_eq!(trial.tested(), ["2"], "{:?}", trial.out);
+    g.says_trial(2, "this would have landed.**");
 }
 
 #[test]
@@ -3589,6 +3795,37 @@ fn doctor_says_what_is_broken_and_what_it_cannot_read() {
             "{name}: {said}"
         );
         assert_eq!(code, problems as i32, "{name}");
+    }
+}
+
+#[test]
+fn doctor_says_which_required_approvals_the_queue_can_check() {
+    let Some(r) = Rest::new() else { return };
+    let owner = "ok: a ruleset on `main` requires a code owner's approval, which the queue checks";
+    let last = "problem: a ruleset on `main` requires approval by someone who did not push last, \
+                which the queue can't check";
+    let named = "problem: a ruleset on `main` requires approval by named reviewers, \
+                 which the queue can't check";
+    for (rule, says) in [
+        (json!({"require_code_owner_review": true}), vec![owner]),
+        (
+            json!({
+                "require_code_owner_review": true, "require_last_push_approval": true,
+                "required_reviewers": [{"minimum_approvals": 1}],
+            }),
+            vec![owner, last, named],
+        ),
+        (
+            json!({"require_code_owner_review": false, "required_reviewers": []}),
+            vec![],
+        ),
+    ] {
+        let rules = json!([{"type": "pull_request", "parameters": rule}]);
+        r.json(RULES, rules);
+        let (_, said) = r.doctor(&[]);
+        for line in [owner, last, named] {
+            assert_eq!(said.contains(line), says.contains(&line), "{line}: {said}");
+        }
     }
 }
 

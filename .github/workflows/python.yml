@@ -6,11 +6,8 @@
 # Runs on the oldest Python actions/setup-python offers on ubuntu-latest
 # (3.10: Ubuntu 26.04 has no 3.9 build, although the abi3 wheel still targets
 # 3.9, see Cargo.toml's abi3-py39) and a current one. Kept as its own
-# workflow (not a job in ci.yml), like npm.yml, so it doesn't collide with
-# other edits to ci.yml and stays out of queue-merge's needs. Swarm PRs get no
-# pull_request run, so the push to `agent/**` runs it; the result is a check
-# run on the head commit. Core and CLI changes trigger it too, because the
-# tests compare the two.
+# workflow (not a job in ci.yml), like npm.yml, and run on main every
+# night too, because the tests compare the bindings with the core and the CLI.
 name: python
 
 on:
@@ -20,15 +17,8 @@ on:
     paths:
       - "crates/yonk-py/**"
       - ".github/workflows/python.yml"
-  push:
-    branches: [main]
-    paths:
-      - "crates/yonk-py/**"
-      - "crates/yonk-core/**"
-      - "crates/yonk/src/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/python.yml"
+  schedule:
+    - cron: "7 7 * * *"
   workflow_dispatch:
 
 permissions:

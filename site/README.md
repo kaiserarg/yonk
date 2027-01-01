@@ -56,9 +56,8 @@ Without the bundle the site builds with no playground link;
 
 ## Deployment
 
-`.github/workflows/pages.yml` deploys the site to GitHub Pages on every push
-to `main` that changes `site/**` or the merge engine, and on demand (run it by
-hand after a new `bench/latest.json`)
+`.github/workflows/pages.yml` deploys the site to GitHub Pages every morning
+(8 AM in New York), and on demand
 (Actions > Pages > Run workflow). Its `build` job builds `yonk`, runs
 `site/test_site.py`, builds the site with `site/build.sh`, checks the built
 site with vnu (the Nu Html Checker, HTML and CSS, warnings as errors) and

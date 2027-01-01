@@ -40,12 +40,74 @@
 //! The kept side's line is written as is, and the bump is recorded
 //! (`record`) so `yonk merge` reports it like a manifest's.
 
-use crate::structured::bump::{self, pick_higher, Scheme, Side};
+use super::{line_picks, MergeOutcome};
+use crate::structured::bump::{self, pick_higher, ResolvedBump, Scheme, Side};
 use crate::{EntityKind, Language};
 
 /// The merged unit text, when the only difference between the three versions
 /// of the unit is its version string and [`pick_higher`] names a side.
 pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Option<String> {
+    let taken = pick(texts, kind, lang)?;
+    bump::record(taken.key, taken.ours, taken.theirs, taken.side);
+    Some(taken.text.to_owned())
+}
+
+/// The unit text [`merge`] takes, without recording the bump.
+pub(super) fn taken(texts: [&str; 3], kind: EntityKind, lang: Language) -> Option<&str> {
+    pick(texts, kind, lang).map(|taken| taken.text)
+}
+
+/// The bumps of `found` that the merged file holds. One that is left in a
+/// conflict block was not taken: a later check refused the merge that took
+/// it, and the line merge of the file or of the unit stands instead. The same
+/// bump, found again by a second pass over the file, counts once.
+pub(super) fn standing(
+    found: Vec<ResolvedBump>,
+    outcome: &MergeOutcome,
+    marker_size: usize,
+) -> Vec<ResolvedBump> {
+    let mut out: Vec<ResolvedBump> = Vec::new();
+    for bump in found {
+        let open = match outcome {
+            MergeOutcome::Conflict { merged, .. } => in_conflict(&bump, merged, marker_size),
+            MergeOutcome::Clean(_) => false,
+        };
+        if !open && !out.contains(&bump) {
+            out.push(bump);
+        }
+    }
+    out
+}
+
+/// Whether the value `bump` refused is in only one side of `merged`'s conflict
+/// blocks, or anywhere in it where its markers can't be read.
+fn in_conflict(bump: &ResolvedBump, merged: &str, marker_size: usize) -> bool {
+    let refused = match bump.taken {
+        Side::Ours => &bump.theirs,
+        Side::Theirs => &bump.ours,
+    };
+    let holds = |text: &str| {
+        text.lines()
+            .filter_map(split)
+            .any(|l| l.value == refused && target(l.head) == Some(bump.key.as_str()))
+    };
+    match line_picks(merged, marker_size) {
+        Some([ours, theirs]) => holds(&ours) != holds(&theirs),
+        None => holds(merged),
+    }
+}
+
+/// A bump [`pick`] settled: the name of the version, both values, and the
+/// side whose unit text is taken.
+struct Taken<'a> {
+    key: &'a str,
+    ours: &'a str,
+    theirs: &'a str,
+    side: Side,
+    text: &'a str,
+}
+
+fn pick<'a>(texts: [&'a str; 3], kind: EntityKind, lang: Language) -> Option<Taken<'a>> {
     if !matches!(kind, EntityKind::Constant | EntityKind::Statement) {
         return None;
     }
@@ -90,10 +152,15 @@ pub(super) fn merge(texts: [&str; 3], kind: EntityKind, lang: Language) -> Optio
     if release_line(lower)? != base_line || release_line(higher)? <= base_line {
         return None;
     }
-    bump::record(target(bl.head)?, ol.value, tl.value, side);
-    Some(match side {
-        Side::Ours => texts[1].to_owned(),
-        Side::Theirs => texts[2].to_owned(),
+    Some(Taken {
+        key: target(bl.head)?,
+        ours: ol.value,
+        theirs: tl.value,
+        side,
+        text: match side {
+            Side::Ours => texts[1],
+            Side::Theirs => texts[2],
+        },
     })
 }
 

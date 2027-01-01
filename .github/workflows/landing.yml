@@ -1,0 +1,141 @@
+# What must pass before a commit lands on main: every test, on several machines at once.
+# scripts/ci/land_check.py pushes the commit to a land/ branch, waits for this, and lands it.
+# The slower checks (ci.yml's fuzzers, other systems, the packages) run on main at night.
+name: Landing
+
+on:
+  push:
+    branches: ["land/**"]
+  # Main itself about once an hour while work lands: two commits that each passed can break each
+  # other. It also keeps the build cache that the land/ branches start from.
+  schedule:
+    - cron: "23 0-11,23 * * *"
+    - cron: "23 12-22 * * 0,6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: landing-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  RUSTFLAGS: -D warnings
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  due:
+    name: is a check due
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+    outputs:
+      run: ${{ steps.ask.outputs.run }}
+    steps:
+      # A landed commit passed as it is, so main needs no second run until something else landed.
+      - id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=0
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=passed" \
+              --jq '[.check_runs[] | select(.conclusion == "success")] | length')
+          fi
+          if [ "$passed" = 0 ]; then echo run=yes; else echo run=no; fi | tee -a "$GITHUB_OUTPUT"
+
+  tests:
+    name: tests ${{ matrix.part }}
+    needs: due
+    if: needs.due.outputs.run == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@v4
+      # The same version as in ci.yml.
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: landing-tests
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == '1/4' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: python3 scripts/ci/shard.py ${{ matrix.part }}
+        env:
+          YONK_REQUIRE_NODE_TESTS: "1"
+
+  lint:
+    name: lint and docs
+    needs: due
+    if: needs.due.outputs.run == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: landing-lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo doc -p yonk-core --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  tools:
+    name: tools
+    needs: due
+    if: needs.due.outputs.run == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: landing-tests
+          save-if: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: cargo build -p yonk --locked
+      - run: bash scripts/ci/tools.sh
+        env:
+          YONK_BIN: ${{ github.workspace }}/target/debug/yonk
+
+  # One answer for all of them: land_check.py and everything that asks whether a commit is good
+  # look for this name.
+  passed:
+    name: passed
+    needs: [tests, lint, tools]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+
+  cleanup:
+    name: delete the branch
+    needs: [tests, lint, tools]
+    if: always() && startsWith(github.ref_name, 'land/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # No checkout: this token never meets the tested code.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          out=$(gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME" 2>&1) ||
+            grep -q "Reference does not exist" <<<"$out" || { echo "$out"; exit 1; }

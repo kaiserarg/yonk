@@ -92,18 +92,6 @@ impl Example {
 
 const KNOWN: &[Known] = &[
     Known {
-        ticket: "bug-yonk-merge-python-one-side-deletes",
-        law: 4,
-        matches: |c, f| {
-            c.ext() == "py" && f.back.is_some() && touching(c).is_none() && loses_a_header_line(c)
-        },
-        example: Example {
-            path: "client.py",
-            base: "class Client:\n    def __init__(self, session):\n        self.session = session\n\n    async def get(self, path):\n        return await self.session.get(path)\n\n    async def post(self, path):\n        return await self.session.post(path)\n",
-            changes: &[(true, 4, 2, ""), (false, 0, 1, "")],
-        },
-    },
-    Known {
         ticket: "bug-yonk-merge-python-both-sides-add-a",
         law: 4,
         matches: |c, f| c.ext() == "py" && f.back.is_some_and(|at| added_beside(c, at, 4)),
@@ -118,26 +106,13 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        ticket: "bug-yonk-merge-toml-and-lockfiles-clean",
+        ticket: "bug-yonk-merge-package-json-clean-when",
         law: 4,
-        matches: |c, _| is_keyed(c) && touching(c).is_some(),
+        matches: |c, _| c.ext() == "json" && touching(c).is_some(),
         example: Example {
-            path: "Cargo.toml",
-            base: "[package]\nname = \"paths\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-            changes: &[(true, 0, 4, ""), (false, 0, 1, "")],
-        },
-    },
-    Known {
-        ticket: "bug-yonk-merge-one-side-deletes-a-block",
-        law: 4,
-        matches: |c, _| !is_keyed(c) && touching(c) == Some(true),
-        example: Example {
-            path: "utils.js",
-            base: "\n\ndescribe('utils.flatten(arr)', function(){\n})\n\n",
-            changes: &[
-                (true, 2, 1, "describe('utilsOurs.flatten(arr)', function(){\n"),
-                (false, 2, 2, ""),
-            ],
+            path: "package.json",
+            base: "{\n  \"dependencies\": {\n    \"type\": \"2\",\n    \"utils\": \"1\",\n    \"vary\": \"1\"\n  },\n  \"devDependencies\": {\n    \"after\": \"0\",\n    \"connect\": \"3\",\n    \"cookie\": \"1\",\n    \"zed\": \"5\"\n  }\n}\n",
+            changes: &[(true, 4, 6, ""), (false, 2, 6, "")],
         },
     },
     Known {
@@ -165,25 +140,17 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        ticket: "bug-yonk-merge-toml-and-lockfiles-clean",
+        ticket: "bug-yonk-merge-pre-commit-config-yaml-a",
         law: 3,
-        matches: |c, _| is_keyed(c),
+        matches: |c, _| c.ext() == "yaml" && moves(c),
         example: Example {
-            path: "Cargo.toml",
-            base: "[package]\nname = \"paths\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-            changes: &[(false, 0, 1, ""), (true, 0, 1, "[packageOurs]\n")],
-        },
-    },
-    Known {
-        ticket: "bug-yonk-merge-code-merges-clean-one-way",
-        law: 3,
-        matches: |c, _| !is_keyed(c),
-        example: Example {
-            path: "block.py",
-            base: "class Block:\n    end: int  # comment\n\n\ndef f():\n    return 2\n",
+            path: ".pre-commit-config.yaml",
+            base: "repos:\n  - repo: https://x/a\n    rev: v1\n    hooks:\n      - id: a\n  - repo: https://x/b\n    rev: v1\n    hooks:\n      - id: b\n      - id: c\n",
             changes: &[
-                (true, 0, 0, "def added():\n    return 1\n\n"),
-                (false, 0, 1, ""),
+                (true, 5, 1, ""),
+                (true, 10, 0, "  - repo: https://x/b\n"),
+                (false, 1, 1, "  - repo: https://xT/a\n"),
+                (false, 8, 1, "      - id: bT\n"),
             ],
         },
     },
@@ -215,19 +182,6 @@ fn ops(case: &Case, ours: bool) -> impl Iterator<Item = &Op> {
         .iter()
         .filter(move |c| c.ours == ours)
         .flat_map(|c| &c.ops)
-}
-
-/// Whether a change takes a `class` or `def` line out of the base.
-fn loses_a_header_line(case: &Case) -> bool {
-    let lines: Vec<&str> = case.base.lines().collect();
-    [true, false].iter().any(|&ours| {
-        ops(case, ours).filter(|o| o.insert.is_empty()).any(|o| {
-            lines[o.at..o.at + o.remove].iter().any(|l| {
-                let l = l.trim_start();
-                l.starts_with("class ") || l.starts_with("def ")
-            })
-        })
-    })
 }
 
 /// Whether one side takes lines out in one place and puts them in another.
@@ -703,8 +657,8 @@ fn merges_of_random_edits_keep_the_laws() {
     std::fs::create_dir_all(&dir).unwrap();
     for known in KNOWN {
         let case = known.example.case(known.ticket);
-        // Some merges answer differently from run to run
-        // (bug-yonk-merge-is-not-deterministic-the), so ask a few times.
+        // A merge that answers differently from run to run is a bug that one
+        // try can miss, so ask a few times.
         for _ in 0..40 {
             let failure = broken(&case, &dir)
                 .into_iter()

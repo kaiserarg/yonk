@@ -2,8 +2,8 @@
 //! Node tests, which the default workspace build never does (the `napi`
 //! feature is off there). Guards `.github/workflows/node-binding.yml` so it
 //! keeps installing Node, building the addon and the CLI, running both node
-//! test files against them, failing on skips, and triggering on changes there
-//! and on core changes on main.
+//! test files against them, failing on skips, and running on changes there
+//! and on main every night.
 
 #[path = "../src/test_support.rs"]
 mod test_support;
@@ -17,9 +17,8 @@ fn read(rel: &str) -> String {
 fn node_binding_workflow_runs_the_addon_tests() {
     let wf = read(".github/workflows/node-binding.yml");
     for needle in [
-        "branches: [main]",
+        "- cron: ",
         "\"crates/yonk-node/**\"",
-        "\"crates/yonk-core/**\"",
         "\".github/workflows/node-binding.yml\"",
         "uses: actions/setup-node@",
         "node-version: \"22\"",

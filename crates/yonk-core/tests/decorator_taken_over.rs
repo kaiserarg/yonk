@@ -195,3 +195,134 @@ fn definitions_with_their_own_decorator_still_merge() {
         }
     }
 }
+
+/// `marked` holds `<*>` between a decorator and its definition: each side
+/// puts its own text there, once as ours and once as theirs.
+fn both_add(path: &str, marked: &str, one: &str, two: &str) -> [MergeOutcome; 2] {
+    let [base, one, two] = ["", one, two].map(|text| marked.replace("<*>", text));
+    [
+        merge(path, &base, &one, &two),
+        merge(path, &base, &two, &one),
+    ]
+}
+
+/// Both sides add a definition right under the same decorator line: it was
+/// written over both, and the definition that had it had none. (Ticket
+/// bug-yonk-merge-decorator-line-written-twice.)
+#[test]
+fn a_decorator_both_sides_additions_took_over_conflicts() {
+    // (what, path, marked text, one side's addition, the other's, the line)
+    let cases = [
+        (
+            "Python class",
+            "a.py",
+            "@dataclass\n<*>class A:\n    x: int\n",
+            "def one():\n    return 1\n\n\n",
+            "def two():\n    return 2\n\n\n",
+            "@dataclass",
+        ),
+        (
+            "Python method",
+            "a.py",
+            "class A:\n    x = 1\n\n    @property\n<*>    def size(self):\n        return self.n\n",
+            "    def one(self):\n        return 1\n\n",
+            "    def two(self):\n        return 2\n\n",
+            "@property",
+        ),
+        (
+            "TypeScript method",
+            "a.ts",
+            "class A {\n  @log\n<*>  size() {\n    return 0;\n  }\n}\n",
+            "  one() {\n    return 1;\n  }\n\n",
+            "  two() {\n    return 2;\n  }\n\n",
+            "@log",
+        ),
+        (
+            "TypeScript class, a decorator over several lines",
+            "a.ts",
+            "import { C } from 'c';\n\n@C({\n  selector: 'x',\n})\n<*>class Size {\n  b = 0;\n}\n",
+            "class One {\n  a = 1;\n}\n\n",
+            "class Two {\n  c = 2;\n}\n\n",
+            "selector: 'x',",
+        ),
+        (
+            "Java",
+            "BoxTest.java",
+            "class BoxTest {\n    @Test\n<*>    void size() {\n        new Box().size();\n    }\n}\n",
+            "    void one() {\n        new Box().one();\n    }\n\n",
+            "    void two() {\n        new Box().two();\n    }\n\n",
+            "@Test",
+        ),
+        (
+            "Rust struct",
+            "a.rs",
+            "use a::B;\n\n#[derive(Debug)]\n<*>struct Size {\n    n: usize,\n}\n",
+            "struct One {\n    a: B,\n}\n\n",
+            "struct Two {\n    b: B,\n}\n\n",
+            "#[derive(Debug)]",
+        ),
+        (
+            "Rust function",
+            "a.rs",
+            "mod tests {\n    use super::*;\n\n    #[test]\n<*>    fn size() {\n        assert_eq!(0, zero());\n    }\n}\n",
+            "    fn one() {\n        assert_eq!(1, a());\n    }\n\n",
+            "    fn two() {\n        assert_eq!(2, b());\n    }\n\n",
+            "#[test]",
+        ),
+        (
+            "C#",
+            "A.cs",
+            "class A {\n    [Fact]\n<*>    public void Size() {\n        Zero();\n    }\n}\n",
+            "    public void One() {\n        A();\n    }\n\n",
+            "    public void Two() {\n        B();\n    }\n\n",
+            "[Fact]",
+        ),
+        (
+            "one side adds two definitions, the second in both",
+            "a.py",
+            "import x\n\n\n@one\n<*>def size():\n    return 0\n",
+            "def added():\n    return 1\n\n\ndef both():\n    return 2\n\n\n",
+            "def both():\n    return 2\n\n\n",
+            "@one",
+        ),
+        (
+            "two kinds of definition",
+            "a.py",
+            "import x\n\n\n@one\n<*>def size():\n    return 0\n",
+            "class Added:\n    def go(self):\n        return 1\n\n\n",
+            "def added():\n    return 2\n\n\n",
+            "@one",
+        ),
+    ];
+    for (what, path, marked, one, two, line) in cases {
+        for merged in both_add(path, marked, one, two) {
+            let MergeOutcome::Conflict { merged, .. } = merged else {
+                panic!("{what}: clean\n{merged:?}");
+            };
+            assert_eq!(merged.matches(line).count(), 1, "{what}\n{merged}");
+        }
+    }
+}
+
+#[test]
+fn the_same_definition_added_under_a_decorator_by_both_sides_stays_clean() {
+    let marked = "import x\n\n\n@one\n<*>def size():\n    return 0\n";
+    let added = "def added():\n    return 1\n\n\n";
+    for merged in both_add("a.py", marked, added, added) {
+        assert_eq!(merged, MergeOutcome::Clean(marked.replace("<*>", added)));
+    }
+}
+
+#[test]
+fn definitions_both_sides_add_above_a_decorator_still_merge() {
+    // Each addition has a decorator of its own, equal to the one below it.
+    let size = "@one\ndef size():\n    return 0\n";
+    let base = format!("import x\n\n\n{size}");
+    let new = |name: &str| format!("@one\ndef {name}():\n    return 1\n\n\n");
+    let side = |name: &str| base.replace(size, &format!("{}{size}", new(name)));
+    let want = base.replace(size, &format!("{}{}{size}", new("a"), new("b")));
+    assert_eq!(
+        merge("a.py", &base, &side("a"), &side("b")),
+        MergeOutcome::Clean(want)
+    );
+}

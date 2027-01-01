@@ -99,11 +99,13 @@ use crate::matching::{match_entities_with, Change, EntityChange, MatchOptions, S
 use crate::parse::parse_entities;
 use crate::parse::{parse_for_merge_many, parse_with_tree, ParseError, Parsed, BLOCK_SEP};
 use crate::parse::{DottedWhole, ParseThreads};
+use crate::structured::{bump, with_bump_policy};
 #[cfg(test)]
 use crate::validate::blocks_kept;
 use crate::validate::loose_lines_conserved;
-use crate::validate::{self, loose_lines, Inputs};
+use crate::validate::{self, loose_lines, Inputs, LooseLine};
 use crate::{Entity, EntityKind, Language};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -378,7 +380,7 @@ pub fn merge_files_traced(
     ours: &str,
     theirs: &str,
     opts: &MergeOptions,
-    mut trace: Option<&mut crate::provenance::Trace>,
+    trace: Option<&mut crate::provenance::Trace>,
 ) -> Result<MergeReport, MergeError> {
     if ours == theirs || theirs == base {
         return Ok(report(
@@ -402,6 +404,28 @@ pub fn merge_files_traced(
     let Some(lang) = Language::from_path(path) else {
         return fallback(FallbackReason::UnsupportedLanguage);
     };
+    // A merge that took the higher version can be refused further on: only
+    // the bumps the result holds are the caller's to report.
+    let (r, bumps) = with_bump_policy(bump::policy(), || {
+        merge_code(path, lang, base, ours, theirs, opts, trace)
+    });
+    let r = r?;
+    for b in version::standing(bumps, &r.outcome, opts.line.marker_size) {
+        bump::record(&b.key, &b.ours, &b.theirs, b.taken);
+    }
+    Ok(r)
+}
+
+/// [`merge_files_traced`] for a file in `lang`.
+fn merge_code(
+    path: &Path,
+    lang: Language,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+    mut trace: Option<&mut crate::provenance::Trace>,
+) -> Result<MergeReport, MergeError> {
     let src = Sources { base, ours, theirs };
     if [base, ours, theirs]
         .iter()
@@ -488,7 +512,10 @@ fn parse_failure_reason<T>(results: &[Result<T, ParseError>]) -> FallbackReason 
 /// The loose code around such a class then pairs with less, and one side's
 /// delete or edit of it can pass for code the other side added. So when that
 /// result is in doubt ([`split_end::Doubt`]), the merge without those units
-/// runs too, and the less doubtful one stands.
+/// runs too, and the less doubtful one stands. A side that also renamed or
+/// deleted a class gets those units only when the result is clean but
+/// doubtful without them, and clean without a doubt with them: its added
+/// class can be the renamed one.
 fn merge_with_empty_ends(
     lang: Language,
     src: Sources,
@@ -497,36 +524,59 @@ fn merge_with_empty_ends(
     opts: &MergeOptions,
     trace: Option<&mut crate::provenance::Trace>,
 ) -> Result<MergeReport, MergeError> {
+    use split_end::{Doubt, Empties};
     let Sources { base, ours, theirs } = src;
     let [pb, po, pt] = parses.map(|p| p.entities.as_slice());
     let calls = Default::default();
-    if !split_end::splits_empty([(pb, base), (po, ours), (pt, theirs)]) {
-        return entity_merge(lang, src, parses, grouped, calls, false, opts, trace);
+    let splits = |empties| split_end::splits_empty([(pb, base), (po, ours), (pt, theirs)], empties);
+    // Every class that `Added` splits, `BesideRenamed` splits too.
+    if !splits(Empties::BesideRenamed) {
+        return entity_merge(
+            lang,
+            src,
+            parses,
+            grouped,
+            calls,
+            Empties::None,
+            opts,
+            trace,
+        );
     }
     let doubt = |r: &MergeReport| match &r.outcome {
         MergeOutcome::Clean(text) => split_end::doubt(lang, src, [pb, po, pt], text),
-        MergeOutcome::Conflict { .. } => split_end::Doubt::Conflict,
+        MergeOutcome::Conflict { .. } => Doubt::Conflict,
     };
-    let run = |grouped, empty_ends| {
+    let run = |empties| {
         let mut own = trace.is_some().then(crate::provenance::Trace::default);
-        let calls = Default::default();
+        let (grouped, calls) = (grouped.clone(), Default::default());
         entity_merge(
             lang,
             src,
             parses,
             grouped,
             calls,
-            empty_ends,
+            empties,
             opts,
             own.as_mut(),
         )
         .map(|r| (doubt(&r), r, own))
     };
-    let mut best = run(grouped.clone(), true)?;
-    if best.0 != split_end::Doubt::None {
-        let without = run(grouped, false)?;
+    let first = if splits(Empties::Added) {
+        Empties::Added
+    } else {
+        Empties::None
+    };
+    let mut best = run(first)?;
+    if first == Empties::Added && best.0 != Doubt::None {
+        let without = run(Empties::None)?;
         if without.0 < best.0 {
             best = without;
+        }
+    }
+    if best.0 > Doubt::Conflict {
+        let beside = run(Empties::BesideRenamed)?;
+        if beside.0 == Doubt::None {
+            best = beside;
         }
     }
     if let (Some(trace), Some(own)) = (trace, best.2) {
@@ -542,7 +592,7 @@ fn merge_with_empty_ends(
 /// or come out clean but doubtful, it runs again without them, from the
 /// plain parse's entities: exactly the merge without groups. That run gets
 /// the `calls` the first one found in the groups (empty in the first).
-/// `empty_ends` keeps the closer of an empty class one side added as a unit
+/// `empties` keeps the closer of an empty class one side added as a unit
 /// of its own (see [`merge_with_empty_ends`]).
 #[allow(clippy::too_many_arguments)]
 fn entity_merge(
@@ -551,7 +601,7 @@ fn entity_merge(
     parses: [&Parsed; 3],
     grouped: Option<[Vec<Entity>; 3]>,
     mut calls: [Vec<groups::Call>; 3],
-    empty_ends: bool,
+    empties: split_end::Empties,
     opts: &MergeOptions,
     mut trace: Option<&mut crate::provenance::Trace>,
 ) -> Result<MergeReport, MergeError> {
@@ -623,7 +673,7 @@ fn entity_merge(
     let kept = [&b, &o, &t].iter().any(|v| v.iter().any(groups::grouped));
     macro_rules! retry {
         () => {
-            entity_merge(lang, src, parses, None, calls, empty_ends, opts, trace)
+            entity_merge(lang, src, parses, None, calls, empties, opts, trace)
         };
     }
     // Each version's named entities, before folding: the code itself,
@@ -642,7 +692,7 @@ fn entity_merge(
     // Section comments are units of their own only while that is safe for
     // all three versions (see `comments`).
     let openers = comments::openers(lang);
-    let ends = split_end::split_ends([(&b, base), (&o, ours), (&t, theirs)], empty_ends);
+    let ends = split_end::split_ends([(&b, base), (&o, ours), (&t, theirs)], empties);
     let shared_closers =
         [(&b, base), (&o, ours), (&t, theirs)].map(|(v, s)| split_end::shared_closers(v, s));
     let member_closer_moved =
@@ -877,9 +927,10 @@ fn entity_merge(
         let r = contested_line_report(lang, src, &opts.line, FallbackReason::Ambiguous);
         return checked(Ok(r), &changes);
     }
-    // The units can't show that one side deleted the decorator the other
-    // side's new definition took over: git's line merge decides.
-    if decorators::deleted_and_taken_over(lang, &changes, [&b, &o, &t], src) {
+    // The units can't show that a side's new definition took over a decorator
+    // that the other side deleted, or gave to its own new definition: git's
+    // line merge decides.
+    if decorators::taken_over_twice_or_deleted(lang, &changes, [&b, &o, &t], src) {
         return checked(git_fallback(FallbackReason::Ambiguous), &changes);
     }
     // A folded call belongs to the unit next to it, which a side can change:
@@ -1071,6 +1122,8 @@ fn entity_merge(
         line_conflicts = Some(lm.conflicts);
         git = Some(lm);
     }
+    // Keyed calls one side renamed and the other deleted.
+    let edited = renamed_statement::edited(&changes, [&b, &o, &t], src, &cores);
     let merge = |force: &HashSet<usize>, theirs_first: bool| {
         merge_units(
             &changes,
@@ -1085,6 +1138,7 @@ fn entity_merge(
             &opts.line,
             force,
             &joined,
+            &edited,
             theirs_first,
         )
     };
@@ -1115,28 +1169,50 @@ fn entity_merge(
     let validated = |m: &Merged| {
         let trusted = m.conflicts == 0 && !m.misplaced && !m.passed && !m.relocated;
         trusted.then(|| {
-            let inputs = Inputs {
-                lang,
-                src,
-                loose: [&loose.0, &loose.1, &loose.2],
-                ours: &o,
-                theirs: &t,
-                changes: &changes,
-                parsed: parses,
+            let check = |loose| {
+                let inputs = Inputs {
+                    lang,
+                    src,
+                    loose,
+                    ours: &o,
+                    theirs: &t,
+                    changes: &changes,
+                    parsed: parses,
+                };
+                let members = m.deep.then_some(m.members.as_slice());
+                // Not wrong for sure, but git's line merge knows better.
+                if validate::loose_line_rewritten(inputs.loose) {
+                    return Err(Rejection::MisplacedCode);
+                }
+                let result =
+                    validate::validate(&inputs, &m.text, &m.nested, &m.top_level, members)?;
+                let units: [&[Entity]; 3] = [&b, &o, &t];
+                if detached_comments::miscounted(lang, &changes, units, src, &m.text)
+                    || detached_comments::reworded_above_added(
+                        lang,
+                        &changes,
+                        &pb.entities,
+                        units,
+                        src,
+                    )
+                {
+                    return Err(Rejection::MisplacedCode);
+                }
+                Ok(result)
             };
-            let members = m.deep.then_some(m.members.as_slice());
-            // Not wrong for sure, but git's line merge knows better.
-            if validate::loose_line_rewritten(inputs.loose) {
-                return Err(Rejection::MisplacedCode);
+            let loose = [&loose.0, &loose.1, &loose.2];
+            let first = check(loose);
+            if !matches!(first, Err(Rejection::MisplacedCode)) {
+                return first;
             }
-            let result = validate::validate(&inputs, &m.text, &m.nested, &m.top_level, members)?;
+            // A loose line both sides changed is no doubt where a rule chose
+            // between them: look again with those lines as the rule read them.
             let units: [&[Entity]; 3] = [&b, &o, &t];
-            if detached_comments::miscounted(lang, &changes, units, src, &m.text)
-                || detached_comments::reworded_above_added(lang, &changes, &pb.entities, units, src)
-            {
-                return Err(Rejection::MisplacedCode);
+            let settled = settled_units(&changes, units, src, &opts.line, lang, plain_ts);
+            match settled_loose(loose, &settled) {
+                Some(loose) => check(loose.each_ref()),
+                None => first,
             }
-            Ok(result)
         })
     };
     let mut valid = validated(&merged);
@@ -4814,6 +4890,7 @@ fn merge_units(
     opts: &line::MergeOptions,
     force: &HashSet<usize>,
     joined: &HashSet<usize>,
+    edited: &HashSet<usize>,
     theirs_first: bool,
 ) -> Option<Merged> {
     let mut out = Merged {
@@ -5024,7 +5101,8 @@ fn merge_units(
         let mut reindented: Option<usize> = None;
         let carries = c.ours.index.is_some_and(|i| ours_carriers.contains(&i))
             || c.theirs.index.is_some_and(|i| theirs_carriers.contains(&i));
-        let strands = c.ours.index.is_some_and(|i| ours_stranded.contains(&i))
+        let strands = edited.contains(&i)
+            || c.ours.index.is_some_and(|i| ours_stranded.contains(&i))
             || c.theirs.index.is_some_and(|i| theirs_stranded.contains(&i));
         match (b, o, t) {
             // Removed a binding the other side's code still uses (see
@@ -5056,7 +5134,8 @@ fn merge_units(
                 )
             }
             // Holds code one side cut from a unit and the other deleted
-            // (see `stranded`): git's clean line merge may still decide.
+            // (see `stranded`), or is a call one side renamed and the other
+            // deleted (see `renamed_statement`): git's clean line merge may still decide.
             _ if strands => conflict(
                 &mut out,
                 opts,
@@ -5482,7 +5561,8 @@ fn unit_merge(
     plain_ts: bool,
     src: Sources,
 ) -> (line::LineMerge, Option<usize>) {
-    let (mut m, mut side) = unit_merge_unchecked(texts, names, kind, opts, lang, plain_ts);
+    let files = [src.base, src.ours, src.theirs];
+    let (mut m, mut side) = unit_merge_unchecked(texts, names, kind, opts, lang, plain_ts, files);
     if !m.is_clean() {
         if let Some(text) = unit_rules(texts, kind, opts, lang, plain_ts, src) {
             (m, side) = (line::LineMerge { text, conflicts: 0 }, None);
@@ -5603,7 +5683,7 @@ fn unit_rules(
     .or_else(|| {
         offered(
             "same_statement_reindented",
-            same_statement_reindented(texts, kind, opts, lang, plain_ts),
+            same_statement_reindented(texts, kind, opts, lang, plain_ts, files),
         )
     })
 }
@@ -5626,6 +5706,7 @@ fn same_statement_reindented(
     opts: &line::MergeOptions,
     lang: Language,
     plain_ts: bool,
+    files: [&str; 3],
 ) -> Option<String> {
     let ecma = matches!(
         lang,
@@ -5640,7 +5721,7 @@ fn same_statement_reindented(
     }
     let [b, o, t] = texts;
     let [new_o, new_t] = whitespace::undo_touching(texts, opts, lang, plain_ts)?;
-    let merged = same_statement::merge([b, &new_o, &new_t], opts, lang)?;
+    let merged = same_statement::merge([b, &new_o, &new_t], opts, lang, files)?;
     // Last, since it parses: few units get this far.
     let moved = |side: &str, new: &str| side != new && !same_shape(b, side, lang);
     if moved(o, &new_o) || moved(t, &new_t) {
@@ -5691,6 +5772,96 @@ fn same_shape(a: &str, b: &str, lang: Language) -> bool {
             Some(a? == b?)
         })
         .unwrap_or(false)
+}
+
+/// The units both sides changed where a rule of [`unit_merge`] chose between
+/// two versions of a line: `[base, ours, theirs]` as they are, and as that rule
+/// read them ([`as_read`]).
+fn settled_units<'a>(
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources<'a>,
+    opts: &line::MergeOptions,
+    lang: Language,
+    plain_ts: bool,
+) -> Vec<[(&'a str, Cow<'a, str>); 3]> {
+    let text = |units: &[Entity], from: &'a str, i: Option<usize>| {
+        let text = from.get(units.get(i?)?.span.clone())?;
+        Some(split_blank_prefix(text).1)
+    };
+    let changed = changes
+        .iter()
+        .filter(|c| c.ours.change.is_changed() && c.theirs.change.is_changed());
+    changed
+        .filter_map(|c| {
+            let b = text(units[0], src.base, c.base)?;
+            let o = text(units[1], src.ours, c.ours.index)?;
+            let t = text(units[2], src.theirs, c.theirs.index)?;
+            let [rb, ro, rt] = as_read([b, o, t], c.kind, opts, lang, plain_ts)?;
+            Some([(b, rb), (o, ro), (t, rt)])
+        })
+        .collect()
+}
+
+/// `texts` of a unit as the rule that settled it read them, if one did. A
+/// version bumped on both sides (see `version`) reads as the one that is taken,
+/// in all three. What a side only laid out anew (see `whitespace`) reads as
+/// base has it, or as the other side does when both made one change.
+///
+/// Nothing else reads differently: code that a side moved out of the unit, into
+/// a definition it added, is still gone from it.
+fn as_read<'a>(
+    texts: [&'a str; 3],
+    kind: EntityKind,
+    opts: &line::MergeOptions,
+    lang: Language,
+    plain_ts: bool,
+) -> Option<[Cow<'a, str>; 3]> {
+    if let Some(taken) = version::taken(texts, kind, lang) {
+        return Some([taken; 3].map(Cow::Borrowed));
+    }
+    let [b, o, t] = texts;
+    // That a difference in whitespace is only layout is the rule's to say.
+    let same = |x: &str, y: &str| {
+        let code = |text: &str| text.split_whitespace().collect::<String>();
+        code(x) == code(y)
+    };
+    let merged = whitespace::merge(texts, opts, lang, plain_ts)?;
+    let read = if merged == o && same(o, t) {
+        [b, o, o]
+    } else if merged == t && same(o, t) {
+        [b, t, t]
+    } else if merged == o && same(b, t) {
+        [b, o, b]
+    } else if merged == t && same(b, o) {
+        [b, b, t]
+    } else {
+        let [o, t] = whitespace::undo_touching(texts, opts, lang, plain_ts)?;
+        return Some([Cow::Borrowed(b), Cow::Owned(o), Cow::Owned(t)]);
+    };
+    Some(read.map(Cow::Borrowed))
+}
+
+/// The loose lines of base, ours and theirs with each of the `settled` units
+/// (see [`settled_units`]) as it was read, or `None` when that changes nothing.
+fn settled_loose<'a>(
+    loose: [&HashMap<LooseLine<'a>, i64>; 3],
+    settled: &'a [[(&'a str, Cow<'a, str>); 3]],
+) -> Option<[HashMap<LooseLine<'a>, i64>; 3]> {
+    let mut out = loose.map(Clone::clone);
+    let mut any = false;
+    for unit in settled {
+        let mut next = out.clone();
+        let all_loose = next
+            .iter_mut()
+            .zip(unit)
+            .all(|(loose, (old, new))| validate::replace_loose(loose, old, new));
+        if all_loose {
+            out = next;
+            any = true;
+        }
+    }
+    any.then_some(out)
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
@@ -5782,6 +5953,7 @@ fn unit_merge_unchecked(
     opts: &line::MergeOptions,
     lang: Language,
     plain_ts: bool,
+    files: [&str; 3],
 ) -> (line::LineMerge, Option<usize>) {
     let [b, o, t] = texts;
     let m = line_merge(b, o, t, opts);
@@ -5836,7 +6008,7 @@ fn unit_merge_unchecked(
             // it sees new code that uses a rebound name.
             None => match whitespace::merge(texts, opts, lang, plain_ts).or_else(|| {
                 (!constant && !matches!(kind, EntityKind::Type | EntityKind::Import))
-                    .then(|| same_statement::merge(texts, opts, lang))
+                    .then(|| same_statement::merge(texts, opts, lang, files))
                     .flatten()
             }) {
                 Some(text) => (line::LineMerge { text, conflicts: 0 }, None),
@@ -5871,8 +6043,10 @@ fn unit_merge_unchecked(
 /// delete it, it moved it; if the other side really deleted it, taking both
 /// "deletions" plus the moved code silently keeps code the other side meant
 /// to remove, along with whatever it removed with it (an import), so the
-/// carrier must conflict. When both sides carry it, both kept it: no
-/// conflict here.
+/// carrier must conflict. When both sides carry it in one unit, both kept it:
+/// no conflict here, unless one of them kept only a cut-down rename. When each
+/// carries it in a new unit of its own (one function renamed two ways), the
+/// merge would hold it twice: both conflict.
 fn relocated(
     changes: &[EntityChange],
     base: &[Entity],
@@ -5913,26 +6087,53 @@ fn relocated(
             }
         }
     }
-    let carrying = |side: &[(usize, &str, &str, bool)], unit: &str, name: &str| -> Vec<usize> {
+    // The carriers on one side: those that hold most of the unit, then those
+    // that are only a cut-down rename of it.
+    type Side<'a> = [(usize, &'a str, &'a str, bool)];
+    let carrying = |side: &Side, unit: &str, name: &str| -> (Vec<usize>, Vec<usize>) {
         let own = own_lines(unit, name, &base_lines);
-        side.iter()
-            .filter(|(_, t, n, added)| {
-                carries(t, unit, name)
-                    || (*added
-                        && resembles(t, n, unit, name)
-                        && t.lines().filter_map(code_line).any(|l| own.contains(&l)))
-            })
-            .map(|&(i, ..)| i)
-            .collect()
-    };
-    for (unit, name) in lost {
-        let o = carrying(&ours_changed, unit, name);
-        let t = carrying(&theirs_changed, unit, name);
-        match (o.is_empty(), t.is_empty()) {
-            (false, true) => carriers.0.extend(o),
-            (true, false) => carriers.1.extend(t),
-            _ => {}
+        let (mut most, mut cut) = (Vec::new(), Vec::new());
+        for &(i, t, n, added) in side {
+            let has_own = || t.lines().filter_map(code_line).any(|l| own.contains(&l));
+            if carries(t, unit, name) || (added && resembles(t, n, unit, name) && has_own()) {
+                most.push(i);
+            } else if added && cut_down(t, n, unit, name) && has_own() {
+                cut.push(i);
+            }
         }
+        (most, cut)
+    };
+    let is_added = |side: &Side, i: usize| side.iter().any(|&(at, _, _, added)| added && at == i);
+    for (unit, name) in lost {
+        let (o, mut o_cut) = carrying(&ours_changed, unit, name);
+        let (t, mut t_cut) = carrying(&theirs_changed, unit, name);
+        if !o.is_empty() && !t.is_empty() {
+            let paired = changes.iter().any(|c| {
+                c.ours.index.is_some_and(|i| o.contains(&i))
+                    && c.theirs.index.is_some_and(|i| t.contains(&i))
+            });
+            let new_o = o.iter().filter(|&&i| is_added(&ours_changed, i));
+            let new_t = t.iter().filter(|&&i| is_added(&theirs_changed, i));
+            let (new_o, new_t): (Vec<_>, Vec<_>) = (new_o.collect(), new_t.collect());
+            if !paired && !new_o.is_empty() && !new_t.is_empty() {
+                carriers.0.extend(new_o);
+                carriers.1.extend(new_t);
+            }
+            continue;
+        }
+        // A cut-down rename only ever adds a conflict: it is too weak a sign
+        // that its side kept the unit to cancel the other side's carrier.
+        // One function that both sides added is no rename against a delete.
+        for c in changes {
+            if let (Some(i), Some(j)) = (c.ours.index, c.theirs.index) {
+                if o_cut.contains(&i) && t_cut.contains(&j) {
+                    o_cut.retain(|&x| x != i);
+                    t_cut.retain(|&x| x != j);
+                }
+            }
+        }
+        carriers.0.extend(o.into_iter().chain(o_cut));
+        carriers.1.extend(t.into_iter().chain(t_cut));
     }
     carriers
 }
@@ -6149,19 +6350,22 @@ fn carries(text: &str, unit: &str, name: &str) -> bool {
         (long.ends_with(short) && short.len() * 2 >= long.len())
             || (defines(header, name) && defines(l, name))
     };
-    let Some(h) = have.keys().copied().find(|l| same_header(l)) else {
+    if !have.keys().any(|l| same_header(l)) {
         return false;
-    };
-    if let Some(n) = have.get_mut(h) {
-        *n -= 1;
     }
-    let (mut total, mut found) = (1usize, 1usize);
+    let (mut total, mut found) = (1usize, 0usize);
     for l in lines {
         total += 1;
         if let Some(n) = have.get_mut(l).filter(|n| **n > 0) {
             *n -= 1;
             found += 1;
         }
+    }
+    // A line of the body can look like the header (`return x.get(path)` in
+    // `get`), so the header counts only if a line the body didn't use is one.
+    // Never pick one of them by the map's order: that differs from run to run.
+    if have.iter().any(|(l, n)| *n > 0 && same_header(l)) {
+        found += 1;
     }
     found * 5 >= total * 3
 }
@@ -6203,24 +6407,10 @@ fn replace_word(line: &str, name: &str) -> String {
 /// pass for it renamed (2 of 3 lines), so a deletion on both sides next to
 /// an unrelated addition conflicted (bead yonk-tg5t).
 fn resembles(text: &str, text_name: &str, unit: &str, name: &str) -> bool {
-    // From the line defining the name on: statements folded in front of a
-    // definition are not its code, and a side that deleted the definition
-    // keeps them. Both must be definitions: a unit with no line defining its
-    // name (a run of loose statements) is not a renamed one.
-    let norm = |src: &str, name: &str| -> Option<Vec<String>> {
-        let code: Vec<&str> = src.lines().filter_map(code_line).collect();
-        let start = code.iter().position(|l| defines(l, name))?;
-        Some(
-            code[start..]
-                .iter()
-                .map(|l| replace_word(l, name))
-                .collect(),
-        )
-    };
-    let Some(a) = norm(unit, name).filter(|a| a.len() >= 3) else {
+    let Some(a) = nameless_code(unit, name).filter(|a| a.len() >= 3) else {
         return false;
     };
-    let Some(b) = norm(text, text_name) else {
+    let Some(b) = nameless_code(text, text_name) else {
         return false;
     };
     let (short, long) = (a.len().min(b.len()), a.len().max(b.len()));
@@ -6228,22 +6418,51 @@ fn resembles(text: &str, text_name: &str, unit: &str, name: &str) -> bool {
     if short * 10 < (short + long) * 3 {
         return false;
     }
-    // At least 60% alike: `2 * LCS >= 0.6 * (a + b)`, LCS by dynamic
-    // programming over one row.
-    let alike = |a: &[String], b: &[String]| {
-        let mut row = vec![0usize; b.len() + 1];
-        for x in a {
-            let mut diag = 0;
-            for (j, y) in b.iter().enumerate() {
-                let up = row[j + 1];
-                row[j + 1] = if x == y { diag + 1 } else { up.max(row[j]) };
-                diag = up;
-            }
-        }
-        row[b.len()] * 20 >= (a.len() + b.len()) * 6
-    };
-    // Both start with their header (`norm` starts at the defining line).
+    // At least 60% alike: `2 * LCS >= 0.6 * (a + b)`.
+    let alike = |a: &[String], b: &[String]| common_lines(a, b) * 20 >= (a.len() + b.len()) * 6;
+    // Both start with their header (see `nameless_code`).
     alike(&a, &b) && alike(&a[1..], b.get(1..).unwrap_or(&[]))
+}
+
+/// Whether `text`, a unit named `text_name`, is what is left of `unit` (named
+/// `name`) after a rename that also deleted most of its body, which is too
+/// little for [`resembles`]: the same header but for the name, and more than
+/// half of its body lines are the unit's, in the same order.
+fn cut_down(text: &str, text_name: &str, unit: &str, name: &str) -> bool {
+    let (Some(a), Some(b)) = (nameless_code(unit, name), nameless_code(text, text_name)) else {
+        return false;
+    };
+    a.len() >= 3
+        && b.len() < a.len()
+        && a[0] == b[0]
+        && common_lines(&a[1..], &b[1..]) * 2 > b.len() - 1
+}
+
+/// The code lines of `src`, a unit named `name`, with the name replaced by a
+/// placeholder, from the line defining the name on: statements folded in
+/// front of a definition are not its code, and a side that deleted the
+/// definition keeps them. `None` for a unit with no line defining its name (a
+/// run of loose statements), which is not a definition renamed.
+fn nameless_code(src: &str, name: &str) -> Option<Vec<String>> {
+    let code: Vec<&str> = src.lines().filter_map(code_line).collect();
+    let start = code.iter().position(|l| defines(l, name))?;
+    let code = code[start..].iter();
+    Some(code.map(|l| replace_word(l, name)).collect())
+}
+
+/// How many lines `a` and `b` share in order: their longest common
+/// subsequence, by dynamic programming over one row.
+fn common_lines(a: &[String], b: &[String]) -> usize {
+    let mut row = vec![0usize; b.len() + 1];
+    for x in a {
+        let mut diag = 0;
+        for (j, y) in b.iter().enumerate() {
+            let up = row[j + 1];
+            row[j + 1] = if x == y { diag + 1 } else { up.max(row[j]) };
+            diag = up;
+        }
+    }
+    row[b.len()]
 }
 
 /// Whether a unit kept base's text, apart from its leading blank lines.
@@ -6520,6 +6739,7 @@ mod reflowed; // bead yonk-cw5k9.2
 mod reindent;
 mod renamed_beside; // bead yonk-cw5k9.43
 mod renamed_member;
+mod renamed_statement;
 mod same_edit; // bead yonk-cw5k9.2
 mod same_statement; // bead yonk-ba6r
 mod shared_line;
@@ -9831,6 +10051,18 @@ function defineGetter(obj, name, getter) {
             go,
             "f"
         ));
+        // A body line that calls the same name on another object looks like
+        // the header too: the answer is the same whichever the map has first.
+        let get = "    async def get(self, path):\n        return await self.session.get(path)\n";
+        let own = "async def get(self, path):\n    return await self.session.get(path)\n";
+        for _ in 0..40 {
+            assert!(carries(own, get, "get"));
+            assert!(!carries(
+                "def fetch(self, path):\n    return await self.session.get(path)\n",
+                get,
+                "get"
+            ));
+        }
         // A call to `f` is not its header: `f(` with a body that differs.
         assert!(!carries("def k():\n    return f(1)\n", unit, "f"));
     }

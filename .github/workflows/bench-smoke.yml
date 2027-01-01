@@ -3,11 +3,7 @@
 # Yonk adds a conflict over git or a known false clean merge comes back.
 #
 # It clones those repos from GitHub, so it is not part of the per-PR ci.yml.
-# It runs nightly, and on changes to the merge engine (yonk-core, the bench
-# command, the lockfile that pins the tree-sitter grammars) or to the smoke
-# set itself.
-# Runner budget: it runs on main after a change lands, not on agent/** pushes;
-# the merge train already gates every batch on fmt, clippy and the full tests.
+# It runs on main every night, not after every change: landing.yml runs the full tests for those.
 # Kept as its own workflow so it stays out of ci.yml and queue-merge's needs.
 # The clones are cached between runs (keyed on thresholds.toml), so a run
 # usually only fetches when a pinned head moves.
@@ -21,14 +17,6 @@ on:
     # request waits for the tests and not for every package.
     paths:
       - "crates/yonk/src/bench/**"
-      - "bench/smoke/**"
-      - ".github/workflows/bench-smoke.yml"
-  push:
-    branches: [main]
-    paths:
-      - "crates/yonk-core/**"
-      - "crates/yonk/src/bench/**"
-      - "Cargo.lock"
       - "bench/smoke/**"
       - ".github/workflows/bench-smoke.yml"
   workflow_dispatch:

@@ -7,8 +7,7 @@
 #
 # Kept as its own workflow (not a job in ci.yml) so it doesn't collide with
 # other edits to ci.yml. 
-# Runner budget: it runs on main after a change lands, not on agent/** pushes;
-# the merge train already gates every batch on fmt, clippy and the full tests.
+# It runs on main every night, not after every change: landing.yml runs the full tests for those.
 #
 # To bump jj: change JJ_VERSION and JJ_SHA256 (sha256 of the release asset
 # jj-v<version>-x86_64-unknown-linux-musl.tar.gz).
@@ -21,13 +20,8 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/jj.yml"
-  push:
-    branches: [main]
-    paths:
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/jj.yml"
+  schedule:
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:

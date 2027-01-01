@@ -305,12 +305,12 @@ fn render(
     };
     // A job's `permissions` replace the workflow's, so they name all it needs.
     // The App's token does the pushing: the job's own only has to read.
-    let (rights, app_step, app_token) = match app {
+    let (rights, app_step, app_token, app_limit) = match app {
         Some(id) => (
             r#"    permissions:
       contents: read             # the App pushes, not this job's own token
       pull-requests: write       # comment on PRs and remove the label
-      actions: write             # start the workflow that tests a merge
+      actions: write             # start the workflow that tests a merge, and this one again
       id-token: write            # get the App's token; no key is stored
 "#,
             format!(
@@ -326,8 +326,12 @@ fn render(
                 quote(id)?
             ),
             "\n          token: ${{ steps.app-token.outputs.token }}",
+            "          # 50 minutes: no new batch after that, so that the last one still lands
+          # while the App's token works. Then this workflow starts itself again.
+          stop-after: 3000
+",
         ),
-        None => ("", String::new(), ""),
+        None => ("", String::new(), "", ""),
     };
     let filter = quote(&branch_filter(main))?;
     let main = quote(main)?;
@@ -409,7 +413,7 @@ jobs:
           # Sends back a PR that `yonk check` finds would break main, even if the tests pass.
           strict-check: true
           {test}
-          # Test up to 4 batches at once (give each its own ports and caches by
+{app_limit}          # Test up to 4 batches at once (give each its own ports and caches by
           # YONK_QUEUE_SLOT), and make batches smaller while tests often fail.
           # parallel: 4
           # adaptive-batch: true
@@ -448,7 +452,8 @@ fn notes(main: &str, cmds: &[RunCmd], own_test_cmd: bool, app: bool) {
      d. In the repository's rulesets, add the App as a bypass actor, with the mode Exempt, to
         the one that restricts updates of {main:?}. Keep reviews and checks in a second ruleset
         that the App doesn't bypass.
-     The App's token lasts one hour: a run of the queue that takes longer can't land any more."
+     The App's token lasts one hour. The queue starts no new batch after 50 minutes, and starts
+     its workflow again for the pull requests that are left."
             ),
             "your workflow runs its code with your secrets.",
         )

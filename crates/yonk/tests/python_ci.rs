@@ -33,8 +33,6 @@ fn python_workflow_runs_pytest_after_maturin_develop() {
         "cargo build -p yonk --locked",
         "YONK_BIN: ${{ github.workspace }}/target/debug/yonk",
         "\"crates/yonk-py/**\"",
-        "\"crates/yonk-core/**\"",
-        "branches: [main]",
         // The oldest Python setup-python offers on ubuntu-latest (Ubuntu
         // 26.04 has no 3.9). Quoted, so YAML doesn't read it as 3.1.
         "python: [\"3.10\",",
@@ -93,22 +91,13 @@ fn paths<'a>(head: &'a str, trigger: &str) -> Vec<&'a str> {
 fn runs_on_prs_that_touch_the_bindings_and_on_main() {
     let wf = read(WF);
     let head = header(&wf);
-    for trigger in ["  pull_request:", "  push:"] {
-        let p = paths(head, trigger);
-        assert!(
-            p.contains(&"crates/yonk-py/**"),
-            "{trigger} must fire on crates/yonk-py changes: {p:?}"
-        );
-        assert!(
-            p.contains(&".github/workflows/python.yml"),
-            "{trigger} must fire when the workflow itself changes: {p:?}"
-        );
+    let p = paths(head, "  pull_request:");
+    for path in ["crates/yonk-py/**", ".github/workflows/python.yml"] {
+        assert!(p.contains(&path), "no run when {path} changes: {p:?}");
     }
     assert!(
-        head.contains("    branches: [main]
-"),
-        "push must cover main, where crate changes are checked:
-{head}"
+        head.contains("\n  schedule:\n    - cron: "),
+        "main must be checked every night, since crate changes don't run it:\n{head}"
     );
     assert!(head.contains("\n  workflow_dispatch:\n"));
 }

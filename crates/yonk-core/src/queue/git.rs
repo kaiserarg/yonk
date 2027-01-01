@@ -20,6 +20,7 @@ use super::nothing_lost::{self, Merged};
 use super::pause;
 use super::slots::{FailedRun, Run, Slots};
 use super::state;
+use super::time_limit::TimeLimit;
 use crate::failure::{Report, Stage};
 use crate::verify::diff_entities;
 use crate::{merge, packet, test_output};
@@ -358,7 +359,7 @@ pub(super) fn log_report(stage: Stage, log: Option<&str>) -> Report {
 /// `text` without its well-formed color (`ESC[...m`) and erase (`ESC[...K`)
 /// codes, for the recognizers. Anything else stays for [`Report`] to clean: a
 /// greedier strip could eat the first letter of a secret, which hides it.
-pub(super) fn strip_colors(text: &str) -> String {
+pub fn strip_colors(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((before, after)) = rest.split_once("\x1b[") {
@@ -775,26 +776,35 @@ impl GitBackend<'_> {
     ) -> Result<(Verdict, Option<Report>)> {
         // Other runs may be going on: see `Slots`.
         self.slots.check_stop()?;
-        // With several at once, Ctrl-C is the caller's to handle: a command it
-        // killed by itself would look like failed tests.
-        let parallel = self.slots.limit() > 1;
+        // With several at once, or a time limit for the run, Ctrl-C is the
+        // caller's to handle: a command it killed by itself would look like
+        // failed tests.
+        let own_group = self.slots.own_groups();
+        let (mut decided, mut out_of_time) = (false, false);
         let slot = (self.slots.limit() > 1).then(|| self.slots.free().unwrap_or(0));
         let worktree = Worktree::add(self.git, candidate);
         // A larger batch is split and tested again: no one is ejected yet.
         let want_report = batch.len() == 1;
-        let mut log = None;
+        let (mut log, mut took) = (None, Duration::ZERO);
         let status = worktree.as_ref().ok().map(|worktree| {
             let (mut cmd, created) =
                 test_command(test.cmd, &worktree.dir, base, candidate, batch, slot);
             log = created;
-            let status = run_limited(&mut cmd, timeout, parallel, || {
+            let started = Instant::now();
+            let status = run_limited(&mut cmd, timeout, own_group, || {
                 if let Some(log) = &mut log {
                     log.echo(LOG_ECHO);
                 }
                 // An error comes up again in `next_result`.
                 let _ = self.slots.poll();
+                let limit = self.slots.time_limit();
+                if limit.is_some_and(|limit| limit.stops(&mut decided)) {
+                    out_of_time = true;
+                    return Err(std::io::Error::other("out of time"));
+                }
                 self.slots.check_stop().map_err(std::io::Error::other)
             });
+            took = started.elapsed();
             if let Some(log) = &mut log {
                 log.finish();
             }
@@ -803,13 +813,23 @@ impl GitBackend<'_> {
         // The error of `worktree add`, or removes the worktree.
         drop(worktree?);
         self.slots.check_stop()?;
+        if out_of_time {
+            return Err(TimeLimit::error(&numbers(batch)));
+        }
         let status = status
             .context("no worktree to test in")?
             .context("running the test command")?;
         let (verdict, stage) = outcome(status, test.quick, timeout, &numbers(batch), log.as_ref())?;
+        if let Some(limit) = self.slots.time_limit().filter(|_| !test.quick) {
+            limit.note(took);
+        }
         if stage.is_some() && !test.quick && self.slots.keeps_log_of(batch.len()) {
-            self.slots
-                .keep(FailedRun::new(candidate, status.is_none(), log.as_ref()));
+            self.slots.keep(FailedRun::new(
+                candidate,
+                status.is_none(),
+                took,
+                log.as_ref(),
+            ));
         }
         let report = stage.filter(|_| want_report).map(|stage| {
             let text = log.as_ref().and_then(TestLog::text);
@@ -1441,6 +1461,7 @@ impl Backend for GitBackend<'_> {
             batch,
             timeout,
             timed_out: run.timed_out,
+            took: run.took,
             log: run.log.as_ref(),
             backend: self,
         })
@@ -1509,6 +1530,7 @@ impl Backend for GitBackend<'_> {
             _worktree: worktree,
             started: Instant::now(),
             timeout,
+            late_decided: false,
             want_report: batch.len() == 1,
             keep_log: self.slots.keeps_log_of(batch.len()),
             prs: numbers(batch),

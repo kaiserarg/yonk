@@ -121,6 +121,11 @@
 # `workflow_dispatch` trigger as `after-landing: deploy.yml`, and this one the
 # permission `actions: write`. See "Workflows after a landing" in the guide.
 #
+# With a key that lasts an hour, such as a GitHub App's token, give `run` the
+# input `stop-after: 3000`: it then ends in time and starts the workflow again
+# for the pull requests that are left. It needs `actions: write` and a
+# `workflow_dispatch` trigger. `yonk queue init --app-client-id` writes that.
+#
 # If a label does nothing, run `command: doctor` from a workflow with a
 # `workflow_dispatch` trigger. See "Check your setup" in the guide.
 #
@@ -220,6 +225,10 @@ inputs:
     description: "Test up to this many batches at once, each built on the one before it (`run`): the flag `--parallel` of `yonk queue run`. The test commands run side by side on this runner, each with `YONK_QUEUE_SLOT`, so give each its own ports, databases and caches; with `test-workflow`, each batch is a run of that workflow. Default 1: one at a time. See docs/guides/merge-queue.md."
     required: false
     default: "1"
+  stop-after:
+    description: "Start no new batch once this many seconds have passed (`run`): the flag `--stop-after` of `yonk queue run`, for a key that lasts only an hour (then `3000`). If pull requests are left that could go on, and at least one batch was finished, this workflow is then started again. It needs a `workflow_dispatch` trigger, and `token` the permission `actions: write`. Not started again while the queue is paused, CI is down or the run failed, nor with `watch-only`. Default is no limit."
+    required: false
+    default: ""
   adaptive-batch:
     description: "`true` makes batches, and the number tested at once, smaller while pull requests often fail their tests (`run`); `max-batch` and `parallel` stay the ceilings."
     required: false
@@ -237,7 +246,7 @@ inputs:
     required: false
     default: queue
   verify-entries:
-    description: "Land an entry of the queue only if GitHub confirms it (`run`): an open pull request into `main` whose head is the entry's, with `label` added by someone who can push, and with the approvals that the branch requires. `false` trusts the queue, which everyone with write access can write: only for a queue filled with `yonk queue enqueue`. Any value but `true` or `false` stops the run. See docs/guides/merge-queue.md."
+    description: "Land an entry of the queue only if GitHub confirms it (`run`): an open pull request into `main` whose head is the entry's, with `label` added by someone who can push, and with the approvals that the branch requires, also of code owners. `false` trusts the queue, which everyone with write access can write: only for a queue filled with `yonk queue enqueue`. Any value but `true` or `false` stops the run. See docs/guides/merge-queue.md."
     required: false
     default: "true"
   forks:
@@ -401,6 +410,15 @@ runs:
         entries=$(git cat-file blob "$queue:queue.json" | sed -n '1,/^  "splits"/p' |
           sed -n -e 's/^      "pr": \([0-9][0-9]*\),*$/\1/p' -e 's/^      "head": "\([0-9a-f]*\)",*$/\1/p' |
           paste -d : - -)
+        # The copy has no pull requests to fetch a head from.
+        fetch_head() {
+          local pr=$1 head=$2
+          if ! git cat-file -e "$head^{commit}" 2>/dev/null; then
+            git fetch --quiet --no-tags "$REMOTE" "$head" 2>/dev/null ||
+              git fetch --quiet --no-tags "$REMOTE" "refs/pull/$pr/head" ||
+              echo "::warning title=yonk::could not fetch the head of #$pr"
+          fi
+        }
         left=''
         for entry in $entries; do
           pr=${entry%%:*} head=${entry#*:}
@@ -411,12 +429,16 @@ runs:
             continue
           fi
           left+="$entry "
-          # The copy has no pull requests to fetch a head from.
-          if ! git cat-file -e "$head^{commit}" 2>/dev/null; then
-            git fetch --quiet --no-tags "$REMOTE" "$head" 2>/dev/null ||
-              git fetch --quiet --no-tags "$REMOTE" "refs/pull/$pr/head" ||
-              echo "::warning title=yonk::could not fetch the head of #$pr"
-          fi
+          fetch_head "$pr" "$head"
+        done
+        # The queue also needs the heads of the squash commits that main got
+        # since a pull request branched off. Their branches may be gone.
+        squashed=$(for entry in $left; do
+          git log --first-parent --no-show-signature --grep='^Yonk-Queue: ' --format=%B \
+            "$main" "^${entry#*:}" -- 2>/dev/null || true
+        done | sed -nE 's/^Yonk-Queue: #([0-9]+) ([0-9a-f]{40}|[0-9a-f]{64})$/\1:\2/p' | sort -u)
+        for entry in $squashed; do
+          fetch_head "${entry%%:*}" "${entry#*:}"
         done
         {
           echo "dir=$dir"
@@ -450,6 +472,7 @@ runs:
         RETRIES: ${{ inputs.retries }}
         MAX_BATCH: ${{ inputs.max-batch }}
         PARALLEL: ${{ inputs.parallel }}
+        STOP_AFTER: ${{ inputs.stop-after }}
         ADAPTIVE: ${{ inputs.adaptive-batch }}
         STRICT: ${{ inputs.strict-check }}
         CI_CHANGES: ${{ inputs.ci-changes }}
@@ -624,6 +647,14 @@ runs:
                 echo "::warning title=yonk::this yonk release has no \`--parallel\` or \`--adaptive-batch\`: batches are tested one at a time"
               fi
             fi
+            if [ -n "$STOP_AFTER" ]; then
+              if [[ "$("$YONK" queue run --help)" == *--stop-after* ]]; then
+                args+=("--stop-after=$STOP_AFTER")
+              else
+                STOP_AFTER=''
+                echo "::warning title=yonk::this yonk release has no \`--stop-after\`: a run that takes longer than its key lasts fails. Set \`version\` to a newer release"
+              fi
+            fi
             if [ -n "$REPORT_URL" ]; then
               # Releases from before `--report-url` still run the queue.
               if [[ "$("$YONK" queue run --help)" == *--report-url* ]]; then
@@ -637,6 +668,19 @@ runs:
             if [ "$WATCH_ONLY" = true ]; then
               # Only yonk writes there: a test command's output goes to stderr.
               "$YONK" "${common[@]}" "${args[@]}" --watch-only | tee "$TRIAL_DIR/log" || code=$?
+            elif [ -n "$STOP_AFTER" ]; then
+              # Only yonk writes there, as above. Its last line says why it ended.
+              log=$(mktemp)
+              "$YONK" "${common[@]}" "${args[@]}" | tee "$log" || code=$?
+              last=$(tail -n 1 "$log")
+              rm -f "$log"
+              case "$code:$last" in
+                '0:stopped for the time limit of '*'; no batch was finished')
+                  echo "::error title=yonk::the time of a run (\`stop-after\`: $STOP_AFTER seconds) was not enough to finish one batch, so the queue is not started again: it would only repeat that. Nobody was sent back. Make the tests faster, or start the workflow again by hand."
+                  exit 1 ;;
+                '0:stopped for the time limit of '* | '0:stopped after '*)
+                  echo "again=true" >> "$GITHUB_OUTPUT" ;;
+              esac
             else
               "$YONK" "${common[@]}" "${args[@]}" || code=$?
             fi
@@ -1019,3 +1063,55 @@ runs:
           *) warn "$workflow was not started: $answer" ;;
         esac
         exit 0
+
+    # Last, and a step of its own: the PRs' code never has the token. What that
+    # code could have written to `again` starts no more than a run of the queue,
+    # and none while it is paused or empty.
+    - name: Start the queue again
+      if: ${{ !cancelled() && inputs.command == 'run' && inputs.watch-only == 'false' && steps.queue.outcome == 'success' && steps.queue.outputs.again == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        YONK: ${{ steps.install.outputs.bin }}
+        MAIN: ${{ inputs.main }}
+        REMOTE: ${{ inputs.remote }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set +e -uo pipefail
+        # Pull requests are waiting for a run that nobody else starts: say so in red.
+        fail() {
+          echo "::error title=yonk queue::pull requests are still queued, and the queue could not be started again: $(printf '%s' "$1" | tr '\r\n' '  '). Start the workflow by hand."
+          exit 1
+        }
+
+        "$YONK" queue --remote "$REMOTE" --main "$MAIN" status >/dev/null ||
+          fail 'could not read the queue'
+        state=$(git cat-file blob refs/yonk/queue:queue.json) || fail 'could not read the queue'
+        # Paused since. yonk writes one field per line, and `drain` only in a
+        # pause that still lets the pull requests in it land.
+        if grep '^  "pause": ' >/dev/null <<<"$state" && ! grep '^    "drain": ' >/dev/null <<<"$state"; then
+          echo 'not started again: the queue is paused'
+          exit 0
+        fi
+        if ! sed -n '1,/^  "splits"/p' <<<"$state" | grep '^      "pr": ' >/dev/null; then
+          echo 'not started again: nothing is queued any more'
+          exit 0
+        fi
+
+        # This very workflow: owner/name/.github/workflows/file.yml@refs/heads/main
+        ref=${GITHUB_WORKFLOW_REF:-}
+        workflow=${ref%%@*} workflow=${workflow##*/} branch=${ref#*@refs/heads/}
+        if ! [[ "$workflow" =~ ^[A-Za-z0-9_.-]+\.ya?ml$ ]] || [ "$branch" = "$ref" ]; then
+          fail "can't tell which workflow of which branch this is from '$ref'"
+        fi
+        answer=$(GH_ENTERPRISE_TOKEN="$GH_TOKEN" GH_DEBUG='' DEBUG='' GH_PROMPT_DISABLED=1 \
+          gh api --method POST -H 'X-GitHub-Api-Version: 2022-11-28' \
+          "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/dispatches" \
+          -f "ref=$branch" 2>&1) && echo "started $workflow on $branch again" && exit 0
+        case "$answer" in
+          *"does not have 'workflow_dispatch'"*)
+            fail "$workflow has no \`workflow_dispatch\` trigger ($answer)" ;;
+          *'Resource not accessible'* | *'must have admin rights'*)
+            fail "the token needs the permission \`actions: write\` ($answer)" ;;
+          *) fail "$answer" ;;
+        esac

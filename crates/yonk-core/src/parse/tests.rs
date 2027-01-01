@@ -389,6 +389,40 @@ fn python_suites_without_a_body_are_missed_errors() {
     }
 }
 
+/// Nor does it report lines of one suite at different columns.
+#[test]
+fn python_suites_that_do_not_line_up_are_missed_errors() {
+    let missed = |src: &str| {
+        let p = parse_with_tree(Language::Python, src).unwrap();
+        missed_error(Language::Python, [&p, &p, &p])
+    };
+    let bad = [
+        "class A:\n    def f(self):\n            x()\n        y()\n",
+        "class A:\n    def f(self):\n            x()\n        y()\n\n    def g(self):\n        pass\n",
+        "def f():\n    x()\n        y()\n",
+        "def f():\n    if a:\n        x()\n      y()\n",
+        "x = 1\n    y = 2\n",
+        "    return 0\n\n\ndef f():\n    pass\n",
+    ];
+    for src in bad {
+        assert!(missed(src), "{src:?}");
+    }
+    let good = [
+        "def f():\n  x()\n\n\ndef g():\n        x()\n        y()\n",
+        "def f():\n    x(); y()\n    z()\n",
+        "if a: x(); y()\nz()\n",
+        "def f():\n    x(\n1)\n    y = \"\"\"\na\n\"\"\"; z()\n    w()\n",
+        "def f():\n        # deep\n    x()\n  # shallow\n    y()\n# none\n",
+        "def f():\n\tx()\n\ty()\n",
+        "def f():\n    @d\n    def g():\n        pass\n\n    return g\n",
+        "\u{feff}import a\nimport b\n",
+        "class A:\r\n    x = 1\r\n\r\n    def f(self):\r\n        pass\r\n",
+    ];
+    for src in good {
+        assert!(!missed(src), "{src:?}");
+    }
+}
+
 #[test]
 fn go_receivers_strip_pointers_and_type_parameters() {
     let src = "package p\n\nfunc (s *S) A() {}\nfunc (S) B() {}\nfunc (m *Map[K, V]) C() {}\n";

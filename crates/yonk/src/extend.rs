@@ -58,17 +58,27 @@ pub struct Call<'a> {
 /// The built-in `verify`, for an extension that replaces it: its command line, to add
 /// arguments to.
 pub fn verify_command() -> Command {
-    let mut verify = crate::Cli::command();
-    std::mem::take(
-        verify
-            .find_subcommand_mut("verify")
-            .expect("a built-in command"),
-    )
+    builtin("verify")
+}
+
+/// The same for `queue`. Its contracts are [`QUEUE_COMMANDS`](crate::QUEUE_COMMANDS).
+pub fn queue_command() -> Command {
+    builtin("queue")
+}
+
+fn builtin(name: &str) -> Command {
+    let mut cli = crate::Cli::command();
+    std::mem::take(cli.find_subcommand_mut(name).expect("a built-in command"))
 }
 
 /// Runs the built-in `verify` on the arguments of a command made from [`verify_command`].
 pub fn builtin_verify(call: &Call) -> anyhow::Result<ExitCode> {
     crate::run_verify(call.args, call.dry_run)
+}
+
+/// Runs the built-in `queue` on the arguments of a command made from [`queue_command`].
+pub fn builtin_queue(call: &Call) -> anyhow::Result<ExitCode> {
+    crate::run_queue(call.args, call.dry_run)
 }
 
 static PROGRAM: OnceLock<Program> = OnceLock::new();

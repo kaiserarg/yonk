@@ -1,7 +1,7 @@
 # Runs the YonkBench harness self-tests (bench/yonkbench/test_yonkbench.py):
 # the shipped task pairs replayed with scripted fake agents, in git mode and
-# in yonk mode, so no model API key or network is needed. swarm/verify.sh runs
-# the same tests locally.
+# in yonk mode, so no model API key or network is needed. `cargo test` runs
+# the same tests.
 #
 # The yonk-mode tests need a yonk binary and the task pairs need Python, Go and
 # Node >= 22 (TypeScript via --experimental-strip-types); a missing tool makes
@@ -9,10 +9,7 @@
 # was skipped.
 #
 # Kept as its own workflow (not a job in ci.yml), like npm.yml and vscode.yml,
-# so it doesn't collide with other edits to ci.yml and stays out of
-# queue-merge's needs. Swarm PRs get no pull_request run, so the push to
-# `agent/**` runs it; the result is a check run on the head commit, which the
-# merge workflow requires to be green.
+# and run on main every night.
 name: yonkbench
 
 on:
@@ -22,14 +19,8 @@ on:
     paths:
       - "bench/yonkbench/**"
       - ".github/workflows/yonkbench.yml"
-  push:
-    branches: [main]
-    paths:
-      - "bench/yonkbench/**"
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/yonkbench.yml"
+  schedule:
+    - cron: "31 7 * * *"
   workflow_dispatch:
 
 permissions:

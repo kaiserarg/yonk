@@ -90,8 +90,10 @@ mod verify_cmd;
 mod who_hook;
 mod why_cmd;
 
-pub use capabilities::{CommandSpec, DryRun};
-pub use extend::{builtin_verify, verify_command, Call, Extension, Program};
+pub use capabilities::{CommandSpec, DryRun, QUEUE_COMMANDS};
+pub use extend::{
+    builtin_queue, builtin_verify, queue_command, verify_command, Call, Extension, Program,
+};
 pub use queue::blame_with;
 pub use verify_cmd::{full_test_commands, TestCommand};
 // In the types above, so an extension must use these versions.
@@ -258,6 +260,14 @@ fn run_verify(args: &clap::ArgMatches, dry_run: bool) -> Result<ExitCode> {
     let args = verify_cmd::VerifyArgs::from_arg_matches(args)?;
     match capabilities::apply_dry_run(Cmd::Verify(args), dry_run)? {
         Cmd::Verify(args) => verify_cmd::run(args),
+        _ => unreachable!("apply_dry_run keeps the command"),
+    }
+}
+
+fn run_queue(args: &clap::ArgMatches, dry_run: bool) -> Result<ExitCode> {
+    let args = queue::QueueArgs::from_arg_matches(args)?;
+    match capabilities::apply_dry_run(Cmd::Queue(args), dry_run)? {
+        Cmd::Queue(args) => queue::run(args),
         _ => unreachable!("apply_dry_run keeps the command"),
     }
 }

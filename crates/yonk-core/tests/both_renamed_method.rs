@@ -2,6 +2,8 @@
 //! its body. Each rewrite scores below the rename threshold, so the merge read
 //! a delete on both sides plus two additions and kept both rewrites, cleanly.
 //! Git conflicts, and so must Yonk.
+//!
+//! The same when each side drops another part of the body.
 
 use std::path::Path;
 
@@ -226,4 +228,101 @@ fn additions_that_share_only_boilerplate_with_a_deleted_function_stay_clean() {
             assert!(!merged.contains("f1("), "{merged}");
         }
     }
+}
+
+/// Each side renames the function and drops another part of its body.
+const DROPPED: [(&str, [&str; 3]); 3] = [
+    (
+        "a.py",
+        [
+            "def total(items):\n    s = 0\n    for i in items:\n        s += i\n    n = len(items)\n    print(s, n)\n    return s\n",
+            "def totalTheirs(items):\n    s = 0\n    n = len(items)\n    return s\n",
+            "def grand(items):\n    s = 0\n    for i in items:\n        s += i\n",
+        ],
+    ),
+    (
+        "a.ts",
+        [
+            "function total(items) {\n  let s = 0;\n  s += items[0];\n  s += items[1];\n  const n = items.length;\n  print(s, n);\n  return s;\n}\n",
+            "function totalTheirs(items) {\n  let s = 0;\n  const n = items.length;\n  return s;\n}\n",
+            "function grand(items) {\n  let s = 0;\n  s += items[0];\n  s += items[1];\n}\n",
+        ],
+    ),
+    (
+        "a.go",
+        [
+            "func total(items []int) int {\n\ts := 0\n\ts += items[0]\n\ts += items[1]\n\tn := len(items)\n\tprint(s, n)\n\treturn s\n}\n",
+            "func totalTheirs(items []int) int {\n\ts := 0\n\tn := len(items)\n\treturn s\n}\n",
+            "func grand(items []int) int {\n\ts := 0\n\ts += items[0]\n\ts += items[1]\n}\n",
+        ],
+    ),
+];
+
+/// `middle` between two functions, `first` and `last`.
+fn between(path: &str, middle: &str) -> String {
+    match path.rsplit_once('.').unwrap().1 {
+        "py" => {
+            format!("def first():\n    return 1\n\n\n{middle}\n\ndef last():\n    return 2\n")
+        }
+        "ts" => format!(
+            "function first() {{\n  return 1;\n}}\n\n{middle}\nfunction last() {{\n  return 2;\n}}\n"
+        ),
+        _ => format!(
+            "package a\n\nfunc first() int {{\n\treturn 1\n}}\n\n{middle}\nfunc last() int {{\n\treturn 2\n}}\n"
+        ),
+    }
+}
+
+#[test]
+fn both_sides_rename_one_function_and_drop_part_of_it() {
+    for (path, texts) in DROPPED {
+        let files = texts.map(|text| between(path, text));
+        conflicts(path, &files, ["total", "totalTheirs", "grand"]);
+    }
+}
+
+/// The renamed functions also stand in different places.
+#[test]
+fn both_sides_rename_and_move_one_function() {
+    for (path, [was, ours, theirs]) in DROPPED {
+        let base = between(path, was);
+        let ours = format!("{}\n\n{ours}", between(path, ""));
+        let theirs = between(path, theirs);
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            assert!(
+                matches!(merge(path, &base, o, t), MergeOutcome::Conflict { .. }),
+                "{path}: a clean merge kept both renames"
+            );
+        }
+    }
+}
+
+/// Both sides replace it by the very same function: one function, also when
+/// one side adds a second one like it.
+#[test]
+fn both_sides_rename_one_function_the_same_way() {
+    for (path, [was, same, other]) in DROPPED {
+        let base = between(path, was);
+        let ours = between(path, same);
+        let more = between(path, &format!("{same}\n\n{other}"));
+        for (o, t, others) in [(&ours, &ours, 0), (&ours, &more, 1), (&more, &ours, 1)] {
+            let MergeOutcome::Clean(merged) = merge(path, &base, o, t) else {
+                panic!("{path}: the same function on both sides conflicts");
+            };
+            assert_eq!(merged.matches("totalTheirs").count(), 1, "{merged}");
+            assert_eq!(merged.matches("grand").count(), others, "{merged}");
+        }
+    }
+}
+
+/// One side keeps most of the function, the other only a few lines of it.
+#[test]
+fn both_sides_rename_one_function_and_one_cuts_it_down() {
+    let was = "def total(items):\n    s = 0\n    for i in items:\n        s += i\n    n = len(items)\n    print(s, n)\n    return s\n";
+    let most = was
+        .replace("total", "totalTheirs")
+        .replace("    print(s, n)\n", "");
+    let cut = "def grand(items):\n    n = len(items)\n";
+    let files = [was, &most, cut].map(|text| between("a.py", text));
+    conflicts("a.py", &files, ["total", "totalTheirs", "grand"]);
 }

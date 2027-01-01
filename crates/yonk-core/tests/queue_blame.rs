@@ -123,6 +123,7 @@ fn look(failed: &FailedBatch<'_>) -> Result<Vec<Blamed>> {
     let log = failed.log().ok_or_else(|| Error::other("no log"))?;
     assert_eq!(log, "first line\nred\nlast line\n");
     assert!(!failed.timed_out);
+    assert!(failed.took > Duration::ZERO && failed.took < Duration::from_secs(60));
     assert_eq!(failed.batch.len(), 3);
     assert!(failed.repo().join(".git").is_dir());
     let mut blamed = Vec::new();
@@ -176,6 +177,7 @@ fn a_time_limit_is_told_and_holds_for_what_is_run() {
         let (dir, mut state) = repo("queue-blame-timeout");
         let hangs = |failed: &FailedBatch<'_>| {
             assert!(failed.timed_out);
+            assert!(failed.took >= Duration::from_secs(2));
             assert_eq!(failed.log().as_deref(), Some("started\n"));
             let mut command = Command::new("sleep");
             let status = failed.run(command.arg("60"), failed.timeout)?;

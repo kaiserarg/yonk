@@ -81,13 +81,15 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
     Some(out)
 }
 
-/// Whether one side deleted a decorator (annotation, attribute) that the
-/// other side's added definition took over: ours adds a method between
-/// `@Test` and `size()`, so `@Test` is now the first line of the new method,
-/// and theirs deletes `@Test`. By units both sides took it off `size()` and
-/// ours' method brings it back, clean; by lines the edits touch. Where both
-/// sides' additions took it over, each keeps what it wrote: not a clash.
-pub(super) fn deleted_and_taken_over(
+/// Whether a side's added definition took over a decorator (annotation,
+/// attribute) that the other side deleted, or that another definition the
+/// other side added took over too: ours adds a method between `@Test` and
+/// `size()`, so `@Test` is now the first line of the new method, and theirs
+/// deletes `@Test`, or adds its own method there. By units both sides took it
+/// off `size()` and each new method brings it along, clean: a deleted line is
+/// back, or one line is written twice. By lines the edits touch. Where both
+/// sides added the same definition, its own merge settles it: not a clash.
+pub(super) fn taken_over_twice_or_deleted(
     lang: Language,
     changes: &[EntityChange],
     units: [&[Entity]; 3],
@@ -125,27 +127,34 @@ pub(super) fn deleted_and_taken_over(
             return false;
         }
         let sides = sides.get_or_insert_with(|| [origins(1), origins(2)]);
-        // Whether the units a side put right above this one took `d` over:
-        // those it added, or the nearest other one if it moved there.
+        // Which of the units a side put right above this one took `d` over:
+        // one it added, or the nearest other one if it moved there.
         let taken = |version: usize, index: Option<usize>, d: &str| {
             let above = c.base.and_then(|i| i.checked_sub(1));
             for i in (0..index.unwrap_or(0)).rev() {
                 let origin = sides[version - 1].get(i).copied().flatten();
                 if origin.is_some() && origin == above {
-                    return false;
+                    return None;
                 }
                 let has = |v, i| of(v, i).is_some_and(|all| all.contains(&d));
                 if has(version, Some(i)) && !has(0, origin) {
-                    return true;
+                    return Some(i);
                 }
                 if origin.is_some() {
-                    return false;
+                    return None;
                 }
             }
-            false
+            None
         };
-        lost.iter()
-            .any(|d| taken(1, c.ours.index, d) != taken(2, c.theirs.index, d))
+        lost.iter().any(
+            |d| match (taken(1, c.ours.index, d), taken(2, c.theirs.index, d)) {
+                (None, None) => false,
+                (Some(o), Some(t)) => !changes
+                    .iter()
+                    .any(|c| c.ours.index == Some(o) && c.theirs.index == Some(t)),
+                _ => true,
+            },
+        )
     })
 }
 

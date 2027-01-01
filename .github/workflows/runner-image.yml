@@ -5,14 +5,8 @@ name: Runner image
 # bare-metal install for real.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "packaging/runner/**"
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/runner-image.yml"
+  schedule:
+    - cron: "19 7 * * *"
   pull_request:
     # Its own files only: changes to the crates are checked on main, so a pull
     # request waits for the tests and not for every package.

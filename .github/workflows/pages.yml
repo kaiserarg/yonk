@@ -1,8 +1,7 @@
 name: Pages
 
 # Builds the project site (site/, see site/README.md) and deploys it to GitHub
-# Pages. Runs on pushes to main that change the site or the benchmark results
-# the site's table reads, and by hand.
+# Pages, every morning (8 AM in New York, 9 AM in summer) and by hand.
 #
 # One-time setup (a maintainer, in the repository settings): Settings > Pages >
 # Build and deployment > Source: "GitHub Actions". Until then the deploy job
@@ -10,15 +9,8 @@ name: Pages
 # "Deployment".
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "site/**"
-      - "bench/results.json"
-      # The playground runs the merge engine in the page.
-      - "crates/yonk-core/src/**"
-      - "crates/yonk-wasm/**"
-      - ".github/workflows/pages.yml"
+  schedule:
+    - cron: "0 13 * * *"
   workflow_dispatch:
 
 # Read-only by default; only the deploy job can write to Pages.

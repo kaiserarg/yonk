@@ -76,21 +76,33 @@ fn additions_after_another_class_stay_clean() {
     }
 }
 
-/// The side that adds the class also renames another one, so the added class
-/// could be a renamed one and its closer stays with the next unit.
+/// The side that adds the class also renames or deletes another one, so the
+/// added class could be the renamed one: it still stays as that side wrote it.
 #[test]
-fn code_stays_out_of_a_class_added_beside_a_rename() {
-    let ours = format!("class Z {{\n}}\n\n{}", TS.replace("class B", "class B2"));
-    let theirs = format!("{IF}\n{TS}");
-    for (i, got) in merge("a.ts", TS, &ours, &theirs).into_iter().enumerate() {
-        let Some(got) = got else { continue };
-        let (_, body) = got.split_once("class Z {").unwrap();
-        assert!(body.trim_start().starts_with('}'), "order {i}\n{got}");
-        assert!(got.contains(IF), "order {i}\n{got}");
-        assert!(
-            got.contains("class B2 {\n  g() {}\n}\n"),
-            "order {i}\n{got}"
-        );
+fn a_class_added_beside_a_rename_stays_whole() {
+    let b = "\nclass B {\n  g() {}\n}\n";
+    let cases = [
+        ("renamed", TS.replace("class B", "class B2")),
+        ("deleted", TS.replace(b, "")),
+    ];
+    for (what, rest) in &cases {
+        for other in [IF, "y();\n", "const w = 1;\n"] {
+            let ours = format!("class Z {{\n}}\n\n{rest}");
+            let theirs = format!("{other}\n{TS}");
+            for (i, got) in merge("a.ts", TS, &ours, &theirs).into_iter().enumerate() {
+                let what = format!("{what}, order {i}, {other:?}");
+                let got = got.unwrap_or_else(|| panic!("{what}: conflict"));
+                let added = got
+                    .strip_suffix(rest.as_str())
+                    .unwrap_or_else(|| panic!("{what}: the rest changed\n{got}"));
+                // One after the other, with only blank lines around them.
+                let class = "class Z {\n}\n";
+                let left = added.replacen(class, "", 1).replacen(other, "", 1);
+                assert!(added.contains(class), "{what}\n{got}");
+                assert!(added.contains(other), "{what}\n{got}");
+                assert!(left.trim().is_empty(), "{what}\n{got}");
+            }
+        }
     }
 }
 

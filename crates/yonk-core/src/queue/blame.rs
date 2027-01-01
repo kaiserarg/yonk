@@ -33,6 +33,8 @@ pub struct FailedBatch<'a> {
     pub timeout: Option<Duration>,
     /// Whether that limit stopped the tests: the log then ends anywhere.
     pub timed_out: bool,
+    /// How long the tests ran.
+    pub took: Duration,
     pub(super) log: Option<&'a File>,
     pub(super) backend: &'a GitBackend<'a>,
 }
@@ -71,7 +73,8 @@ impl FailedBatch<'_> {
     }
 
     /// Run `command` for at most `limit`; `None` if it took longer and was
-    /// killed with all it started. An error if the queue was told to stop.
+    /// killed with all it started. An error if the queue was told to stop, or
+    /// its time limit stopped the command.
     pub fn run(
         &self,
         command: &mut Command,
@@ -79,7 +82,11 @@ impl FailedBatch<'_> {
     ) -> Result<Option<ExitStatus>> {
         let slots = &self.backend.slots;
         slots.check_stop()?;
-        let status = run_limited(command, limit, slots.limit() > 1, || {
+        let mut decided = false;
+        let status = run_limited(command, limit, slots.own_groups(), || {
+            if slots.time_limit().is_some_and(|l| l.stops(&mut decided)) {
+                return Err(std::io::Error::other("out of time"));
+            }
             slots.check_stop().map_err(std::io::Error::other)
         });
         // Killed by that stop, or by itself?

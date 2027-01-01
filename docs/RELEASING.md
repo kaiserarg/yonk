@@ -71,6 +71,18 @@ On the website it is the package's Settings > Trusted publishing > GitHub
 Actions: user `kaiserarg`, repository `yonk`, workflow `release.yml`, no
 environment, and `npm publish` allowed.
 
+- **Let it move `next` too** (optional): on the website, turn on "Allow npm
+  dist-tag" in the trust of each package. It is off by default, `npm trust` has
+  no flag for it, and it needs npm 11.21.0 or newer in the run. While a beta is
+  published as `latest` (section 4), the run also points `next` at it. Where
+  npm refuses that, the release still succeeds, and a notice on the run gives
+  the command for the packages left out. For `yonk-cli` alone, logged in as an
+  owner:
+
+  ```sh
+  npm dist-tag add yonk-cli@"$VERSION" next
+  ```
+
 - An expired trust can't be renewed. `npx npm@11 trust list <package>` shows
   its id, `npx npm@11 trust revoke --id <id> <package>` removes it; then set it
   again.
@@ -197,12 +209,15 @@ after the GitHub Release already exists.
    | --- | --- |
    | Run in a fork | Ends green with a `::warning::` and publishes nothing. |
    | Release candidate (`v1.2.3-rc.1`, any tag containing `-rc`) | Dry run: stages every package and runs `npm publish --dry-run` on each; nothing reaches the registry. |
-   | Other pre-release (`v1.2.3-beta.1`) | Publishes under the dist-tag `next`, so `npm install yonk-cli` keeps resolving the latest stable. |
+   | Other pre-release (`v1.2.3-beta.1`) | While npm's `latest` is itself a pre-release, or there is none: publishes under the dist-tag `latest`, so `npm install yonk-cli` gives the newest beta, and points `next` at it too if npm allows it (section 1). Once `latest` is a stable version: publishes under the dist-tag `next`, so `npm install yonk-cli` keeps resolving that one. |
    | Stable tag (`v1.2.3`) | Publishes under the dist-tag `latest`. |
 
    Every `npm publish`, the dry run included, passes `--tag` (`next` or
    `latest`): npm 11 refuses a pre-release version without one, and an rc
-   must never become `latest`.
+   must never become `latest`. For a beta the job asks npm once, before the first
+   publish, where `latest` of the main package points
+   (`npm/scripts/beta-dist-tag.mjs`); if npm can't be asked, it stops with
+   nothing published, and can be re-run.
    A package version that is already on npm is skipped, so re-running the
    job for the same tag finishes the packages a failed run left out. If the
    GitHub Release step fails, nothing reaches npm.
@@ -445,8 +460,8 @@ crates.io versions are permanent (they can only be yanked), so the `crates`
 job never publishes a release candidate, whether or not `CARGO_REGISTRY_TOKEN`
 is set. For `v0.0.1-rc.1` it runs `cargo package --workspace --locked`, which
 packages and builds `yonk-core`, then `yonk` against it, and ends green with a
-`::notice::`. A `-beta` tag does publish, to npm (dist-tag `next`) and
-crates.io only.
+`::notice::`. A `-beta` tag does publish, to npm (dist-tag `latest` or
+`next`, section 4) and crates.io only.
 
 The `npm` job never publishes a release candidate either: for `v0.0.1-rc.1`
 it stages every package and runs `npm publish --dry-run` on each, with the

@@ -9,9 +9,7 @@
 # Fails if any node test was skipped.
 #
 # Kept as its own workflow (not a job in ci.yml), like npm.yml and vscode.yml,
-# so it doesn't collide with other edits to ci.yml and stays out of
-# queue-merge's needs. Swarm PRs get no pull_request run, so the push to
-# `agent/**` runs it; the result is a check run on the head commit.
+# and run on main every night: landing.yml doesn't build the addon.
 name: node binding
 
 on:
@@ -24,18 +22,8 @@ on:
       - "npm/scripts/*-node.mjs"
       - "npm/test/yonk-node.test.mjs"
       - ".github/workflows/node-binding.yml"
-  push:
-    branches: [main]
-    paths:
-      - "crates/yonk-node/**"
-      - "crates/yonk-core/**"
-      - "crates/yonk/src/**"
-      - "npm/yonk-node/**"
-      - "npm/scripts/*-node.mjs"
-      - "npm/test/yonk-node.test.mjs"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/node-binding.yml"
+  schedule:
+    - cron: "29 6 * * *"
   workflow_dispatch:
 
 permissions:

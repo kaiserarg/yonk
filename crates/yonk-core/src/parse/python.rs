@@ -24,23 +24,25 @@ impl LanguagePack for Python {
         tree_sitter_python::LANGUAGE.into()
     }
     fn missed_error(&self, root: Node) -> bool {
-        empty_suite(root)
+        broken_suite(root)
     }
     fn collect(&self, root: Node, src: &str, items: &mut Vec<Item>) {
         collect(root, src, items);
     }
 }
 
-/// Whether the tree has a suite without a statement (`def f():` with no
-/// body, an `if x:` right before its `else:`), which Python rejects but the
-/// grammar takes as an empty `block`. A comment alone is no body either.
+/// Whether the tree has a suite that Python rejects but the grammar takes:
+/// one without a statement (`def f():` with no body, an `if x:` right before
+/// its `else:`; a comment alone is no body either), or one whose statements
+/// don't line up (see [`misaligned`]).
 /// Only statements that can hold a suite are entered, never expressions.
-fn empty_suite(root: Node) -> bool {
+fn broken_suite(root: Node) -> bool {
     let mut cursor = root.walk();
     loop {
         let node = cursor.node();
         let enter = match node.kind() {
             "block" if node.child_count() == 0 => return true,
+            "module" | "block" if misaligned(node) => return true,
             "module" | "block" | "decorated_definition" | "function_definition"
             | "class_definition" | "if_statement" | "elif_clause" | "else_clause"
             | "for_statement" | "while_statement" | "try_statement" | "except_clause"
@@ -57,6 +59,34 @@ fn empty_suite(root: Node) -> bool {
             }
         }
     }
+}
+
+/// Whether two lines of one suite start at different columns, as they do when
+/// a side deletes the `if x:` above a deeper line and keeps the line after it.
+/// To Python that is an unexpected indent, or a dedent that matches no outer
+/// level; the grammar ends the suite there, so the rest of a method becomes a
+/// statement of its class. Of two statements on one line only the first counts.
+fn misaligned(suite: Node) -> bool {
+    let module = suite.kind() == "module";
+    let mut column = module.then_some(0);
+    let mut last_row = None;
+    let mut cursor = suite.walk();
+    for node in suite.named_children(&mut cursor) {
+        if node.is_extra() {
+            continue;
+        }
+        let start = node.start_position();
+        let new_line = last_row != Some(start.row);
+        last_row = Some(node.end_position().row);
+        // A byte order mark moves the file's first statement to column 3.
+        if !new_line || (module && start.row == 0 && start.column == 3) {
+            continue;
+        }
+        if *column.get_or_insert(start.column) != start.column {
+            return true;
+        }
+    }
+    false
 }
 
 /// Collect the top-level entities of a `module` node.

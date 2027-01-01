@@ -8,15 +8,26 @@ use crate::{
     Language,
 };
 
+/// Which added classes without members get a closer of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Empties {
+    None,
+    /// Those on a side that still has every base class.
+    Added,
+    /// Also those on a side without some base class: each can be that class
+    /// renamed, whose closer pairs better where it is in base.
+    BesideRenamed,
+}
+
 /// When the first entity after a class changes, its closer needs a stable
 /// key across versions. Otherwise two independent additions can each carry it.
 /// With `empties`, so does a class without members that one side adds.
-pub(super) fn split_ends(versions: [(&[Entity], &str); 3], empties: bool) -> HashSet<String> {
+pub(super) fn split_ends(versions: [(&[Entity], &str); 3], empties: Empties) -> HashSet<String> {
     ends(versions, empties).0
 }
 
 /// [`split_ends`], and whether one of them is a class without members.
-fn ends(versions: [(&[Entity], &str); 3], empties: bool) -> (HashSet<String>, bool) {
+fn ends(versions: [(&[Entity], &str); 3], empties: Empties) -> (HashSet<String>, bool) {
     let mut repeated = HashSet::new();
     let [(base_classes, base), (ours_classes, ours), (theirs_classes, theirs)] =
         versions.map(|(version, src)| {
@@ -80,7 +91,13 @@ fn ends(versions: [(&[Entity], &str); 3], empties: bool) -> (HashSet<String>, bo
         // Skip sides missing a base class: an added-looking name there can be
         // that base class renamed, whose closer still matches base's `$`.
         let names: HashSet<&str> = classes.iter().map(|&(name, ..)| name).collect();
-        if !base_classes.is_subset(&names) {
+        let complete = base_classes.is_subset(&names);
+        let split_empties = match empties {
+            Empties::None => false,
+            Empties::Added => complete,
+            Empties::BesideRenamed => true,
+        };
+        if !complete && !split_empties {
             continue;
         }
         for &(name, before, closer_apart) in classes {
@@ -88,8 +105,8 @@ fn ends(versions: [(&[Entity], &str); 3], empties: bool) -> (HashSet<String>, bo
             // same place would land between its header and its closer. Not
             // when its header carries the closer of the class before it: its
             // own then stands in for that one in the next unit.
-            let empty = empties && closer_apart && before.map_or(true, |b| out.contains(b));
-            if (followers.contains_key(name) || empty)
+            let empty = split_empties && closer_apart && before.map_or(true, |b| out.contains(b));
+            if ((complete && followers.contains_key(name)) || empty)
                 && !repeated.contains(name)
                 && !base_classes.contains(name)
             {
@@ -102,8 +119,8 @@ fn ends(versions: [(&[Entity], &str); 3], empties: bool) -> (HashSet<String>, bo
 }
 
 /// Whether [`split_ends`] splits the closer of an added class without members.
-pub(super) fn splits_empty(versions: [(&[Entity], &str); 3]) -> bool {
-    ends(versions, true).1
+pub(super) fn splits_empty(versions: [(&[Entity], &str); 3], empties: Empties) -> bool {
+    ends(versions, empties).1
 }
 
 /// How far to trust a merge with an added empty class, the best one first.

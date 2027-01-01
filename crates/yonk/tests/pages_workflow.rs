@@ -38,13 +38,11 @@ fn header(wf: &str) -> &str {
 }
 
 #[test]
-fn pages_workflow_triggers_on_site_and_bench_results() {
+fn pages_workflow_runs_every_morning_and_by_hand() {
     let wf = read(".github/workflows/pages.yml");
     let head = header(&wf);
     for needle in [
-        "  push:\n    branches: [main]\n    paths:\n",
-        "      - \"site/**\"\n",
-        "      - \"bench/results.json\"\n",
+        "  schedule:\n    - cron: ",
         "  workflow_dispatch:\n",
         "concurrency:\n  group: pages\n  cancel-in-progress: false\n",
     ] {

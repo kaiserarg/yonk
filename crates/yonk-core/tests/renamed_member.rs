@@ -246,3 +246,172 @@ fn a_changed_line_that_uses_the_old_name() {
     let want = "const z = 1;\nconst y = 2;\nconst a = (e: R) => e.fresh;\n<<<<<<< ours\nconst b = (e: R) => e.items;\n||||||| base\nconst b = (e: R) => e.items;\n=======\nconst b = (e: R) => e.old.items;\n>>>>>>> theirs\n";
     assert_eq!(merged, want);
 }
+
+/// A query in a string, by what its column stands between.
+fn query(quoted: &str, name: &str) -> String {
+    quoted.replace("NAME", name)
+}
+
+/// `texts` ([base, renamer, user]) of a file with one test that has `column`
+/// in its query, and one the user adds behind it with `used`.
+fn queries(path: &str, column: &str, used: &str) -> [String; 3] {
+    let test = |name: &str, sql: &str| match path {
+        "t.cs" => format!(
+            "    public void {name}()\n    {{\n        AssertSql(\n            \"\"\"\nSELECT {sql}\nFROM t AS r\n\"\"\");\n    }}\n\n"
+        ),
+        "t.py" => format!("    def {name}(self):\n        self.sql(\"\"\"\n        SELECT {sql}\n        \"\"\")\n\n"),
+        "t.go" => format!("func {name}() {{\n\tsql(\"SELECT {}\")\n}}\n\n", sql.replace('"', "\\\"")),
+        "t.java" => format!("    void {name}() {{\n        sql(\"SELECT {}\");\n    }}\n\n", sql.replace('"', "\\\"")),
+        "t.rs" => format!("fn {name}() {{\n    sql(r#\"SELECT {sql}\"#);\n}}\n\n"),
+        "t.js" => format!("  {name}() {{\n    sql(`SELECT ${{all}} {}`);\n  }}\n\n", sql.replace('`', "\\`")),
+        _ => format!("  {name}() {{\n    sql('SELECT {sql}');\n  }}\n\n"),
+    };
+    let (head, tail) = match path {
+        "t.go" => ("package t\n\n", ""),
+        "t.rs" => ("use crate::sql;\n\n", ""),
+        "t.py" => ("class T:\n", ""),
+        _ => ("class T {\n", "}\n"),
+    };
+    let last = "items";
+    let [old, new] = ["related", "associate"].map(|name| query(column, name));
+    [
+        [head, &test("a", &old), &test("last", last), tail].concat(),
+        [head, &test("b", &new), &test("latest", last), tail].concat(),
+        [head, &test("a", &old), &test("c", used), &test("last", last), tail].concat(),
+    ]
+}
+
+/// Whether the merge of `texts` is clean, the same with the sides swapped.
+/// Git conflicts in all of them.
+fn clean(path: &str, [base, a, b]: &[String; 3]) -> bool {
+    assert!(git_conflicts(base, a, b), "{path}:\n{base}\n{a}\n{b}");
+    let [one, two] = [(a, b), (b, a)].map(|(ours, theirs)| {
+        let got = merge(path, base, ours, theirs);
+        if let MergeOutcome::Conflict { merged, .. } = &got {
+            let (out, inside) = split(merged);
+            assert!(inside.contains("related"), "{path}:\n{merged}");
+            assert_eq!(&out, a, "{path}");
+        }
+        matches!(got, MergeOutcome::Clean(_))
+    });
+    assert_eq!(one, two, "{path}");
+    one
+}
+
+const PATHS: [&str; 7] = ["t.cs", "t.java", "t.ts", "t.js", "t.py", "t.go", "t.rs"];
+
+#[test]
+fn a_new_query_with_a_renamed_column_is_a_conflict() {
+    for path in PATHS {
+        for column in ["[r].[NAME]", "r[\"NAME\"]", "`NAME`", "r.NAME"] {
+            // Go's and Java's tests have the backslash too: `\"NAME\"`.
+            let used = query(column, "related") + ", 1";
+            let texts = queries(path, column, &used);
+            assert!(!clean(path, &texts), "{path}: {column}");
+        }
+    }
+}
+
+/// Words of strings that aren't the renamed column.
+#[test]
+fn other_words_of_a_string_stay_clean() {
+    for path in PATHS {
+        for (what, column, used) in [
+            ("a column of another table", "r.NAME", "o.related"),
+            ("a path", "app.r.NAME", "app.r.related, 1"),
+            ("prose", "the NAME one", "the related two"),
+            ("a word of prose for a column", "[NAME]", "the related two"),
+        ] {
+            assert!(clean(path, &queries(path, column, used)), "{path}: {what}");
+        }
+        // The side has the old name in another string.
+        let [base, a, b] = queries(path, "[NAME]", "[related], 1");
+        let kept = [&base, &a, &b].map(|t| t.replace("items", "related"));
+        assert!(clean(path, &kept), "{path}: kept");
+    }
+    // The quotes of the literal itself, with a prefix too.
+    for (path, open, close) in [
+        ("t.cs", "@\"", "\""),
+        ("t.cs", "\"", "\""),
+        ("t.py", "r\"", "\""),
+        ("t.py", "\"\"\"", "\"\"\""),
+        ("t.go", "`", "`"),
+    ] {
+        let def = |name: &str, key: &str| match path {
+            "t.cs" => format!("    void {name}()\n    {{\n        Use({open}{key}{close});\n    }}\n\n"),
+            "t.py" => format!("def {name}():\n    use({open}{key}{close})\n\n"),
+            _ => format!("func {name}() {{\n\tuse({open}{key}{close})\n}}\n\n"),
+        };
+        let file = |defs: &[String]| match path {
+            "t.cs" => format!("class T\n{{\n{}}}\n", defs.concat()),
+            "t.py" => defs.concat(),
+            _ => format!("package t\n\n{}", defs.concat()),
+        };
+        let last = |name: &str| def(name, "items");
+        let texts = [
+            file(&[def("a", "related"), last("last")]),
+            file(&[def("b", "associate"), last("latest")]),
+            file(&[def("a", "related"), def("c", "related"), last("last")]),
+        ];
+        assert!(clean(path, &texts), "{path}: {open}");
+    }
+}
+
+/// The property keeps its name in code and the column gets a new one: new code
+/// with the property is right.
+#[test]
+fn names_in_code_and_in_strings_are_apart() {
+    let def = |name: &str, body: &str| {
+        format!("    void {name}()\n    {{\n        {body}\n    }}\n\n")
+    };
+    let file = |defs: &[String]| format!("class T\n{{\n{}}}\n", defs.concat());
+    let both = "Sql(e.Related, \"SELECT [Related]\");";
+    let column = "Sql(e.Related, \"SELECT [Associate]\");";
+    let last = |name: &str| def(name, "Sql(e.Items);");
+    let texts = |used: &str| {
+        [
+            file(&[def("A", both), last("Last")]),
+            file(&[def("B", column), last("Latest")]),
+            file(&[def("A", both), def("C", used), last("Last")]),
+        ]
+    };
+    let [base, a, b] = texts("Sql(e.Related);");
+    assert!(git_conflicts(&base, &a, &b));
+    let got = merge("t.cs", &base, &a, &b);
+    assert!(matches!(got, MergeOutcome::Clean(_)), "{got:?}");
+    let [base, a, b] = texts("Sql(\"SELECT 1, [Related]\");");
+    let got = merge("t.cs", &base, &a, &b);
+    assert!(matches!(got, MergeOutcome::Conflict { .. }), "{got:?}");
+}
+
+/// The renamed column also moved in one list, where the diff pairs it with
+/// another column.
+#[test]
+fn a_column_that_also_moved_in_a_list() {
+    let test = |name: &str, sql: &str| {
+        format!("    void {name}()\n    {{\n        Sql(\"{sql}\");\n    }}\n\n")
+    };
+    let file = |defs: &[String]| format!("class T\n{{\n{}}}\n", defs.concat());
+    let [old, new] = ["related", "associate"].map(|n| format!("SELECT [{n}] FROM t"));
+    let kept = |sql: &str| ["K", "L", "M"].map(|n| test(n, sql)).concat();
+    let last = |name: &str| test(name, "SELECT 1");
+    let base = file(&[kept(&old), test("A", "[Id], [related]"), last("Last")]);
+    let a = file(&[kept(&new), test("B", "[associate], [Size]"), last("Latest")]);
+    let b = file(&[
+        kept(&old),
+        test("A", "[Id], [related]"),
+        test("C", "[related], 1"),
+        last("Last"),
+    ]);
+    assert!(!clean("t.cs", &[base, a, b]));
+}
+
+/// `1.2` in a string is a number, and the new code can want the old one.
+#[test]
+fn a_version_in_a_string_is_no_column() {
+    for path in PATHS {
+        let numbers = |t: String| t.replace("related", "2").replace("associate", "3");
+        let texts = queries(path, "v1.NAME", "v1.related, 1").map(numbers);
+        assert!(clean(path, &texts), "{path}");
+    }
+}

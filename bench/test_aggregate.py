@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -457,11 +458,12 @@ def find_yonk():
 YONK = find_yonk()
 
 
-def git(cwd, *args):
-    subprocess.run(
+def git(cwd, *args, check=True):
+    """git with its own identity: the machine may have none (CI containers)."""
+    return subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main",
          "-c", "commit.gpgsign=false", *args],
-        cwd=cwd, check=True, capture_output=True,
+        cwd=cwd, check=check, capture_output=True, text=True,
     )
 
 
@@ -482,13 +484,28 @@ def make_repo(path):
     git(path, "checkout", "-q", "main")
     (path / "m.py").write_text(ours)
     git(path, "commit", "-qam", "ours")
-    r = subprocess.run(["git", "merge", "-q", "--no-ff", "side"], cwd=path, capture_output=True)
-    assert r.returncode != 0, "the fixture merge must conflict under git"
+    r = git(path, "merge", "-q", "--no-ff", "side", check=False)
+    # 1 is a conflict; 128 is a git that never merged.
+    assert r.returncode == 1, f"the fixture merge must conflict under git: {r.returncode} {r.stderr}"
     (path / "m.py").write_text(ours + "\n\ndef c():\n    return 3\n")
     git(path, "add", ".")
     git(path, "commit", "-qm", "merge")
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, capture_output=True, text=True, check=True)
     return head.stdout.strip()
+
+
+class MakeRepo(unittest.TestCase):
+    def test_the_merge_is_a_merge_on_a_machine_without_a_git_identity(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EMAIL"))}
+        # useConfigOnly: git must not guess an identity from the host name.
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="1",
+                   GIT_CONFIG_KEY_0="user.useConfigOnly", GIT_CONFIG_VALUE_0="true")
+        with tempfile.TemporaryDirectory(prefix="yonk-makerepo-test-") as d, \
+                mock.patch.dict(os.environ, env, clear=True):
+            repo = Path(d) / "src"
+            head = make_repo(repo)
+            parents = git(repo, "rev-list", "--parents", "-n1", head).stdout.split()[1:]
+        self.assertEqual(len(parents), 2)
 
 
 CORPUS = """

@@ -24,6 +24,8 @@
 //!   A test command that exits with 75 could not test, because CI is down:
 //!   nobody is blamed, and the run tries again a few times ([`outage`]). One
 //!   that exits with 78 is set up wrong, which is an error.
+//!   `--stop-after` ends a run in time for what it pushes with, such as a token
+//!   that lasts an hour ([`yonk_core::queue::time_limit`]).
 //!   Exit codes: 0 done, 2 error, 3 PRs are held because main is broken, 4 the
 //!   tests could not run.
 //!   With `--ci-changes send-back`, a PR that changes GitHub workflows or
@@ -78,6 +80,7 @@ use yonk_core::queue::record::{Record, RecordBackend};
 use yonk_core::queue::reviews::Reviews;
 use yonk_core::queue::size::{self, Sizes};
 use yonk_core::queue::slots::Slots;
+use yonk_core::queue::time_limit::TimeLimit;
 use yonk_core::queue::train::{Train, Turn};
 use yonk_core::queue::verify::{Verify, VerifyBackend};
 use yonk_core::queue::{state, Error};
@@ -270,7 +273,7 @@ pub enum QueueCmd {
         /// Stop the test command and everything it started after this many
         /// seconds; the run counts as failed [default: no limit]. With a limit,
         /// Ctrl-C stops the queue but not a test command that is running,
-        /// except with `--parallel`, where it stops them all.
+        /// except with `--parallel` or `--stop-after`, where it stops them all.
         #[arg(long, value_name = "SECS", value_parser = clap::value_parser!(u64).range(1..))]
         test_timeout: Option<u64>,
         /// Most PRs in one batch.
@@ -281,6 +284,15 @@ pub enum QueueCmd {
         /// cancelled later.
         #[arg(long, default_value_t = 100)]
         max_steps: usize,
+        /// Start no new batch once this many seconds have passed, such as when
+        /// the key to push with lasts only an hour. The batch being tested goes
+        /// on if the last full test fits in what is left: a fifth of SECS more,
+        /// so 10 minutes after 3000. With no earlier test it goes on too. Else
+        /// its tests are stopped, nobody is sent back and every PR keeps its
+        /// place. The run says how many wait and exits 0. Ctrl-C then stops the
+        /// test commands too [default: no limit].
+        #[arg(long, value_name = "SECS", value_parser = clap::value_parser!(u64).range(1..))]
+        stop_after: Option<u64>,
         /// Test up to N batches at once, each built on the one before it, so
         /// that it lands with no rebuild if that one passes; if it fails, the
         /// later runs are thrown away. The test commands run side by side on
@@ -577,6 +589,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             test_timeout,
             max_batch,
             max_steps,
+            stop_after,
             parallel,
             adaptive_batch,
             once,
@@ -591,7 +604,8 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             ref report_url,
             record,
         } => {
-            // First of all, so that no command started below inherits it.
+            let time_limit = stop_after.map(|s| Arc::new(TimeLimit::new(Duration::from_secs(s))));
+            // Before any command is started below, so that none inherits it.
             let token = std::env::var(VERIFY_TOKEN);
             std::env::remove_var(VERIFY_TOKEN);
             let verify = match verify_cmd {
@@ -637,13 +651,19 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             let test_cmd = real.inner.test_cmd.clone();
             // For the notes on what landed: the engine has `real`.
             let reader = backend(None, strict_check)?;
-            if train_mode {
+            let own_groups = train_mode || time_limit.is_some();
+            if own_groups {
                 // The test commands run in process groups of their own, which
                 // Ctrl-C doesn't reach: the queue stops them.
                 let flag = Arc::clone(&interrupted);
                 ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))
                     .context("installing the Ctrl-C handler")?;
-                real.inner.slots = Slots::new(parallel).stop_on(Arc::clone(&interrupted));
+                let slots = Slots::new(if train_mode { parallel } else { 1 });
+                real.inner.slots = slots.stop_on(Arc::clone(&interrupted));
+            }
+            if let Some(limit) = &time_limit {
+                let slots = std::mem::take(&mut real.inner.slots);
+                real.inner.slots = slots.stop_after(Arc::clone(limit));
             }
             if let Some(culprits) = CULPRITS.get() {
                 let slots = std::mem::take(&mut real.inner.slots);
@@ -716,15 +736,34 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             let (mut taken, mut first) = (0, true);
             let mut noted = Vec::new();
             let mut paused = None;
+            // With `--stop-after`: whether that ended the run, and whether a
+            // batch came to an end before.
+            let (mut out_of_time, mut finished) = (false, false);
             loop {
                 // What the last step found, before the queue is loaded again.
                 note_waiting(&git, remote, watch_only, &backend.waiting(), &mut noted);
-                let done = match &train {
-                    Some(train) => train.is_done(),
-                    None => taken >= steps,
+                let late = time_limit.as_ref().is_some_and(|limit| limit.passed());
+                let done = match &mut train {
+                    Some(train) => {
+                        if late {
+                            train.start_no_more();
+                        }
+                        train.is_done()
+                    }
+                    None => late || taken >= steps,
                 };
                 // Sending back who broke the last batch is part of its step.
                 if (done && !watch.sends_back()) || interrupted.load(Ordering::SeqCst) {
+                    out_of_time = late;
+                    // Not in time for another try: that is for the next run, and
+                    // a program that starts it must know that CI is down.
+                    if late && waiter.going_on() {
+                        watch::say(
+                            watch_only,
+                            "stopped: the time limit passed before CI was back",
+                        );
+                        gave_up = true;
+                    }
                     break;
                 }
                 taken += 1;
@@ -840,14 +879,21 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                         _
                     ))
                 );
-                if train_mode && !landed {
+                if own_groups && !landed {
                     std::thread::sleep(INTERRUPT_GRACE);
                     if interrupted.load(Ordering::SeqCst) {
                         break;
                     }
                 }
-                if let (Err(_), Some(sender)) = (&stepped, &sender) {
-                    sender.error();
+                match (&stepped, &sender) {
+                    (Err(e), _) if TimeLimit::stopped(e) => {
+                        out_of_time = true;
+                        // A trial goes on with what it had.
+                        trial = watch_only.then_some(stored);
+                        break;
+                    }
+                    (Err(_), Some(sender)) => sender.error(),
+                    _ => {}
                 }
                 let (progress, mut report) = match stepped {
                     Ok(stepped) => stepped,
@@ -879,6 +925,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     Err(e) => return Err(e.into()),
                 };
                 waiter.over();
+                finished = true;
                 let Outcome { step, flaky } = match progress {
                     Progress::Done(outcome) => outcome,
                     Progress::Held { ref main, .. } | Progress::Stopped(ref main) => {
@@ -947,7 +994,16 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     0 if step == Step::MainMoved && called_off => {
                         "a pull request changed before landing; rebuilding".into()
                     }
-                    0 => describe_step(&step),
+                    0 => match &step {
+                        Step::Split {
+                            left,
+                            right,
+                            reason,
+                        } if watch.sends_back() => format!(
+                            "batch failed ({reason}); sending back {right:?}, then testing {left:?}"
+                        ),
+                        _ => describe_step(&step),
+                    },
                     1 => "1 pull request still queued, waiting".into(),
                     n => format!("{n} pull requests still queued, waiting"),
                 });
@@ -1070,7 +1126,28 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 watch::say(watch_only, &pause::describe(&pause));
                 return Ok(ExitCode::SUCCESS);
             }
-            if out_of_steps {
+            if let (true, Some(limit)) = (out_of_time, &time_limit) {
+                let stored = match trial {
+                    Some(stored) => stored,
+                    None => state::load(&git, remote)?,
+                };
+                let held = watch.held().iter();
+                let mut later: Vec<(u64, String)> = held.cloned().collect();
+                later.extend(waiting.iter().map(|w| (w.pr, w.head.clone())));
+                let pause = stored.pause.as_ref();
+                later.extend(pause.map_or_else(Vec::new, |p| p.waiting(&stored.state)));
+                let (line, go_on) =
+                    describe_late(limit.limit(), &stored.state.entries, &later, finished);
+                if let Some(pause) = pause {
+                    watch::say(watch_only, &pause::describe(pause));
+                }
+                watch::say(watch_only, &line);
+                // Others are still to be tried: the run has not found out yet
+                // whether main holds them all up.
+                if go_on {
+                    return Ok(ExitCode::SUCCESS);
+                }
+            } else if out_of_steps {
                 // Loaded again: a PR may have been queued during the last step.
                 // Only a note: the steps are done, so never fail the run over it.
                 let left = match trial {
@@ -1563,6 +1640,44 @@ fn describe_stop(steps: usize, left: &[Entry]) -> String {
         prs.len(),
         prs.join(" ")
     )
+}
+
+/// The last line of a run that its time `limit` stopped with `left` in the
+/// queue, and whether a next run could go on at once. Those in `later` can't:
+/// they wait for an approval, a resume or another main. The Action reads how the
+/// line starts and ends.
+fn describe_late(
+    limit: Duration,
+    left: &[Entry],
+    later: &[(u64, String)],
+    finished: bool,
+) -> (String, bool) {
+    let waits = |e: &&Entry| {
+        later
+            .iter()
+            .any(|(pr, head)| *pr == e.pr && *head == e.head)
+    };
+    match (left.len(), left.iter().filter(waits).count()) {
+        (0, _) => return (describe_step(&Step::Idle), false),
+        (1, 1) => return ("1 pull request still queued, waiting".into(), false),
+        (n, later) if n == later => {
+            return (format!("{n} pull requests still queued, waiting"), false)
+        }
+        _ => {}
+    }
+    let prs: Vec<String> = left.iter().map(|e| format!("#{}", e.pr)).collect();
+    let none = if finished {
+        ""
+    } else {
+        "; no batch was finished"
+    };
+    let line = format!(
+        "stopped for the time limit of {} s; {} still queued: {}{none}",
+        limit.as_secs(),
+        prs.len(),
+        prs.join(" ")
+    );
+    (line, true)
 }
 
 #[cfg(test)]

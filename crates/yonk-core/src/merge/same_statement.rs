@@ -31,7 +31,11 @@
 //!   field or key one side has nowhere any more (`loses_name`, bead
 //!   yonk-7wgvu);
 //! - separate edits adding the same value conflict when moves or changed
-//!   delimiter counts make a shared insertion ambiguous.
+//!   delimiter counts make a shared insertion ambiguous;
+//! - a side's line that base has as another statement of the unit is a copy of
+//!   that one, and a base line that the side still has as often in its file was
+//!   moved, not edited: the other side's edit has no place in such a line
+//!   (`replaced`).
 //!
 //! One pair of edits that touch merges all the same: a TypeScript field one
 //! side makes optional (`a?: T`) and the other `readonly`, on the field
@@ -62,7 +66,13 @@ const MAX_TOKENS: usize = 400;
 
 /// Merge `texts` (base, ours, theirs) of one unit whose line merge
 /// conflicts. `Some` only when every conflict merges cleanly token by token.
-pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language) -> Option<String> {
+/// `files`: the whole versions the unit is from.
+pub(super) fn merge(
+    texts: [&str; 3],
+    opts: &line::MergeOptions,
+    lang: Language,
+    files: [&str; 3],
+) -> Option<String> {
     // Only the MVP languages, whose strings and comments the tokenizer
     // knows (Rust raw strings and lifetimes, for one, it does not).
     let known = [
@@ -156,6 +166,11 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
             (1, _) if one_statement(pt, lang) => {}
             _ => return None,
         }
+        if replaced(pb, po, texts[0], [files[0], files[1]])
+            || replaced(pb, pt, texts[0], [files[0], files[2]])
+        {
+            return None;
+        }
         let (pb, po, pt) = (pb.concat(), po.concat(), pt.concat());
         // Items both sides inserted into a list in one string (`string_list`).
         let text = merge_tokens(&pb, &po, &pt, lang, &out)
@@ -182,6 +197,26 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
         return None;
     }
     Some(out)
+}
+
+/// Whether a side put another statement where base has the line `was`, rather
+/// than edit it: its lines `now` stand in the base `unit` already (a copy of
+/// that statement, or it moved here), or its file has `was` as often as base's
+/// (it moved away). `files`: base's and the side's. Indentation doesn't count.
+fn replaced(was: &[&str], now: &[&str], unit: &str, files: [&str; 2]) -> bool {
+    let trim =
+        |lines: &[&str]| -> Vec<String> { lines.iter().map(|l| l.trim().to_owned()).collect() };
+    let (was, now) = (trim(was), trim(now));
+    // A line of brackets alone is no statement.
+    let code = |lines: &[String]| lines.concat().contains(char::is_alphanumeric);
+    if was == now || !code(&was) {
+        return false;
+    }
+    let count = |text: &str, run: &[String]| {
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        lines.windows(run.len()).filter(|w| *w == run).count()
+    };
+    (code(&now) && count(unit, &now) > 0) || count(files[1], &was) >= count(files[0], &was)
 }
 
 /// The line `base` of a TypeScript field that one side only made optional
@@ -1099,7 +1134,8 @@ mod tests {
     use super::*;
 
     fn run(lang: Language, b: &str, o: &str, t: &str) -> Option<String> {
-        merge([b, o, t], &line::MergeOptions::default(), lang)
+        let texts = [b, o, t];
+        merge(texts, &line::MergeOptions::default(), lang, texts)
     }
 
     #[test]

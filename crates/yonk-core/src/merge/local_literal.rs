@@ -229,9 +229,10 @@ mod ecma {
     /// The key an entry sets, in any spelling: `k`, `'k'` and `["k"]` are one.
     /// A computed key whose value isn't known, such as `[k]`, is one with the
     /// other spellings of that code, as in a class: `[k()]` twice counts too,
-    /// though it may give two keys. `None` for a spread, for any other key that
-    /// isn't surely known, and for `__proto__` out of brackets, which may set
-    /// the prototype instead.
+    /// though it may give two keys. `__proto__: a` sets the prototype, unlike
+    /// a method, a shorthand or a computed key of that name: two of it in one
+    /// literal are a syntax error, one beside such a property is not. `None`
+    /// for a spread and for any other key that isn't surely known.
     fn key<'a>(entry: Node, src: &'a str) -> Option<EntryKey<'a>> {
         let key = match entry.kind() {
             "pair" => entry.child_by_field_name("key")?,
@@ -245,7 +246,10 @@ mod ecma {
         }
         let computed = key.kind() == "computed_property_name";
         match known_name(key, src) {
-            Some(name) => (computed || name != "__proto__").then_some(("", name)),
+            Some(name) if name == "__proto__" && entry.kind() == "pair" && !computed => {
+                Some(("prototype", name))
+            }
+            Some(name) => Some(("", name)),
             None => computed.then(|| ("computed", canonical_name(key, src))),
         }
     }
@@ -341,9 +345,18 @@ mod tests {
             ("[n]: 1, m: { [n]: 2 }", false),
             ("...n, ...n", false),
             ("n: 1, m: { n: 2 }", false),
-            ("__proto__: a, __proto__: b", false),
+            ("__proto__: a, __proto__: b", true),
+            ("__proto__: a, '__proto__': b", true),
+            ("\"__proto__\": a, \\u005f_proto__: b", true),
             ("['__proto__']: a, ['__proto__']: b", true),
             ("__proto__: a, ['__proto__']: b", false),
+            ("__proto__: a, __proto__() {}", false),
+            ("'__proto__': a, __proto__", false),
+            ("__proto__: a, get __proto__() { return 1 }", false),
+            ("__proto__, ['__proto__']: b", true),
+            ("__proto__() {}, '__proto__'() {}", true),
+            ("get __proto__() { return 1 }, set __proto__(v) {}", false),
+            ("__proto__: a, m: { __proto__: b }", false),
             ("0x1: 1, 0x1: 2", true),
             ("0x1: 1, 1: 2", true),
             ("['n']: 1, n: 2", true),
@@ -375,7 +388,7 @@ mod tests {
 
     const ECMA: [Language; 3] = [TS, Language::Tsx, Language::JavaScript];
 
-    /// No text here has a `{` or a `<`: a map must be read without them.
+    /// Most texts here have no `{` or `<`: a map must be read without them.
     #[test]
     fn map_keys() {
         let cases = [
@@ -387,9 +400,50 @@ mod tests {
             ("['n'], ['n', 2]", true),
             ("[1, 1], ['1', 2]", false),
             ("['n', 1], ['p', 1]", false),
-            ("[n, 1], [n, 2]", false),
-            ("[`n`, 1], [`n`, 2]", false),
-            ("[-1, 1], [-1, 2]", false),
+            ("[n, 1], [n, 2]", true),
+            ("[n, 1], [ (n) /* c */, 2]", true),
+            ("[A.b, 1], [A['b'], 2]", true),
+            ("[k(1, 2), 1], [k(1,2), 2]", true),
+            ("[n, 1], [p, 2]", false),
+            ("[n, 1], ['n', 2]", false),
+            ("[A.b, 1], ['A.b', 2]", false),
+            ("[n, 1], [p, new Map([[n, 2]])]", false),
+            // Each is a key of its own.
+            ("[{}, 1], [{}, 2]", false),
+            ("[({}), 1], [({}), 2]", false),
+            ("[[], 1], [[], 2]", false),
+            ("[() => 0, 1], [() => 0, 2]", false),
+            ("[function () {}, 1], [function () {}, 2]", false),
+            ("[function* () {}, 1], [function* () {}, 2]", false),
+            ("[class {}, 1], [class {}, 2]", false),
+            ("[new K(), 1], [new K(), 2]", false),
+            ("[/n/, 1], [/n/, 2]", false),
+            ("[i++, 1], [i++, 2]", false),
+            ("[i += 1, 1], [i += 1, 2]", false),
+            ("[...n, 1], [...n, 2]", false),
+            ("[`n`, 1], ['n', 2]", true),
+            ("['\\x6e', 1], [(\"n\"), 2]", true),
+            ("[-1, 1], [-0x1, 2]", true),
+            ("[-0, 1], [0, 2]", true),
+            ("[1_0n, 1], [0xAn, 2]", true),
+            ("[null, 1], [(null), 2]", true),
+            // Not surely known, but written the same way.
+            ("['\\ud800', 1], ['\\ud800', 2]", true),
+            ("[010, 1], [010, 2]", true),
+            ("[-1e21, 1], [-1e21, 2]", true),
+            ("[1e21, 1], [1E2_1, 2]", true),
+            ("[1e-7, 1], [0.0000001, 2]", true),
+            ("[1e21, 1], [1e22, 2]", false),
+            ("[010, 1], [10, 2]", false),
+            ("[`${n}`, 1], [`${n}`, 2]", true),
+            ("[f`n`, 1], [f`n`, 2]", true),
+            ("[-n, 1], [-n, 2]", true),
+            ("[-'1', 1], ['-1', 2]", false),
+            ("[1, 1], [1n, 2]", false),
+            ("[-1, 1], [-1n, 2]", false),
+            ("[-1, 1], ['-1', 2]", false),
+            ("[null, 1], ['null', 2]", false),
+            ("[`1`, 1], [0x1, 2]", false),
             ("[, 'n'], [, 'n']", false),
             ("[], []", false),
             ("...['n', 1], ...['n', 2]", false),

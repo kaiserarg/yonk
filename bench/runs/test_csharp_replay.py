@@ -1,4 +1,4 @@
-"""Tests for 20261231T030000Z-csharp-replay/: its script's rules, and its saved
+"""Tests for the *-csharp-replay/ runs: the script's rules, and the saved
 results against bench/csharp.toml and each other."""
 
 import collections
@@ -10,13 +10,14 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN = os.path.join(HERE, "20261231T030000Z-csharp-replay")
+AGAIN = os.path.join(HERE, "20270101T021500Z-csharp-replay")
 spec = importlib.util.spec_from_file_location("csharp_replay", os.path.join(RUN, "replay.py"))
 replay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(replay)
 
 
-def table(name):
-    with open(os.path.join(RUN, name), encoding="utf-8", newline="") as f:
+def table(name, run=RUN):
+    with open(os.path.join(run, name), encoding="utf-8", newline="") as f:
         return list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
 
 
@@ -43,10 +44,12 @@ class Rules(unittest.TestCase):
 
 
 class Saved(unittest.TestCase):
+    run_dir = RUN
+
     def setUp(self):
         with open(os.path.join(HERE, "..", "csharp.toml"), "rb") as f:
             self.merges = tomllib.load(f)["merge"]
-        self.files = table("files.tsv")
+        self.files = table("files.tsv", self.run_dir)
 
     def test_every_listed_merge_was_replayed(self):
         listed = {(m["repo"], m["merge"][:12]) for m in self.merges}
@@ -62,7 +65,7 @@ class Saved(unittest.TestCase):
     def test_every_file_to_read_was_read(self):
         key = lambda r: (r["repo"], r["merge"], r["path"], r["kind"])
         want = {key(f) for f in self.files if f["kind"] in ("removed", "clean-diff")}
-        read = table("read.tsv")
+        read = table("read.tsv", self.run_dir)
         self.assertEqual({key(r) for r in read}, want)
         self.assertEqual(len(read), len(want))
         self.assertEqual({r["verdict"] for r in read}, {"right", "wrong"})
@@ -74,7 +77,7 @@ class Saved(unittest.TestCase):
         with open(os.path.join(RUN, "README.md"), encoding="utf-8") as f:
             text = f.read()
         kinds = collections.Counter(f["kind"] for f in self.files)
-        verdicts = collections.Counter(r["verdict"] for r in table("read.tsv"))
+        verdicts = collections.Counter(r["verdict"] for r in table("read.tsv", self.run_dir))
         for label, n in [("Merges", len(self.merges)), ("Files both sides changed", len(self.files)),
                          ("Conflicts with git", kinds["removed"] + kinds["both"]),
                          ("of which Yonk merges clean", kinds["removed"]),
@@ -82,6 +85,34 @@ class Saved(unittest.TestCase):
                          ("Yonk conflicts, git doesn't", kinds["added"]),
                          ("Read by hand", sum(verdicts.values())), ("of which wrong", verdicts["wrong"])]:
             self.assertIn(f"| {label} | {n} |", text)
+
+
+class SavedAgain(Saved):
+    run_dir = AGAIN
+
+    def test_the_readme_has_the_counts(self):
+        with open(os.path.join(AGAIN, "README.md"), encoding="utf-8") as f:
+            text = f.read()
+        kinds = collections.Counter(f["kind"] for f in self.files)
+        verdicts = collections.Counter(r["verdict"] for r in table("read.tsv", AGAIN))
+        for label, n in [("Merges", len(self.merges)), ("Files both sides changed", len(self.files)),
+                         ("Conflicts with git", kinds["removed"] + kinds["both"]),
+                         ("of which Yonk merges clean", kinds["removed"]),
+                         ("Clean with both, other text", kinds["clean-diff"]),
+                         ("Yonk conflicts, git doesn't", kinds["added"]),
+                         ("Clean merges with a verdict", sum(verdicts.values())), ("of which wrong", verdicts["wrong"])]:
+            self.assertRegex(text, rf"(?m)^\| {label} \| \d+ \| {n} \|$")
+
+    def test_every_changed_result_was_read(self):
+        key = lambda r: (r["repo"], r["merge"], r["path"])
+        result = lambda r: (r["kind"], r["yonk"], r["yonk_as_committed"])
+        before = {key(r): r for r in table("files.tsv")}
+        want = {(*key(r), before[key(r)]["kind"], r["kind"]) for r in self.files if result(r) != result(before[key(r)])}
+        changed = table("changed.tsv", AGAIN)
+        self.assertEqual({(*key(r), r["was"], r["now"]) for r in changed}, want)
+        self.assertEqual(len(changed), len(want))
+        for r in changed:
+            self.assertTrue(r["verdict"] and r["note"], r)
 
 
 if __name__ == "__main__":

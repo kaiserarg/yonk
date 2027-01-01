@@ -1,7 +1,7 @@
 //! yonk-gsw: the YonkBench harness self-tests (bench/yonkbench) must run in
 //! scripts/verify.sh and in CI. Guards `.github/workflows/yonkbench.yml` so it
 //! keeps building yonk, installing the task toolchains, running the tests,
-//! failing on skips and triggering on main, and guards that scripts/verify.sh runs them.
+//! failing on skips and running every night, and guards that scripts/verify.sh runs them.
 
 #[path = "../src/test_support.rs"]
 mod test_support;
@@ -16,9 +16,8 @@ fn yonkbench_workflow_runs_the_self_tests() {
     let wf = read(".github/workflows/yonkbench.yml");
     for needle in [
         "name: yonkbench",
-        "branches: [main]",
+        "- cron: ",
         "\"bench/yonkbench/**\"",
-        "\"crates/**\"",
         "\".github/workflows/yonkbench.yml\"",
         "cargo build --locked -p yonk",
         "YONK_BIN: ${{ github.workspace }}/target/debug/yonk",

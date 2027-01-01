@@ -194,3 +194,41 @@ fn explain_lists_bump() {
     assert_eq!(bumps[0]["ours"], "^4.18.2");
     assert_eq!(bumps[0]["theirs"], "^4.21.0 (higher, taken)");
 }
+
+/// `yonk merge` of a `setup.py` both sides bumped: it says that it took a
+/// version only when the file holds it (bug-setup-version-bump-conflicts).
+#[test]
+fn setup_py_says_what_it_took() {
+    let setup = |v: &str| format!("setup(\n    name='F',\n    version='{v}',\n    url='x',\n)\n");
+    let file = |v: &str, rest: &str| format!("{}\n\ndef f0():\n    g0()\n\n\n{rest}", setup(v));
+    let report = "yonk: setup.py: took higher version (0.11 vs 0.10.1)";
+    let rows = [
+        ("clean", [setup("0.10"), setup("0.11"), setup("0.10.1")], 1),
+        // Both sides rewrote `y0()`, so the line merge of the file stands.
+        (
+            "conflict",
+            [
+                file("0.10", "y0()\n"),
+                file("0.11", "def f1():\n    g1()\n\n\ny0(1)\n"),
+                file("0.10.1", "def f2():\n    g2()\n\n\ny0(2)\n"),
+            ],
+            0,
+        ),
+    ];
+    for (name, versions, said) in rows {
+        let dir = std::env::temp_dir().join(format!("yonk-setup-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempRepo(dir);
+        for (file, text) in ["base", "ours", "theirs"].iter().zip(&versions) {
+            std::fs::write(dir.0.join(file), text).unwrap();
+        }
+        let out = yonk(&dir.0, &["merge", "base", "ours", "theirs", "setup.py"]);
+        let all = text(&out);
+        assert_eq!(out.status.success(), said == 1, "{name}: {all}");
+        assert_eq!(all.matches(report).count(), said, "{name}: {all}");
+        assert_eq!(all.matches("took higher").count(), said, "{name}: {all}");
+        let merged = std::fs::read_to_string(dir.0.join("ours")).unwrap();
+        assert_eq!(merged.contains("<<<<<<<"), said == 0, "{name}: {merged}");
+    }
+}

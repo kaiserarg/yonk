@@ -59,3 +59,49 @@ fn an_edit_in_a_class_whose_line_is_gone_stays_a_conflict() {
         assert!(matches!(got.outcome, MergeOutcome::Conflict { .. }), "{got:?}");
     }
 }
+
+/// Ours deletes an `if` line but not what follows its block, so the grammar
+/// ends the method at the deeper line and gives the next one to the class.
+/// The line theirs deleted there must not come back.
+#[test]
+fn a_line_after_a_deleted_if_stays_deleted() {
+    let base = "class Cache:\n    def put(self, key, value):\n        if not key:\n            \
+                raise ValueError('e')\n        self.data[key] = value\n";
+    let ours = base.replace("        if not key:\n", "");
+    let theirs = base
+        .replace("Cache", "CacheTheirs")
+        .replace("        self.data[key] = value\n", "");
+    let want = "class CacheTheirs:\n    def put(self, key, value):\n            \
+                raise ValueError('e')\n";
+    for (a, b) in [(&ours, &theirs), (&theirs, &ours)] {
+        let got = merge_files(Path::new("c.py"), base, a, b, &MergeOptions::default()).unwrap();
+        assert_eq!(got, MergeOutcome::Clean(want.to_owned()));
+    }
+}
+
+/// One side deletes a `class` line, which leaves its body indented at the top
+/// of the file, and the other adds a function above: the same answer whichever
+/// side is ours, and a method the other side deletes doesn't come back.
+#[test]
+fn a_body_without_its_class_line_merges_the_same_both_ways() {
+    let base = "class Block:\n    end: int  # comment\n\n    def size(self):\n        \
+                return self.end\n\n    def last(self):\n        return 1\n\n\ndef f():\n    return 2\n";
+    let no_class = base.replace("class Block:\n", "");
+    let size = "    def size(self):\n        return self.end\n\n";
+    let sides = [
+        format!("def added():\n    return 1\n\n{base}"),
+        base.replace(size, ""),
+    ];
+    for side in &sides {
+        let [one, other] = [(side, &no_class), (&no_class, side)].map(|(a, b)| {
+            merge_files(Path::new("b.py"), base, a, b, &MergeOptions::default()).unwrap()
+        });
+        let clean = |m: &MergeOutcome| matches!(m, MergeOutcome::Clean(_));
+        assert_eq!(clean(&one), clean(&other), "{one:?}\n{other:?}");
+        for got in [one, other] {
+            if let MergeOutcome::Clean(text) = got {
+                assert_eq!(text.contains(size), side.contains(size), "{text}");
+            }
+        }
+    }
+}

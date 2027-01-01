@@ -1,7 +1,8 @@
 //! One computed member name spelled in two ways: `[KEY]`, `[ KEY ]`, `[(KEY)]`,
 //! `[KEY /* c */]` and `[KEY!]` are one name, and so are `['k']`, `["k"]` and
 //! `` [`k`] ``, `[A.b]` and `[A['b']]`, `[A[0]]`, `[A[0n]]` and `[A['0']]`, and
-//! `[A[null]]` and `[A.null]`, and `[0n]` and `['0']`, so two members of it can't both stay.
+//! `[A[null]]` and `[A.null]`, and `[0n]` and `['0']`, and `` [`a${b}`] `` and
+//! `` [`a${ b }`] ``, so two members of it can't both stay.
 
 use std::path::Path;
 use yonk_core::merge::merge_files;
@@ -83,6 +84,12 @@ const SPELLINGS: &[(&str, &str)] = &[
     ("[A[null]]", "[A['null']]"),
     ("[A[true]]", "[A.true]"),
     ("[A[undefined]]", "[A.undefined]"),
+    ("[A[1e21]]", "[A['1e+21']]"),
+    ("[`a${b}`]", "[`a${ b }`]"),
+    ("[`a ${b} c ${A.d}`]", "[`a ${ b /* c */ } c ${A['d']}`]"),
+    ("[`${`a ${b}`}`]", "[`${ `a ${(b)}` }`]"),
+    ("[f(`a${b}`)]", "[f( `a${ b }` )]"),
+    ("[f`a${b}`]", "[f`a${ b }`]"),
 ];
 
 /// A number, a bigint, `null`, `undefined`, `true` and `false` name the member
@@ -103,7 +110,16 @@ const LITERALS: &[(&str, &str)] = &[
     ("[- /* c */ (1)]", "'-1'"),
     ("[-0]", "[0]"),
     ("[+1]", "['1']"),
+    ("[1e21]", "['1e+21']"),
+    ("[1e21]", "[10e20]"),
+    ("[1e-7]", "['1e-7']"),
+    ("[-1.5e300]", "['-1.5e+300']"),
+    // No float is 2^53 + 1.
+    ("[9007199254740993]", "['9007199254740992']"),
     // Not computed.
+    ("1e21", "'1e+21'"),
+    ("1e21", "1_000_000_000_000_000_000_000"),
+    ("0x20000000000000", "'9007199254740992'"),
     ("0n", "'0'"),
     ("0n", "0"),
 ];
@@ -217,6 +233,10 @@ fn two_names_still_merge() {
             // `+1n` throws, and `~1` and `!1` are not read.
             ("[+1n]", "['1']"),
             ("[~1]", "['1']"),
+            ("[1e21]", "['1e21']"),
+            ("[1e21]", "[1e22]"),
+            ("[`a${b}`]", "[`a ${b}`]"),
+            ("[`a${b}`]", "[`a${c}`]"),
         ] {
             // A type with `[A.b]` is one unit.
             if one.contains('.') && !shell.1.starts_with("class") {
@@ -228,6 +248,85 @@ fn two_names_still_merge() {
             for r in both_orders(path, &base, &ours, &list(shell, &other, "")) {
                 let want = list(shell, &other, &one);
                 assert_eq!(r, MergeOutcome::Clean(want), "{path} {one}{other}");
+            }
+        }
+    }
+}
+
+/// What both sides do to a type below the line `constant`: one adds `[K]`,
+/// the other `name`.
+fn added_below(shell: &Shell, constant: &str, name: &str) -> Vec<(MergeOutcome, String)> {
+    let (path, _, _, [end, other_end]) = shell;
+    let file = |first: &str, last: &str| format!("{constant}\n\n{}", list(shell, first, last));
+    let key = format!("  [K]{end}\n");
+    let other = format!("  {name}{other_end}\n");
+    let base = file("", "");
+    [(&key, &other), (&other, &key)]
+        .into_iter()
+        .flat_map(|(first, last)| {
+            let both = file(first, last);
+            both_orders(path, &base, &file(first, ""), &file("", last)).map(|r| (r, both.clone()))
+        })
+        .collect()
+}
+
+#[test]
+fn a_constant_and_the_literal_it_holds_conflict() {
+    let mut wrong = Vec::new();
+    // Two signatures of a method can be overloads.
+    for shell in SHELLS.iter().filter(|s| s.0 != "a.tsx") {
+        for (constant, name) in [
+            ("const K = 'k';", "['k']"),
+            ("const K = 1;", "['1']"),
+            ("const K = -1;", "['-1']"),
+            ("const K = -1;", "[-1]"),
+            ("const K = - 0x1;", "'-1'"),
+            ("const K = +1;", "['1']"),
+            ("const K = -0;", "['0']"),
+            ("const K = -1n;", "['-1']"),
+            ("const K = null;", "['null']"),
+            ("const K = null;", "null"),
+            ("const K = undefined;", "['undefined']"),
+            ("const K = true;", "['true']"),
+            ("const K = false;", "['false']"),
+            ("const K = `k`;", "['k']"),
+            ("const K = `k`;", "k"),
+            ("export const K = -1;", "['-1']"),
+            ("const J = 2, K = null;", "['null']"),
+            ("const K = `k` as const;", "['k']"),
+            ("const K = -1 as const;", "['-1']"),
+        ] {
+            if shell.0 == "a.js" && constant.contains(" as ") {
+                continue;
+            }
+            for (r, both) in added_below(shell, constant, name) {
+                if !matches!(r, MergeOutcome::Conflict { .. }) {
+                    wrong.push(both);
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_constant_and_another_name_still_merge() {
+    for shell in &SHELLS[..7] {
+        for (constant, name) in [
+            ("const K = -1;", "['1']"),
+            ("const K = -0;", "['-0']"),
+            ("const K = null;", "['undefined']"),
+            ("const K = true;", "['false']"),
+            ("const K = `k`;", "['j']"),
+            // Not known: what it holds, or which `K` it is.
+            ("const K = `${k}`;", "['${k}']"),
+            ("const K = -k;", "['-k']"),
+            ("const K = !1;", "['false']"),
+            ("let K = -1;", "['-1']"),
+            ("const K = null;\nfunction g(K) {}", "['null']"),
+        ] {
+            for (r, both) in added_below(shell, constant, name) {
+                assert_eq!(r, MergeOutcome::Clean(both), "{} {constant} {name}", shell.0);
             }
         }
     }
@@ -340,6 +439,23 @@ fn one_key_added_to_an_object_in_two_spellings_conflicts() {
     }
 }
 
+/// `__proto__: a` sets the prototype, and JavaScript can't load a file with
+/// two of them in one literal.
+#[test]
+fn two_prototypes_added_to_an_object_conflict() {
+    let spellings = ["__proto__", "'__proto__'", "\"__proto__\"", "'\\x5f_proto__'"];
+    for one in spellings {
+        for other in spellings {
+            in_objects(OBJECTS, &format!("{one}: x"), &format!("{other}: y"), true);
+        }
+        // A method, a shorthand or a computed key is a property of that name.
+        let in_calls = &OBJECTS[3..];
+        for property in ["__proto__() {}", "__proto__", "['__proto__']: 1"] {
+            in_objects(in_calls, &format!("{one}: x"), property, false);
+        }
+    }
+}
+
 #[test]
 fn two_keys_added_to_an_object_still_merge() {
     for (one, other) in [
@@ -353,6 +469,9 @@ fn two_keys_added_to_an_object_still_merge() {
         ("[null]", "'undefined'"),
         ("1n", "'1n'"),
         ("['__proto__']", "__proto__"),
+        ("1e21", "'1e21'"),
+        ("1e20", "1e21"),
+        ("[`a${b}`]", "[`a${b} `]"),
     ] {
         in_objects(OBJECTS, &format!("{one}: 1"), &format!("{other}: 2"), false);
     }

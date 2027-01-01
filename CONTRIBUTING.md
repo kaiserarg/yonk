@@ -20,8 +20,9 @@ cargo test -p yonk-core       # core library tests only
 cargo run -p yonk -- --help   # the CLI
 ```
 
-`scripts/verify.sh` is exactly what CI runs (`.github/workflows/ci.yml`). A pull
-request is only merged when it passes.
+`scripts/verify.sh` runs what CI runs on a pull request (`.github/workflows/ci.yml`),
+and one is only merged when it passes. While you work, `bash scripts/ci/fast-gate.sh`
+runs only the tests that belong to the files you changed.
 
 ### Minimum supported Rust version (MSRV)
 

@@ -260,7 +260,7 @@ pub(crate) fn loose_lines<'a>(entities: &[Entity], src: &'a str) -> HashMap<Loos
 }
 
 /// Whether a trimmed line holds nothing but closers (`}`, `})`, `];`).
-fn closer_only(line: &str) -> bool {
+pub(crate) fn closer_only(line: &str) -> bool {
     line.bytes().all(|b| b"{}()[];,".contains(&b))
 }
 
@@ -342,6 +342,27 @@ pub(crate) fn loose_line_rewritten(loose: [&HashMap<LooseLine<'_>, i64>; 3]) -> 
         one_added |= o != t && o.max(t) > b;
     }
     both_removed && one_added
+}
+
+/// Count the lines of `new` in `loose` in place of those of `old`, one unit's
+/// text. `false`, with `loose` in no certain state, when a line to take out is
+/// not loose code: then the unit changed in a definition too.
+pub(crate) fn replace_loose<'a>(
+    loose: &mut HashMap<LooseLine<'a>, i64>,
+    old: &'a str,
+    new: &'a str,
+) -> bool {
+    let mut delta: HashMap<&str, i64> = HashMap::new();
+    for (text, n) in [(old, -1), (new, 1)] {
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            *delta.entry(line).or_insert(0) += n;
+        }
+    }
+    delta.into_iter().filter(|(_, n)| *n != 0).all(|(line, n)| {
+        let count = loose.entry((String::new(), line)).or_insert(0);
+        *count += n;
+        *count >= 0
+    })
 }
 
 /// Whether `merged` holds each line of base's loose code as often, anywhere

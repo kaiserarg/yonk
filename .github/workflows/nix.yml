@@ -1,8 +1,8 @@
 name: Nix
 
 # Builds the flake (flake.nix) and runs the packaged CLI, so
-# `nix run github:kaiserarg/yonk` keeps working. Runs on PRs and pushes that
-# touch the flake or anything that changes the build (sources, Cargo files).
+# `nix run github:kaiserarg/yonk` keeps working. Runs every night, and on PRs
+# that touch the flake.
 
 on:
   pull_request:
@@ -12,15 +12,8 @@ on:
       - flake.nix
       - flake.lock
       - .github/workflows/nix.yml
-  push:
-    branches: [main]
-    paths:
-      - flake.nix
-      - flake.lock
-      - Cargo.toml
-      - Cargo.lock
-      - crates/**
-      - .github/workflows/nix.yml
+  schedule:
+    - cron: "23 6 * * *"
   workflow_dispatch:
 
 permissions:

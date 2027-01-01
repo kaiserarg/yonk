@@ -4,8 +4,8 @@
 # CI (ci.yml) runs that test on a fixed seed set, so a PR only goes red for
 # what it broke. This workflow is the non-blocking random half: it never
 # runs on pull requests or agent branches (the Swarm merge workflow requires
-# every check run on a PR's head commit to be green), only after a push to
-# main, nightly, and by hand. A failure names its seed:
+# every check run on a PR's head commit to be green), only nightly
+# and by hand. A failure names its seed:
 #
 #   PROPTEST_RNG_SEED=<seed> cargo test -p yonk-core --lib never_worse_than_git
 #
@@ -14,11 +14,6 @@
 name: Proptest (random seeds)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "crates/yonk-core/**"
-      - ".github/workflows/proptest-random.yml"
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:

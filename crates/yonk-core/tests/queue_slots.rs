@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use yonk_core::queue::engine::{
@@ -11,6 +12,7 @@ use yonk_core::queue::engine::{
 use yonk_core::queue::git::{Git, GitBackend, Method, QuickBackend};
 use yonk_core::queue::size::Sizes;
 use yonk_core::queue::slots::Slots;
+use yonk_core::queue::time_limit::TimeLimit;
 use yonk_core::queue::train::{Train, Turn};
 
 #[path = "../src/test_support.rs"]
@@ -225,6 +227,42 @@ fn a_run_past_its_time_limit_is_killed_with_all_it_started() {
     let pids = pids(&f, 1);
     wait_for(|| pids.iter().all(|pid| gone(pid)));
     assert_eq!(f.worktrees(), 0);
+}
+
+/// After the time limit of the run: the first test goes on, since there was none
+/// before it; the others don't fit any more. Both ways of testing.
+#[test]
+fn a_test_that_does_not_fit_in_the_time_left_has_no_verdict() {
+    for limit in [1, 2] {
+        let f = Fixture::new("slots-time-left");
+        let cmd = format!("if [ \"$YONK_QUEUE_PRS\" = 1 ]; then sleep 1; exit 0; fi\n{HANGS}");
+        let mut backend = f.backend(&cmd, limit);
+        // 0.2 s are left after it.
+        let time = Arc::new(TimeLimit::new(Duration::from_secs(1)));
+        backend.slots = Slots::new(limit).stop_after(Arc::clone(&time));
+        wait_for(|| time.passed());
+        let base = f.main_tip();
+        let mut test = |pr: u64| {
+            let file = format!("{pr}.txt");
+            let head = f.commit(&base, &file);
+            let batch = entry(pr, &head, &file);
+            if limit == 1 {
+                return backend.test_report(&base, &head, &[&batch], None);
+            }
+            let ticket = backend.start_test(&base, &head, &[&batch], None).unwrap();
+            let (ended, tested) = backend.next_result().unwrap();
+            assert_eq!(ended, ticket);
+            tested
+        };
+        assert_eq!(test(1).unwrap().0, Verdict::Pass);
+        let stopped = test(2).unwrap_err();
+        assert!(TimeLimit::stopped(&stopped), "{stopped}");
+        // It was stopped before or after it wrote its notes.
+        if let Ok(pids) = std::fs::read_to_string(f.out.join("pids-2")) {
+            wait_for(|| pids.split_whitespace().all(gone));
+        }
+        assert_eq!(f.worktrees(), 0);
+    }
 }
 
 #[test]

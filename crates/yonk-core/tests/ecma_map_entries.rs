@@ -118,6 +118,7 @@ fn string_and_number_keys_are_compared() {
             ("['', 1]", "['', 9]"),
             ("['__proto__', 1]", "['__proto__', 9]"),
             ("['n', 1]", "[/* c */ 'n', 9]"),
+            ("[`n`, 1]", "[`n`, 9]"),
         ] {
             let ours = fill(shell, first, "");
             let theirs = fill(shell, "", last);
@@ -127,14 +128,80 @@ fn string_and_number_keys_are_compared() {
 }
 
 #[test]
+fn one_key_in_two_spellings_conflicts() {
+    for shell in [TOP, FUNCTION] {
+        let base = fill(shell, "", "");
+        for (first, last) in [
+            ("['n', 1]", "[`n`, 9]"),
+            ("['n', 1]", "['\\x6e', 9]"),
+            ("[\"it's\", 1]", "['it\\'s', 9]"),
+            ("['n', 1]", "[('n'), 9]"),
+            ("[1, 1]", "[0x1, 9]"),
+            ("[1, 1]", "[1.0, 9]"),
+            ("[1000, 1]", "[1_000, 9]"),
+            ("[0, 1]", "[-0, 9]"),
+            ("[-1, 1]", "[-0x1, 9]"),
+            ("[10n, 1]", "[0xAn, 9]"),
+            ("[-1n, 1]", "[-(1n), 9]"),
+        ] {
+            let ours = fill(shell, first, "");
+            let theirs = fill(shell, "", last);
+            assert_conflict(first, BOTH, [&base, &ours, &theirs], &[first, last]);
+        }
+        let ours = fill(shell, "['n', 1]", "");
+        let theirs = fill(shell, "", "['n' as const, 9]");
+        let holds = ["['n', 1]", "['n' as const, 9]"];
+        assert_conflict("as const", TS, [&base, &ours, &theirs], &holds);
+    }
+}
+
+#[test]
+fn one_key_that_is_an_expression_conflicts() {
+    for shell in [TOP, FUNCTION] {
+        let base = fill(shell, "", "");
+        for (first, last) in [
+            ("[n, 1]", "[n, 9]"),
+            ("[n, 1]", "[ (n) /* c */, 9]"),
+            ("[A.b, 1]", "[A['b'], 9]"),
+            ("[`${n}`, 1]", "[`${n}`, 9]"),
+            ("[n(), 1]", "[n(), 9]"),
+        ] {
+            let ours = fill(shell, first, "");
+            let theirs = fill(shell, "", last);
+            assert_conflict(first, BOTH, [&base, &ours, &theirs], &[first, last]);
+        }
+        let ours = fill(shell, "[n, 1]", "");
+        let theirs = fill(shell, "", "[n as K, 9]");
+        assert_conflict("as K", TS, [&base, &ours, &theirs], &["[n, 1]", "[n as K, 9]"]);
+    }
+}
+
+#[test]
 fn other_keys_are_not_one_key() {
     for shell in [TOP, FUNCTION] {
         let base = fill(shell, "", "");
         for (first, last) in [
             ("[1, 1]", "['1', 9]"),
-            ("[n, 1]", "[n, 9]"),
-            ("[`n`, 1]", "[`n`, 9]"),
+            ("[n, 1]", "[p, 9]"),
+            ("[A.b, 1]", "[A.c, 9]"),
+            ("[`${n}`, 1]", "[`${p}`, 9]"),
+            // Two objects are two keys, and so are two values of a counter.
+            ("[{}, 1]", "[{}, 9]"),
+            ("[new K(), 1]", "[new K(), 9]"),
+            ("[() => 0, 1]", "[() => 0, 9]"),
+            ("[id++, 1]", "[id++, 9]"),
+            ("[...n, 1]", "[...n, 9]"),
             ("[, 'n', 1]", "[, 'n', 9]"),
+            ("[0x1, 1]", "[`1`, 9]"),
+            ("[1n, 1]", "[1, 9]"),
+            ("[-1n, 1]", "[-1, 9]"),
+            ("[1n, 1]", "['1', 9]"),
+            ("[-1, 1]", "['-1', 9]"),
+            ("[-1, 1]", "[1, 9]"),
+            ("[null, 1]", "['null', 9]"),
+            ("['n', 1]", "[n, 9]"),
+            ("[`N`, 1]", "['n', 9]"),
+            ("['\\\\x6e', 1]", "['n', 9]"),
         ] {
             let ours = fill(shell, first, "");
             let theirs = fill(shell, "", last);

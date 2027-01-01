@@ -2,19 +2,21 @@
 //! [`local_literal`](super) (bead yonk-8n4tp): of two entries with one key the
 //! map silently keeps the last value.
 //!
-//! Only an array literal passed straight to `new Map` is read, and only keys
-//! that are string or number literals. Unlike in an object, `1` and `'1'` are
-//! two keys, and `''` and `'__proto__'` are ordinary ones. Keys are compared
-//! as written, so two spellings of one value (`1` and `1.0`, `'\x6e'` and
-//! `'n'`) are not seen as one key. A pair that isn't a bare array, such as
-//! `['n', 1] as const`, is not read.
+//! Only an array literal passed straight to `new Map` is read. A key that is a
+//! literal counts in any spelling: `'n'`, `` `n` `` and `'\x6e'` are one key,
+//! and so are `1` and `0x1` ([`literal_key`]). Unlike in an object, `1` and
+//! `'1'` are two keys, and `''` and `'__proto__'` are ordinary ones. Any other
+//! key, such as `KEY` or `A.b`, is one with the other spellings of that code
+//! ([`expression_key`]), as `[KEY]` is in an object: `k()` twice counts too,
+//! though it may give two keys, but `{}` twice is surely two. A pair that isn't
+//! a bare array, such as `['n', 1] as const`, is not read.
 
-use super::{value, Entry};
-use crate::parse::named_children;
+use super::{Entry, EntryKey, Role};
+use crate::parse::{expression_key, literal_key, named_children};
 use tree_sitter::Node;
 
-/// The entries of `node` with a literal key, or `None` if it is no
-/// `new Map([...])`. Their sorts differ from those of an object's keys, so a
+/// The entries of `node` whose key can be compared, or `None` if it is no
+/// `new Map([...])`. Their sorts differ from that of an object's keys, so a
 /// repeat in one never explains a repeat in the other.
 pub(super) fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
     if node.kind() != "new_expression" {
@@ -29,9 +31,13 @@ pub(super) fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
     Some(
         pairs
             .filter(|n| n.kind() == "array")
-            .filter_map(|pair| entry(first(pair)?, src))
+            .filter_map(|pair| Some((key(first(pair)?, src)?, Role::Value)))
             .collect(),
     )
+}
+
+fn key<'a>(key: Node, src: &'a str) -> Option<EntryKey<'a>> {
+    literal_key(key, src).or_else(|| Some(("expression", expression_key(key, src)?)))
 }
 
 /// What follows the opening bracket of `node`, comments aside: a comma for
@@ -40,14 +46,4 @@ fn first(node: Node) -> Option<Node> {
     let mut cursor = node.walk();
     let found = node.children(&mut cursor).filter(|n| !n.is_extra()).nth(1);
     found
-}
-
-fn entry<'a>(key: Node, src: &'a str) -> Option<Entry<'a>> {
-    let text = src.get(key.byte_range())?;
-    let key = match key.kind() {
-        "string" => ("map string", text.get(1..text.len().checked_sub(1)?)?),
-        "number" => ("map number", text),
-        _ => return None,
-    };
-    Some(value(key))
 }

@@ -1264,6 +1264,7 @@
         "--test-timeout <SECS>",
         "--max-batch <MAX_BATCH>",
         "--max-steps <MAX_STEPS>",
+        "--stop-after <SECS>",
         "--parallel <N>",
         "--adaptive-batch",
         "--once",

@@ -40,7 +40,9 @@
 //!   and their keys merge key by key (the shared `keyed` core), keeping ours'
 //!   layout; an array changed on both sides merges as lines, but elements
 //!   both sides appended to a dependency array (`project.dependencies`
-//!   and friends) are unioned. It never adds a conflict git's line merge
+//!   and friends) are unioned. A key that one side moved by changing the
+//!   header above it, and that the other side deleted or moved elsewhere, is a
+//!   conflict (`toml_moved`, for the TOML lockfiles too). It never adds a conflict git's line merge
 //!   would not have, except when it restores a deleted key, moves a key into
 //!   another table, or produces invalid TOML. A key or table
 //!   defined twice (both sides added it in different places) that neither
@@ -239,6 +241,7 @@ pub mod precommit;
 mod prisma_fields;
 pub mod toml;
 pub mod toml_lock;
+mod toml_moved;
 pub mod xml_deps;
 pub mod yaml;
 // Entries both sides added side by side in plain YAML.

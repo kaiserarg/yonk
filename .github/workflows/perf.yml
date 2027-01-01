@@ -16,10 +16,9 @@
 # yet, the job only checks that the benches build and run. A change that
 # doesn't touch crates/yonk-core or the Cargo files passes without benching.
 #
-# Base commit: the PR base for pull_request, the previous commit for a push to
-# main, otherwise (agent branches, manual runs) the merge base with main.
-# Runner budget: it runs on main after a change lands, not on agent/** pushes;
-# the merge train already gates every batch on fmt, clippy and the full tests.
+# Base commit: the PR base for pull_request, main a day ago for main
+# itself, otherwise the merge base with main.
+# It runs on main every night, not after every change: landing.yml runs the full tests for those.
 name: Perf
 
 on:
@@ -28,13 +27,8 @@ on:
     # request waits for the tests and not for every package.
     paths:
       - ".github/workflows/perf.yml"
-  push:
-    branches: [main]
-    paths:
-      - "crates/yonk-core/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/perf.yml"
+  schedule:
+    - cron: "41 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -78,7 +72,9 @@ jobs:
             git fetch --no-tags origin main
             base=$(git merge-base HEAD origin/main)
             if [ "$base" = "$head" ]; then
-              base=$(git rev-parse HEAD^)
+              # Main itself: everything since the last nightly run.
+              base=$(git rev-list -1 --first-parent --before="24 hours ago" HEAD)
+              base=${base:-$(git rev-parse HEAD^)}
             fi
           fi
           echo "base=$base" >> "$GITHUB_OUTPUT"

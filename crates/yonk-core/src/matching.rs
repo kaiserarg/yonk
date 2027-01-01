@@ -985,7 +985,7 @@ fn normalize(body: &str, name: &str) -> String {
 /// Line-based similarity in `0.0..=1.0`: `2 * LCS / (lines_a + lines_b)`,
 /// ignoring leading/trailing whitespace and blank lines. Returns 0.0 early
 /// when the line counts alone rule out reaching `threshold`.
-fn similarity(a: &str, b: &str, threshold: f64) -> f64 {
+pub(crate) fn similarity(a: &str, b: &str, threshold: f64) -> f64 {
     if a == b {
         return 1.0;
     }

@@ -16,8 +16,16 @@
 //! that is the function's own in only one of the two versions, because a
 //! closure around it came or went. Whether a new `return` would happen to fit
 //! is not judged.
+//!
+//! An import block has no signature. Its unit is called `import`, a word that
+//! is in each of its statements, so the line taken for one is whichever
+//! statement comes first in that version. When a side deleted the first
+//! statement, its heads and bodies no longer hold the same statements, and the
+//! two merges can each keep a line that a side deleted. So for imports the
+//! result must also hold every line as often as the two sides' edits add up to
+//! (see [`edits_kept`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use tree_sitter::{Node, Point};
@@ -78,7 +86,27 @@ pub(super) fn merge(
     }
     let mut out = head.text;
     out.push_str(&body.text);
-    Some(out)
+    (kind != EntityKind::Import || edits_kept(texts, &out)).then_some(out)
+}
+
+/// Whether `merged` has each non-blank line of `texts` (base, ours, theirs) as
+/// often as a 3-way merge would: as often as the side that changed its count,
+/// or as both sides when they agree. False when the sides changed the count of
+/// one line differently.
+fn edits_kept(texts: [&str; 3], merged: &str) -> bool {
+    let mut counts: HashMap<&str, [usize; 4]> = HashMap::new();
+    for (i, text) in [texts[0], texts[1], texts[2], merged].iter().enumerate() {
+        for l in text.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
+            counts.entry(l).or_default()[i] += 1;
+        }
+    }
+    counts.values().all(|&[b, o, t, n]| {
+        if o == b {
+            n == t
+        } else {
+            n == o && (t == b || t == o)
+        }
+    })
 }
 
 struct Split<'a> {

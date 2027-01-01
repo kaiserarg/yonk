@@ -888,6 +888,27 @@ fn app_client_id_lands_as_the_app_with_no_stored_key() {
     }
 }
 
+/// The queue ends before the App's token does, and the workflow has what it
+/// takes to start itself again. The guide says the same.
+#[test]
+fn app_client_id_stops_the_queue_in_time() {
+    let dir = repo(&[(CI, READY)]);
+    let wf = workflow(&dir, APP);
+    let run = steps(&wf, "run");
+    let with = run.last().unwrap().at(&["with"]);
+    assert_eq!(with.at(&["stop-after"]).str(), "3000");
+    assert!(wf.at(&["on"]).get("workflow_dispatch").is_some());
+    assert_eq!(wf.at(&["jobs", "run", "permissions", "actions"]).str(), "write");
+
+    let root = test_support::manifest_dir().join("../..");
+    assert!(read(&root, "docs/guides/merge-queue.md").contains("`stop-after: 3000`"));
+    assert!(read(&root, "action/queue/action.yml").contains("\n  stop-after:\n"));
+
+    let plain = repo(&[(CI, READY)]);
+    workflow(&plain, &["--test-workflow", "ci.yml"]);
+    assert!(!read(&plain, WORKFLOW).contains("stop-after"));
+}
+
 /// Without the lines for the App, the file is the one that is written without
 /// the flag, which has nothing of the App in it.
 #[test]

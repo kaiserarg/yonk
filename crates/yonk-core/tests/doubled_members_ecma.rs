@@ -398,12 +398,52 @@ fn a_constant_key_is_the_name_it_holds() {
         ("export const KEY = 'ab' as const;\n", "ab: number;"),
         ("const KEY = 1;\n", "1: number;"),
         ("const KEY = 0x1;\n", "'1': number;"),
+        ("const KEY = `ab`;\n", "ab: number;"),
         (
             "const KEY = 'ab';\ntype KEY = typeof KEY;\nf(KEY, o[KEY]);\n",
             "'ab': number;",
         ),
     ] {
         assert_eq!(keyed(head, "[KEY]: string;", other), [true; 2], "{head}");
+    }
+}
+
+#[test]
+fn what_is_around_a_constants_value_does_not_change_its_name() {
+    for (value, name) in [
+        (": string = 'ab'", "ab"),
+        (": 'ab' = 'ab'", "ab"),
+        (" = 'ab' satisfies string", "ab"),
+        (" = 'ab' as string", "ab"),
+        (" = <const>'ab'", "ab"),
+        (" = ('ab' as const)", "ab"),
+        (" = 'ab'!", "ab"),
+        (": number = -1", "'-1'"),
+        (" = (-1)", "'-1'"),
+        (" = (-1 as const) satisfies number", "'-1'"),
+        (" = /* one */ (1 /* c */)", "1"),
+    ] {
+        let head = format!("const KEY{value};\n");
+        let other = format!("{name}: number;");
+        assert_eq!(keyed(&head, "[KEY]: string;", &other), [true; 2], "{head}");
+        assert_eq!(
+            keyed(&head, "[KEY]: string;", "cd: number;"),
+            [false; 2],
+            "{head}"
+        );
+        // In a class, as the ticket has it.
+        let file = |first: &str, last: &str| {
+            format!(
+                "{head}class A {{\n  first = 0;\n{first}  mid = 0;\n  mid2 = 0;\n  last = 0;\n{last}}}\n"
+            )
+        };
+        let base = file("", "");
+        let ours = file("  [KEY] = 0;\n", "");
+        let theirs = file("", &format!("  [{name}] = 0;\n").replace("[ab]", "ab"));
+        for [o, t] in [[&ours, &theirs], [&theirs, &ours]] {
+            let merged = merge("a.ts", [&base, o, t], DiffAlgorithm::Histogram);
+            assert!(matches!(merged, MergeOutcome::Conflict { .. }), "{head}");
+        }
     }
 }
 
@@ -419,8 +459,11 @@ fn a_key_of_unknown_value_is_compared_as_written() {
         "const KEY = 'ab';\nconst g = KEY => 1;\n",
         "const KEY = 'ab';\nclass KEY {}\n",
         "const KEY = name();\n",
-        "const KEY = `ab`;\n",
-        "const KEY: string = 'ab';\n",
+        "const KEY: string = name();\n",
+        "const KEY = (name() as 'ab');\n",
+        "const KEY = ('ab', x);\n",
+        "let KEY: string = 'ab';\n",
+        "const KEY = `${ab}`;\n",
     ] {
         assert_eq!(
             keyed(head, "[KEY]: string;", "ab: number;"),

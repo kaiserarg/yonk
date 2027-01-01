@@ -11,8 +11,8 @@ name: Release
 #
 # A release candidate (v1.2.3-rc.1) runs the same jobs but publishes no
 # package anywhere: it only creates a GitHub pre-release. Any other pre-release
-# (v1.2.3-beta.1) is published to npm (dist-tag `next`) and crates.io, and
-# nowhere else.
+# (v1.2.3-beta.1) is published to npm (dist-tag `latest` while npm has no stable
+# version, `next` after that) and crates.io, and nowhere else.
 #
 # Asset names follow the contract in packaging/README.md, which install.sh and
 # the Homebrew formula read: yonk-<target>.tar.gz (binary at the archive root,
@@ -564,9 +564,10 @@ jobs:
   # first and yonk-node last, so yonk-node never points at optional
   # dependencies that are missing. Same modes and the same keyless sign-in as
   # the yonk-cli `npm` job: a fork skips with a ::warning::, a -rc tag is a
-  # dry run, any other pre-release goes to the dist-tag `next`, a stable tag to
-  # `latest`, and a version already on npm is skipped. Like every publishing
-  # job it waits for the GitHub Release step.
+  # dry run, any other pre-release goes to the dist-tag `latest` while yonk-node
+  # has no stable version and to `next` after that, a stable tag to `latest`,
+  # and a version already on npm is skipped. Like every publishing job it waits
+  # for the GitHub Release step.
   # ---------------------------------------------------------------------------
   node-npm:
     name: publish yonk-node to npm
@@ -593,6 +594,7 @@ jobs:
           dist_tag=latest
           case "$TAG" in
             *-rc*) dry_run=true; dist_tag=next ;;
+            # The step `tag` makes this `latest` while there is no stable version.
             *-*) dist_tag=next ;;
           esac
           if [ "$dry_run" = true ]; then
@@ -623,6 +625,12 @@ jobs:
         if: steps.mode.outputs.run == 'true'
         with:
           node-version: "24"
+
+      # Once, before the first publish: after it, the answer could change.
+      - name: Pick the dist-tag of a beta
+        id: tag
+        if: steps.mode.outputs.run == 'true' && steps.mode.outputs.dry_run == 'false' && steps.mode.outputs.dist_tag == 'next'
+        run: node npm/scripts/beta-dist-tag.mjs yonk-node >> "$GITHUB_OUTPUT"
 
       - name: Write the licences of the addon's crates
         if: steps.mode.outputs.run == 'true'
@@ -673,7 +681,7 @@ jobs:
         env:
           VERSION: ${{ steps.mode.outputs.version }}
           DRY_RUN: ${{ steps.mode.outputs.dry_run }}
-          DIST_TAG: ${{ steps.mode.outputs.dist_tag }}
+          DIST_TAG: ${{ steps.tag.outputs.dist_tag || steps.mode.outputs.dist_tag }}
         run: |
           set -euo pipefail
           flags=(--access public --tag "$DIST_TAG")
@@ -682,6 +690,17 @@ jobs:
           else
             flags+=(--provenance)
           fi
+          # A beta that becomes `latest` is the newest pre-release too. npm lets
+          # a run move `next` only where "Allow npm dist-tag" is on, so a
+          # refusal is no failure: say what is left to do, also if a later
+          # publish fails.
+          untagged=()
+          report() {
+            if [ "${#untagged[@]}" -gt 0 ]; then
+              echo "::notice::npm did not let this run point the dist-tag next at ${VERSION}. An owner of the packages can, after npm login: for p in ${untagged[*]}; do npm dist-tag add \"\$p@${VERSION}\" next; done (docs/RELEASING.md, section 1)"
+            fi
+          }
+          trap report EXIT
           while IFS= read -r dir; do
             name=$(node -p 'require(process.argv[1]).name' "$dir/package.json")
             if [ "$DRY_RUN" != true ] && npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
@@ -690,6 +709,9 @@ jobs:
             fi
             echo "npm publish ${name}@${VERSION} ${flags[*]}"
             (cd "$dir" && npm publish "${flags[@]}")
+            if [[ "$VERSION" == *-* && "$DIST_TAG" == latest ]]; then
+              npm dist-tag add "${name}@${VERSION}" next < /dev/null || untagged+=("$name")
+            fi
           done < npm-node-dirs.txt
 
   # ---------------------------------------------------------------------------
@@ -858,12 +880,16 @@ jobs:
   # step: a failed release publishes nothing to npm and the tag can still be
   # moved (docs/RELEASING.md, section 7).
   #
-  # Modes, decided by the first step:
+  # Modes, decided by the first step (and `tag`, for a beta's dist-tag):
   #   - a fork: the job ends green with a ::warning:: and publishes nothing.
   #   - tag contains -rc (v1.2.3-rc.1): dry run. Everything is staged and
   #     `npm publish --dry-run` runs per package; nothing reaches the registry.
   #   - any other pre-release (v1.2.3-beta.1): published under the dist-tag
-  #     `next`, so `npm install yonk-cli` keeps resolving the latest stable.
+  #     `next` once npm's `latest` is a stable version, so `npm install
+  #     yonk-cli` keeps resolving that one. Until then it becomes `latest`
+  #     (npm/scripts/beta-dist-tag.mjs asks npm), and `next` is pointed at it
+  #     too if npm allows this workflow to move dist-tags. If npm can't be
+  #     asked, the job stops before anything is published.
   #   - a stable tag: published under the dist-tag `latest`.
   # A version that is already on the registry is skipped, so a re-run of the
   # same tag finishes the packages a failed run left out.
@@ -896,6 +922,7 @@ jobs:
           dist_tag=latest
           case "$TAG" in
             *-rc*) dry_run=true; dist_tag=next ;;
+            # The step `tag` makes this `latest` while there is no stable version.
             *-*) dist_tag=next ;;
           esac
           if [ "$dry_run" = true ]; then
@@ -926,6 +953,12 @@ jobs:
         if: steps.mode.outputs.run == 'true'
         with:
           node-version: "24"
+
+      # Once, before the first publish: after it, the answer could change.
+      - name: Pick the dist-tag of a beta
+        id: tag
+        if: steps.mode.outputs.run == 'true' && steps.mode.outputs.dry_run == 'false' && steps.mode.outputs.dist_tag == 'next'
+        run: node npm/scripts/beta-dist-tag.mjs yonk-cli >> "$GITHUB_OUTPUT"
 
       - name: Stage the npm packages from the archives
         if: steps.mode.outputs.run == 'true'
@@ -978,7 +1011,7 @@ jobs:
         env:
           VERSION: ${{ steps.mode.outputs.version }}
           DRY_RUN: ${{ steps.mode.outputs.dry_run }}
-          DIST_TAG: ${{ steps.mode.outputs.dist_tag }}
+          DIST_TAG: ${{ steps.tag.outputs.dist_tag || steps.mode.outputs.dist_tag }}
         run: |
           set -euo pipefail
           flags=(--access public --tag "$DIST_TAG")
@@ -987,6 +1020,17 @@ jobs:
           else
             flags+=(--provenance)
           fi
+          # A beta that becomes `latest` is the newest pre-release too. npm lets
+          # a run move `next` only where "Allow npm dist-tag" is on, so a
+          # refusal is no failure: say what is left to do, also if a later
+          # publish fails.
+          untagged=()
+          report() {
+            if [ "${#untagged[@]}" -gt 0 ]; then
+              echo "::notice::npm did not let this run point the dist-tag next at ${VERSION}. An owner of the packages can, after npm login: for p in ${untagged[*]}; do npm dist-tag add \"\$p@${VERSION}\" next; done (docs/RELEASING.md, section 1)"
+            fi
+          }
+          trap report EXIT
           while IFS= read -r dir; do
             name=$(node -p 'require(process.argv[1]).name' "$dir/package.json")
             if [ "$DRY_RUN" != true ] && npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
@@ -995,6 +1039,9 @@ jobs:
             fi
             echo "npm publish ${name}@${VERSION} ${flags[*]}"
             (cd "$dir" && npm publish "${flags[@]}")
+            if [[ "$VERSION" == *-* && "$DIST_TAG" == latest ]]; then
+              npm dist-tag add "${name}@${VERSION}" next < /dev/null || untagged+=("$name")
+            fi
           done < npm-dirs.txt
 
   # ---------------------------------------------------------------------------

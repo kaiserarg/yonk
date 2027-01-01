@@ -3,6 +3,8 @@
 //! and a fake GitHub on this machine.
 #![cfg(unix)]
 
+#[path = "queue_verify/code_owners.rs"]
+mod code_owners;
 #[path = "../src/test_support.rs"]
 mod test_support;
 
@@ -34,6 +36,12 @@ struct World {
     /// `refuse`, or this change, counts only once this file is there.
     from: Option<PathBuf>,
     later: Option<(u64, Value)>,
+    /// The repository that CODEOWNERS is read from, the files of each pull
+    /// request (type of change, name, old name), and whether the token may see
+    /// teams.
+    origin: PathBuf,
+    files: BTreeMap<u64, Vec<(&'static str, String, &'static str)>>,
+    hide_teams: bool,
     /// How often it was asked about pull requests.
     asked: usize,
     paths: Vec<String>,
@@ -52,6 +60,9 @@ impl World {
                 let status = if self.rules.is_object() { 403 } else { 200 };
                 return (status, self.rules.clone());
             }
+            if let Some(rest) = rest.strip_prefix("pulls/") {
+                return (200, self.renamed(rest));
+            }
             let login = rest
                 .strip_prefix("collaborators/")
                 .and_then(|rest| rest.strip_suffix("/permission"))
@@ -62,6 +73,9 @@ impl World {
             };
         }
         assert_eq!(path, "/graphql");
+        if !query.contains("fragment entry") {
+            return (200, self.about_owners(&serde_json::from_str(query).unwrap()));
+        }
         self.asked += 1;
         if let (Some((n, change)), true) = (&self.later, now) {
             merge(self.pulls.get_mut(n).unwrap(), change);
@@ -174,6 +188,9 @@ impl Fixture {
             refuse: None,
             from: None,
             later: None,
+            origin: tmp.join("origin.git"),
+            files: BTreeMap::new(),
+            hide_teams: false,
             asked: 0,
             paths: Vec::new(),
         }));
@@ -482,8 +499,7 @@ fn each_rule_sends_back_what_breaks_it() {
         (
             &json!([rule(json!({"require_code_owner_review": true, "required_reviewers": [{}]}))]),
             json!({}),
-            "`main` requires a code owner's approval and approval by named reviewers, \
-             which the queue can't check",
+            "`main` requires approval by named reviewers, which the queue can't check",
         ),
         (
             &json!([rule(json!({"require_last_push_approval": true}))]),

@@ -1,0 +1,10 @@
+{
+  "setup": "bash scripts/ci/setup.sh",
+  "check": "python3 scripts/ci/land_check.py",
+  "minutes": 60,
+  "land": "main",
+  "bugs": true,
+  "risky": "opus",
+  "public": true,
+  "author": "Yonk <yonk-sync@users.noreply.github.com>"
+}

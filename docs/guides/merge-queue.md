@@ -232,8 +232,8 @@ summary page:
   `token` that may.
 
 It checks the label, the queue workflow, the event policy of a public
-repository, `test-workflow`, the rulesets on main and on the `yonk-queue/`
-branches, the names of required checks, and whether the queue can be read and
+repository, `test-workflow`, the rulesets on main (also whether the queue can
+check the approvals that they require) and on the `yonk-queue/` branches, the names of required checks, and whether the queue can be read and
 main is held as broken. It takes `main`, `label` and `test-workflow` from your
 queue workflow where they are written out there.
 
@@ -453,9 +453,18 @@ the tests ran, nothing is pushed, and the batch is built again without it.
 - **If GitHub can't be asked,** nothing lands and nobody is sent back: see [When
   CI is down](merge-queue.md#when-ci-is-down). If the token lacks a permission,
   the run stops with an error.
-- **Some rules can't be checked:** a code owner's approval, approval by someone
-  who did not push last, and approval by named reviewers. If a ruleset of the
-  branch requires one of these, every pull request is sent back.
+- **Some rules can't be checked:** approval by someone who did not push last, and
+  approval by named reviewers. If a ruleset of the branch requires one of these,
+  every pull request is sent back.
+- **A code owner's approval is checked,** if a ruleset requires it: each file of
+  the pull request that has owners in `CODEOWNERS` needs the approval of one of
+  them, and never the author's own. The file is read from main, not from the pull
+  request, so the token needs `contents: read`. When the queue can't tell, it
+  sends the pull request back and says why: if only an e-mail address could
+  match, if the line of `CODEOWNERS` can't be understood, if GitHub doesn't list
+  all the files (it stops at 3000), or if GitHub doesn't show the token on behalf
+  of which teams a review was made. This was tested against a copy of GitHub's
+  answers, not yet on GitHub itself: try it on a test repository first.
 - **The label and the head are not tied.** GitHub doesn't say whether a commit was
   pushed before or after the label. Someone who can push, adds a commit to a
   labeled pull request and writes the entry by hand can land it before the
@@ -484,7 +493,7 @@ reference](../CLI.md#yonk-queue-run).
 | `contents: write` | push the tested merge to main, save the queue in `refs/yonk/queue`, and move `refs/yonk/landing` with each landing |
 | `pull-requests: write` | [confirm the queued pull requests](merge-queue.md#what-github-has-to-confirm), write the comment, remove the label from a pull request that is sent back, taken out or refused, and close one that landed with `squash` |
 | `checks: read` | with `test-workflow` in a private repository, tell a job that ran past its `timeout-minutes` from a run that somebody cancelled |
-| `actions: write` | start, and if needed cancel, the workflow in `test-workflow`, and start the one in `after-landing`; not needed without those inputs |
+| `actions: write` | start, and if needed cancel, the workflow in `test-workflow`, start the one in `after-landing`, and with `stop-after` start the queue's own again; not needed without those inputs |
 | `id-token: write` | sign the reports to `report-url`, and get the token of your organization's App (next section); not needed without those |
 
 ### Protected main
@@ -539,9 +548,17 @@ code could ask for that token too. In GitHub, a person has to:
 
 Know this before you use it:
 
-- **The token lasts one hour,** counted from the start of the `run` job. A run of
-  the queue that takes longer can't push any more and fails. Main stays as it is;
-  start the workflow again by hand.
+- **The token lasts one hour,** counted from the start of the `run` job. So the
+  workflow has `stop-after: 3000`: after 50 minutes the queue starts no new batch.
+  The batch that is being tested then goes on if the last full test took no longer
+  than the 10 minutes that are left, or if there was none in this run. Else its
+  tests are stopped. Nobody is sent back for that, and every pull request keeps
+  its place. If some are left that could go on, the workflow starts itself again.
+- **It doesn't start itself again** when the queue is paused, CI is down, main is
+  broken for all that wait, or the run failed. Nor if it stopped for the time
+  before it finished one batch: the next run would only repeat that, so this one
+  fails and says so. Make the tests faster then. A single test that takes longer
+  than the hour still can't land: the push fails, and main stays as it is.
 - **Who can change `yonk-queue.yml` on the trusted branch can act as the App.**
   Require a review for changes to it.
 - **The App's pushes start `push` workflows.** Limit those of your CI to main, and

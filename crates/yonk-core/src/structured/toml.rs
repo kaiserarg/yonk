@@ -25,10 +25,12 @@
 //! duplicate or overlapping keys, no final newline) is
 //! [`Structured::Unsupported`], and the line merge runs instead. The merged
 //! text is parsed again; if it no longer parses, or a root item would land
-//! after a table, the merge is a [`Structured::Conflict`].
+//! after a table, the merge is a [`Structured::Conflict`]. So is a merge that
+//! brings back a key one side deleted, because the other side changed the
+//! header above it (`toml_moved`).
 
 use super::keyed::{self, Body, Entry};
-use super::Structured;
+use super::{toml_moved, Structured};
 use std::collections::{HashMap, HashSet};
 
 /// Merge three versions of a TOML file. See the module docs.
@@ -43,16 +45,27 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Structured {
         deps.get(&(ot.as_ptr() as usize, ot.len()))
             .and_then(|kind| union_appends(bt, ot, tt, *kind))
     };
-    let (text, keys) = match keyed::merge_body_with(Some(&b), &o, &t, &fragment_ok, &resolve) {
-        Ok(m) => m,
-        Err(keyed::Conflict) => return Structured::unnamed_conflict(),
+    let mut merged = keyed::merge_body_with(Some(&b), &o, &t, &fragment_ok, &resolve);
+    // Ours' new first table stands above theirs' new root item, which would
+    // then be a key of that table. Theirs first puts the item above it.
+    let item_after_table = |keys: &[&str]| {
+        keys.windows(2)
+            .any(|k| !k[0].starts_with('=') && k[1].starts_with('='))
+    };
+    if matches!(&merged, Ok((_, keys)) if item_after_table(keys)) {
+        merged = keyed::merge_body_with(Some(&b), &t, &o, &fragment_ok, &resolve);
+    }
+    let Ok((text, keys)) = merged else {
+        return Structured::unnamed_conflict();
     };
     // Re-parse: the merged keys must be exactly the top-level entries (a
     // root item after a table would silently become a member of it).
     match parse(&text) {
         Some(m)
             if m.members.iter().map(|e| e.key.as_str()).eq(keys)
-                && !comments_multiplied(&text, ours, theirs) =>
+                && !comments_multiplied(&text, ours, theirs)
+                && !toml_moved::moved_and_gone(base, ours, theirs)
+                && restored_deletion(base, ours, theirs, &text).is_none() =>
         {
             Structured::Clean(text)
         }
@@ -100,19 +113,19 @@ fn fragment_ok(text: &str, ours: &Entry<'_>) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Def {
+pub(super) enum Def {
     Item,
     Table,
     Array,
 }
 
 /// One logical line: an item (possibly over several lines) or a header.
-struct Unit {
+pub(super) struct Unit {
     /// First and one-past-last line.
-    lo: usize,
-    hi: usize,
-    path: Vec<String>,
-    kind: Def,
+    pub lo: usize,
+    pub hi: usize,
+    pub path: Vec<String>,
+    pub kind: Def,
 }
 
 /// Split a TOML document into entries; `None` outside the supported subset.
@@ -207,7 +220,7 @@ const ML_DELIMS: [&str; 2] = ["\"\"\"", "'''"];
 /// The logical lines of a TOML document (`keyed::lines`); `None` on a line
 /// that is not a comment, header or `key = value`, or an unterminated
 /// value. Multi-line strings are skipped over (`parse` rejects them first).
-fn units(ls: &[(usize, &str)]) -> Option<Vec<Unit>> {
+pub(super) fn units(ls: &[(usize, &str)]) -> Option<Vec<Unit>> {
     let mut units: Vec<Unit> = Vec::new();
     let mut i = 0;
     while i < ls.len() {

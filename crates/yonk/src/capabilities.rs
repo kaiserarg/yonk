@@ -835,6 +835,30 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
 ];
 
+/// The contracts of `queue init` to `queue run`, for an extension that replaces `queue`.
+pub const QUEUE_COMMANDS: &[CommandSpec] = {
+    const fn is_queue(spec: &CommandSpec) -> bool {
+        matches!(
+            spec.name.as_bytes(),
+            [b'q', b'u', b'e', b'u', b'e', b' ', ..]
+        )
+    }
+    let mut specs = COMMANDS;
+    while let [first, rest @ ..] = specs {
+        if is_queue(first) {
+            break;
+        }
+        specs = rest;
+    }
+    while let [rest @ .., last] = specs {
+        if is_queue(last) {
+            break;
+        }
+        specs = rest;
+    }
+    specs
+};
+
 /// Look up a built-in command's contract by its space-separated path.
 pub fn spec(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|c| c.name == name)
@@ -1415,6 +1439,19 @@ mod tests {
     fn parse(argv: &[&str]) -> crate::Cli {
         crate::Cli::try_parse_from(std::iter::once("yonk").chain(argv.iter().copied()))
             .unwrap_or_else(|e| panic!("{argv:?} does not parse: {e}"))
+    }
+
+    #[test]
+    fn the_queue_commands_are_all_of_them_and_no_others() {
+        let queue = |specs: &[CommandSpec]| {
+            let names = specs.iter().map(|s| s.name);
+            names
+                .filter(|n| n.starts_with("queue "))
+                .collect::<Vec<_>>()
+        };
+        assert!(QUEUE_COMMANDS.len() > 5);
+        assert_eq!(queue(QUEUE_COMMANDS).len(), QUEUE_COMMANDS.len());
+        assert_eq!(queue(QUEUE_COMMANDS), queue(COMMANDS));
     }
 
     /// Every command in the CLI has a contract entry, accepts `--dry-run`,

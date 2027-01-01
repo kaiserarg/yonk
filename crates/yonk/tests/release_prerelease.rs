@@ -125,6 +125,258 @@ fn npm_only_dry_runs_a_release_candidate() {
     }
 }
 
+/// A fake `npm` for the steps of the publishing jobs. `npm view <p> dist-tags`
+/// answers with `$VIEW_OUT` and `$VIEW_EXIT`, no version is published yet, and
+/// `npm publish` and `npm dist-tag` are logged; `$NEXT_EXIT` is what the latter
+/// exits with, and publishing `$FAIL_PUBLISH` fails.
+const FAKE_NPM: &str = r#"#!/bin/bash
+name=$(basename "$PWD")
+case "$1 ${3-}" in
+  "view dist-tags") echo "ask $2" >> "$LOG"; printf '%s' "$VIEW_OUT"; exit "$VIEW_EXIT" ;;
+  view*) exit 1 ;;
+  publish*)
+    echo "publish $name $*" >> "$LOG"
+    if [ "$name" = "$FAIL_PUBLISH" ]; then exit 1; fi ;;
+  dist-tag*) cat > /dev/null; echo "$*" >> "$LOG"; exit "$NEXT_EXIT" ;;
+  *) echo "unexpected: npm $*" >&2; exit 9 ;;
+esac
+"#;
+
+/// What npm does in one run of a publishing job.
+#[derive(Clone, Copy)]
+struct Npm<'a> {
+    view: (&'a str, &'a str),
+    next_exit: &'a str,
+    fail_publish: &'a str,
+}
+
+struct NpmRun {
+    /// Every `npm view <package> dist-tags`, `publish` and `dist-tag` call.
+    calls: Vec<String>,
+    /// stdout and stderr of the steps.
+    text: String,
+    ok: bool,
+}
+
+/// Runs the "how to publish", dist-tag and publish steps of a job for `tag`,
+/// for one platform package and the main one. None without node.
+fn npm_release(job_name: &str, main: &str, tag: &str, npm: Npm) -> Option<NpmRun> {
+    if Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node not found on PATH; skipping (CI has it)");
+        return None;
+    }
+    let job = job(&read(".github/workflows/release.yml"), job_name);
+    let mode = outputs(&step(&job, "id: mode"), tag);
+    let get = |outputs: &str, key: &str| {
+        outputs
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{key}=")))
+            .map(str::to_string)
+    };
+    let dir = test_support::TempDir::new("release-npm");
+    let (bin, log) = (dir.path().join("bin"), dir.path().join("log"));
+    std::fs::create_dir(&bin).unwrap();
+    // Another process creates the script: one that this process had open for
+    // writing can be "text file busy" while another test starts a command.
+    std::fs::write(dir.path().join("npm.sh"), FAKE_NPM).unwrap();
+    let install = Command::new("install")
+        .args(["-m", "755"])
+        .args([dir.path().join("npm.sh"), bin.join("npm")])
+        .status()
+        .expect("run install");
+    assert!(install.success());
+    std::fs::create_dir(dir.path().join("npm")).unwrap();
+    std::os::unix::fs::symlink(
+        test_support::manifest_dir().join("../../npm/scripts"),
+        dir.path().join("npm/scripts"),
+    )
+    .unwrap();
+    let mut dirs = String::new();
+    for name in ["platform", main] {
+        let d = dir.path().join(name);
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(d.join("package.json"), format!("{{\"name\":\"{name}\"}}")).unwrap();
+        dirs.push_str(&format!("{}\n", d.display()));
+    }
+    for file in ["npm-dirs.txt", "npm-node-dirs.txt"] {
+        std::fs::write(dir.path().join(file), &dirs).unwrap();
+    }
+    let output = dir.path().join("output");
+    std::fs::write(&output, "").unwrap();
+    let mut text = String::new();
+    let mut run = |script: &str, dist_tag: &str| {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let out = Command::new("bash")
+            .args(["-e", "-c", script])
+            .current_dir(dir.path())
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .env("GITHUB_OUTPUT", &output)
+            .env("LOG", &log)
+            .env("VIEW_OUT", npm.view.0)
+            .env("VIEW_EXIT", npm.view.1)
+            .env("NEXT_EXIT", npm.next_exit)
+            .env("FAIL_PUBLISH", npm.fail_publish)
+            .env("VERSION", get(&mode, "version").unwrap())
+            .env("DRY_RUN", get(&mode, "dry_run").unwrap())
+            .env("DIST_TAG", dist_tag)
+            .output()
+            .expect("run bash");
+        text.push_str(&String::from_utf8_lossy(&out.stdout));
+        text.push_str(&String::from_utf8_lossy(&out.stderr));
+        out.status.success()
+    };
+
+    // The `if:` of the dist-tag step, as GitHub reads it.
+    let pick = step(&job, "id: tag\n");
+    assert!(pick.contains(
+        "        if: steps.mode.outputs.run == 'true' && steps.mode.outputs.dry_run == 'false' \
+         && steps.mode.outputs.dist_tag == 'next'\n"
+    ));
+    let mut ok = true;
+    if mode.contains("dry_run=false\n") && mode.contains("dist_tag=next\n") {
+        let script = pick.split("        run: ").nth(1).expect("run");
+        ok = run(script, "");
+    }
+    if ok {
+        let publish = step(&job, "&& npm publish ");
+        assert!(publish.contains(
+            "DIST_TAG: ${{ steps.tag.outputs.dist_tag || steps.mode.outputs.dist_tag }}\n"
+        ));
+        let script: String = publish
+            .split("        run: |\n")
+            .nth(1)
+            .expect("run block")
+            .lines()
+            .map(|l| format!("{}\n", l.strip_prefix("          ").unwrap_or(l)))
+            .collect();
+        let picked = get(&std::fs::read_to_string(&output).unwrap(), "dist_tag");
+        ok = run(&script, &picked.or_else(|| get(&mode, "dist_tag")).unwrap());
+    }
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    let calls = calls.lines().map(str::to_string).collect();
+    Some(NpmRun { calls, text, ok })
+}
+
+const NPM_JOBS: [(&str, &str); 2] = [("npm", "yonk-cli"), ("node-npm", "yonk-node")];
+const BETA_2: &str = "v0.0.1-beta.2";
+const ON_BETA: Npm = Npm {
+    view: (r#"{"latest":"0.0.1-beta.1","next":"0.0.1-beta.1"}"#, "0"),
+    next_exit: "0",
+    fail_publish: "",
+};
+
+#[test]
+fn a_beta_is_npms_latest_until_there_is_a_stable_version() {
+    let no_version = r#"{"error":{"code":"E404","summary":"Not Found"}}"#;
+    for (view, want) in [
+        ((no_version, "1"), "latest"),
+        ((r#"{"next":"0.0.1-beta.1"}"#, "0"), "latest"),
+        (ON_BETA.view, "latest"),
+        ((r#"{"latest":"1.0.0-rc.1+build"}"#, "0"), "latest"),
+        ((r#"{"latest":"0.0.1","next":"0.0.2-beta.1"}"#, "0"), "next"),
+        // Build metadata with a hyphen is no pre-release.
+        ((r#"{"latest":"0.0.1+a-b"}"#, "0"), "next"),
+    ] {
+        for (job, main) in NPM_JOBS {
+            let Some(run) = npm_release(job, main, BETA_2, Npm { view, ..ON_BETA }) else {
+                return;
+            };
+            assert!(run.ok, "{job} {view:?}: {}", run.text);
+            // Asked once, for the main package, before the first publish.
+            let mut calls = vec![format!("ask {main}")];
+            for name in ["platform", main] {
+                calls.push(format!(
+                    "publish {name} publish --access public --tag {want} --provenance"
+                ));
+                if want == "latest" {
+                    calls.push(format!("dist-tag add {name}@0.0.1-beta.2 next"));
+                }
+            }
+            assert_eq!(run.calls, calls, "{job} {view:?}");
+            assert!(!run.text.contains("::notice::"), "{}", run.text);
+        }
+    }
+}
+
+#[test]
+fn a_beta_is_not_published_when_npms_latest_cant_be_read() {
+    for view in [
+        (
+            r#"{"error":{"code":"ECONNREFUSED","summary":"failed"}}"#,
+            "1",
+        ),
+        (r#"{"error":{"code":"E500","summary":"failed"}}"#, "1"),
+        ("", "1"),
+        ("", "0"),
+        ("<html>", "0"),
+        ("null", "0"),
+        ("[]", "0"),
+        (r#"{"error":{"code":"E404"}}"#, "0"),
+        (r#"{"latest":"0.0.1-beta.1"}"#, "1"),
+        (r#"{"latest":"newest"}"#, "0"),
+    ] {
+        for (job, main) in NPM_JOBS {
+            let Some(run) = npm_release(job, main, BETA_2, Npm { view, ..ON_BETA }) else {
+                return;
+            };
+            assert!(!run.ok, "{job} {view:?}");
+            assert_eq!(run.calls, [format!("ask {main}")], "{job} {view:?}");
+            assert!(
+                run.text.contains("::error::can't read npm's"),
+                "{}",
+                run.text
+            );
+        }
+    }
+}
+
+#[test]
+fn npm_is_not_asked_for_a_release_candidate_or_a_stable_tag() {
+    for (tag, flags) in [
+        (RC, "--access public --tag next --dry-run"),
+        (STABLE, "--access public --tag latest --provenance"),
+    ] {
+        for (job, main) in NPM_JOBS {
+            let Some(run) = npm_release(job, main, tag, ON_BETA) else {
+                return;
+            };
+            assert!(run.ok, "{job} {tag}: {}", run.text);
+            let want = ["platform", main].map(|n| format!("publish {n} publish {flags}"));
+            assert_eq!(run.calls, want, "{job} {tag}");
+        }
+    }
+}
+
+/// npm moves `next` only for a trust with "Allow npm dist-tag": without it the
+/// release succeeds and names the command, also when a later publish fails.
+#[test]
+fn a_refused_next_is_a_notice_with_the_command() {
+    for (job, main) in NPM_JOBS {
+        for (fail_publish, left) in [("", format!("platform {main}")), (main, "platform".into())] {
+            let npm = Npm {
+                next_exit: "1",
+                fail_publish,
+                ..ON_BETA
+            };
+            let Some(run) = npm_release(job, main, BETA_2, npm) else {
+                return;
+            };
+            assert_eq!(run.ok, fail_publish.is_empty(), "{job}: {}", run.text);
+            let command =
+                format!("for p in {left}; do npm dist-tag add \"$p@0.0.1-beta.2\" next; done");
+            let notices: Vec<&str> = run
+                .text
+                .lines()
+                .filter(|l| l.starts_with("::notice::"))
+                .collect();
+            assert_eq!(notices.len(), 1, "{job}: {}", run.text);
+            assert!(notices[0].contains(&command), "{job}: {}", notices[0]);
+        }
+    }
+    let doc = read("docs/RELEASING.md");
+    assert!(doc.contains("npm dist-tag add yonk-cli@\"$VERSION\" next"));
+}
+
 /// npm signs the release in by its workflow identity (trusted publishing):
 /// no stored token, an npm that knows how, and a check of every package before
 /// the first one is published.

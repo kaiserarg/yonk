@@ -13,6 +13,8 @@
 //! changed for a different dependency on each side (poetry),
 //! and grouped by name, so a package (or the project itself) moved to a
 //! different version on each side is a conflict, not two packages.
+//! So is a package that one side renamed, with nothing else in its block
+//! changed, and that the other side deleted or renamed too.
 //!
 //! Blocks are written sorted by name, then version (compared piece by
 //! piece, numbers as numbers), then source, as Cargo, uv and Poetry write
@@ -53,7 +55,7 @@
 
 use super::blocks::{self, Block, Doc, Failure, Part};
 use super::bump::{self, Scheme, Side};
-use super::Structured;
+use super::{toml_moved, Structured};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -133,7 +135,57 @@ pub fn merge<'a>(flavor: Flavor, base: &'a str, ours: &'a str, theirs: &'a str) 
     if let Some(name) = unlocked(&m, &settled) {
         return Structured::conflict_on(&format!("package.{name}"));
     }
+    if let Some(name) = renamed_and_gone(&b, &o, &t) {
+        return Structured::conflict_on(&format!("package.{name}"));
+    }
+    // A `[[package]]` line that a side deleted or renamed leaves its keys
+    // outside the blocks.
+    let outside = |d: &Doc<'_, Key<'_>>| d.pre != b.pre || d.post != b.post;
+    if (outside(&o) || outside(&t)) && toml_moved::moved_and_gone(base, ours, theirs) {
+        return Structured::unnamed_conflict();
+    }
     Structured::Clean(text)
+}
+
+/// A base package that one side renamed, every other line kept, and that the
+/// other side deleted or gave another name. To the block merge the old name is
+/// gone and the new one added, so a deleted package would stay and one that
+/// both sides renamed would stand twice.
+fn renamed_and_gone<'a>(
+    b: &Doc<'a, Key<'a>>,
+    o: &Doc<'_, Key<'_>>,
+    t: &Doc<'_, Key<'_>>,
+) -> Option<&'a str> {
+    fn names<'n>(d: &Doc<'n, Key<'n>>) -> HashSet<&'n str> {
+        d.blocks.iter().map(|p| p.key.name).collect()
+    }
+    let (in_o, in_t) = (names(o), names(t));
+    let mut gone = b
+        .blocks
+        .iter()
+        .filter(|p| !in_o.contains(p.key.name) && !in_t.contains(p.key.name))
+        .peekable();
+    gone.peek()?;
+    let in_b = names(b);
+    // The packages that only one side adds, without their names.
+    let mut added = HashSet::new();
+    for (side, other) in [(o, &in_t), (t, &in_o)] {
+        let new = |name: &str| !in_b.contains(name) && !other.contains(name);
+        added.extend(
+            side.blocks
+                .iter()
+                .filter(|p| new(p.key.name))
+                .filter_map(|p| nameless(p.text)),
+        );
+    }
+    gone.find(|p| nameless(p.text).is_some_and(|rest| added.contains(&rest)))
+        .map(|p| p.key.name)
+}
+
+/// A package's text before and after its `name` line.
+fn nameless(block: &str) -> Option<(&str, &str)> {
+    let (head, rest) = block.split_once("\nname = ")?;
+    Some((head, rest.split_once('\n')?.1))
 }
 
 /// A package bumped on both sides, resolved to the higher side's block.

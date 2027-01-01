@@ -4,6 +4,8 @@ C# support is built but off in what we ship. This run asks whether it can go on.
 yet:** 10 of the 94 conflicts that Yonk removed are wrong merges (9 of them in one merge, from
 one cause), and git leaves a conflict in all 10. `yonk check` raised no false alarm.
 
+A [later run](../20270101T021500Z-csharp-replay/README.md) found an 11th wrong merge among the 90 read as right here.
+
 | | |
 |---|--:|
 | Merges | 772 |

@@ -80,7 +80,9 @@ pub(crate) mod conformance;
 mod tests;
 
 use crate::{Entity, EntityKind, Language};
-pub(crate) use computed_name::{canonical_name, computed_expression, known_name, unescape};
+pub(crate) use computed_name::{
+    bare, canonical_name, computed_expression, expression_key, known_name, literal_key, unescape,
+};
 pub(crate) use ecma::{dotted_must_stay_whole, DottedWhole};
 pub(crate) use import_type::is_import;
 pub(crate) use member_spelling::written_key;

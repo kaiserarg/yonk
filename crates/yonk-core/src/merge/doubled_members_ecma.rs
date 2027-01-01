@@ -30,19 +30,20 @@
 //! don't count: one computed from anything but a string, a template literal
 //! without `${}`, a number with or without a sign, `null`, `undefined`, `true`
 //! or `false`, a legacy octal (`'\1'`, `017`), a string with a lone surrogate,
-//! a bigint over 128 bits, and a number above 2^53 - 1 or, except for 0, below
-//! 1e-6.
+//! and a bigint or a hex, octal or binary number over 128 bits.
 //!
 //! `[KEY]` also stands for a name when the same text has one top-level
-//! `const KEY` holding a string or a number, and binds `KEY` nowhere else
-//! (bead yonk-cw5k9.84). This reading only adds refusals: the check runs
-//! without it first.
+//! `const KEY` holding such a literal, and binds `KEY` nowhere else
+//! (bead yonk-cw5k9.84). The types and parentheses in `const KEY: string = ('k')`
+//! don't matter: they don't change what the constant holds. This reading only
+//! adds refusals: the check runs without it first.
 //!
 //! It can only refuse a clean result, never make one. Text that doesn't parse
 //! is not judged.
 
 use crate::parse::{
-    canonical_name, computed_expression, known_name, named_children, parse_with_tree, unescape,
+    bare, canonical_name, computed_expression, known_name, named_children, parse_with_tree,
+    unescape,
 };
 use crate::Language;
 use std::borrow::Cow;
@@ -323,9 +324,10 @@ fn computed_name<'a>(name: Node, src: &'a str) -> Option<(Sort, Cow<'a, str>)> {
     (name.kind() == "computed_property_name").then(|| (Sort::Raw, canonical_name(name, src)))
 }
 
-/// The top-level `const`s that hold a string or a number (`as const` or not)
-/// and whose name `root` binds nowhere else: not in another declaration, an
-/// import, a parameter or a pattern.
+/// The top-level `const`s that hold a literal that has a [`known_name`],
+/// whatever type, parentheses or assertions are around it, and whose name
+/// `root` binds nowhere else: not in another declaration, an import, a
+/// parameter or a pattern.
 fn constants_of<'a>(root: Node, src: &'a str) -> Constants<'a> {
     let mut out = HashMap::new();
     // Where each of them is declared.
@@ -341,29 +343,20 @@ fn constants_of<'a>(root: Node, src: &'a str) -> Constants<'a> {
             continue;
         };
         for declarator in named_children(statement) {
-            // With a type, the constant may not be the literal's.
-            if declarator.child_by_field_name("type").is_some() {
-                continue;
-            }
-            let (Some(name), Some(mut value)) = (
+            // A type, here or asserted, changes nothing when the code runs.
+            let (Some(name), Some(value)) = (
                 declarator.child_by_field_name("name"),
                 declarator.child_by_field_name("value"),
             ) else {
                 continue;
             };
-            let as_const = value.kind() == "as_expression"
-                && value
-                    .child(value.child_count().saturating_sub(1) as _)
-                    .is_some_and(|c| c.kind() == "const");
-            if as_const {
-                value = value.named_child(0).unwrap_or(value);
-            }
-            if name.kind() != "identifier" || !matches!(value.kind(), "string" | "number") {
+            if name.kind() != "identifier" {
                 continue;
             }
-            if let (Some(text), Some(holds)) = (src.get(name.byte_range()), value_name(value, src))
+            if let (Some(text), Some(holds)) =
+                (src.get(name.byte_range()), known_name(bare(value), src))
             {
-                out.insert(text, holds);
+                out.insert(text, (Sort::Plain, holds));
                 declared.insert(name.id());
             }
         }
@@ -656,7 +649,13 @@ mod tests {
             ),
             ("const J = 1, K = 'n'; class S { [K] = 1; n = 2 }", true),
             ("const K = 0n; interface S { [K]: 1; '0': 2 }", true),
+            ("const K = -1; interface S { [K]: 1; '-1': 2 }", true),
+            ("const K = null; interface S { [K]: 1; null: 2 }", true),
+            ("const K = `n` as const; class S { [K] = 1; n = 2 }", true),
+            // Two constants that hold one name.
+            ("const J = `1`, K = +1; class S { [J] = 1; [K] = 2 }", true),
             ("const K = 'n'; interface S { [K]: 1; m: 2 }", false),
+            ("const K = `${n}`; interface S { [K]: 1; n: 2 }", false),
             // A unit that doesn't hold the constant.
             ("interface S { [K]: 1; n: 2 }", false),
             // Compared as source.
@@ -687,7 +686,7 @@ mod tests {
             ),
             (
                 "const K = 'n' satisfies string; interface S { [K]: 1; n: 2 }",
-                false,
+                true,
             ),
         ] {
             assert_eq!(alone(TS, text), want, "{text}");

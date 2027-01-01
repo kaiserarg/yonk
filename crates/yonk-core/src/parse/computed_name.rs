@@ -1,7 +1,7 @@
 //! The names of TypeScript and JavaScript members computed in brackets:
 //! `[KEY]`, `[ KEY ]`, `[(KEY)]`, `[KEY /* c */]`, `[KEY!]` and `[KEY as any]`
 //! are one name, and so are `['k']`, `["k"]` and `` [`k`] ``, `[A.b]` and `[A['b']]`,
-//! and `[A[0]]`, `[A[0n]]` and `[A['0']]`.
+//! and `[A[0]]`, `[A[0n]]` and `[A['0']]`, and `` [`a${b}`] `` and `` [`a${ b }`] ``.
 
 use super::{named_children, text};
 use std::borrow::Cow;
@@ -43,6 +43,80 @@ pub(crate) fn known_name<'a>(name: Node, src: &'a str) -> Option<Cow<'a, str>> {
     }
 }
 
+/// The value that `key`, a key of a `Map`, surely is, as its sort and what
+/// tells it from others of that sort: unlike for a property, `1`, `1n` and
+/// `'1'` are three keys. `1` and `0x1` are one, and so are `'k'` and `` `k` ``,
+/// and `-0` and `0`. A string or a number whose value isn't surely known,
+/// such as `010`, is only the same as one written the same way. `None` for what
+/// is no literal.
+pub(crate) fn literal_key<'a>(key: Node, src: &'a str) -> Option<(&'static str, Cow<'a, str>)> {
+    let key = bare(key);
+    let number = match key.kind() {
+        "unary_expression" => bare(key.child_by_field_name("argument")?),
+        _ => key,
+    };
+    let (known, as_written) = match number.kind() {
+        "number" if text(number, src).ends_with('n') => ("bigint", "bigint as written"),
+        "number" => ("number", "number as written"),
+        // `-'1'` is no string.
+        _ if number != key => return None,
+        "string" => ("string", "string as written"),
+        "template_string" => return Some(("string", string_value(key, src)?)),
+        kind if is_constant(kind) => ("constant", "constant"),
+        _ => return None,
+    };
+    if let Some(name) = literal_name(key, src) {
+        return Some((known, name));
+    }
+    // `1e21` and `1E21`: the value counts here, not how JavaScript prints it.
+    if let Some(value) = (number == key).then(|| decimal(text(key, src))).flatten() {
+        return Some((known, Cow::Owned(value.to_string())));
+    }
+    Some((as_written, Cow::Borrowed(text(key, src))))
+}
+
+/// The code of `key`, a key of a `Map`, in one spelling, as [`canonical_name`]
+/// has it for a name: `(A['b'])` is `A.b`. `None` for what is no expression,
+/// such as `...a`, and for one that gives another value each time it runs: an
+/// object, a function, a class or a regex, which are only the same as
+/// themselves, and `i++`. A call may do so too, but isn't sure to.
+pub(crate) fn expression_key<'a>(key: Node, src: &'a str) -> Option<Cow<'a, str>> {
+    let key = bare(key);
+    let another_each_time = matches!(
+        key.kind(),
+        "object"
+            | "array"
+            | "arrow_function"
+            | "function_expression"
+            | "generator_function"
+            | "class"
+            | "new_expression"
+            | "regex"
+            | "jsx_element"
+            | "jsx_self_closing_element"
+            | "update_expression"
+            | "augmented_assignment_expression"
+    );
+    if another_each_time || !key.is_named() || key.kind() == "spread_element" {
+        return None;
+    }
+    if key.has_error() || key.kind() == "identifier" {
+        return Some(Cow::Borrowed(text(key, src)));
+    }
+    Some(Cow::Owned(tokens(key, src)))
+}
+
+/// The value of the decimal number `text`. `None` for a bigint, for another
+/// radix and for a legacy octal such as `010`.
+fn decimal(text: &str) -> Option<f64> {
+    let mut start = text.chars();
+    let legacy = start.next()? == '0' && start.next().is_some_and(|c| c.is_ascii_digit());
+    if legacy || !text.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    text.replace('_', "").parse().ok()
+}
+
 /// The expression of a computed name, out of the parentheses, the comments and
 /// the type assertions around it. `None` for a name that is not computed.
 pub(crate) fn computed_expression(name: Node) -> Option<Node> {
@@ -53,7 +127,7 @@ pub(crate) fn computed_expression(name: Node) -> Option<Node> {
 }
 
 /// `node` out of all the parentheses and type assertions around it.
-fn bare(mut node: Node) -> Node {
+pub(crate) fn bare(mut node: Node) -> Node {
     while let Some(inner) = unwrapped(node).or_else(|| asserted(node)) {
         node = inner;
     }
@@ -201,6 +275,8 @@ fn is_optional(node: Node) -> bool {
 enum Step<'t, 'a> {
     Node(Node<'t>),
     Token(Cow<'a, str>),
+    /// Part of a template: no space may be put beside it.
+    Raw(&'a str),
 }
 
 fn in_word(c: char) -> bool {
@@ -214,8 +290,15 @@ fn tokens(expression: Node, src: &str) -> String {
     let mut after_number = false;
     // By hand: an expression can be nested deeper than the stack.
     let mut work = vec![Step::Node(expression)];
+    let mut after_raw = false;
     while let Some(step) = work.pop() {
         let (token, is_number) = match step {
+            Step::Raw(part) => {
+                out += part;
+                after_raw = true;
+                after_number = false;
+                continue;
+            }
             Step::Token(token) => (token, false),
             Step::Node(node) => match expand(node, src, &mut work) {
                 Some(token) => (token, node.kind() == "number"),
@@ -224,13 +307,15 @@ fn tokens(expression: Node, src: &str) -> String {
         };
         let joins = |c: char| "+-*/%=!<>&|^?".contains(c);
         if let (Some(before), Some(next)) = (out.chars().next_back(), token.chars().next()) {
-            if in_word(before) && in_word(next)
-                || joins(before) && joins(next)
-                || after_number && next == '.'
+            if !after_raw
+                && (in_word(before) && in_word(next)
+                    || joins(before) && joins(next)
+                    || after_number && next == '.')
             {
                 out.push(' ');
             }
         }
+        after_raw = false;
         after_number = is_number;
         out += &token;
     }
@@ -284,6 +369,10 @@ fn expand<'t, 'a>(
         work.extend(node.child_by_field_name("object").map(Step::Node));
         return None;
     }
+    if let Some(parts) = template_parts(node, src) {
+        work.extend(parts.into_iter().rev());
+        return None;
+    }
     // In these the spacing can count.
     let as_written = matches!(
         node.kind(),
@@ -309,6 +398,33 @@ fn expand<'t, 'a>(
         Some(value) => Cow::Owned(quoted(&value)),
         None => Cow::Borrowed(text(node, src)),
     })
+}
+
+/// The parts of `node`, a template with `${}`: its text as it is written, as
+/// the spacing counts there, and the expressions, where it doesn't. `None` for
+/// any other node.
+fn template_parts<'t, 'a>(node: Node<'t>, src: &'a str) -> Option<Vec<Step<'t, 'a>>> {
+    if node.kind() != "template_string" {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut from = node.start_byte();
+    for part in named_children(node) {
+        if part.kind() != "template_substitution" {
+            continue;
+        }
+        let expression = bare(only_child(part)?);
+        parts.push(Step::Raw(src.get(from..part.start_byte())?));
+        parts.push(Step::Raw("${"));
+        parts.push(Step::Node(expression));
+        parts.push(Step::Raw("}"));
+        from = part.end_byte();
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    parts.push(Step::Raw(src.get(from..node.end_byte())?));
+    Some(parts)
 }
 
 /// What a string or a template without `${}` holds. `None` for any other node,
@@ -420,11 +536,9 @@ fn bigint_name(text: &str) -> Option<String> {
 }
 
 /// The name that the number `text` stands for: its value, as JavaScript prints
-/// it. `None` where Rust might print another, for a legacy octal and for a
-/// bigint.
+/// it. `None` for a legacy octal, for a bigint, and for a number over 128 bits
+/// that isn't decimal.
 pub(crate) fn number_name(text: &str) -> Option<Cow<'_, str>> {
-    /// 2^53 - 1: every integer up to it has a float of its own.
-    const MAX_SAFE: u64 = (1 << 53) - 1;
     let digits = text.replace('_', "");
     let radix = match digits.get(..2) {
         Some("0x" | "0X") => Some(16),
@@ -433,8 +547,9 @@ pub(crate) fn number_name(text: &str) -> Option<Cow<'_, str>> {
         _ => None,
     };
     if let Some(radix) = radix {
-        let value = u64::from_str_radix(digits.get(2..)?, radix).ok()?;
-        return (value <= MAX_SAFE).then(|| Cow::Owned(value.to_string()));
+        let value = u128::from_str_radix(digits.get(2..)?, radix).ok()?;
+        // To the nearest float, as JavaScript reads it.
+        return Some(Cow::Owned(printed(value as f64)));
     }
     let legacy = text
         .strip_prefix('0')
@@ -443,11 +558,26 @@ pub(crate) fn number_name(text: &str) -> Option<Cow<'_, str>> {
         return None;
     }
     // A bigint doesn't parse: it ends in `n`.
-    let value: f64 = digits.parse().ok()?;
-    // JavaScript prints numbers outside this range with an exponent, or with
-    // digits that need more care.
-    (value == 0.0 || (1e-6..=MAX_SAFE as f64).contains(&value))
-        .then(|| Cow::Owned(value.to_string()))
+    Some(Cow::Owned(printed(digits.parse().ok()?)))
+}
+
+/// `value`, which is not negative, as JavaScript prints it: with an exponent
+/// from 1e21 on and under 1e-6. Both languages write the fewest digits that
+/// read as the same float.
+fn printed(value: f64) -> String {
+    if value.is_infinite() {
+        return "Infinity".to_owned();
+    }
+    if value == 0.0 || (1e-6..1e21).contains(&value) {
+        return value.to_string();
+    }
+    // Rust leaves out the `+`: `1e21`.
+    let out = format!("{value:e}");
+    if value < 1.0 {
+        out
+    } else {
+        out.replace('e', "e+")
+    }
 }
 
 #[cfg(test)]
@@ -555,6 +685,31 @@ mod tests {
             ("['it\\'s']", &["['it\\'s']", "[\"it's\"]", "[`it's`]"]),
             ("['a\\u{a}b']", &["['a\\nb']", "[`a\nb`]"]),
             ("[f`k`]", &["[f`k`]", "[ f `k` ]"]),
+            (
+                "[`a${b}`]",
+                &[
+                    "[`a${b}`]",
+                    "[`a${ b }`]",
+                    "[`a${(b)}`]",
+                    "[`a${b /* c */}`]",
+                ],
+            ),
+            (
+                "[`a  ${b+1}c${A.d}`]",
+                &["[`a  ${b + 1}c${A['d']}`]", "[`a  ${ b+1 }c${ A.d }`]"],
+            ),
+            ("[`${`${b} `}`]", &["[`${ `${ b } ` }`]"]),
+            ("[`${1}.${2}`]", &["[`${ 1 }.${ 2 }`]"]),
+            ("[typeof`${b}`]", &["[typeof `${ b }`]"]),
+            ("[f`a${b}`]", &["[f`a${ b }`]", "[ f `a${b}` ]"]),
+            ("[`a${b}`+c]", &["[`a${ b }` + c]"]),
+            (
+                "[A[1e+21]]",
+                &["[A[1e21]]", "[A['1e+21']]", "[A[1e+21]]", "[A[10e20]]"],
+            ),
+            ("[A['-1e+21']]", &["[A[-1e21]]"]),
+            ("[A[1e-7]]", &["[A[1e-7]]", "[A['1e-7']]", "[A[.0000001]]"]),
+            ("[A.Infinity]", &["[A[1e999]]"]),
         ] {
             for name in spellings {
                 for lang in [Language::TypeScript, Language::Tsx, Language::JavaScript] {
@@ -652,6 +807,16 @@ mod tests {
             ("[a - -b]", "[a-- - b]"),
             ("['a b']", "['ab']"),
             ("[`a b`]", "[`ab`]"),
+            ("[`a${b}`]", "[`a ${b}`]"),
+            ("[`a${b}`]", "[`a${b} `]"),
+            ("[`a${b}`]", "[`a${c}`]"),
+            ("[`a${b}`]", "[`a${'b'}`]"),
+            ("[`a${b}`]", "['a${b}']"),
+            ("[`${/a b/}`]", "[`${/ab/}`]"),
+            ("[`${a}${b}`]", "[`${a}$ {b}`]"),
+            ("[A[1e21]]", "[A['1e21']]"),
+            ("[A[1e21]]", "[A[1e22]]"),
+            ("[A[9007199254740993]]", "[A[9007199254740993n]]"),
             ("[/a b/]", "[/ab/]"),
             ("[typeof a]", "[typeofa]"),
             ("[A.b]", "[A.c]"),
@@ -688,16 +853,35 @@ mod tests {
             ("0B11", Some("3")),
             ("9007199254740991", Some("9007199254740991")),
             ("0x1fffffffffffff", Some("9007199254740991")),
-            ("9007199254740992", None),
-            ("0x20000000000000", None),
-            ("0xffffffffffffffffffffffffffffff", None),
+            ("9007199254740992", Some("9007199254740992")),
+            ("9007199254740993", Some("9007199254740992")),
+            ("0x20000000000000", Some("9007199254740992")),
+            ("0x20000000000001", Some("9007199254740992")),
+            ("0x20000000000003", Some("9007199254740996")),
+            (
+                "0xffffffffffffffffffffffffffffff",
+                Some("1.329227995784916e+36"),
+            ),
+            ("0xfffffffffffffffffffffffffffffffff", None),
+            ("123456789012345678901", Some("123456789012345680000")),
+            ("999999999999999999999", Some("1e+21")),
+            ("1e20", Some("100000000000000000000")),
+            ("1e21", Some("1e+21")),
+            ("1E21", Some("1e+21")),
+            ("10e20", Some("1e+21")),
+            ("1e23", Some("1e+23")),
+            ("1.25e30", Some("1.25e+30")),
+            ("1.7976931348623157e308", Some("1.7976931348623157e+308")),
+            ("5e-324", Some("5e-324")),
+            ("0.00000015", Some("1.5e-7")),
             ("017", None),
             ("08", None),
             ("0_1", None),
             ("1n", None),
             ("0x1n", None),
-            ("1e999", None),
-            ("1e-7", None),
+            ("1e999", Some("Infinity")),
+            ("1e-999", Some("0")),
+            ("1e-7", Some("1e-7")),
         ] {
             assert_eq!(number_name(text).as_deref(), want, "{text}");
         }

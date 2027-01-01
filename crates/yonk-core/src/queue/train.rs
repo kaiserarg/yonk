@@ -124,9 +124,16 @@ impl Train {
     }
 
     /// Whether the limit of [`Train::limited`] is used up and no batch is
-    /// left: [`Train::advance`] would do nothing more.
+    /// left: [`Train::advance`] would do nothing more, not even say that a
+    /// batch could not be tested.
     pub fn is_done(&self) -> bool {
-        self.slots.is_empty() && self.spent()
+        self.slots.is_empty() && self.spent() && self.untested.is_none()
+    }
+
+    /// Start no more batches: as if the limit of [`Train::limited`] were used
+    /// up now. After an error, call it again.
+    pub fn start_no_more(&mut self) {
+        self.max = Some(self.started);
     }
 
     fn spent(&self) -> bool {
@@ -1207,6 +1214,36 @@ mod tests {
             r.ends(ticket, true);
             r.lands(commit);
         }
+        assert!(r.train.is_done());
+    }
+
+    #[test]
+    fn start_no_more_finishes_what_was_started() {
+        let mut r = run(4, 1, 2);
+        r.ends(1, true);
+        assert_eq!(r.fake.started, ["m+1", "m+1+2"]);
+        r.train.start_no_more();
+        assert!(!r.train.is_done());
+        r.lands("m+1");
+        // The second could not test: the caller hears of it, then it is over.
+        r.fake.outage = true;
+        r.fake.results.push_back((2, false));
+        r.untested();
+        r.train.start_no_more();
+        assert!(r.train.is_done());
+        assert_eq!(r.fake.started.len(), 2);
+        assert_eq!(r.queued(), [2, 3, 4]);
+
+        // The same if it was a later slot: not done before that is said.
+        let mut r = run(3, 1, 2);
+        r.fake.outage = true;
+        r.ends(2, false);
+        r.train.start_no_more();
+        r.ends(1, true);
+        r.lands("m+1");
+        assert!(!r.train.is_done());
+        r.untested();
+        r.train.start_no_more();
         assert!(r.train.is_done());
     }
 

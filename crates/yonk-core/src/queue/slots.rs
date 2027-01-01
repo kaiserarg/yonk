@@ -21,6 +21,7 @@ use super::blame::Culprits;
 use super::engine::{Ended, Ticket, Verdict};
 use super::error::{bail, Context, Result};
 use super::git::{kill_group, log_report, outcome, TestLog, Worktree, LOG_ECHO};
+use super::time_limit::TimeLimit;
 use crate::failure::Report;
 
 /// How long to sleep between two looks at the running children.
@@ -34,6 +35,7 @@ pub struct Slots {
     pool: Mutex<Pool>,
     stop: Arc<AtomicBool>,
     culprits: Option<Culprits>,
+    time_limit: Option<Arc<TimeLimit>>,
 }
 
 #[derive(Default)]
@@ -56,14 +58,21 @@ pub(super) struct FailedRun {
     candidate: String,
     /// The time limit stopped the tests.
     pub timed_out: bool,
+    pub took: Duration,
     pub log: Option<File>,
 }
 
 impl FailedRun {
-    pub fn new(candidate: &str, timed_out: bool, log: Option<&TestLog>) -> FailedRun {
+    pub fn new(
+        candidate: &str,
+        timed_out: bool,
+        took: Duration,
+        log: Option<&TestLog>,
+    ) -> FailedRun {
         FailedRun {
             candidate: candidate.to_string(),
             timed_out,
+            took,
             log: log.and_then(TestLog::reader),
         }
     }
@@ -84,6 +93,8 @@ pub(super) struct Run {
     pub _worktree: Worktree,
     pub started: Instant,
     pub timeout: Option<Duration>,
+    /// For [`TimeLimit::stops`].
+    pub late_decided: bool,
     pub want_report: bool,
     /// Keep the log of a failure for [`Slots::take`].
     pub keep_log: bool,
@@ -119,6 +130,7 @@ impl Slots {
             pool: Mutex::default(),
             stop: Arc::default(),
             culprits: None,
+            time_limit: None,
         }
     }
 
@@ -134,6 +146,25 @@ impl Slots {
     pub fn blame_with(mut self, culprits: Culprits) -> Slots {
         self.culprits = Some(culprits);
         self
+    }
+
+    /// Stop a test that may not go on after `limit`, as [`TimeLimit`] says. It
+    /// ends with [`Error::Untested`](super::Error::Untested). Every test command
+    /// then has a process group of its own, which Ctrl-C doesn't reach: use
+    /// [`Slots::stop_on`] too. Starting no new batch is the caller's part.
+    pub fn stop_after(mut self, limit: Arc<TimeLimit>) -> Slots {
+        self.time_limit = Some(limit);
+        self
+    }
+
+    pub(super) fn time_limit(&self) -> Option<&TimeLimit> {
+        self.time_limit.as_deref()
+    }
+
+    /// Whether a test command gets a process group of its own, so that it can
+    /// be stopped with all it started.
+    pub(super) fn own_groups(&self) -> bool {
+        self.limit() > 1 || self.time_limit.is_some()
     }
 
     pub(super) fn culprits(&self) -> Option<&Culprits> {
@@ -194,7 +225,7 @@ impl Slots {
     /// printing anything. Call it while something else blocks, so that a time
     /// limit is still enforced.
     pub(super) fn poll(&self) -> Result<()> {
-        self.pool().poll(self.limit())
+        self.pool().poll(self.limit(), self.time_limit())
     }
 
     /// Take over a started run.
@@ -217,7 +248,7 @@ impl Slots {
             self.check_stop()?;
             {
                 let mut pool = self.pool();
-                pool.poll(self.limit())?;
+                pool.poll(self.limit(), self.time_limit())?;
                 pool.show();
                 // Before a result is returned, so that what the head printed
                 // until then comes before what the caller says about it.
@@ -268,7 +299,7 @@ impl Pool {
         self.failed.drain(..extra);
     }
 
-    fn poll(&mut self, limit: usize) -> Result<()> {
+    fn poll(&mut self, limit: usize, time_limit: Option<&TimeLimit>) -> Result<()> {
         let mut at = 0;
         while at < self.running.len() {
             let run = &mut self.running[at];
@@ -277,17 +308,38 @@ impl Pool {
             match status {
                 Some(status) => {
                     run.reaped = true;
+                    let took = run.started.elapsed();
                     self.end(at, Some(status), limit);
+                    self.note(time_limit, took);
                 }
                 None if late => {
                     kill_group(&mut run.child);
                     run.reaped = true;
+                    let took = run.started.elapsed();
                     self.end(at, None, limit);
+                    self.note(time_limit, took);
+                }
+                None if time_limit.is_some_and(|l| l.stops(&mut run.late_decided)) => {
+                    // Dropping it kills its group and removes its worktree.
+                    let run = self.running.remove(at);
+                    self.done.push(Done {
+                        ticket: run.ticket,
+                        tested: Err(TimeLimit::error(&run.prs)),
+                    });
                 }
                 None => at += 1,
             }
         }
         Ok(())
+    }
+
+    /// Tell `time_limit` how long the run that just ended took, if it came to a
+    /// verdict.
+    fn note(&self, time_limit: Option<&TimeLimit>, took: Duration) {
+        let tested = self.done.last().is_some_and(|d| d.tested.is_ok());
+        if let Some(limit) = time_limit.filter(|_| tested) {
+            limit.note(took);
+        }
     }
 
     /// The run at `at` ended with `status`; `None` means it timed out.
@@ -305,7 +357,12 @@ impl Pool {
             (verdict, report)
         });
         if run.keep_log && matches!(tested, Ok((Verdict::Fail(_), _))) {
-            let failed = FailedRun::new(&run.candidate, status.is_none(), run.log.as_ref());
+            let failed = FailedRun::new(
+                &run.candidate,
+                status.is_none(),
+                run.started.elapsed(),
+                run.log.as_ref(),
+            );
             self.keep(failed, limit);
         }
         if let Some(log) = run.log.take() {

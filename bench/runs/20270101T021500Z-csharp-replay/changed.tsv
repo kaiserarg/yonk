@@ -1,0 +1,17 @@
+repo	merge	path	was	now	verdict	note
+dotnet/efcore	46a6dca7e82d	test/EFCore.Relational.Specification.Tests/Update/ComplexCollectionJsonUpdateTestBase.cs	clean-diff	same	right	now in the order git and the project have
+dotnet/efcore	46a6dca7e82d	test/EFCore.SqlServer.FunctionalTests/Query/AdHocMiscellaneousQuerySqlServerTest.cs	same	added	good catch	git's result defines a method twice; the whole file is one conflict
+dotnet/efcore	4068e2451306	test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs	same	added	good catch	git's result, which the project committed, defines a method twice; the whole file is one conflict
+dotnet/efcore	b6afc5172726	test/EFCore.Relational.Specification.Tests/Query/AdHocJsonQueryRelationalTestBase.cs	removed	both	fixed	was read as right and is wrong: ours adds a test that calls InitializeAsync and CreateContext, which theirs renamed; the project repaired it in b265ffc8a3
+dotnet/efcore	71468823ff53	test/EFCore.Specification.Tests/Query/AdHocComplexTypeQueryTestBase.cs	same	added	good catch	git's result calls a helper that theirs renamed, repaired in 494f211502 and 29ecbe0176; but the conflict is on a using
+dotnet/efcore	a6171911b469	test/EFCore.Specification.Tests/Query/AdHocComplexTypeQueryTestBase.cs	removed	both	needless	a using that theirs removed is a conflict; the merge before was what the project committed
+dotnet/efcore	c9bfc1dc5983	test/EFCore.Cosmos.FunctionalTests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionCosmosTest.cs	removed	both	fixed	was wrong: added tests under names that ours renamed
+dotnet/efcore	c9bfc1dc5983	test/EFCore.Specification.Tests/Query/Associations/AssociationsProjectionTestBase.cs	removed	both	fixed	was wrong: added tests under names that ours renamed
+dotnet/efcore	c9bfc1dc5983	test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonProjectionSqlServerTest.cs	removed	both	fixed	was wrong: added tests under names that ours renamed
+dotnet/efcore	c9bfc1dc5983	test/EFCore.SqlServer.FunctionalTests/Query/Associations/Navigations/NavigationsProjectionSqlServerTest.cs	removed	both	fixed	was wrong: added tests under names that ours renamed
+dotnet/efcore	c9bfc1dc5983	test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedJson/OwnedJsonProjectionSqlServerTest.cs	removed	both	fixed	was wrong: added tests under names that ours renamed
+dotnet/efcore	c9bfc1dc5983	test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionSqlServerTest.cs	removed	both	fixed	was wrong: added tests under names that ours renamed
+dotnet/efcore	c9bfc1dc5983	test/EFCore.SqlServer.FunctionalTests/Query/Associations/OwnedTableSplitting/OwnedTableSplittingProjectionSqlServerTest.cs	removed	both	fixed	was wrong: added tests under names that ours renamed
+ppy/osu	58a671decb99	osu.Game.Tests/NonVisual/Multiplayer/StatefulMultiplayerClientTest.cs	same	added	good catch	git's result, which the project committed, uses Room without its using; repaired in b73a872b94
+dotnet/roslyn	c40ba18afebd	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.Workspaces.UnitTests/Completion/CompletionListMergerTest.cs	removed	both	fixed	was wrong: one test kept twice
+dotnet/roslyn	3081dbacaf6b	src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer.ProcessHost.UnitTests/Utilities/AbstractLanguageServerClientTests.cs	same	added	needless	a using that theirs removed is a conflict because ours uses StringComparison, a type of System
