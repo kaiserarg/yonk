@@ -267,9 +267,10 @@ fn other_arrays_of_pairs_merge_as_before() {
         ("Map([", "])"),
         ("Object.fromEntries([", "])"),
         ("new Map(f([", "]))"),
-        ("new Map([", "] as const)"),
+        ("new Map(...[", "])"),
+        ("new Map(x, [", "])"),
+        ("new Map(x ?? [", "])"),
     ] {
-        let paths = if close.contains("as") { TS } else { BOTH };
         for shell in [
             format!("export const m = {open}\n$\n{close};\n"),
             format!("export function f() {{\n  return {open}\n$\n  {close};\n}}\n"),
@@ -278,7 +279,41 @@ fn other_arrays_of_pairs_merge_as_before() {
             let ours = fill(&shell, "['n', 1]", "");
             let theirs = fill(&shell, "", "['n', 9]");
             let want = fill(&shell, "['n', 1]", "['n', 9]");
-            assert_clean(&shell, paths, [&base, &ours, &theirs], &want);
+            assert_clean(&shell, BOTH, [&base, &ours, &theirs], &want);
+        }
+    }
+}
+
+/// The map gets the same entries however its list is typed or put in
+/// parentheses.
+#[test]
+fn a_list_in_a_type_assertion_or_parentheses_is_read() {
+    for (paths, open, close) in [
+        (TS, "new Map([", "] as const)"),
+        (TS, "new Map<string, number>([", "] as const)"),
+        (TS, "new Map([", "] as [string, number][])"),
+        (TS, "new Map([", "] satisfies P[])"),
+        (TS, "new Map([", "] as const satisfies P[])"),
+        (TS, "new Map([", "]!)"),
+        (TS, "new Map(([", "] as const))"),
+        (TS, "new Map(/* c */ [", "] as const /* d */)"),
+        (&["a.ts"], "new Map(<const>[", "])"),
+        (BOTH, "new Map(([", "]))"),
+    ] {
+        for shell in [
+            format!("export const m = {open}\n$\n{close};\n"),
+            format!("class C {{\n  m = {open}\n$\n  {close};\n}}\n"),
+            format!("export function f() {{\n  return {open}\n$\n  {close};\n}}\n"),
+        ] {
+            let base = fill(&shell, "", "");
+            let ours = fill(&shell, "['n', 1]", "");
+            let theirs = fill(&shell, "", "['n', 9]");
+            let holds = ["['n', 1]", "['n', 9]"];
+            assert_conflict(&shell, paths, [&base, &ours, &theirs], &holds);
+
+            let other = fill(&shell, "", "['p', 9]");
+            let want = fill(&shell, "['n', 1]", "['p', 9]");
+            assert_clean(&shell, paths, [&base, &ours, &other], &want);
         }
     }
 }
