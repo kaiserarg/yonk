@@ -1,7 +1,8 @@
 //! The MCP tool `queue`: what happened to a pull request in the merge queue.
 //!
 //! Read only. It runs `yonk queue status [--pr N] --json` and says the same in
-//! fewer bytes; joining and leaving the queue stay on the command line. The
+//! fewer bytes (for a pause or an outage also the text of `status`, for its
+//! words); joining and leaving the queue stay on the command line. The
 //! answer is plain text of at most [`MAX_BYTES`] bytes, cut at a line (one
 //! line per entry), and then names the command that prints the rest. The tool
 //! is left out of `tools/list` (no room in its byte budget, see `mcp::UNLISTED`)
@@ -59,13 +60,30 @@ fn queue_tool(args: &Value) -> Res<String> {
         argv.extend(["--pr".to_string(), pr.to_string()]);
         full.push_str(&format!(" --pr {pr}"));
     }
-    argv.push("--json".to_string());
-    let out = run_self(&argv, None)?;
-    if !out.ok {
-        return Err(clip(out.error_text().trim()));
-    }
-    let doc: Value = serde_json::from_str(&out.stdout)
+    let stdout = |argv: &[String]| -> Res<String> {
+        let out = run_self(argv, None)?;
+        match out.ok {
+            true => Ok(out.stdout),
+            false => Err(clip(out.error_text().trim())),
+        }
+    };
+    let json_argv = [argv.as_slice(), &["--json".to_string()]].concat();
+    let doc: Value = serde_json::from_str(&stdout(&json_argv)?)
         .map_err(|e| format!("reading the output of `{full} --json`: {e}"))?;
+    // A pull request that has left the queue has no place to keep.
+    let queued = pr.map_or(true, |pr| {
+        list(&doc["entries"]).iter().any(|e| e["pr"] == pr)
+    });
+    let mut notices = Vec::new();
+    if queued {
+        // The words of `status`: it writes the times, and knows which pull
+        // request a draining queue still lands.
+        let said = match doc["pause"].is_null() && doc["outage"].is_null() {
+            true => String::new(),
+            false => stdout(&argv)?,
+        };
+        notices = notice_lines(&doc, pr, &said);
+    }
 
     let lines = match pr {
         Some(pr) => pr_lines(&doc, pr, &full),
@@ -75,7 +93,8 @@ fn queue_tool(args: &Value) -> Res<String> {
         ],
         None => queue_lines(&doc),
     };
-    Ok(cap(&lines, &full))
+    notices.extend(lines);
+    Ok(cap(&notices, &full))
 }
 
 fn is_empty(doc: &Value) -> bool {
@@ -90,6 +109,55 @@ fn has_queue(remote: Option<&str>) -> Res<bool> {
     Ok(stored.commit.is_some())
 }
 
+/// Why nothing may happen for a while: a pause, an outage and what `pr` waits
+/// for, each on one line that ends with what to do. `said` is what `yonk queue
+/// status` printed; it is empty without a pause or an outage.
+fn notice_lines(doc: &Value, pr: Option<u64>, said: &str) -> Vec<String> {
+    let find = |starts: &[&str]| {
+        said.lines()
+            .find(|l| starts.iter().any(|s| l.starts_with(s)))
+    };
+    let mut lines = Vec::new();
+    let pause = &doc["pause"];
+    let words = match pr {
+        Some(_) => find(&["Paused: ", "Draining: "]),
+        None => find(&["the queue is paused"]),
+    };
+    if let (false, Some(words)) = (pause.is_null(), words) {
+        let advice = match pr {
+            Some(pr) if words.starts_with("Draining: ") => {
+                format!("do nothing, #{pr} was queued before and still lands")
+            }
+            Some(pr) => format!(
+                "do nothing, #{pr} keeps its place but does not land until the queue is resumed"
+            ),
+            None if pause["drain"].is_null() => {
+                "do nothing, a queued pull request keeps its place".to_string()
+            }
+            None => "do nothing, those queued before still land, later ones keep their place"
+                .to_string(),
+        };
+        lines.push(advised(words, &advice));
+    }
+    let outage = &doc["outage"];
+    if let (false, Some(words)) = (outage.is_null(), find(&["waiting: CI "])) {
+        let words = format!("{words}: {}", text(&outage["reason"]));
+        lines.push(advised(&words, "do nothing, the place is kept"));
+    }
+    if let Some(reason) = doc["pr_status"]["waiting"].as_str() {
+        let words = format!("Waiting: {reason}");
+        lines.push(advised(&words, "its place is kept"));
+    }
+    lines
+}
+
+/// `words`, cut so that the whole line with `advice` is at most [`MAX_LINE`].
+fn advised(words: &str, advice: &str) -> String {
+    let end = format!(" ({advice})");
+    let words = clip_to(words, MAX_LINE.saturating_sub(end.len()));
+    format!("{words}{end}")
+}
+
 fn queue_lines(doc: &Value) -> Vec<String> {
     let entries = list(&doc["entries"]);
     let mut lines = Vec::new();
@@ -99,11 +167,14 @@ fn queue_lines(doc: &Value) -> Vec<String> {
         return lines;
     }
     lines.push(format!("{} queued", entries.len()));
-    // The queue's state doesn't say whether a runner is on.
-    lines.push(format!(
-        "next batch (being tested if a runner is on): {}",
-        numbers(&doc["next_batch"])
-    ));
+    // A paused queue may have none.
+    if doc["pause"].is_null() || !list(&doc["next_batch"]).is_empty() {
+        // The queue's state doesn't say whether a runner is on.
+        lines.push(format!(
+            "next batch (being tested if a runner is on): {}",
+            numbers(&doc["next_batch"])
+        ));
+    }
     for split in list(&doc["splits"]) {
         lines.push(format!("split off a failed batch: {}", numbers(split)));
     }
@@ -239,9 +310,14 @@ fn numbers(v: &Value) -> String {
 
 /// `line` on one line of at most [`MAX_LINE`] bytes.
 fn clip(line: &str) -> String {
+    clip_to(line, MAX_LINE)
+}
+
+/// [`clip`] with a limit of its own, of at least the bytes of `…`.
+fn clip_to(line: &str, max: usize) -> String {
     let mut line = line.replace(['\n', '\r'], " ");
-    if line.len() > MAX_LINE {
-        let mut end = MAX_LINE - '…'.len_utf8();
+    if line.len() > max {
+        let mut end = max.saturating_sub('…'.len_utf8());
         while !line.is_char_boundary(end) {
             end -= 1;
         }

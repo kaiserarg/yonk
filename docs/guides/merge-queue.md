@@ -291,7 +291,8 @@ summary page:
 It checks the label, the queue workflow, the event policy of a public
 repository, `test-workflow`, the rulesets on main (also whether the queue can
 check the approvals that they require) and on the `yonk-queue/` branches, the names of required checks, and whether the queue can be read and
-main is held as broken. It takes `main`, `label` and `test-workflow` from your
+main is held as broken. For a paused queue it also says who paused it and why,
+as an `ok` line: a pause is no setup mistake. It takes `main`, `label` and `test-workflow` from your
 queue workflow where they are written out there.
 
 ## Public repositories

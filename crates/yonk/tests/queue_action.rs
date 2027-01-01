@@ -3965,6 +3965,33 @@ fn doctor_runs_nothing_in_a_hostile_branch_name() {
     );
 }
 
+#[test]
+fn doctor_says_a_paused_queue_as_information() {
+    let Some(r) = Rest::new() else { return };
+    r.f.enqueue("1");
+    let (code, said) = r.doctor(&[]);
+    assert_eq!(code, 0, "{said}");
+    assert!(!said.contains("paused"), "{said}");
+
+    let pause = ["queue", "--remote", "origin", "pause", "--by", "alice"];
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_yonk"));
+    cmd.current_dir(r.f.clone_dir())
+        .args(pause)
+        .args(["--reason", "release 2"]);
+    let out = hermetic(&mut cmd).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let refs = r.f.remote_refs();
+    let (code, said) = r.doctor(&[]);
+    assert_eq!(code, 0, "{said}");
+    let paused = line(&said, "the queue is paused");
+    assert!(
+        paused.starts_with("ok: the queue is paused by alice since 20"),
+        "{said}"
+    );
+    assert!(paused.contains(": release 2. "), "{said}");
+    assert_eq!(r.f.remote_refs(), refs);
+}
+
 const AUDIT_REF: &str = "refs/yonk/audit";
 
 impl Fixture {

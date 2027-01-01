@@ -401,6 +401,10 @@ if ! git ls-remote -- "$remote" refs/yonk/queue >/dev/null 2>"$tmp/err"; then
   report unknown "whether the queue can be read: git can't reach \`$remote\`: $(why). The job needs actions/checkout first"
 elif status="$("$yonk" queue --remote "$remote" --main "$main" status 2>"$tmp/err")"; then
   report ok 'the queue (`refs/yonk/queue`) can be read'
+  # Information: someone paused it on purpose.
+  if paused="$(grep -m 1 '^the queue is paused' <<<"$status")"; then
+    report ok "$paused. Queued pull requests keep their places; \`yonk queue resume\` ends the pause"
+  fi
   if broken="$(grep -m 1 '^main is broken at ' <<<"$status")"; then
     report problem "the queue holds every pull request: $broken. Fix: repair \`$main\`, see \"When main is broken\" in the merge queue guide"
   else
