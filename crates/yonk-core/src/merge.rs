@@ -467,7 +467,8 @@ fn merge_code(
     let traced = trace.as_deref_mut();
     let r = merge_with_empty_ends(lang, src, parses, grouped, opts, traced)?;
     let r = whole_file_rules(lang, src, parses, &opts.line, r, trace.as_deref_mut());
-    let mut r = refuse_by_changes(lang, src, parses, &opts.line, r, trace.as_deref_mut());
+    let r = refuse_by_changes(lang, src, parses, &opts.line, r, trace.as_deref_mut());
+    let mut r = refuse_hidden(path, lang, src, parses, opts, r, trace.as_deref_mut());
     // A version with an error the grammar let pass (a Python `def` without a
     // body) has units that don't hold what they seem to, so a clean result
     // can have code where neither side put it: the line merge decides, as for
@@ -3487,6 +3488,35 @@ fn refuse_by_changes(
         return r;
     }
     refused(src, opts, r, trace)
+}
+
+/// `r`, or a whole-file conflict when it is clean, a C# type stayed whole for
+/// an `#if` between its members, and the merge of the same versions split into
+/// members conflicts ([`hidden_members_csharp`]).
+fn refuse_hidden(
+    path: &Path,
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    if !matches!(r.outcome, MergeOutcome::Clean(_)) {
+        return r;
+    }
+    let Some([base, ours, theirs]) = hidden_members_csharp::shown(lang, src, parses) else {
+        return r;
+    };
+    let _runs = git_text::Scope::new(&base, &ours, &theirs);
+    // The bumps are `r`'s to report.
+    let (shown, _) = with_bump_policy(bump::policy(), || {
+        merge_code(path, lang, &base, &ours, &theirs, opts, None)
+    });
+    if shown.is_ok_and(|s| matches!(s.outcome, MergeOutcome::Clean(_))) {
+        return r;
+    }
+    refused(src, &opts.line, r, trace)
 }
 
 /// The clean result `r` turned into a whole-file conflict. A fallback that
@@ -7152,6 +7182,7 @@ mod go_renamed_members; // bead yonk-9wcb3
 mod go_struct_fields; // bead yonk-jdlih
 mod go_wire_set; // bead yonk-cw5k9.66
 mod groups;
+mod hidden_members_csharp;
 mod import_edits; // bead yonk-cw5k9.2
 mod keyed_list_items; // bead yonk-cw5k9.39
 mod keyword_args_python; // bead yonk-cw5k9.42
