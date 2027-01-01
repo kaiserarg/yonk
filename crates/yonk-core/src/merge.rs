@@ -48,8 +48,9 @@
 //! ([`crate::checks`]) flags a dangling reference or a clashing definition
 //! in it, one side deleted a definition whose own code the other edited,
 //! both sides edited one definition and its line merge alone conflicts,
-//! the sides edited different parts of a version, or
-//! one side moved a definition into a block that the other deleted.
+//! the sides edited different parts of a version,
+//! one side moved a definition into a block that the other deleted, or
+//! git's text doesn't parse though all three versions do.
 //! It also stands where stand-alone comments look alike and only `git
 //! merge-file` is clean: Myers can pair such comments wrongly, so there
 //! `git merge`'s result alone counts (`agreed_clean`).
@@ -62,7 +63,9 @@
 //! a delete-versus-edit that no check sees
 //! (`ts_wrapped_delete_vs_move_edit`); a result that validation rejected
 //! ([`FallbackReason::InvalidResult`]) or a delete against a swapped unit
-//! (`passed`) already signals that the entity merge saw a hazard. Callers
+//! (`passed`) already signals that the entity merge saw a hazard. Where all
+//! three versions parse, a clean line merge that doesn't is a conflict,
+//! whatever path took it (`refuse_unparsed`). Callers
 //! that replace `git merge` (the merge driver, the Node binding) diff with
 //! histogram, so for them every fallback already is `git merge`'s result.
 //!
@@ -255,7 +258,8 @@ pub struct MergeReport {
     /// edits git's whole-file merge lined up differently), or a clean Myers
     /// merge between look-alike comments where histogram, as `git merge`
     /// runs it, conflicts, or a clean merge that puts a change on the wrong
-    /// side of a look-alike comment. Not counted as
+    /// side of a look-alike comment, or one that doesn't parse though all
+    /// three versions do. Not counted as
     /// breaks, since nothing shows git's result is wrong, only that it hides
     /// a conflict. Recorded in `stats.jsonl` as `refused_clean`.
     pub refused_clean: bool,
@@ -481,6 +485,8 @@ fn merge_code(
         }
         let reason = FallbackReason::ParseError;
         r = git_line_report(lang, base, ours, theirs, &opts.line, reason);
+    } else {
+        r = refuse_unparsed(lang, src, &opts.line, r, trace.as_deref_mut());
     }
     let r = refuse_strayed(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_misplaced(lang, src, &opts.line, r, trace.as_deref_mut());
@@ -1897,10 +1903,22 @@ fn entity_merge(
             caught = git_breaks(&text);
             if caught == 0 {
                 if !git_caught(&text) {
-                    return Ok(report(
+                    let r = report(
                         MergeOutcome::Clean(text),
                         MergeStrategy::Line(FallbackReason::EntityConflict),
-                    ));
+                    );
+                    // A syntax error that a version had already is no news.
+                    if parses_whole(lang, r.outcome.text())
+                        || crate::parse::missed_error(lang, parses)
+                    {
+                        return Ok(r);
+                    }
+                    // The units aren't what the sides changed: their conflict
+                    // is only worth showing if either side of it is valid.
+                    let picks = line_picks(&merged.text, opts.line.marker_size);
+                    if !picks.is_some_and(|p| p.iter().all(|text| parses_whole(lang, text))) {
+                        return Ok(self::refused(src, &opts.line, r, trace));
+                    }
                 }
                 refused = true;
             }
@@ -3445,6 +3463,41 @@ fn whole_file_rules(
         import_sets: 0,
         ..r
     }
+}
+
+/// Whether the merged `text` of three versions that all parse does so too,
+/// also by the rules its grammar doesn't check ([`crate::parse::missed_error`]).
+fn parses_whole(lang: Language, text: &str) -> bool {
+    parse_with_tree(lang, text).is_ok_and(|p| !crate::parse::missed_error(lang, [&p; 3]))
+}
+
+/// `r`, or a whole-file conflict when git's clean line merge of three versions
+/// that parse doesn't: one side unwrapped a block and the other moved its
+/// closer, and each took out or put in a line of its own. Only for versions
+/// without a syntax error, or the error may be theirs.
+///
+/// Not asked about the entity merge's own text, which [`validate`] parsed, nor
+/// about git's in place of an entity conflict, parsed before it was taken.
+fn refuse_unparsed(
+    lang: Language,
+    src: Sources,
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    let MergeOutcome::Clean(text) = &r.outcome else {
+        return r;
+    };
+    let parsed = matches!(
+        r.strategy,
+        MergeStrategy::Trivial
+            | MergeStrategy::Entity
+            | MergeStrategy::Line(FallbackReason::EntityConflict)
+    );
+    if parsed || parses_whole(lang, text) {
+        return r;
+    }
+    refused(src, opts, r, trace)
 }
 
 /// `r`, or a whole-file conflict when its clean text has a change on the

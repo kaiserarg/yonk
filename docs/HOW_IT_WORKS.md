@@ -374,10 +374,14 @@ the entity merge caught. That is when
 - both sides edited one definition and the line merge of that definition alone
   conflicts (Git only lined the edits up differently in the whole file);
 - one side moved a definition that the other side deleted, or into a block
-  the other side deleted.
+  the other side deleted;
+- Git's result doesn't parse though all three versions do (one side unwraps a
+  block, the other moves its closer).
 
 Then the entity conflict stands (`entity_caught` and `git_clean` in
-[`merge.rs`](../crates/yonk-core/src/merge.rs)).
+[`merge.rs`](../crates/yonk-core/src/merge.rs)). A result of Git's that doesn't
+parse is refused on every other path too, such as after step 7 rejected the
+entity merge (`refuse_unparsed`); there the lines that differ conflict as one block.
 
 Where stand-alone comments look alike (the same first line), Myers can pair
 them wrongly, so a clean `git merge-file` result is replaced by `git merge`'s

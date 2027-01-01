@@ -104,21 +104,6 @@ const KNOWN: &[Known] = &[
             ],
         },
     },
-    Known {
-        ticket: "bug-yonk-merge-after-its-own-merge",
-        law: 5,
-        matches: |_, f| f.as_git,
-        example: Example {
-            path: "release.go",
-            base: "package release\n\nconst (\n\tMajor = 1\n\tMinor = 0\n\tPatch = 0\n)\n",
-            changes: &[
-                (true, 6, 1, ""),
-                (true, 2, 1, ""),
-                (false, 6, 1, ""),
-                (false, 4, 0, ")\n"),
-            ],
-        },
-    },
 ];
 
 /// The ops of one side.
@@ -599,7 +584,7 @@ fn merges_of_random_edits_keep_the_laws() {
     let mut gits = 0;
     for (case, failure) in &found {
         // A line git's own merge loses is not Yonk's to answer for. A result
-        // that does not parse is, and has a ticket.
+        // that does not parse is.
         if failure.law == 4 && failure.as_git {
             gits += 1;
             continue;

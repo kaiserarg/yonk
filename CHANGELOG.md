@@ -38,7 +38,8 @@ Everything on `main` ahead of the first release (the workspace is at
   merge would conflict, and any error in the entity merge falls back to the
   line merge.
 - Safety rules against false clean merges: deleting code on one side while
-  the other side changes, moves or wraps it is always a conflict.
+  the other side changes, moves or wraps it is always a conflict. So is a
+  clean line merge that doesn't parse though all three versions do.
 - Semantic checks after a merge: a reference to a symbol the other side
   renamed or deleted, a definition added twice, and a definition both sides
   edited, within a file and across the files of a merge.
