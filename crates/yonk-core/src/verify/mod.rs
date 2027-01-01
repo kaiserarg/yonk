@@ -93,6 +93,7 @@ mod tests;
 
 use crate::parse::parse_with_tree;
 use crate::{EntityKind, Language};
+pub use explain::{Explanation, Hop};
 use scan::{top_symbol, FileScan, Import, ImportScan, MODULE};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

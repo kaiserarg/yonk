@@ -44,13 +44,18 @@ use anyhow::{bail, Context, Result};
 use clap::Args;
 use serde_json::json;
 use yonk_core::verify::flaky::{self, FlakyPolicy, FlakyTest, History, Outcome};
-use yonk_core::verify::{diff_entities, ChangedEntity, Framework, TestFile, TestMap};
+use yonk_core::verify::{
+    diff_entities, ChangedEntity, Explanation, Framework, Hop, TestFile, TestMap,
+};
 use yonk_core::Language;
 
 mod history;
 mod learn;
 mod only;
 mod runner_config;
+mod selection;
+
+pub use selection::{Changed, Selection};
 
 #[derive(Args, Debug)]
 pub struct VerifyArgs {
@@ -248,18 +253,7 @@ pub fn run(args: VerifyArgs) -> Result<ExitCode> {
                 println!("{target}: {}", summary(&plan));
             }
             for explanation in explanations {
-                let chain = explanation
-                    .hops
-                    .iter()
-                    .map(|hop| {
-                        format!(
-                            "{}:{}",
-                            hop.path,
-                            hop.entity.as_deref().unwrap_or("<module>")
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                println!("{}", chain.join(" -> "));
+                println!("{}", chain(&explanation));
             }
             return Ok(ExitCode::SUCCESS);
         }
@@ -304,6 +298,13 @@ pub fn run(args: VerifyArgs) -> Result<ExitCode> {
     run_tests(&root, cmds, &mut log, &flaky)
 }
 
+/// The hops of an explanation on one line.
+fn chain(explanation: &Explanation) -> String {
+    let hop = |h: &Hop| format!("{}:{}", h.path, h.entity.as_deref().unwrap_or("<module>"));
+    let hops: Vec<String> = explanation.hops.iter().map(hop).collect();
+    hops.join(" -> ")
+}
+
 /// One test runner invocation.
 pub struct TestCommand {
     /// Repo-relative directory to run in (`""` is the root).
@@ -317,6 +318,11 @@ pub struct TestCommand {
 pub fn full_test_commands(root: &Path) -> Result<Vec<TestCommand>> {
     let map = crate::daemon::test_map(root)
         .with_context(|| format!("building the test map for {}", root.display()))?;
+    Ok(whole_suites(root, &map))
+}
+
+/// Each framework's whole suite, of the tests in `map`.
+fn whole_suites(root: &Path, map: &TestMap) -> Vec<TestCommand> {
     let tests = map.tests();
     let plan = Plan {
         base: String::new(),
@@ -332,7 +338,7 @@ pub fn full_test_commands(root: &Path) -> Result<Vec<TestCommand>> {
         program: c.program,
         args: c.args,
     };
-    Ok(commands(root, &plan).into_iter().map(command).collect())
+    commands(root, &plan).into_iter().map(command).collect()
 }
 
 /// The history ids to check for flakiness: the selected test ids, then the
@@ -375,24 +381,32 @@ pub(crate) fn plan(root: &Path, base: &str) -> Result<Plan> {
 }
 
 fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
-    let paths = changed_paths(root, base)?;
+    let mut considered = changed_paths(root, base)?;
+    considered.retain(|path| !is_inert(path));
     let mut changed = Vec::new();
-    let mut code_changed = false;
-    let mut considered = Vec::new();
-    for path in paths {
-        if is_inert(&path) {
-            continue;
-        }
-        considered.push(path.clone());
-        if Language::from_path(Path::new(&path)).is_none() {
+    for path in &considered {
+        if Language::from_path(Path::new(path)).is_none() {
             // Unknown to the map: reported as unmapped, which forces a full run.
             changed.push(ChangedEntity::file(path));
-            continue;
+        } else {
+            changed.extend(diff_path(root, base, path));
         }
-        code_changed = true;
-        changed.extend(diff_path(root, base, &path));
     }
+    Ok(plan_changes(root, base, map, &considered, changed))
+}
 
+/// The tests that `changed` reach. `considered` are the paths that changed, without
+/// the [inert](is_inert) ones.
+fn plan_changes(
+    root: &Path,
+    base: &str,
+    map: &TestMap,
+    considered: &[String],
+    changed: Vec<ChangedEntity>,
+) -> Plan {
+    let code_changed = considered
+        .iter()
+        .any(|path| Language::from_path(Path::new(path)).is_some());
     let all = map.tests();
     let total_tests = all.len();
     let full = |changed, unmapped, reason: String| Plan {
@@ -406,7 +420,7 @@ fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
     };
 
     if considered.is_empty() {
-        return Ok(Plan {
+        return Plan {
             base: base.to_string(),
             mode: Mode::None,
             reason: Some("no code, test or config changes".into()),
@@ -414,7 +428,7 @@ fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
             unmapped: Vec::new(),
             tests: Vec::new(),
             total_tests,
-        });
+        };
     }
     let selection = map.affected(&changed);
     if !selection.unmapped.is_empty() {
@@ -422,11 +436,11 @@ fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
             "changed paths outside the test map: {}",
             preview(&selection.unmapped)
         );
-        return Ok(full(changed, selection.unmapped, reason));
+        return full(changed, selection.unmapped, reason);
     }
     if let Some(path) = map.reached_bun_preload(&changed) {
         let reason = format!("changes reach the Bun preload {path}");
-        return Ok(full(changed, Vec::new(), reason));
+        return full(changed, Vec::new(), reason);
     }
     // A guess may add tests, never stand in for the whole suite.
     if !selection.tests.is_empty() {
@@ -436,13 +450,13 @@ fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
                 "changed code reaches tests only through {}, which could not be parsed",
                 preview(&unscanned)
             );
-            return Ok(full(changed, Vec::new(), reason));
+            return full(changed, Vec::new(), reason);
         }
     }
     if selection.tests.is_empty() && code_changed && !changed.is_empty() {
-        match unreachable_tooling(root, &considered, map) {
+        match unreachable_tooling(root, considered, map) {
             Some(reason) => {
-                return Ok(Plan {
+                return Plan {
                     base: base.to_string(),
                     mode: Mode::None,
                     reason: Some(reason),
@@ -450,11 +464,11 @@ fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
                     unmapped: Vec::new(),
                     tests: Vec::new(),
                     total_tests,
-                })
+                }
             }
             None => {
                 let reason = "changed code reaches no test".to_string();
-                return Ok(full(changed, Vec::new(), reason));
+                return full(changed, Vec::new(), reason);
             }
         }
     }
@@ -463,7 +477,7 @@ fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
     } else {
         Mode::Selected
     };
-    Ok(Plan {
+    Plan {
         base: base.to_string(),
         mode,
         reason: (mode == Mode::None).then(|| "changes reach no test".to_string()),
@@ -471,7 +485,7 @@ fn plan_with_map(root: &Path, base: &str, map: &TestMap) -> Result<Plan> {
         unmapped: Vec::new(),
         tests: selection.tests,
         total_tests,
-    })
+    }
 }
 
 /// The reason to run nothing when every changed path is dev tooling (see
