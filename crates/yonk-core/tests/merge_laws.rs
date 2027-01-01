@@ -106,20 +106,6 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        ticket: "bug-yonk-merge-a-member-moved-to-another",
-        law: 3,
-        matches: |c, _| matches!(c.ext(), "java" | "cs") && moves(c),
-        example: Example {
-            path: "A.java",
-            base: "class A {\n    int f() {\n        return 1;\n    }\n\n    int g() {\n        return 2;\n    }\n}\n\nclass B {\n    int h() {\n        return 3;\n    }\n}\n",
-            changes: &[
-                (true, 1, 4, ""),
-                (true, 11, 0, "    int f() {\n        return 1;\n    }\n\n"),
-                (false, 2, 1, "        return 10;\n"),
-            ],
-        },
-    },
-    Known {
         ticket: "bug-yonk-merge-pre-commit-config-yaml-a",
         law: 3,
         matches: |c, _| c.ext() == "yaml" && moves(c),

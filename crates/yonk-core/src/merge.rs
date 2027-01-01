@@ -1057,6 +1057,7 @@ fn entity_merge(
             &b,
             &o,
             &t,
+            nested,
         )
     } else {
         changes
@@ -4597,13 +4598,19 @@ fn blank_prefix_for<'a>(
 /// theirs): swap the sides and name each unit as the matcher would (ours'
 /// name if ours has it, else theirs', else base's). The order is kept, so it
 /// follows theirs' layout, with ours-only units after their nearest anchor.
+///
+/// A member that theirs moved to another container is laid out there, so it is
+/// named as a member of that one: under ours' name, a member of the container
+/// it left, it would look misplaced, and the merge would fall back where the
+/// same merge with the sides swapped is clean.
 fn swap_sides(
     changes: Vec<EntityChange>,
     base: &[Entity],
     ours: &[Entity],
     theirs: &[Entity],
+    nested: bool,
 ) -> Vec<EntityChange> {
-    changes
+    let mut changes: Vec<EntityChange> = changes
         .into_iter()
         .map(|c| {
             let (o, t) = (c.theirs, c.ours);
@@ -4624,7 +4631,54 @@ fn swap_sides(
                 theirs: t,
             }
         })
-        .collect()
+        .collect();
+    for (i, name) in moved_to(&changes, theirs, nested) {
+        changes[i].name = name;
+    }
+    changes
+}
+
+/// The members, by index into `changes`, that both sides have and theirs keeps
+/// in another container than their name says, each with its name in that
+/// container. A container is the one a member is in under either side's name,
+/// so a member of a container that ours renamed has not moved.
+fn moved_to(changes: &[EntityChange], theirs: &[Entity], nested: bool) -> Vec<(usize, String)> {
+    let moved = |c: &EntityChange| {
+        c.kind == EntityKind::Method
+            && c.ours.index.is_some()
+            && matches!(c.theirs.change, Change::Renamed { .. })
+    };
+    if !nested || !changes.iter().any(moved) {
+        return Vec::new();
+    }
+    let theirs_of = |c: &EntityChange| c.theirs.index.and_then(|i| theirs.get(i));
+    // Each container's name on theirs, and what the merge calls it.
+    let mut names: HashMap<&str, String> = changes
+        .iter()
+        .filter(|c| is_container(c.kind) || c.kind == EntityKind::Method)
+        .filter_map(|c| Some((family(&theirs_of(c)?.name), family(&c.name).to_owned())))
+        .collect();
+    // In theirs' order, so a container that moved itself comes before its members.
+    let mut order: Vec<(usize, &Entity)> = changes
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.kind == EntityKind::Method && c.ours.index.is_some())
+        .filter_map(|(i, c)| Some((i, theirs_of(c)?)))
+        .collect();
+    order.sort_unstable_by_key(|(i, _)| changes[*i].theirs.index);
+    let mut out = Vec::new();
+    for (i, e) in order {
+        let Some(now) = names.get(unit_scope(&e.name, e.kind, nested)) else {
+            continue;
+        };
+        let was = family(&changes[i].name);
+        if let Some((_, member)) = was.rsplit_once('.').filter(|(scope, _)| scope != now) {
+            let name = format!("{now}.{member}");
+            names.insert(family(&e.name), name.clone());
+            out.push((i, name));
+        }
+    }
+    out
 }
 
 /// The merged text and its number of conflict blocks.
