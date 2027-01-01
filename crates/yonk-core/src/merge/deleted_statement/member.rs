@@ -1,5 +1,6 @@
 //! A member of a class, namespace, module or `if` block that one side deleted
-//! and the other moved.
+//! and the other moved. So too a field, method or variant of a struct,
+//! interface, enum or type literal, and a line of a Go `const ( ... )`.
 //!
 //! ```java
 //! class A {
@@ -32,8 +33,17 @@ const BODIES: &[&str] = &[
     "declaration_list",
     "enum_body",
     "enum_body_declarations",
+    "enum_member_declaration_list",
+    "enum_variant_list",
+    "field_declaration_list",
     "interface_body",
+    "object_type",
     "statement_block",
+    // Go has no node for the lines in these parentheses or braces.
+    "const_declaration",
+    "interface_type",
+    "type_declaration",
+    "var_spec_list",
 ];
 
 /// Nodes that can have a body in them, or another of these. No function is
@@ -46,6 +56,8 @@ const HOLDERS: &[&str] = &[
     "class_declaration",
     "class_definition",
     "enum_declaration",
+    "enum_item",
+    "enum_variant",
     "foreign_mod_item",
     "impl_item",
     "interface_declaration",
@@ -55,7 +67,27 @@ const HOLDERS: &[&str] = &[
     "namespace_declaration",
     "record_declaration",
     "struct_declaration",
+    "struct_item",
     "trait_item",
+    "type_alias",
+    "type_alias_declaration",
+    "type_spec",
+    "union_item",
+    // A type written out in another: `x: { a: number }[]`, `x []struct{ a int }`.
+    "array_type",
+    "field_declaration",
+    "generic_type",
+    "intersection_type",
+    "map_type",
+    "parenthesized_type",
+    "pointer_type",
+    "property_signature",
+    "readonly_type",
+    "slice_type",
+    "struct_type",
+    "type_annotation",
+    "type_arguments",
+    "union_type",
     // Statements with blocks.
     "catch_clause",
     "elif_clause",
@@ -77,6 +109,8 @@ const HOLDERS: &[&str] = &[
     "field_definition",
     "lexical_declaration",
     "public_field_definition",
+    "var_declaration",
+    "var_spec",
     "variable_declaration",
     "variable_declarator",
 ];
@@ -170,7 +204,10 @@ fn members<'s>(tree: &Tree, src: &'s str) -> Vec<Member<'s>> {
         let is_body = node == root || BODIES.contains(&node.kind());
         let mut cursor = node.walk();
         let children: Vec<Node> = node.named_children(&mut cursor).collect();
-        if !is_body {
+        // A `{ ... } | { ... }` nests to the left: what stands before its last
+        // block is the other blocks, and names nothing.
+        let is_sum = matches!(node.kind(), "union_type" | "intersection_type");
+        if !is_body && !is_sum {
             // What names the blocks in `node`, an `else` too: the name of a
             // class, which stays when a side changes what it extends, else
             // all that stands before the first block.

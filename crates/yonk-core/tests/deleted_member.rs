@@ -6,10 +6,10 @@ use std::path::Path;
 use yonk_core::merge::{merge_files, MergeOptions, MergeOutcome};
 
 /// A kind of block: a path, the lines before and after its members, a member
-/// `D`, code `S` without a name, and a member `K`.
+/// `D`, code `S` without a name or a comment, and a member `K`.
 type Block = [&'static str; 6];
 
-const BLOCKS: [Block; 15] = [
+const BLOCKS: [Block; 33] = [
     [
         "a.java",
         "class A {",
@@ -108,6 +108,88 @@ const BLOCKS: [Block; 15] = [
         "fn m() {}",
         "go!();",
         "const K: u8 = 3;",
+    ],
+    // Types whose members are told apart by a comment only.
+    ["a.ts", "interface A {", "}", "a: 1;", "// note", "k: 3;"],
+    ["a.ts", "enum A {", "}", "X = 1,", "// note", "K = 3,"],
+    ["a.ts", "type A = {", "};", "a: 1;", "// note", "k: 3;"],
+    [
+        "a.ts",
+        "type A = { z: 1 } | {",
+        "} | { z: 2 };",
+        "a: 1;",
+        "// note",
+        "k: 3;",
+    ],
+    [
+        "a.ts",
+        "type A = Readonly<{",
+        "}>;",
+        "a: 1;",
+        "// note",
+        "k: 3;",
+    ],
+    [
+        "a.ts",
+        "interface A {\n  x: {",
+        "  }[];\n}",
+        "a: 1;",
+        "// note",
+        "k: 3;",
+    ],
+    [
+        "a.go",
+        "type A struct {",
+        "}",
+        "a int",
+        "// note",
+        "k [3]int",
+    ],
+    [
+        "a.go",
+        "type A struct { x map[string]*struct {",
+        "} }",
+        "a int",
+        "// note",
+        "k [3]int",
+    ],
+    [
+        "a.go",
+        "type A interface {",
+        "}",
+        "a()",
+        "// note",
+        "k() [3]int",
+    ],
+    ["a.go", "const (", ")", "a = 1", "// note", "k = 3"],
+    ["a.go", "var (", ")", "a = 1", "// note", "k = 3"],
+    ["a.go", "type (", ")", "a int", "// note", "k [3]int"],
+    ["a.rs", "enum A {", "}", "X,", "// note", "K = 3,"],
+    [
+        "a.rs",
+        "enum A { V {",
+        "} }",
+        "x: u8,",
+        "// note",
+        "k: [u8; 3],",
+    ],
+    [
+        "a.rs",
+        "struct A {",
+        "}",
+        "x: u8,",
+        "// note",
+        "k: [u8; 3],",
+    ],
+    ["a.rs", "union A {", "}", "x: u8,", "// note", "k: [u8; 3],"],
+    ["a.cs", "enum A {", "}", "X = 1,", "// note", "K = 3,"],
+    [
+        "a.cs",
+        "interface A {",
+        "}",
+        "void m();",
+        "// note",
+        "int k(int x = 3);",
     ],
 ];
 
@@ -216,9 +298,11 @@ fn a_member_deleted_in_a_block_that_has_a_copy_elsewhere_conflicts() {
     // The copy in the second block is no reason to keep the first one's.
     each(
         ["D S K | D", "S K | D", "S D K | D"],
-        |_, _, [base, ..], got| {
+        |block, _, [base, ..], got| {
+            // Go's `const (` has no name: both blocks count as one.
+            let nameless = renamed(block[1]) == block[1];
             assert!(
-                matches!(got, MergeOutcome::Conflict { .. }),
+                nameless || matches!(got, MergeOutcome::Conflict { .. }),
                 "{base}\n--- merged\n{}",
                 got.text()
             );
