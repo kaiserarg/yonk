@@ -482,6 +482,7 @@ fn merge_code(
         let reason = FallbackReason::ParseError;
         r = git_line_report(lang, base, ours, theirs, &opts.line, reason);
     }
+    let r = refuse_strayed(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_misplaced(lang, src, &opts.line, r, trace.as_deref_mut());
     let r = refuse_between_copies(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_lost_using(lang, src, parses, &opts.line, r, trace.as_deref_mut());
@@ -1531,6 +1532,7 @@ fn entity_merge(
         !mixed.is_empty()
             || delete_against_move(&changes, &b, src, text)
             || doubles(text)
+            || strayed_definition::strayed(lang, src, parses, text)
             || repeated_places::misplaced(lang, src, parses, text)
             || unit_doubles(&changes)
             || misplaced_edit(&changes, text)
@@ -3465,6 +3467,25 @@ fn refuse_misplaced(
         return r;
     }
     refused(src, opts, r, trace)
+}
+
+/// `r`, or a whole-file conflict when its clean text has a definition that one
+/// side added in another class than that side ([`strayed_definition`]). Every
+/// path that parsed the versions ends here, git's line merge included.
+fn refuse_strayed(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    match &r.outcome {
+        MergeOutcome::Clean(text) if strayed_definition::strayed(lang, src, parses, text) => {
+            refused(src, opts, r, trace)
+        }
+        _ => r,
+    }
 }
 
 /// `r`, or a whole-file conflict when its clean text has one side's new code on
@@ -7564,6 +7585,7 @@ mod slid_insert; // bead yonk-hcqwp
 mod sorted_mods; // bead yonk-u9f45
 mod split_end;
 mod statements; // bead yonk-he0h
+mod strayed_definition;
 mod trailing_comment; // bead yonk-cw5k9.37
 pub(crate) mod unbound;
 mod union_members; // bead yonk-cw5k9.66
