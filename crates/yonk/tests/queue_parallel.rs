@@ -377,7 +377,7 @@ fn interrupt(f: &Fixture, signal: &str, test: &str, args: &[&str], started: &[&s
 
 #[test]
 fn ctrl_c_stops_every_test_run_and_changes_nothing() {
-    for (name, signal) in [("int", "INT"), ("term", "TERM")] {
+    for (name, signal) in [("int", "INT"), ("term", "TERM"), ("hup", "HUP")] {
         let f = Fixture::new(name);
         f.enqueue(1);
         f.enqueue(2);
@@ -444,4 +444,72 @@ fn ctrl_c_stops_the_fix_command() {
     assert_eq!(code.unwrap().code(), Some(130));
     wait_for("the fix command to die", || !kill(&["0", &group]));
     f.assert_clean();
+}
+
+/// How `queue run` ends, and what it printed, when its process group is hung
+/// up on during the tests, as by a terminal that closes. With `ignored`, it is
+/// started as `nohup` does.
+fn hung_up(f: &Fixture, args: &[&str], ignored: bool) -> Output {
+    use std::os::unix::process::CommandExt;
+    f.enqueue(1);
+    // Long enough for a run that does stop to do so before the tests pass.
+    let run = f.run_command("echo > \"$SEEN/started\"; sleep 2", args);
+    let trap = if ignored { "trap '' HUP; " } else { "" };
+    let mut cmd = f.command("sh");
+    cmd.arg("-c")
+        .arg(format!("{trap}exec \"$0\" \"$@\""))
+        .arg(YONK)
+        .args(run.get_args())
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = cmd.spawn().unwrap();
+    wait_for("the tests to start", || !f.seen("started").is_empty());
+    let group = format!("-{}", child.id());
+    let kill = ["-c", r#"kill -s HUP -- "$1""#, "sh", &group];
+    assert!(Command::new("sh").args(kill).status().unwrap().success());
+    child.wait_with_output().unwrap()
+}
+
+/// Every way to run the queue that answers signals itself, and the plain one.
+const MODES: [&[&str]; 4] = [
+    &["--parallel", "2"],
+    &["--stop-after", "60"],
+    &["--watch-only"],
+    &["--parallel", "1"],
+];
+
+#[test]
+fn a_hangup_ignored_from_the_start_stays_ignored() {
+    for args in MODES {
+        let f = Fixture::new("nohup");
+        let out = hung_up(&f, args, true);
+        let text = ok(&out);
+        if args == ["--watch-only"] {
+            assert!(text.contains("would land #1"), "{out:?}");
+        } else {
+            assert_eq!(f.on_main(), [1], "{args:?}: {out:?}");
+        }
+        f.assert_clean();
+    }
+}
+
+/// This one fails if the tests themselves run under `nohup`: nothing here can
+/// undo that.
+#[test]
+fn a_hangup_stops_the_run_and_lands_nothing() {
+    use std::os::unix::process::ExitStatusExt;
+    for args in MODES {
+        let f = Fixture::new("hangup");
+        let out = hung_up(&f, args, false);
+        if args == ["--parallel", "1"] {
+            // It has no handler, so the signal ends it.
+            assert_eq!(out.status.signal(), Some(1), "{out:?}");
+        } else {
+            assert_eq!(out.status.code(), Some(130), "{args:?}: {out:?}");
+            f.assert_clean();
+        }
+        assert_eq!(f.on_main(), [0u64; 0], "{args:?}");
+        assert_eq!(f.queued(), [1], "{args:?}");
+    }
 }

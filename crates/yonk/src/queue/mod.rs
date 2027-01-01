@@ -656,8 +656,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 // The test commands run in process groups of their own, which
                 // Ctrl-C doesn't reach: the queue stops them.
                 let flag = Arc::clone(&interrupted);
-                ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))
-                    .context("installing the Ctrl-C handler")?;
+                on_stop_signal(move || flag.store(true, Ordering::SeqCst))?;
                 let slots = Slots::new(if train_mode { parallel } else { 1 });
                 real.inner.slots = slots.stop_on(Arc::clone(&interrupted));
             }
@@ -1170,6 +1169,46 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             })
         }
     }
+}
+
+/// Call `stop` on another thread at Ctrl-C and SIGTERM, and at a hangup unless
+/// this process was started with that ignored, as `nohup` does: then it stays
+/// ignored, here and in the commands the queue runs.
+#[cfg(unix)]
+fn on_stop_signal(mut stop: impl FnMut() + Send + 'static) -> Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let mut signals = vec![SIGINT, SIGTERM];
+    if !hangup_ignored() {
+        signals.push(SIGHUP);
+    }
+    let mut signals =
+        signal_hook::iterator::Signals::new(signals).context("installing the Ctrl-C handler")?;
+    std::thread::Builder::new()
+        .name("signals".to_string())
+        .spawn(move || signals.forever().for_each(|_| stop()))
+        .context("starting the Ctrl-C handler")?;
+    Ok(())
+}
+
+/// Windows has no SIGHUP to leave alone.
+#[cfg(not(unix))]
+fn on_stop_signal(stop: impl FnMut() + Send + 'static) -> Result<()> {
+    ctrlc::set_handler(stop).context("installing the Ctrl-C handler")
+}
+
+/// Whether this process ignores SIGHUP. Only `unsafe` code can ask the system,
+/// but a child inherits it: a shell that hangs up on itself lives on if so.
+/// Ask before a handler is installed, which a child doesn't inherit.
+#[cfg(unix)]
+fn hangup_ignored() -> bool {
+    use std::process::{Command, Stdio};
+    Command::new("sh")
+        .args(["-c", "kill -s HUP $$"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// `inner`, under the policy.

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use yonk_core::failure::Report;
 use yonk_core::queue::engine::{Backend, Blamed, Build, Entry, Step, Verdict, Waiting};
 use yonk_core::queue::git::{Git, GitBackend};
@@ -64,15 +64,14 @@ impl<B: Backend> WatchBackend<B> {
         let interrupted = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&interrupted);
         let repo = git.repo.clone();
-        ctrlc::set_handler(move || {
+        super::on_stop_signal(move || {
             flag.store(true, Ordering::SeqCst);
             // The step usually ends by itself, such as when the test command
             // got the signal too. If it doesn't, clean up for it.
             std::thread::sleep(GRACE);
             remove_leftovers(&repo);
             std::process::exit(INTERRUPTED);
-        })
-        .context("installing the Ctrl-C handler")?;
+        })?;
         Ok(WatchBackend {
             inner,
             tip: None,
