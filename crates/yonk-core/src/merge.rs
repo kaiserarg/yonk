@@ -976,6 +976,7 @@ fn entity_merge(
             mixed.extend(replaced_members(changes, units, src, &line_clean));
         }
         mixed.extend(rival_whole_types(lang, changes, parses, src));
+        mixed.extend(nested_enums::rivals(lang, changes, units, parses, src));
         mixed
     };
     // Whether a clean line merge of the file defines what both sides added
@@ -3423,7 +3424,8 @@ fn whole_file_rules(
         || comments::openers(lang)
             .is_some_and(|openers| comments::misplaced(texts, &text, openers))
         || (!followed && copied())
-        || !rival_whole_types(lang, &changes, parses, src).is_empty();
+        || !rival_whole_types(lang, &changes, parses, src).is_empty()
+        || !nested_enums::rivals(lang, &changes, units, parses, src).is_empty();
     if refused {
         return r;
     }
@@ -7540,6 +7542,7 @@ mod moved_in_body; // bead yonk-cw5k9.45
 mod moved_scope;
 mod name_list_items; // bead yonk-cw5k9.41
 mod narrow; // bead yonk-h5zr
+mod nested_enums;
 mod object_keys; // bead yonk-slg.23
 mod only_code;
 mod outdated_argument;

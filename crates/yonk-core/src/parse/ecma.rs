@@ -804,6 +804,16 @@ impl Start {
 }
 
 fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
+    declared_as(root, src, |_, name| Some(name.to_string()))
+}
+
+/// The declarations under `root` by the key that `key` gives each from its
+/// node and name; without those it gives none.
+fn declared_as(
+    root: Node,
+    src: &str,
+    key: impl Fn(Node, &str) -> Option<String>,
+) -> HashMap<String, Declared> {
     let mut out: HashMap<String, Declared> = HashMap::new();
     let mut work = vec![root];
     while let Some(node) = work.pop() {
@@ -815,10 +825,10 @@ fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
                 .filter(|v| v.kind() == "object_type"),
             _ => continue,
         };
-        let Some(name) = field_text(node, "name", src) else {
+        let Some(name) = field_text(node, "name", src).and_then(|name| key(node, name)) else {
             continue;
         };
-        let entry = out.entry(name.to_string()).or_default();
+        let entry = out.entry(name).or_default();
         entry.count += 1;
         let mut members = body.map(named_children).unwrap_or_default();
         members.retain(|m| m.kind() != "comment");
@@ -914,7 +924,23 @@ pub(crate) fn types_kept_whole(
 /// see [`rival_edits`], [`rival_dotted_adds`], [`shifted_value`] and
 /// [`rival_starts`].
 pub(crate) fn rival_types(versions: [(Node, &str); 3]) -> HashSet<String> {
-    let [base, ours, theirs] = versions.map(|(root, src)| declared(root, src));
+    rivals_of(versions.map(|(root, src)| declared(root, src)))
+}
+
+/// Whether one of the enums in `keys`, by node id per version with one key for
+/// the same enum, must conflict as [`rival_types`] does.
+pub(crate) fn rival_enums(
+    versions: [(Node, &str); 3],
+    keys: [&HashMap<usize, String>; 3],
+) -> bool {
+    let all = [0, 1, 2].map(|v| {
+        let (root, src) = versions[v];
+        declared_as(root, src, |node, _| keys[v].get(&node.id()).cloned())
+    });
+    !rivals_of(all).is_empty()
+}
+
+fn rivals_of([base, ours, theirs]: [HashMap<String, Declared>; 3]) -> HashSet<String> {
     let mut out = HashSet::new();
     for (name, b) in base {
         let (Some(o), Some(t)) = (ours.get(&name), theirs.get(&name)) else {

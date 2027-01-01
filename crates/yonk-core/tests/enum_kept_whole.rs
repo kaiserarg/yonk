@@ -481,3 +481,113 @@ fn an_enum_in_a_namespace_merges_clean() {
     let r = merge_as(ConflictStyle::Merge, &base, &ours, &theirs);
     assert!(matches!(&r, MergeOutcome::Clean(t) if *t == want), "{r:?}");
 }
+
+/// Comments that keep git's line merge from seeing a conflict.
+const NOTES: &str = "// One.\n// Two.\n// Three.\n";
+
+/// An enum `name` whose member `x` counts from `a`, if `x` is in it.
+fn counted(name: &str, a: u32, x: &str) -> String {
+    format!("enum {name} {{\na = {a},\n{NOTES}{x}z = 90,\n}}\n")
+}
+
+/// Both side orders conflict.
+fn assert_conflict(what: &str, base: &str, one: &str, other: &str) {
+    for (ours, theirs) in [(one, other), (other, one)] {
+        let r = merge_as(ConflictStyle::Merge, base, ours, theirs);
+        assert!(matches!(r, MergeOutcome::Conflict { .. }), "{what}: {r:?}");
+    }
+}
+
+/// An enum that is part of a larger unit follows the rule of one at the top.
+#[test]
+fn a_shifted_value_in_another_unit_conflicts() {
+    for (head, tail) in [
+        ("namespace M {\nexport ", "}\n"),
+        ("export namespace M.N {\nnamespace K {\n", "}\n}\n"),
+        // The namespace has the name of its enum.
+        ("namespace A {\nexport ", "}\n"),
+        ("declare module 'm' {\nexport ", "}\n"),
+        ("function f() {\n", "return A;\n}\n"),
+        ("export default function () {\n", "return A;\n}\n"),
+        ("const f = () => {\n", "return A;\n};\n"),
+        ("class C {\nm() {\n", "return A;\n}\n}\n"),
+        ("export const o = {\nm() {\n", "return A;\n},\n};\n"),
+        ("describe('s', () => {\n", "it('a', () => {});\n});\n"),
+        ("describe('s', () => {\nit('a', () => {\n", "});\n});\n"),
+    ] {
+        let of = |a, x| format!("{head}{}{tail}", counted("A", a, x));
+        assert_conflict(head, &of(1, ""), &of(50, ""), &of(1, "x,\n"));
+    }
+}
+
+/// The two versions of an enum are found when a side renames it or what is
+/// around it, or when there are more of that name.
+#[test]
+fn a_shifted_value_in_a_renamed_scope_conflicts() {
+    let f = |name: &str, a, x| format!("function {name}() {{\n{}}}\n", counted("A", a, x));
+    let ns = |parts: &[String]| format!("namespace M {{\n{}}}\n", parts.concat());
+    let x = "x,\n";
+    for (what, base, one, other) in [
+        ("function", f("f", 1, ""), f("g", 50, ""), f("f", 1, x)),
+        (
+            "function in a namespace",
+            ns(&[f("f", 1, "")]),
+            ns(&[f("g", 50, "")]),
+            ns(&[f("f", 1, x)]),
+        ),
+        (
+            "one of two functions",
+            ns(&[f("f", 1, ""), f("g", 1, "")]),
+            ns(&[f("f", 1, ""), f("h", 50, "")]),
+            ns(&[f("f", 1, ""), f("g", 1, x)]),
+        ),
+        (
+            "enum",
+            ns(&[counted("A", 1, "")]),
+            ns(&[counted("B", 50, "")]),
+            ns(&[counted("A", 1, x)]),
+        ),
+        (
+            "the second of two",
+            ns(&[f("f", 1, ""), f("g", 1, "")]),
+            ns(&[f("f", 1, ""), f("g", 50, "")]),
+            ns(&[f("f", 1, ""), f("g", 1, x)]),
+        ),
+        (
+            "a new one before it",
+            ns(&[f("g", 1, "")]),
+            ns(&[f("f", 3, ""), f("g", 50, "")]),
+            ns(&[f("g", 1, x)]),
+        ),
+    ] {
+        assert_conflict(what, &base, &one, &other);
+    }
+}
+
+#[test]
+fn another_change_in_the_unit_of_an_enum_merges_clean() {
+    let f = |name: &str, a, x| format!("function {name}() {{\n{}}}\n", counted("A", a, x));
+    let two = |one: &str, two: &str| format!("namespace M {{\n{one}{two}}}\n");
+    let x = "x,\n";
+    for (base, one, other, want) in [
+        // The value is that of another enum with the same name.
+        (
+            two(&f("f", 1, ""), &f("g", 1, "")),
+            two(&f("f", 50, ""), &f("g", 1, "")),
+            two(&f("f", 1, ""), &f("g", 1, x)),
+            two(&f("f", 50, ""), &f("g", 1, x)),
+        ),
+        // No enum's.
+        (
+            two("let p = 1;\n\n\n", &counted("A", 1, "")),
+            two("let p = 2;\n\n\n", &counted("A", 1, "")),
+            two("let p = 1;\n\n\n", &counted("A", 1, x)),
+            two("let p = 2;\n\n\n", &counted("A", 1, x)),
+        ),
+    ] {
+        for (ours, theirs) in [(&one, &other), (&other, &one)] {
+            let r = merge_as(ConflictStyle::Merge, &base, ours, theirs);
+            assert!(matches!(&r, MergeOutcome::Clean(t) if *t == want), "{r:?}");
+        }
+    }
+}
