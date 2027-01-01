@@ -179,7 +179,9 @@ index and the picked commit (`merge_revs`). It reads the files of the caller's
 language (TypeScript, TSX and JavaScript count as one) that either side changed
 from the base, merged in memory where both did, then the unchanged files of
 the base that contain the name (`git grep`). The cheap tests come first, so
-most merges read no other file.
+most merges read no other file, and a file is merged only when it mentions a
+name that one of them is known to have lost as a method (`deleted_methods`):
+in a wide merge hundreds of files may call a library's `Assert.Equal`.
 
 The kept conflict is reported like a link (`cross-file-conflict`), and stderr
 names the method, the side that deleted it and the file: ``kept git's

@@ -360,3 +360,52 @@ fn a_file_that_cannot_be_read_leaves_the_merge_as_it_is() {
         assert_eq!(m.text, plain.text);
     }
 }
+
+#[test]
+fn a_name_many_changed_files_call_does_not_merge_them_all() {
+    // Each of `many` files calls `check.equal`, a library's method, and both
+    // sides change every file: theirs drops one of the calls.
+    let many = 120;
+    let file = |ours: bool, theirs: bool| {
+        let mut text = String::from("import { check } from 'check';\n");
+        for i in 0..60 {
+            let value = if ours && i == 2 { "two" } else { "one" };
+            let call = if theirs && i == 50 { "" } else { "check.equal(a, b);" };
+            text += &format!(
+                "\nexport function case{i}(a: number, b: number) {{\n  const name = '{value}';\n  {call}\n  return [name, a + b, a * b, a - b];\n}}\n"
+            );
+        }
+        text
+    };
+    let (base, ours, theirs) = (file(false, false), file(true, false), file(false, true));
+    let paths: Vec<String> = (0..many).map(|i| format!("case{i}.ts")).collect();
+    // How long the driver takes for `service.ts` whose new code makes `call`.
+    let time = |name: &str, call: &str| {
+        let close = service_with(&format!("\n  close(id: string) {{\n    {call}\n  }}\n"));
+        let count = service_with(COUNT);
+        let (mut b, mut o, mut t) = (Vec::new(), Vec::new(), Vec::new());
+        for path in &paths {
+            b.push((path.as_str(), base.as_str()));
+            o.push((path.as_str(), Some(ours.as_bytes())));
+            t.push((path.as_str(), Some(theirs.as_bytes())));
+        }
+        b.push(("service.ts", SERVICE));
+        o.push(("service.ts", Some(close.as_bytes())));
+        t.push(("service.ts", Some(count.as_bytes())));
+        let dir = repo(name, &b, &o, &t);
+        assert!(git_conflicts(&dir, SERVICE, &close, &count), "{name}");
+        // Only this file reaches the driver; git merges the others itself.
+        write(&dir, &[(".git/info/attributes", "case*.ts !merge\n")]);
+        let start = std::time::Instant::now();
+        let m = merge(&dir);
+        let took = start.elapsed();
+        assert_clean(&m, name);
+        took
+    };
+    let plain = time("wide-plain", "check.other(id);");
+    let called = time("wide-called", "check.equal(id, id);");
+    // Merging them all took 60 times as long as the rest of the merge, so the
+    // comparison holds on a slow machine too.
+    let limit = plain * 5 + std::time::Duration::from_secs(2);
+    assert!(called < limit, "{called:?} against {plain:?}");
+}

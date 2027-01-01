@@ -1292,10 +1292,18 @@ fn find_deleted_call(
     if lost.is_empty() {
         return Ok(None);
     }
+    // Most of them are a library's methods, or still have another definition,
+    // and hundreds of files may call them. Merge and compare only the files
+    // that mention a method that is known to be gone.
+    let lost = [by_ours, by_theirs].map(|calls| calls.intersection(&lost).cloned().collect());
+    let deleted = crossfile_conflicts::deleted_methods(&files, &lost);
+    if deleted.is_empty() {
+        return Ok(None);
+    }
     files.retain(|(_, texts)| {
         texts
             .iter()
-            .any(|text| lost.iter().any(|name| text.contains(name.as_str())))
+            .any(|text| crossfile_conflicts::mentions_any(text, &deleted))
     });
     let merged: Vec<Cow<str>> = files
         .iter()

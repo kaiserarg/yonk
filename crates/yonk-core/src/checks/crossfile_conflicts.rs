@@ -39,11 +39,11 @@
 
 use super::{
     check_merge, is_definition, mentions, simple_name, strip_dup_suffix, FileVersions, FindingKind,
-    MergeSide,
+    MergeSide, MAX_FILE_BYTES,
 };
 use crate::parse::parse_with_tree;
 use crate::{EntityKind, Language};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 /// The record one merge keeps in `.git/yonk/merge-run`.
@@ -509,6 +509,107 @@ pub fn lost_names(base: &str, side: &str, names: &BTreeSet<String>) -> BTreeSet<
         .filter(|(name, n)| new.get(name).map_or(true, |m| m < n))
         .map(|(name, _)| name)
         .collect()
+}
+
+/// The names of `calls` (called by ours, by theirs) that the other side
+/// removed as a method from one of the changed `files` (base, ours, theirs)
+/// and defines in none of them: those [`calls_to_deleted_methods`] can
+/// report. In a wide merge most names that one side spells less often are
+/// methods of a library (`Assert.Equal`) or of several classes (`get`); they
+/// end here, before the files that mention them are merged and compared,
+/// which takes minutes for hundreds of files. Only versions that may define a
+/// name are parsed.
+pub fn deleted_methods(
+    files: &[(&str, [&str; 3])],
+    calls: &[BTreeSet<String>; 2],
+) -> BTreeSet<String> {
+    let mut all = BTreeSet::new();
+    // What ours calls theirs may have deleted, and the other way around.
+    for (names, side) in calls.iter().zip([2, 1]) {
+        let mut deleted = BTreeSet::new();
+        for (path, versions) in files {
+            let (base, after) = (versions[0], versions[side]);
+            if base == after {
+                continue;
+            }
+            let mut names: Vec<&String> = names
+                .iter()
+                .filter(|name| !deleted.contains(*name) && may_define(base, name))
+                .collect();
+            if names.is_empty() {
+                continue;
+            }
+            let Some(before) = defined(path, base) else {
+                continue;
+            };
+            names.retain(|name| before.get(*name) == Some(&true));
+            if names.is_empty() {
+                continue;
+            }
+            if let Some(after) = defined(path, after) {
+                let gone = names
+                    .into_iter()
+                    .filter(|name| after.get(*name) != Some(&true));
+                deleted.extend(gone.cloned());
+            }
+        }
+        for (path, versions) in files {
+            if deleted.is_empty() {
+                break;
+            }
+            let after = versions[side];
+            if !deleted.iter().any(|name| may_define(after, name)) {
+                continue;
+            }
+            let Some(kept) = defined(path, after) else {
+                continue;
+            };
+            // A file with a version that can't be read defines nothing for
+            // the check.
+            let known = |text: &&str| text.len() <= MAX_FILE_BYTES && defined(path, text).is_some();
+            if deleted.iter().any(|name| kept.contains_key(name)) && versions.iter().all(known) {
+                deleted.retain(|name| !kept.contains_key(name));
+            }
+        }
+        all.append(&mut deleted);
+    }
+    all
+}
+
+/// The plain names `text` defines, and whether a method has the name; `None`
+/// when it does not parse.
+fn defined(path: &str, text: &str) -> Option<HashMap<String, bool>> {
+    let parsed = parse_with_tree(Language::from_path(Path::new(path))?, text).ok()?;
+    let mut names = HashMap::new();
+    for e in parsed.entities.iter().filter(|e| is_definition(e)) {
+        if let Some(name) = simple_name(strip_dup_suffix(&e.name)) {
+            *names.entry(name.to_owned()).or_default() |= e.kind == EntityKind::Method;
+        }
+    }
+    Some(names)
+}
+
+/// Whether one of `names` is a word of `text`.
+pub fn mentions_any(text: &str, names: &BTreeSet<String>) -> bool {
+    names.iter().any(|name| mentions(text, name))
+}
+
+/// Whether `text` mentions `name` other than as the member of something
+/// (`x.name(`) or as a type argument, so that it may define it: a test
+/// without a parse, `true` when unsure.
+fn may_define(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + name.len()..]);
+        if before.ends_with(is_ident_char) || after.starts_with(is_ident_char) {
+            return false; // Part of a longer name.
+        }
+        if before.ends_with('.') {
+            // `X.prototype.name = ...`. An explicit C# implementation (`void
+            // IShape.Area()`) is no method of the plain name ([`defined`]).
+            return after.trim_start().starts_with(['=', '/']);
+        }
+        !after.starts_with(['.', '>'])
+    })
 }
 
 /// The languages whose files can call each other's methods, as `lang` sees
@@ -1188,6 +1289,144 @@ mod tests {
         assert_eq!(lost, set(&["drop"]));
         assert_eq!(lost_names("drop", "", &names), set(&["drop"]));
         assert_eq!(lost_names("drop", "drop", &names), set(&[]));
+    }
+
+    #[test]
+    fn only_methods_the_other_side_removed_are_deleted() {
+        let reg = "class R {\n  drop(id) {}\n  keep() {}\n}\n";
+        let without = "class R {\n  keep() {}\n}\n";
+        let calls = "class R {\n  f() { this.x.drop(); }\n}\n";
+        let fewer = "class R {\n  f() {}\n}\n";
+        let broken = "class { drop( {{{\n";
+        let shape = "class R {\n  public void drop(int id) { }\n  void keep() { }\n}\n";
+        let shape_without = "class R {\n  void keep() { }\n}\n";
+        for (path, base, side, want) in [
+            ("r.ts", reg, without, true),
+            ("r.ts", reg, "", true),
+            // A library's method, called less often.
+            ("r.ts", calls, fewer, false),
+            ("r.ts", reg, reg, false),
+            ("r.ts", without, reg, false),
+            // Unknown: one version does not parse.
+            ("r.ts", reg, broken, false),
+            ("r.ts", broken, without, false),
+            // A function is no method.
+            ("r.ts", "function drop() {}\n", "", false),
+            ("r.cs", shape, shape_without, true),
+        ] {
+            let none = set(&[]);
+            let names = set(&["drop", "keep"]);
+            let want = if want { set(&["drop"]) } else { set(&[]) };
+            // `keep` goes with a whole file that is deleted.
+            let found = |versions, calls: &[BTreeSet<String>; 2]| {
+                let mut found = deleted_methods(&[(path, versions)], calls);
+                if side.is_empty() {
+                    found.remove("keep");
+                }
+                found
+            };
+            let (by_ours, by_theirs) = ([names.clone(), none.clone()], [none.clone(), names]);
+            let case = format!("{path}: {base} -> {side}");
+            assert_eq!(found([base, side, base], &by_theirs), want, "{case}");
+            assert_eq!(found([base, base, side], &by_ours), want, "{case}");
+            // The side that deleted it made the call: its own business.
+            assert_eq!(found([base, side, base], &by_ours), none, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_name_still_defined_in_a_changed_file_is_not_deleted() {
+        let reg = "class R {\n  drop(id) {}\n}\n";
+        let gone = ("r.ts", [reg, "", reg]);
+        let calls = [set(&[]), set(&["drop"])];
+        for (base, ours, theirs, want) in [
+            ("", reg, "", false),
+            ("", "export const drop = 1;\n", "", false),
+            // Only the side that deleted it counts.
+            ("", "", reg, true),
+            ("", "f(this.r.drop());\n", "", true),
+            // Unknown: one version does not parse.
+            ("class { drop( {{{\n", reg, reg, true),
+        ] {
+            let found = deleted_methods(&[gone, ("q.ts", [base, ours, theirs])], &calls);
+            assert_eq!(!found.is_empty(), want, "{base} -> {ours}, {theirs}");
+        }
+        assert!(mentions_any("a drop.", &calls[1]) && !mentions_any("a droplet", &calls[1]));
+    }
+
+    #[test]
+    fn the_check_reports_only_deleted_methods() {
+        // Every way two other files can define, call and lose `drop`.
+        let texts = [
+            "",
+            "class R {\n  drop(id) {}\n}\n",
+            "class R {\n  f() { this.x.drop(1); }\n}\n",
+            "export function drop(id) {}\n",
+        ];
+        let base = "class S {\n  a() {}\n}\n";
+        let calls = "class S {\n  a() {}\n  b() { this.r.drop(1); }\n}\n";
+        let caller = FileVersions {
+            path: "s.ts",
+            base,
+            ours: base,
+            theirs: calls,
+            merged: calls,
+        };
+        let pick = |n: usize| [n % 4, n / 4 % 4, n / 16].map(|i| texts[i]);
+        let mut reported = 0;
+        for (one, two) in (0..64).flat_map(|a| (0..64).map(move |b| (a, b))) {
+            let files = [("p.ts", pick(one)), ("q.ts", pick(two))];
+            let others = files.map(|(path, [base, ours, theirs])| FileVersions {
+                path,
+                base,
+                ours,
+                theirs,
+                merged: if ours == base { theirs } else { ours },
+            });
+            if calls_to_deleted_methods(&caller, &others).is_empty() {
+                continue;
+            }
+            reported += 1;
+            let deleted = deleted_methods(&files, &[set(&[]), set(&["drop"])]);
+            assert_eq!(deleted, set(&["drop"]), "{files:?}");
+        }
+        assert!(reported > 100, "{reported}");
+    }
+
+    #[test]
+    fn a_text_that_defines_a_method_may_define_it() {
+        for (path, text) in [
+            ("a.ts", "class A {\n  drop() {}\n}\n"),
+            ("a.ts", "class A {\n  drop<T>(t: T) {}\n}\n"),
+            ("a.ts", "class A {\n  'drop'() {}\n}\n"),
+            ("a.py", "class A:\n    def drop(self): pass\n"),
+            ("a.go", "package a\n\nfunc (a *A) drop() {}\n"),
+            ("a.rs", "impl A {\n    fn drop(&self) {}\n}\n"),
+            ("A.java", "class A {\n  void drop() {}\n}\n"),
+            ("a.cs", "class A {\n  int drop => 1;\n}\n"),
+        ] {
+            assert_eq!(
+                defined(path, text).unwrap().get("drop"),
+                Some(&true),
+                "{text}"
+            );
+            assert!(may_define(text, "drop"), "{text}");
+        }
+        for (text, want) in [
+            ("A.prototype.drop = function () {};", true),
+            ("if (a) b.c.drop<T>(x);", false),
+            (
+                "f(a.drop, a.dropped, backdrop, drop.x, new Map<A, drop>())",
+                false,
+            ),
+            ("a\n  .drop();", false),
+            ("", false),
+        ] {
+            assert_eq!(may_define(text, "drop"), want, "{text}");
+        }
+        // Nor does one that only implements an interface's.
+        let explicit = "class A : I {\n  void I.drop() { }\n}\n";
+        assert!(!defined("a.cs", explicit).unwrap().contains_key("drop"));
     }
 
     #[test]
