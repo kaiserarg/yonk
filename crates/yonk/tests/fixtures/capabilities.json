@@ -1050,6 +1050,7 @@
         "--test-cmd <CMD>",
         "--test-workflow <FILE>",
         "--app-client-id <ID>",
+        "--watch-only",
         "--repo <REPO>",
         "--remote <REMOTE>",
         "--main <MAIN>",

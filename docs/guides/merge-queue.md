@@ -38,6 +38,20 @@ queue.
 
 ## Set it up
 
+Begin with a trial: the queue tests the pull requests you label and comments
+what would have happened, and nothing lands. `yonk queue init` writes the
+workflow for it, with your main branch, toolchains and test command:
+
+```bash
+yonk queue init --watch-only
+```
+
+<!-- needs 0.0.1-beta.2 -->
+From version 0.0.1-beta.2.
+
+It is the workflow of step 2 with the trial's lines of step 3, so after it, commit
+the file and do steps 1 and 4. To set it up by hand, do all four.
+
 **1. Create the label.**
 
 ```bash
@@ -118,12 +132,19 @@ jobs:
           # Off by default. Read "Test several batches at once" in the guide first.
           # parallel: 4
           # adaptive-batch: true
+          # Only try the queue, and land nothing (needs `version: 0.0.1-beta.2`).
+          # watch-only: true
 ```
 
 **3. Try it before it lands anything.** Under the `run` step's `with:`, add
 `watch-only: true` and, because it needs version 0.0.1-beta.2 or newer,
-`version: 0.0.1-beta.2` (an older one stops the run with an error; skip this
-step then).
+`version: 0.0.1-beta.2`. While that release isn't out, no release has the input
+and the run fails without landing anything. Skip this step then.
+
+A trial with a `test-command` needs no right to push to main, so
+`yonk queue init --watch-only` also gives the `run` job its own `permissions`:
+`contents: read` and `pull-requests: write`. With `test-workflow` the job keeps
+its rights, because the queue pushes a temporary branch.
 
 Then label pull requests `queue` as in step 4. The run builds and tests them as
 a real one does, and the [comment](merge-queue.md#the-comment-on-a-pull-request)
@@ -135,6 +156,9 @@ with `test-workflow`, the queue still pushes its temporary branch and starts
 that workflow. With `report-url`, the server you chose gets each result too, as
 [Report batches to a server you choose](merge-queue.md#report-batches-to-a-server-you-choose)
 describes.
+
+A trial can't show everything: each head is tried once for each commit of main,
+and a conflict with a pull request that was tried in an earlier run isn't seen.
 
 - **Each head is tried once per commit of main.** The comment remembers both, in
   a line that GitHub doesn't show. To try the same head again, remove the label
@@ -149,7 +173,9 @@ describes.
 - **Before you turn it off, remove the label** from pull requests that should
   not land yet. They are still queued, so the first real run lands those that
   pass. Then remove `watch-only`, or set it to `false`; any other value stops the
-  run, so a typo never lands anything.
+  run, so a typo never lands anything. If you gave the `run` job
+  `contents: read`, change that to `contents: write` too, or remove the job's
+  `permissions`.
 
 You can also try it in a terminal, without the workflow. From version
 0.0.1-beta.2, `yonk queue run --watch-only` prints what would land and what

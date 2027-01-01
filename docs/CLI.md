@@ -1471,6 +1471,7 @@ Options:
       --test-cmd <CMD>             Shell command that tests a merge, instead of the installs this repository needs and `yonk verify`. It runs in a fresh worktree, so it must install what the tests need
       --test-workflow <FILE>       Test each merge with this workflow of the repository, such as `ci.yml`, instead of a command: the job that can push to main then runs no pull request code. It needs a `workflow_dispatch` trigger
       --app-client-id <ID>         Land as this GitHub App of your organization, with no stored key: the workflow gets the App's token with its own OIDC token (in GitHub's public preview). For a protected main; needs `--test-workflow`
+      --watch-only                 Write a trial: each pull request's comment says what would have happened, and nothing lands
   -C, --repo <REPO>                The repository (default: the current directory)
       --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
       --main <MAIN>                The branch PRs land on [default: main]

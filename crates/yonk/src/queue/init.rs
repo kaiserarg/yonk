@@ -37,6 +37,10 @@ const WORKFLOW_PATH: &str = ".github/workflows/yonk-queue.yml";
 const APP_TOKEN_ACTION: &str =
     "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0";
 
+/// The first release whose Yonk has `queue run --watch-only`. The Action stops
+/// an older one, and installs an older one unless the workflow names a version.
+const WATCH_ONLY_SINCE: &str = "0.0.1-beta.2";
+
 /// Allows the workflow's events in a public repository, where GitHub blocks
 /// `pull_request_target` unless a policy allows it. The rule lists every event
 /// the file may start on, so keep it in step with [`render`]'s `on:`. The same
@@ -79,6 +83,11 @@ pub struct InitArgs {
     /// public preview). For a protected main; needs `--test-workflow`.
     #[arg(long, value_name = "ID")]
     pub app_client_id: Option<String>,
+    /// Write a trial: each pull request's comment says what would have happened,
+    /// and nothing lands.
+    // A trial pushes nothing to main, so it has no use for the App's token.
+    #[arg(long, conflicts_with = "app_client_id")]
+    pub watch_only: bool,
     /// Set by the global `--dry-run`: print the workflow, write nothing.
     #[arg(skip)]
     pub dry_run: bool,
@@ -118,7 +127,7 @@ pub fn run(start: &Path, main: Option<&str>, args: &InitArgs) -> Result<ExitCode
             let test = format!("test-workflow: {}", quote(&own.name)?);
             (
                 Vec::new(),
-                render(&root, &main, &[], &test, app)?,
+                render(&root, &main, &[], &test, app, args.watch_only)?,
                 own.warnings,
             )
         }
@@ -137,7 +146,7 @@ pub fn run(start: &Path, main: Option<&str>, args: &InitArgs) -> Result<ExitCode
             };
             let test = quote(&test).context("the test command can't go in the workflow")?;
             let test = format!("test-command: {test}");
-            let workflow = render(&root, &main, &cmds, &test, None)?;
+            let workflow = render(&root, &main, &cmds, &test, None, args.watch_only)?;
             (cmds, workflow, Vec::new())
         }
     };
@@ -158,7 +167,7 @@ pub fn run(start: &Path, main: Option<&str>, args: &InitArgs) -> Result<ExitCode
     for warning in warnings {
         eprintln!("yonk queue init: warning: {warning}");
     }
-    notes(&main, &cmds, args.test_cmd.is_some(), app.is_some());
+    notes(&main, &cmds, args);
     if args.test_workflow.is_none() {
         if let Some(name) = pull_request_workflow(&root) {
             eprintln!(
@@ -266,12 +275,14 @@ fn branch_filter(branch: &str) -> String {
 
 /// `test` is the `run` step's input that says how a merge is tested. `app` is
 /// the client ID of the App that pushes; only with the repository's own workflow.
+/// `trial` writes a workflow that lands nothing, never with `app`.
 fn render(
     root: &Path,
     main: &str,
     cmds: &[RunCmd],
     test: &str,
     app: Option<&str>,
+    trial: bool,
 ) -> Result<String> {
     let own_ci = test.starts_with("test-workflow:");
     // The installs run in the test command, not in the checkout.
@@ -303,6 +314,39 @@ fn render(
             ),
         )
     };
+    let title = match trial {
+        false => {
+            "# Lands pull requests labeled `queue` once their merge onto main passes the tests."
+        }
+        true => {
+            "# A trial: tests pull requests labeled `queue` and comments what would have\n\
+             # happened. Nothing lands."
+        }
+    };
+    // The trial's `run` job pushes nothing, unless the queue has to push the
+    // branch that the repository's own workflow tests.
+    let warning = match trial && !own_ci {
+        false => warning,
+        true => {
+            "# `run` executes the code of the queued pull requests in a job that can comment on\n\
+             # them: never queue one from a fork."
+        }
+    };
+    let trial_inputs = match trial {
+        true => format!(
+            "          # A trial: nothing lands. `false` starts landing.\n          \
+             watch-only: true\n          \
+             version: {WATCH_ONLY_SINCE}        # the first with `watch-only`\n"
+        ),
+        false => String::new(),
+    };
+    let trial_comment = match trial {
+        true => String::new(),
+        false => format!(
+            "\n          # Only try the queue, and land nothing (needs `version: {WATCH_ONLY_SINCE}`).\
+             \n          # watch-only: true"
+        ),
+    };
     // A job's `permissions` replace the workflow's, so they name all it needs.
     // The App's token does the pushing: the job's own only has to read.
     let (rights, app_step, app_token, app_limit) = match app {
@@ -331,12 +375,21 @@ fn render(
           stop-after: 3000
 ",
         ),
+        None if trial && !own_ci => (
+            r#"    permissions:                 # a trial; to land, `contents: write` and `watch-only: false`
+      contents: read             # this job can't push to main
+      pull-requests: write       # comment on PRs
+"#,
+            String::new(),
+            "",
+            "",
+        ),
         None => ("", String::new(), "", ""),
     };
     let filter = quote(&branch_filter(main))?;
     let main = quote(main)?;
     Ok(format!(
-        r#"# Lands pull requests labeled `queue` once their merge onto main passes the tests.
+        r#"{title}
 # Written by `yonk queue init`; add --force to write it again.
 #
 {warning}
@@ -413,17 +466,18 @@ jobs:
           # Sends back a PR that `yonk check` finds would break main, even if the tests pass.
           strict-check: true
           {test}
-{app_limit}          # Test up to 4 batches at once (give each its own ports and caches by
+{trial_inputs}{app_limit}          # Test up to 4 batches at once (give each its own ports and caches by
           # YONK_QUEUE_SLOT), and make batches smaller while tests often fail.
           # parallel: 4
-          # adaptive-batch: true
+          # adaptive-batch: true{trial_comment}
 "#
     ))
 }
 
 /// What is left for a person, on stderr: a dry run prints only YAML on stdout.
-fn notes(main: &str, cmds: &[RunCmd], own_test_cmd: bool, app: bool) {
-    if own_test_cmd {
+fn notes(main: &str, cmds: &[RunCmd], args: &InitArgs) {
+    let app = args.app_client_id.is_some();
+    if args.test_cmd.is_some() {
         eprintln!(
             "yonk queue init: note: --test-cmd runs in a fresh worktree of each merge, so it \
              must install the dependencies itself"
@@ -436,6 +490,11 @@ fn notes(main: &str, cmds: &[RunCmd], own_test_cmd: bool, app: bool) {
              `test-command` if they have dependencies"
         );
     }
+    // A trial pushes nothing to main.
+    let when = match args.watch_only {
+        true => "Not needed for the trial, only to land: ",
+        false => "",
+    };
     let (key, fork) = if app {
         (
             format!(
@@ -460,11 +519,43 @@ fn notes(main: &str, cmds: &[RunCmd], own_test_cmd: bool, app: bool) {
     } else {
         (
             format!(
-                "If {main:?} is protected, the workflow's own token can't push to it. Store the token of
+                "{when}If {main:?} is protected, the workflow's own token can't push to it. Store the token of
      a GitHub App or a person allowed to bypass the protection as a secret, and pass it as
      `token` to `actions/checkout` in the `run` job."
             ),
-            "the `run` job executes its code with a write token.",
+            match args.watch_only && args.test_workflow.is_none() {
+                true => "the `run` job executes its code.",
+                false => "the `run` job executes its code with a write token.",
+            },
+        )
+    };
+    let (result, landing) = if args.watch_only {
+        // With its own workflow the job already has the rights to land.
+        let change = match args.test_workflow {
+            Some(_) => "change `watch-only: true` to `watch-only: false` in the `run` job",
+            None => {
+                "in the `run` job, change `watch-only: true` to `watch-only: false`, and
+`contents: read` to `contents: write` (or write the file again without --watch-only, with
+--force)"
+            }
+        };
+        (
+            "Its comment says \"Trial: this would have landed\" or \"Trial: this would have been
+     sent back\", and why; the run's log is in the Actions tab. Nothing lands.",
+            format!(
+                "The `run` step asks for Yonk {WATCH_ONLY_SINCE}. If that release isn't out yet, no
+release has `watch-only`: the run then fails, and nothing lands.
+To start landing, first take the label off the pull requests that should not land yet, then
+{change}."
+            ),
+        )
+    } else {
+        (
+            "Its comment says that it landed, or why it was sent back; the run's log is in the
+     Actions tab.",
+            "A pull request that passes lands right away. To only try the queue first, write the
+workflow again with --watch-only and --force."
+                .to_string(),
         )
     };
     eprintln!(
@@ -473,6 +564,8 @@ fn notes(main: &str, cmds: &[RunCmd], own_test_cmd: bool, app: bool) {
   2. Create the label that queues a pull request:
        gh label create queue --description \"Land this with the merge queue\"
   3. {key}
+  4. Add the label `queue` to a pull request. {result}
+{landing}
 Never queue a pull request from a fork: {fork}"
     );
     eprintln!(

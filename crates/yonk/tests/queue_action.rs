@@ -3960,3 +3960,66 @@ fn doctor_runs_nothing_in_a_hostile_branch_name() {
         "{name}"
     );
 }
+
+/// The `run` step's inputs in the workflow that `yonk queue init` wrote.
+fn written_inputs(workflow: &str) -> Vec<(String, String)> {
+    let job = workflow.split("\n  run:").nth(1).expect("a run job");
+    let step = job.split("kaiserarg/yonk/action/queue@main").nth(1).unwrap();
+    step.lines()
+        .filter_map(|l| l.strip_prefix("          "))
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once(": "))
+        .map(|(k, v)| {
+            let v = v.split("  #").next().unwrap().trim();
+            let v = serde_json::from_str(v).unwrap_or_else(|_| v.to_string());
+            (k.to_string(), v)
+        })
+        .collect()
+}
+
+/// The written trial, run as the runner does it, on a remote that takes no push:
+/// its `run` job has no right to. Changing `watch-only` then lands.
+#[cfg(unix)]
+#[test]
+fn the_trial_that_queue_init_writes_moves_no_main() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(g) = GitHub::new() else { return };
+    let mut init = Command::new(YONK);
+    init.args(["queue", "init", "--watch-only", "--main", "main"])
+        .args(["--test-cmd", SAYS])
+        .current_dir(g.f.clone_dir());
+    ok(&hermetic(&mut init).output().unwrap());
+    let path = g.f.clone_dir().join(".github/workflows/yonk-queue.yml");
+    let written = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let inputs = written_inputs(&written);
+    let mut inputs: Vec<(&str, &str)> = inputs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    assert!(inputs.contains(&("watch-only", "true")), "{inputs:?}");
+    // The release is installed by a step that the tests replace.
+    inputs.retain(|(k, _)| !matches!(*k, "command" | "watch-only" | "version"));
+
+    g.label(1, &g.f.head);
+    g.label(2, &g.head("bad.txt"));
+    let main = g.f.remote_refs();
+    let hook = g.f.tmp.join("origin.git/hooks/pre-receive");
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let trial = g.trial_while(&inputs, || {});
+    ok(&trial.out);
+    g.says_trial(1, "this would have landed.**");
+    g.says_trial(2, "this would have been sent back.**");
+    assert_eq!(g.f.remote_refs(), main);
+
+    // The one change to the input, and the right to push.
+    std::fs::remove_file(hook).unwrap();
+    inputs.extend([("command", "run"), ("pr", ""), ("head", "")]);
+    inputs.push(("watch-only", "false"));
+    let (out, _) = g.run(&inputs);
+    ok(&out);
+    assert_ne!(g.f.remote_refs(), main);
+    assert!(g.only_comment(1).contains("Landed on `main`"));
+}

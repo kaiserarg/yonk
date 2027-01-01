@@ -460,6 +460,107 @@ fn queue_init_offers_parallel_testing_commented_out() {
     assert_eq!(run(&on).at(&["adaptive-batch"]).str(), "true");
 }
 
+/// `--watch-only` sets the input on the `run` step, with a release that has it.
+/// Without it the line is there as a comment.
+#[test]
+fn queue_init_watch_only_writes_a_trial() {
+    let dir = repo(CASES[0].1);
+    let run = |wf: &Yaml| (*queue_steps(wf).last().unwrap()).clone();
+    let lands = workflow(&dir, &[]);
+    assert!(run(&lands).get("watch-only").is_none() && run(&lands).get("version").is_none());
+    assert!(lands.at(&["jobs", "run"]).get("permissions").is_none());
+    let written = read(dir.path(), WORKFLOW);
+    assert!(written.contains("\n          # watch-only: true\n"), "{written}");
+    assert!(written.contains("`version: 0.0.1-beta.2`"), "{written}");
+
+    let trial = workflow(&dir, &["--watch-only", "--force"]);
+    assert_eq!(run(&trial).at(&["watch-only"]).str(), "true");
+    assert_eq!(run(&trial).at(&["version"]).str(), "0.0.1-beta.2");
+    // Only the `run` step tries anything.
+    for step in &queue_steps(&trial)[..2] {
+        assert!(step.get("watch-only").is_none(), "{step:?}");
+    }
+    // The job that runs the pull requests' code can't push.
+    let rights = [("contents", "read"), ("pull-requests", "write")]
+        .map(|(k, v)| (k.to_string(), Yaml::Scalar(v.into())));
+    assert_eq!(
+        trial.at(&["jobs", "run", "permissions"]),
+        &Yaml::Map(rights.to_vec())
+    );
+    // `entry` saves the queue, so it keeps the workflow's rights.
+    assert_eq!(trial.at(&["permissions"]), lands.at(&["permissions"]));
+    assert!(trial.at(&["jobs", "entry"]).get("permissions").is_none());
+    assert!(!read(dir.path(), WORKFLOW).contains("# watch-only: true"));
+}
+
+/// With the repository's own workflow the queue pushes the branch it tests, so
+/// the rights stay; the one change to land is the input.
+#[test]
+fn a_trial_with_a_test_workflow_keeps_the_rights_to_push_its_branch() {
+    let dir = repo(&[(CI, READY)]);
+    let flags = ["--test-workflow", "ci.yml"];
+    let lands = workflow(&dir, &flags);
+    let trial = workflow(&dir, &[&flags[..], &["--watch-only", "--force"]].concat());
+    for key in [&["permissions"][..], &["jobs", "entry"]] {
+        assert_eq!(trial.at(key), lands.at(key), "{key:?}");
+    }
+    assert!(trial.at(&["jobs", "run"]).get("permissions").is_none());
+    let run = (*queue_steps(&trial).last().unwrap()).clone();
+    assert_eq!(run.at(&["watch-only"]).str(), "true");
+    let out = init(&dir, &["--test-workflow", "ci.yml", "--watch-only", "--force"]);
+    let said = String::from_utf8(out.stderr).unwrap();
+    assert!(said.contains("`watch-only: false` in the `run` job."), "{said}");
+    assert!(!said.contains("contents: write"), "{said}");
+}
+
+#[test]
+fn queue_init_says_what_to_do_next() {
+    let dir = repo(CASES[0].1);
+    for (extra, wants) in [
+        (
+            &[][..],
+            &["Add the label `queue`", "landed", "Actions tab", "--watch-only and --force"][..],
+        ),
+        (
+            &["--watch-only"][..],
+            &[
+                "Add the label `queue`",
+                "Trial: this would have landed",
+                "Actions tab",
+                "`watch-only: true` to `watch-only: false`",
+                "`contents: read` to `contents: write`",
+                "0.0.1-beta.2",
+                "Not needed for the trial",
+            ][..],
+        ),
+    ] {
+        let out = init(&dir, &[extra, &["--force"]].concat());
+        assert!(out.status.success(), "{}", text(&out));
+        let said = String::from_utf8(out.stderr).unwrap();
+        for want in wants {
+            assert!(said.contains(want), "{extra:?}: no {want:?} in {said}");
+        }
+    }
+}
+
+/// A trial lands nothing, so it has no use for an App that pushes, and it is not
+/// written over a workflow without `--force`.
+#[test]
+fn a_trial_takes_no_app_and_replaces_nothing_unasked() {
+    let dir = repo(&[(CI, READY)]);
+    let flags = ["--test-workflow", "ci.yml", "--app-client-id", "Iv23liEXAMPLE"];
+    let out = init(&dir, &[&flags[..], &["--watch-only"]].concat());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(text(&out).contains("--watch-only"), "{}", text(&out));
+    assert!(!dir.path().join(WORKFLOW).exists());
+
+    write(&dir, WORKFLOW, "name: mine\n");
+    let out = init(&dir, &["--test-workflow", "ci.yml", "--watch-only"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(text(&out).contains("--force"), "{}", text(&out));
+    assert_eq!(read(&dir, WORKFLOW), "name: mine\n");
+}
+
 #[test]
 fn queue_init_never_checks_out_a_fork() {
     let dir = repo(CASES[0].1);
