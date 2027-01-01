@@ -551,10 +551,11 @@ fn parse_failure_reason<T>(results: &[Result<T, ParseError>]) -> FallbackReason 
 /// result is in doubt ([`split_end::Doubt`]), the merge without those units
 /// runs too, and the less doubtful one stands. A side that also renamed or
 /// deleted a class gets those units only when the result is clean but
-/// doubtful without them, and clean without a doubt with them: its added
-/// class can be the renamed one. The same goes for reading that class as a
-/// deleted and an added one ([`split_end::Empties::Unpaired`]): what the other
-/// side added after the old class otherwise goes along to the new one's place.
+/// doubtful without them, or was refused for code in the wrong place, and is
+/// clean without a doubt with them: its added class can be the renamed one.
+/// The same goes for reading that class as a deleted and an added one
+/// ([`split_end::Empties::Unpaired`]): what the other side added after the
+/// old class otherwise goes along to the new one's place.
 fn merge_with_empty_ends(
     lang: Language,
     src: Sources,
@@ -583,7 +584,12 @@ fn merge_with_empty_ends(
     }
     let doubt = |r: &MergeReport| match &r.outcome {
         MergeOutcome::Clean(text) => split_end::doubt(lang, src, [pb, po, pt], text),
-        MergeOutcome::Conflict { .. } => Doubt::Conflict,
+        MergeOutcome::Conflict { .. } => match r.strategy {
+            MergeStrategy::Line(FallbackReason::InvalidResult(Rejection::MisplacedCode)) => {
+                Doubt::Refused
+            }
+            _ => Doubt::Conflict,
+        },
     };
     let run = |empties| {
         let mut own = trace.is_some().then(crate::provenance::Trace::default);
@@ -1263,6 +1269,7 @@ fn entity_merge(
                         units,
                         src,
                     )
+                    || changed_places::changed_places(src, parses, &m.text)
                 {
                     return Err(Rejection::MisplacedCode);
                 }
@@ -6970,6 +6977,7 @@ mod header;
 mod array_fields;
 mod beside_statement; // bead yonk-cw5k9.2
 mod both_added_statements; // bead yonk-bmcju
+mod changed_places;
 mod comments;
 pub(crate) use comments::COMMENT;
 mod decorators;

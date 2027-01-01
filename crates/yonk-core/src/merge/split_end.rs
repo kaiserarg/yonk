@@ -138,6 +138,9 @@ pub(super) fn splits_empty(versions: [(&[Entity], &str); 3], empties: Empties) -
 pub(super) enum Doubt {
     None,
     Conflict,
+    /// A conflict only because the clean unit merge had code in the wrong
+    /// place and was refused: other units may put it right.
+    Refused,
     /// Clean, with a blank line between the braces of an empty block that
     /// neither side has there.
     Blank,
