@@ -574,7 +574,11 @@ fn computed_key(canonical: &str) -> Option<String> {
 /// `'a-b'`. Any other name is as it is written, but one for all spellings of a
 /// computed name ([`canonical_name`]): `[ KEY ]` is `[KEY]`.
 fn name_key(member: Node, field: &str, src: &str) -> Option<String> {
-    let name = member.child_by_field_name(field)?;
+    key_of_name(member.child_by_field_name(field)?, src)
+}
+
+/// [`name_key`] of the name node itself.
+fn key_of_name(name: Node, src: &str) -> Option<String> {
     let canonical = || Some(canonical_name(name, src).into_owned());
     let is_computed = name.kind() == "computed_property_name";
     // Most names are plain. One with an escape stays apart: `'\x6b'` and `k`
@@ -590,7 +594,8 @@ fn name_key(member: Node, field: &str, src: &str) -> Option<String> {
     // `['constructor']() {}` a method.
     let is_method = known == "constructor"
         && is_computed
-        && member.parent().is_some_and(|p| p.kind() == "class_body");
+        && (name.parent().and_then(|member| member.parent()))
+            .is_some_and(|p| p.kind() == "class_body");
     // Between bare quotes these would read as an escape, or break the line.
     let needs_escape = |c: char| c == '\\' || c.is_control() && c != '\t';
     if is_method || known.contains(needs_escape) {
@@ -768,6 +773,8 @@ struct Declared {
     unclear_keys: HashSet<String>,
     /// The key and the text of each member, in order.
     members: Vec<(String, String)>,
+    /// The enum members without an initializer.
+    implicit: HashSet<String>,
 }
 
 fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
@@ -776,11 +783,10 @@ fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
     while let Some(node) = work.pop() {
         work.extend(named_children(node));
         let body = match node.kind() {
-            "interface_declaration" => node.child_by_field_name("body"),
+            "interface_declaration" | "enum_declaration" => node.child_by_field_name("body"),
             "type_alias_declaration" => node
                 .child_by_field_name("value")
                 .filter(|v| v.kind() == "object_type"),
-            "enum_declaration" => None,
             _ => continue,
         };
         let Some(name) = field_text(node, "name", src) else {
@@ -792,15 +798,19 @@ fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
         members.retain(|m| m.kind() != "comment");
         let kept = dotted_keeps_whole(&members, src);
         let lines = text(node, src).contains('\n');
+        let in_enum = node.kind() == "enum_declaration";
         entry.unclear |= members.is_empty() || kept;
         entry.indivisible |= kept;
         for m in members {
             let dotted = dotted_name(m, src);
             entry.dotted |= dotted.is_some();
             let key = type_member_name(m, src);
+            let implicit = in_enum && m.kind() != "enum_assignment";
             entry.indivisible |= !key.as_deref().is_some_and(is_readable)
                 || (lines && !owns_member_lines(src, m.start_byte(), m.end_byte()));
             let written = text(m, src).to_string();
+            // An enum member has one key with and without an initializer.
+            let key = key.or_else(|| key_of_name(m, src).filter(|_| implicit));
             // One key, whether or not the dot is written: `[f().b]`, `[f()['b']]`.
             let key = key.map_or_else(|| written.clone(), |k| {
                 let (accessor, name) = split_accessor(&k);
@@ -809,6 +819,9 @@ fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
             if !is_clear(m, src) {
                 entry.unclear = true;
                 entry.unclear_keys.insert(key.clone());
+            }
+            if implicit {
+                entry.implicit.insert(key.clone());
             }
             entry.members.push((key, written));
             let key = dotted.or_else(|| name_key(m, "name", src));
@@ -854,7 +867,7 @@ pub(crate) fn types_kept_whole(
 /// The types with a member that can keep them whole
 /// ([`Declared::indivisible`], or a dotted name) in which the two sides change one member in ways
 /// that git's line merge of the whole type can miss, so they must conflict:
-/// see [`rival_edits`] and [`rival_dotted_adds`].
+/// see [`rival_edits`], [`rival_dotted_adds`] and [`shifted_value`].
 pub(crate) fn rival_types(versions: [(Node, &str); 3]) -> HashSet<String> {
     let [base, ours, theirs] = versions.map(|(root, src)| declared(root, src));
     let mut out = HashSet::new();
@@ -868,7 +881,9 @@ pub(crate) fn rival_types(versions: [(Node, &str); 3]) -> HashSet<String> {
             && (rival_edits(&b, o, t)
                 || rival_edits(&b, t, o)
                 || rival_dotted_adds(&b, o, t)
-                || rival_dotted_adds(&b, t, o))
+                || rival_dotted_adds(&b, t, o)
+                || shifted_value(&b, o, t)
+                || shifted_value(&b, t, o))
         {
             out.insert(name);
         }
@@ -914,6 +929,36 @@ fn rival_edits(base: &Declared, one: &Declared, other: &Declared) -> bool {
                 let clash = is_t != Some(&was.0) && is_t != is_o;
                 moved_apart(key) || is_o != Some(&was.0) && (clash || moved(&b, &t, key))
             })
+}
+
+/// Whether `one` adds an enum member without an initializer, or drops one,
+/// and `other` changes what its value counts from: the member of base before
+/// it, or what follows that member. A comment between the two hides this from
+/// git's line merge, and the value in the merge would be that of neither side.
+fn shifted_value(base: &Declared, one: &Declared, other: &Declared) -> bool {
+    let at = |d: &Declared, key: &str| d.members.iter().position(|(k, _)| k == key);
+    // The text of `key`, and the key after it; for `None`, the first key.
+    fn after(d: &Declared, at: Option<usize>) -> (Option<&str>, Option<&str>) {
+        let next = d.members.get(at.map_or(0, |i| i + 1));
+        let text = at.and_then(|i| d.members.get(i)).map(|(_, text)| text.as_str());
+        (text, next.map(|(key, _)| key.as_str()))
+    }
+    (one.members.iter().enumerate())
+        .filter(|(_, (key, _))| one.implicit.contains(key) && !base.implicit.contains(key))
+        .any(|(i, _)| {
+            // `one`'s own new members in between count too, up to one with a
+            // value.
+            for (key, _) in one.members[..i].iter().rev() {
+                if let Some(was) = at(base, key) {
+                    let is = at(other, key);
+                    return is.is_none() || after(base, Some(was)) != after(other, is);
+                }
+                if !one.implicit.contains(key) {
+                    return false;
+                }
+            }
+            after(base, None) != after(other, None)
+        })
 }
 
 /// Whether `one` adds a property named by a dotted string and `other` a member
