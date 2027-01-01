@@ -117,7 +117,7 @@ fn continues(line: &str) -> bool {
 }
 
 /// Whether a line holds more than punctuation and [`GENERIC`] words.
-fn telling(line: &str) -> bool {
+pub(super) fn telling(line: &str) -> bool {
     words(line).any(|w| !GENERIC.contains(&w))
 }
 

@@ -785,6 +785,7 @@ fn entity_merge(
             comments::join(v);
         }
     }
+    let unplaced = only_code::as_header(parses, src, &b, &loose.0, [&mut o, &mut t]);
     let joined =
         shared_line::join([&mut b, &mut o, &mut t], [base, ours, theirs]).unwrap_or_default();
     left_behind::name_header((&b, base, &cores[0]), (&mut o, ours), (&mut t, theirs));
@@ -997,6 +998,11 @@ fn entity_merge(
     if contested {
         let r = contested_line_report(lang, src, &opts.line, FallbackReason::Ambiguous);
         return checked(Ok(r), &changes);
+    }
+    // Nor can the units place a definition one side added next to code that the
+    // other side rewrote while it deleted every definition around it.
+    if unplaced {
+        return checked(git_fallback(FallbackReason::Ambiguous), &changes);
     }
     // The units can't show that a side's new definition took over a decorator
     // that the other side deleted, or gave to its own new definition: git's
@@ -1299,6 +1305,8 @@ fn entity_merge(
                         units,
                         src,
                     )
+                    || only_code::reordered(parses, src, &result, &m.text)
+                    || passed_over::swapped(parses, src, &result, &m.text)
                     || changed_places::changed_places(src, parses, &m.text)
                 {
                     return Err(Rejection::MisplacedCode);
@@ -7206,6 +7214,8 @@ mod moved_scope;
 mod name_list_items; // bead yonk-cw5k9.41
 mod narrow; // bead yonk-h5zr
 mod object_keys; // bead yonk-slg.23
+mod only_code;
+mod passed_over;
 mod realigned_literal; // bead yonk-cw5k9.2
 mod reflowed; // bead yonk-cw5k9.2
 mod reindent;
