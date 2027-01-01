@@ -189,6 +189,56 @@ fn an_empty_class_stays_after_the_code_it_was_added_after() {
     }
 }
 
+/// One side deletes an empty class and adds another elsewhere, which looks like
+/// one class renamed and moved. What the other side adds after the old class
+/// stays there, and does not go along.
+#[test]
+fn a_class_stays_in_place_when_the_one_before_it_is_deleted() {
+    const W: &str = "const w0 = 0;";
+    const F: &str = "function f0() {\n  g0();\n}";
+    const JF: &str = "class F {\n  void f() {}\n}";
+    const RF: &str = "fn f() {\n  g();\n}";
+    let [c1, c101, c201] = ["class C1 {\n}", "class C101 {\n}", "class C201 {\n}"];
+    let noted = "// note\nclass C101 {\n}";
+    // (path, the code that stays, the old class, one after it, one at the top)
+    let cases = [
+        ("a.ts", W, c1, c101, c201),
+        ("a.ts", F, c1, c101, c201),
+        ("a.ts", W, c1, noted, c201),
+        ("a.js", W, c1, c101, c201),
+        ("A.java", JF, c1, c101, c201),
+        ("A.cs", JF, c1, c101, c201),
+        ("a.rs", RF, "impl A {\n}", "impl B {\n}", "impl C {\n}"),
+    ];
+    for (path, kept, old, after, top) in cases {
+        for first in [None, Some("const w100 = 100;")] {
+            if first.is_some() && !matches!(path, "a.ts" | "a.js") {
+                continue;
+            }
+            let base = file(&[kept, old]);
+            let ours: Vec<&str> = first.into_iter().chain([kept, old, after]).collect();
+            let theirs = file(&[top, kept]);
+            let end = file(&["", kept, after]);
+            for (i, got) in merge(path, &base, &file(&ours), &theirs)
+                .into_iter()
+                .enumerate()
+            {
+                let what = format!("{path}, order {i}, {after:?}, {first:?}");
+                let got = got.unwrap_or_else(|| panic!("{what}: conflict"));
+                let start = got
+                    .strip_suffix(end.as_str())
+                    .unwrap_or_else(|| panic!("{what}\n{got}"));
+                // Both additions at the top, one after the other.
+                let mut tops: Vec<&str> = start.split("\n\n").collect();
+                let mut want: Vec<&str> = first.into_iter().chain([top]).collect();
+                tops.sort_unstable();
+                want.sort_unstable();
+                assert_eq!(tops, want, "{what}\n{got}");
+            }
+        }
+    }
+}
+
 /// With a class deleted on one side, the split puts a blank line between the
 /// braces of the added one: the merge without it stands.
 #[test]

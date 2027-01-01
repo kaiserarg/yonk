@@ -17,6 +17,10 @@ pub(super) enum Empties {
     /// Also those on a side without some base class: each can be that class
     /// renamed, whose closer pairs better where it is in base.
     BesideRenamed,
+    /// Every one, in base too. And one that could be another renamed and moved
+    /// is a class added and another deleted: with no members, only the place
+    /// could tell that it is the same class.
+    Unpaired,
 }
 
 /// When the first entity after a class changes, its closer needs a stable
@@ -86,6 +90,12 @@ fn ends(versions: [(&[Entity], &str); 3], empties: Empties) -> (HashSet<String>,
         })
         .collect();
     let mut split_empty = false;
+    if empties == Empties::Unpaired {
+        let empty = base_classes
+            .iter()
+            .filter(|(name, _, closer_apart)| *closer_apart && !repeated.contains(name));
+        out.extend(empty.map(|&(name, ..)| name.to_owned()));
+    }
     let base_classes: HashSet<&str> = base_classes.into_iter().map(|(name, ..)| name).collect();
     for (classes, followers) in [(&ours_classes, &ours), (&theirs_classes, &theirs)] {
         // Skip sides missing a base class: an added-looking name there can be
@@ -95,7 +105,7 @@ fn ends(versions: [(&[Entity], &str); 3], empties: Empties) -> (HashSet<String>,
         let split_empties = match empties {
             Empties::None => false,
             Empties::Added => complete,
-            Empties::BesideRenamed => true,
+            Empties::BesideRenamed | Empties::Unpaired => true,
         };
         if !complete && !split_empties {
             continue;

@@ -94,7 +94,9 @@
 //! entity merges.
 
 use crate::line::{self, Labels};
-use crate::matching::{match_entities_with, Change, EntityChange, MatchOptions, Sources};
+use crate::matching::{
+    match_entities_unless, match_entities_with, Change, EntityChange, MatchOptions, Sources,
+};
 #[cfg(test)]
 use crate::parse::parse_entities;
 use crate::parse::{parse_for_merge_many, parse_with_tree, ParseError, Parsed, BLOCK_SEP};
@@ -550,7 +552,9 @@ fn parse_failure_reason<T>(results: &[Result<T, ParseError>]) -> FallbackReason 
 /// runs too, and the less doubtful one stands. A side that also renamed or
 /// deleted a class gets those units only when the result is clean but
 /// doubtful without them, and clean without a doubt with them: its added
-/// class can be the renamed one.
+/// class can be the renamed one. The same goes for reading that class as a
+/// deleted and an added one ([`split_end::Empties::Unpaired`]): what the other
+/// side added after the old class otherwise goes along to the new one's place.
 fn merge_with_empty_ends(
     lang: Language,
     src: Sources,
@@ -609,9 +613,12 @@ fn merge_with_empty_ends(
         }
     }
     if best.0 > Doubt::Conflict {
-        let beside = run(Empties::BesideRenamed)?;
-        if beside.0 == Doubt::None {
-            best = beside;
+        for empties in [Empties::BesideRenamed, Empties::Unpaired] {
+            let other = run(empties)?;
+            if other.0 == Doubt::None {
+                best = other;
+                break;
+            }
         }
     }
     if let (Some(trace), Some(own)) = (trace, best.2) {
@@ -755,9 +762,10 @@ fn entity_merge(
     let joined =
         shared_line::join([&mut b, &mut o, &mut t], [base, ours, theirs]).unwrap_or_default();
     let match_opts = MatchOptions::for_language(lang);
+    let unpair = empties == split_end::Empties::Unpaired;
     let changes = go_interface_methods::replaced_embeds_once(
         lang,
-        match_entities_with(&b, &o, &t, src, &match_opts),
+        match_entities_unless(&b, &o, &t, src, &match_opts, unpair),
         [(&o, ours), (&t, theirs)],
     );
     // Whether `text` holds the code outside every definition as a 3-way
@@ -1051,7 +1059,7 @@ fn entity_merge(
         swap_sides(
             go_interface_methods::replaced_embeds_once(
                 lang,
-                match_entities_with(&b, &t, &o, swapped, &match_opts),
+                match_entities_unless(&b, &t, &o, swapped, &match_opts, unpair),
                 [(&t, theirs), (&o, ours)],
             ),
             &b,

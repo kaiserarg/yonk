@@ -180,6 +180,20 @@ pub fn match_entities_with(
     src: Sources,
     opts: &MatchOptions,
 ) -> Vec<EntityChange> {
+    match_entities_unless(base, ours, theirs, src, opts, false)
+}
+
+/// [`match_entities_with`]. With `unpair_empty`, a top-level class without
+/// members that a side seems to have renamed and moved is one it deleted and
+/// another it added.
+pub(crate) fn match_entities_unless(
+    base: &[Entity],
+    ours: &[Entity],
+    theirs: &[Entity],
+    src: Sources,
+    opts: &MatchOptions,
+    unpair_empty: bool,
+) -> Vec<EntityChange> {
     let mut groups: Vec<Group> = (0..base.len())
         .map(|i| Group {
             base: Some(i),
@@ -228,6 +242,16 @@ pub fn match_entities_with(
         &mut ours_group,
         &mut theirs_group,
     );
+    if unpair_empty {
+        unpair_empty_classes(&mut groups, base, ours, &mut ours_group, SideSel::Ours);
+        unpair_empty_classes(
+            &mut groups,
+            base,
+            theirs,
+            &mut theirs_group,
+            SideSel::Theirs,
+        );
+    }
 
     // Ours-only additions get their own group.
     let ours_group: Vec<usize> = ours_group
@@ -441,6 +465,31 @@ fn unpair_out_of_deleted(
             }
             g.clear_side(sel);
         }
+    }
+}
+
+/// Undo each rename of a top-level class without members that also moved it
+/// across an entity its side kept.
+fn unpair_empty_classes(
+    groups: &mut [Group],
+    base: &[Entity],
+    side: &[Entity],
+    side_group: &mut [Option<usize>],
+    sel: SideSel,
+) {
+    let plan: Vec<(usize, usize)> = (0..groups.len())
+        .filter_map(|g| {
+            let (b, s) = (groups[g].base?, groups[g].side(sel)?);
+            (base[b].kind == EntityKind::Class
+                && !has_members(base, b)
+                && !has_members(side, s)
+                && crossed_rename(groups, g, base, side, sel))
+            .then_some((g, s))
+        })
+        .collect();
+    for (g, s) in plan {
+        groups[g].clear_side(sel);
+        side_group[s] = None;
     }
 }
 
@@ -1141,7 +1190,10 @@ fn layout(
     for (ti, &g) in theirs_group.iter().enumerate() {
         if let Some(p) = ours_pos[g] {
             anchor = p + 1;
-            if !crossed_rename(groups, g, base, ours) {
+            // Classes, types and members count as kept: a neighbouring unit
+            // can hold their closer.
+            let apart = matches!(ours[p].kind, EntityKind::Function | EntityKind::Constant);
+            if !(apart && crossed_rename(groups, g, base, ours, SideSel::Ours)) {
                 kept = anchor;
             }
             run = None;
@@ -1180,29 +1232,33 @@ fn layout(
     order
 }
 
-/// Whether ours renamed the top-level function or constant `g` and put it on
-/// the other side of an entity it shares with base. Its old neighbours are
-/// then no longer next to it. Classes, types and members are left out: a
-/// neighbouring unit can hold their closer.
-fn crossed_rename(groups: &[Group], g: usize, base: &[Entity], ours: &[Entity]) -> bool {
-    // The named entity of a group, as its positions in base and ours.
+/// Whether a side renamed the top-level entity `g` and put it on the other
+/// side of an entity it shares with base. Its old neighbours are then no
+/// longer next to it.
+fn crossed_rename(
+    groups: &[Group],
+    g: usize,
+    base: &[Entity],
+    side: &[Entity],
+    sel: SideSel,
+) -> bool {
+    // The named entity of a group, as its positions in base and the side.
     let at = |g: &Group| {
-        let (b, o) = (g.base?, g.ours?);
-        (is_named(base.get(b)?) && is_named(ours.get(o)?)).then_some((b, o))
+        let (b, s) = (g.base?, g.side(sel)?);
+        (is_named(base.get(b)?) && is_named(side.get(s)?)).then_some((b, s))
     };
-    if !groups[g].ours_renamed {
+    if !groups[g].renamed(sel) {
         return false;
     }
-    let Some((b, o)) = at(&groups[g]) else {
+    let Some((b, s)) = at(&groups[g]) else {
         return false;
     };
-    matches!(base[b].kind, EntityKind::Function | EntityKind::Constant)
-        && !base[b].name.contains(BLOCK_SEP)
-        && !ours[o].name.contains(BLOCK_SEP)
+    !base[b].name.contains(BLOCK_SEP)
+        && !side[s].name.contains(BLOCK_SEP)
         && groups
             .iter()
             .filter_map(at)
-            .any(|(b2, o2)| b2 != b && (b2 < b) != (o2 < o))
+            .any(|(b2, s2)| b2 != b && (b2 < b) != (s2 < s))
 }
 
 /// Whether an added entity stands on its own at the top level of the file: a
@@ -1808,6 +1864,35 @@ class C {
             };
             let out = match_entities(&b, &o, &t, src);
             assert_eq!(named(&out).join(" "), want);
+        }
+    }
+
+    /// Only a class without members that also moved stops being a rename.
+    #[test]
+    fn unpair_empty_undoes_only_a_moved_rename_of_an_empty_class() {
+        let base = "const w = 0;\n\nclass A {\n}\n";
+        let full = "const w = 0;\n\nclass A {\n  f() {}\n}\n";
+        for (base, ours, renamed) in [
+            (base, "class B {\n}\n\nconst w = 0;\n", false),
+            (base, "const w = 0;\n\nclass B {\n}\n", true),
+            (full, "class B {\n  f() {}\n}\n\nconst w = 0;\n", true),
+        ] {
+            let [b, o] = [base, ours].map(|s| parse_entities(Language::TypeScript, s).unwrap());
+            let src = Sources {
+                base,
+                ours,
+                theirs: base,
+            };
+            let opts = MatchOptions::for_language(Language::TypeScript);
+            for unpair in [false, true] {
+                let out = match_entities_unless(&b, &o, &b, src, &opts, unpair);
+                let want = if renamed || !unpair {
+                    Change::Renamed { from: "A".into() }
+                } else {
+                    Change::Added
+                };
+                assert_eq!(change_of(&out, "B").ours.change, want, "{ours}");
+            }
         }
     }
 
