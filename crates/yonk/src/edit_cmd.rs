@@ -28,6 +28,12 @@
 //! one is claimed as `f`. The numbers are positions in the file, so they
 //! shift when a definition before them is deleted or renamed on its own.
 //!
+//! `rename` changes every identifier of that name in the entity's own text.
+//! An accessor (`C.get k`) or a Rust field (`S.field k`) often shares its name
+//! with the value it passes on, so there only the declared name and `this.k`
+//! change ([`edit::rename_member`]); a `this.k` that may be something else
+//! refuses the rename.
+//!
 //! In a git repository the entity is claimed for this agent first (like
 //! `yonk claim`, intent replace/extend/remove), so `yonk radar` and `yonk
 //! who` warn other agents; a clashing claim by another agent refuses the
@@ -357,12 +363,14 @@ fn splices(src: &str, found: &Resolved, op: &Op) -> Result<Vec<Splice>> {
         Op::InsertBefore(text) => vec![edit::insert_before(src, range, text)],
         Op::Delete => vec![edit::delete(src, range)],
         Op::Rename { new, file_wide } => {
-            let scope = if *file_wide {
-                RenameScope::File
-            } else {
-                RenameScope::Entity
-            };
-            edit::rename(found.lang, src, range, base(&found.ident), new, scope)?
+            let old = base(&found.ident);
+            match found.member {
+                _ if *file_wide => {
+                    edit::rename(found.lang, src, range, old, new, RenameScope::File)?
+                }
+                Some(member) => edit::rename_member(found.lang, src, range, member, old, new)?,
+                None => edit::rename(found.lang, src, range, old, new, RenameScope::Entity)?,
+            }
         }
         Op::Patch { old, new } => vec![edit::patch(src, range, old, new)?],
     })
@@ -2026,6 +2034,130 @@ mod property {
         let (got, new) = one("ts", "class C {\n  k() {}\n}\n", "'k'", rename_to("j"));
         assert_eq!(got.unwrap()["after"]["name"], "C.j");
         assert_eq!(new, "class C {\n  j() {}\n}\n");
+    }
+
+    /// The `get` of `C.get k` and the `field` of `S.field k` are the key's,
+    /// not the identifier's.
+    #[test]
+    fn a_member_with_a_word_before_its_name_is_renamed() {
+        // A bare `k` is a variable outside the class.
+        let pair = "class C {\n  get k() {\n    return k;\n  }\n  set k(v) {\n    k = v;\n  }\n}\n";
+        let renamed_set = pair.replace("set k", "set j");
+        let renamed_get = pair.replace("get k", "get j");
+        // The extension, source, name asked for, name after, and new source.
+        let cases: &[(&str, &str, &str, &str, &str)] = &[
+            (
+                "ts",
+                "class C {\n  get k() { return 1; }\n}\n",
+                "C.k",
+                "C.get j",
+                "class C {\n  get j() { return 1; }\n}\n",
+            ),
+            (
+                "js",
+                "class C {\n  static set k(v) {}\n}\n",
+                "k",
+                "C.set j",
+                "class C {\n  static set j(v) {}\n}\n",
+            ),
+            (
+                "ts",
+                "interface C {\n  get k(): number;\n  m(): void;\n}\n",
+                "C.get k",
+                "C.get j",
+                "interface C {\n  get j(): number;\n  m(): void;\n}\n",
+            ),
+            (
+                "ts",
+                "class C {\n  get k() { return 1; }\n  static get k() { return 2; }\n}\n",
+                "C.get k#2",
+                "C.get j",
+                "class C {\n  get k() { return 1; }\n  static get j() { return 2; }\n}\n",
+            ),
+            // Only the accessor asked for, as with any other member.
+            ("ts", pair, "C.get k", "C.get j", &renamed_get),
+            ("js", pair, "C.set k", "C.set j", &renamed_set),
+            (
+                "ts",
+                "class C {\n  get k() { return this.inner.k; }\n}\n",
+                "C.get k",
+                "C.get j",
+                "class C {\n  get j() { return this.inner.k; }\n}\n",
+            ),
+            (
+                "js",
+                "class C {\n  set k(k) { this.inner.k = k; }\n}\n",
+                "C.set k",
+                "C.set j",
+                "class C {\n  set j(k) { this.inner.k = k; }\n}\n",
+            ),
+            (
+                "ts",
+                "class C {\n  // k\n  get k() { return this.k + 'k'; }\n}\n",
+                "C.get k",
+                "C.get j",
+                "class C {\n  // k\n  get j() { return this.j + 'k'; }\n}\n",
+            ),
+            (
+                "ts",
+                "class C {\n  get #k() { return this.inner.k; }\n}\n",
+                "C.get #k",
+                "C.get j",
+                "class C {\n  get j() { return this.inner.k; }\n}\n",
+            ),
+            // `get` and `set` can be names too.
+            (
+                "ts",
+                "class C {\n  get set() { return 1; }\n}\n",
+                "C.get set",
+                "C.get j",
+                "class C {\n  get j() { return 1; }\n}\n",
+            ),
+            (
+                "ts",
+                "class C {\n  get() { return 1; }\n}\n",
+                "C.get",
+                "C.j",
+                "class C {\n  j() { return 1; }\n}\n",
+            ),
+            (
+                "rs",
+                "struct S {\n    k: u8,\n    other: u8,\n}\n",
+                "S.field k",
+                "S.field j",
+                "struct S {\n    j: u8,\n    other: u8,\n}\n",
+            ),
+        ];
+        for (ext, src, name, after, want) in cases {
+            let (got, new) = one(ext, src, name, rename_to("j"));
+            let v = got.unwrap_or_else(|e| panic!("{name} in {src}: {e}"));
+            assert_eq!(v["after"]["name"], *after, "{name} in {src}");
+            assert_eq!(new, *want, "{name}");
+        }
+        // `--file-wide` takes both halves of a pair.
+        let all = Op::Rename {
+            new: "j".into(),
+            file_wide: true,
+        };
+        let (got, new) = one("ts", pair, "C.get k", all);
+        assert_eq!(got.unwrap()["after"]["name"], "C.get j");
+        assert_eq!(new, pair.replace('k', "j"));
+        // Two accessors of one name, or a quoted name: nothing is written.
+        let quoted = "class C {\n  get 'k'() { return k(); }\n}\n";
+        // So is a `this.k` that may be the other half, or another object's.
+        let reads = "class C {\n  get k() { return 1; }\n  set k(v) { f(this.k, v); }\n}\n";
+        let nested = "class C {\n  get k() { return function () { return this.k; }; }\n}\n";
+        for (src, name) in [
+            (pair, "C.k"),
+            (quoted, "C.k"),
+            (quoted, "C.get 'k'"),
+            (reads, "C.set k"),
+            (nested, "C.get k"),
+        ] {
+            let (got, new) = one("ts", src, name, rename_to("j"));
+            assert!(got.is_err(), "{name} in {src}: {got:?}");
+            assert_eq!(new, src, "{name}");
+        }
     }
 
     #[test]

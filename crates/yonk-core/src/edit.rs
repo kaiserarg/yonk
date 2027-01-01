@@ -18,6 +18,10 @@ use crate::checks::identifier_offsets;
 use crate::parse::{parse_entities, ParseError};
 use crate::{Entity, Language};
 
+mod member;
+
+pub use member::{rename_member, Member};
+
 /// One replacement: the bytes `range` of the source become `text`.
 /// An empty range inserts; an empty `text` deletes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +60,14 @@ pub enum EditError {
     /// The entity holds no identifier spelled like its name.
     #[error("no identifier `{0}` in the entity's source")]
     NoDefinition(String),
+    /// Whether `name`, on this 1-based line, is the member to rename can't be
+    /// told.
+    #[error("can't tell whether `{name}` on line {line} is the one to rename: {why}; nothing was written")]
+    MemberUnclear {
+        name: String,
+        line: usize,
+        why: &'static str,
+    },
     /// A patch's old text is empty or blank.
     #[error("the old text is empty; give the lines to replace")]
     PatchEmpty,

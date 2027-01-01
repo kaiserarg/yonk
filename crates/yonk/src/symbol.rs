@@ -19,7 +19,8 @@
 use std::ops::Range;
 use std::path::Path;
 
-use yonk_core::Language;
+use yonk_core::edit::Member;
+use yonk_core::{EntityKind, Language};
 
 use crate::outline::{self, Item, Outline};
 use crate::show::{self, Lookup};
@@ -36,6 +37,8 @@ pub(crate) struct Resolved {
     pub name: String,
     /// The identifier its definition spells (`inc`).
     pub ident: String,
+    /// Set when the key has a word before `ident` that says what it is.
+    pub member: Option<Member>,
     /// Byte range of its lines, final newline included.
     pub range: Range<usize>,
     /// 1-based first and last line.
@@ -185,12 +188,32 @@ fn first_of_several<'a>(lang: Language, all: &[&'a Item], name: &str) -> Vec<&'a
     hits
 }
 
+/// The identifier in a member's name. An accessor's key says which one it is
+/// (`C.get k`, `C.set k`), and so does a Rust field's (`S.field k`): none of
+/// these spells more than `k`.
+fn own_word(item: &Item) -> (&str, Option<Member>) {
+    let word = item.word();
+    if item.kind != EntityKind::Method {
+        return (word, None);
+    }
+    [
+        ("get ", Member::Getter),
+        ("set ", Member::Setter),
+        ("field ", Member::Field),
+    ]
+    .into_iter()
+    .find_map(|(prefix, member)| Some((word.strip_prefix(prefix)?, Some(member))))
+    .unwrap_or((word, None))
+}
+
 fn resolved(lang: Language, item: &Item, repeats: Vec<(String, usize, usize)>) -> Resolved {
+    let (ident, member) = own_word(item);
     Resolved {
         lang,
         label: item.label,
         name: item.name.clone(),
-        ident: item.word().to_string(),
+        ident: ident.to_string(),
+        member,
         range: item.bytes.clone(),
         start: item.start,
         end: item.end,

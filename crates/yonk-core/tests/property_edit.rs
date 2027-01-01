@@ -10,7 +10,7 @@ use proptest::{
 use yonk_core::{
     edit::{
         apply, delete, indent_of, insert_after, insert_before, line_of, line_start, patch,
-        reindent, rename, replace, verify, EditError, RenameScope, Splice,
+        reindent, rename, rename_member, replace, verify, EditError, Member, RenameScope, Splice,
     },
     EntityKind, Language,
 };
@@ -399,6 +399,13 @@ proptest! {
         for old in ["f0", "F0", "a", "K0", "é"] {
             for scope in [RenameScope::Entity, RenameScope::File] {
                 if let Ok(splices) = rename(file.lang, src, range.clone(), old, "漢x", scope) {
+                    prop_assert!(splices.iter().all(|s| &src[s.range.clone()] == old));
+                    prop_assert!(apply(src, &splices).is_ok());
+                }
+            }
+            for member in [Member::Getter, Member::Setter, Member::Field] {
+                let got = rename_member(file.lang, src, range.clone(), member, old, "漢x");
+                if let Ok(splices) = got {
                     prop_assert!(splices.iter().all(|s| &src[s.range.clone()] == old));
                     prop_assert!(apply(src, &splices).is_ok());
                 }
