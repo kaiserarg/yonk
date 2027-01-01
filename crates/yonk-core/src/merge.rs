@@ -767,6 +767,7 @@ fn entity_merge(
     }
     let joined =
         shared_line::join([&mut b, &mut o, &mut t], [base, ours, theirs]).unwrap_or_default();
+    left_behind::name_header((&b, base, &cores[0]), (&mut o, ours), (&mut t, theirs));
     let match_opts = MatchOptions::for_language(lang);
     let unpair = empties == split_end::Empties::Unpaired;
     let changes = go_interface_methods::replaced_embeds_once(
@@ -1198,6 +1199,14 @@ fn entity_merge(
     }
     // Keyed calls one side renamed and the other deleted.
     let edited = renamed_statement::edited(&changes, [&b, &o, &t], src, &cores);
+    // Code a side left behind in another unit when it deleted the one between.
+    let left = left_behind::find(
+        &changes,
+        (&b, base, &cores[0], |c| c.base),
+        (&o, ours, &cores[1], |c| c.ours.index),
+        (&t, theirs, &cores[2], |c| c.theirs.index),
+        layout == Layout::Unmoved,
+    );
     let merge = |force: &HashSet<usize>, theirs_first: bool| {
         merge_units(
             &changes,
@@ -1213,6 +1222,7 @@ fn entity_merge(
             force,
             &joined,
             &edited,
+            &left,
             theirs_first,
         )
     };
@@ -1255,7 +1265,7 @@ fn entity_merge(
                 };
                 let members = m.deep.then_some(m.members.as_slice());
                 // Not wrong for sure, but git's line merge knows better.
-                if validate::loose_line_rewritten(inputs.loose) {
+                if left.doubt || validate::loose_line_rewritten(inputs.loose) {
                     return Err(Rejection::MisplacedCode);
                 }
                 let result =
@@ -5098,6 +5108,7 @@ fn merge_units(
     force: &HashSet<usize>,
     joined: &HashSet<usize>,
     edited: &HashSet<usize>,
+    left: &left_behind::LeftBehind,
     theirs_first: bool,
 ) -> Option<Merged> {
     let mut out = Merged {
@@ -5153,9 +5164,9 @@ fn merge_units(
     let (mut ours_stranded, mut theirs_stranded) = stranded(changes, [base, ours, theirs], src);
     // So do units that hold what one side left of a definition the other
     // side deleted in full.
-    let left = left_lines::holders(changes, [base, ours, theirs], src, opts.diff_algorithm);
-    ours_stranded.extend(left.0);
-    theirs_stranded.extend(left.1);
+    let holders = left_lines::holders(changes, [base, ours, theirs], src, opts.diff_algorithm);
+    ours_stranded.extend(holders.0);
+    theirs_stranded.extend(holders.1);
     // Containers one side deleted and the other changed: one block each
     // (see `deleted_parent`).
     let (parents, parent_of) = deleted_parent::groups(changes, [base, ours, theirs], src, nested);
@@ -5218,12 +5229,15 @@ fn merge_units(
     let mut prev_out: Option<(&str, EntityKind)> = None;
     // The last forced one-sided add's block (see `join_forced_add`).
     let mut forced_add: Option<ForcedAdd> = None;
+    let returned = returned::holders(changes, (base, src.base), (ours, src.ours));
+    // Code of one deleted unit that ours has both in a unit it kept and in one
+    // it added: which of them is base's code isn't clear.
+    out.misplaced |= returned.values().any(|h| left.placed.contains_key(h));
     // The matcher's own layout has theirs' additions first.
     let order = if theirs_first {
         (0..changes.len()).collect()
     } else {
-        let returned = returned::holders(changes, (base, src.base), (ours, src.ours));
-        insertion_order(changes, nested, &returned)
+        insertion_order(changes, nested, &left.placed, &returned)
     };
     for &i in &order {
         let c = &changes[i];
@@ -5246,9 +5260,25 @@ fn merge_units(
         if parent_open.is_some() {
             return None;
         }
+        if let Some(code) = left.placed.get(&i) {
+            // Top-level code: it closes every scope, and a class that still
+            // waits for its closer can't have it here.
+            out.misplaced |= awaiting;
+            push(&mut out, code);
+            open.clear();
+            last_member = None;
+            after_parent = false;
+            prev_out = Some(("", EntityKind::Interstitial));
+            continue;
+        }
         let b = slice(src.base, base, c.base)?;
-        let o = slice(src.ours, ours, c.ours.index)?;
-        let t = slice(src.theirs, theirs, c.theirs.index)?;
+        let mut o = slice(src.ours, ours, c.ours.index)?;
+        let mut t = slice(src.theirs, theirs, c.theirs.index)?;
+        match left.cut.get(&i) {
+            Some(&(true, text)) => o = Some(text),
+            Some(&(false, text)) => t = Some(text),
+            None => {}
+        }
         // The conflict can include the next container's header. Only a
         // shared, unchanged boundary can tell us where both picks resume.
         let resume = std::mem::take(&mut after_parent) && b.is_some() && b == o && b == t;
@@ -6827,11 +6857,14 @@ fn slice<'a>(src: &'a str, units: &[Entity], idx: Option<usize>) -> Option<Optio
 /// of units ours lacks (theirs' additions) moves past the ours-only
 /// additions right after it, so at a shared anchor ours' additions come
 /// first and theirs' second. A unit never moves past one of another scope.
-/// Code of base in a unit only ours has (`returned`, see [`returned::holders`])
-/// is no addition: it goes right after the deleted unit that held it.
+/// A deleted unit whose loose code is written in its place (`placed`, see
+/// [`left_behind`]) keeps that place, as a unit ours has. Code of base in a unit
+/// only ours has (`returned`, see [`returned::holders`]) is no addition: it goes
+/// right after the deleted unit that held it.
 fn insertion_order(
     changes: &[EntityChange],
     nested: bool,
+    placed: &HashMap<usize, &str>,
     returned: &HashMap<usize, usize>,
 ) -> Vec<usize> {
     let ours_only = |c: &EntityChange| c.base.is_none() && c.theirs.index.is_none();
@@ -6848,7 +6881,7 @@ fn insertion_order(
                     .get(at)
                     .is_some_and(|&p| changes[p].kind == EntityKind::Method)
             });
-        if c.ours.index.is_none() {
+        if c.ours.index.is_none() && !placed.contains_key(&i) {
             pending.push(i);
         } else if let Some(at) = held {
             order.extend(pending.drain(..at));
@@ -7061,6 +7094,7 @@ mod groups;
 mod import_edits; // bead yonk-cw5k9.2
 mod keyed_list_items; // bead yonk-cw5k9.39
 mod keyword_args_python; // bead yonk-cw5k9.42
+mod left_behind;
 mod left_lines;
 mod line_endings; // bead yonk-cw5k9.2
 mod list_append; // bead yonk-slg.24
@@ -9236,7 +9270,7 @@ def g(y):
             ec(Some(1), Some(2), Some(2)),
         ];
         assert_eq!(
-            insertion_order(&changes, true, &HashMap::new()),
+            insertion_order(&changes, true, &HashMap::new(), &HashMap::new()),
             vec![0, 2, 1, 3]
         );
         // Class K0, theirs-added K0.no, K1 ours deleted, ours-added K0.nu
@@ -9254,7 +9288,7 @@ def g(y):
             named(method, "K0.nu", ec(None, Some(1), None)),
         ];
         assert_eq!(
-            insertion_order(&changes, true, &HashMap::new()),
+            insertion_order(&changes, true, &HashMap::new(), &HashMap::new()),
             vec![0, 3, 1, 2]
         );
     }
