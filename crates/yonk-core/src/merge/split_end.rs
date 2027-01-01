@@ -17,9 +17,10 @@ pub(super) enum Empties {
     /// Also those on a side without some base class: each can be that class
     /// renamed, whose closer pairs better where it is in base.
     BesideRenamed,
-    /// Every one, in base too. And one that could be another renamed and moved
-    /// is a class added and another deleted: with no members, only the place
-    /// could tell that it is the same class.
+    /// Every one, and every class in base, with members too. And one that
+    /// could be another renamed and moved is a class added and another
+    /// deleted: with no members, only the place could tell that it is the
+    /// same class.
     Unpaired,
 }
 
@@ -82,19 +83,20 @@ fn ends(versions: [(&[Entity], &str); 3], empties: Empties) -> (HashSet<String>,
     // class need a shared end, and classes added on one or both sides need
     // their own end so their closer never goes into the shared `$` trailer.
     let mut out: HashSet<String> = base
-        .into_iter()
-        .filter_map(|(name, before)| {
-            let changed = |after: &Option<_>| after.is_some() && *after != before;
+        .iter()
+        .filter_map(|(&name, before)| {
+            let changed = |after: &Option<_>| after.is_some() && after != before;
             (!repeated.contains(name) && changed(ours.get(name)?) && changed(theirs.get(name)?))
                 .then(|| name.to_owned())
         })
         .collect();
     let mut split_empty = false;
     if empties == Empties::Unpaired {
-        let empty = base_classes
-            .iter()
-            .filter(|(name, _, closer_apart)| *closer_apart && !repeated.contains(name));
-        out.extend(empty.map(|&(name, ..)| name.to_owned()));
+        // With members too: the class added after one carries its closer.
+        let whole = base_classes.iter().filter(|(name, _, closer_apart)| {
+            (*closer_apart || base.contains_key(name)) && !repeated.contains(name)
+        });
+        out.extend(whole.map(|&(name, ..)| name.to_owned()));
     }
     let base_classes: HashSet<&str> = base_classes.into_iter().map(|(name, ..)| name).collect();
     for (classes, followers) in [(&ours_classes, &ours), (&theirs_classes, &theirs)] {

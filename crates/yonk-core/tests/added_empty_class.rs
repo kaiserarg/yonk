@@ -2,7 +2,7 @@
 //! adds at the same place: both stay whole, or the merge conflicts. Nothing
 //! may land between the class's braces, not even a blank line.
 use std::path::Path;
-use yonk_core::{merge::MergeOptions, merge_files, MergeOutcome};
+use yonk_core::{line::DiffAlgorithm, merge::MergeOptions, merge_files, MergeOutcome};
 
 const TS: &str = "class A {\n  f() {}\n}\n\nclass B {\n  g() {}\n}\n";
 const JAVA: &str = "class A {\n  void f() {}\n}\n\nclass B {\n  void g() {}\n}\n";
@@ -12,9 +12,19 @@ const IF: &str = "if (x) {\n  y();\n}\n";
 
 /// The merge in both side orders: the clean text, or `None` for a conflict.
 fn merge(path: &str, base: &str, a: &str, b: &str) -> [Option<String>; 2] {
+    merge_with(path, base, a, b, &MergeOptions::default())
+}
+
+/// [`merge`] with the diff that the command and git use.
+fn merge_as_git(path: &str, base: &str, a: &str, b: &str) -> [Option<String>; 2] {
+    let mut opts = MergeOptions::default();
+    opts.line.diff_algorithm = DiffAlgorithm::Histogram;
+    merge_with(path, base, a, b, &opts)
+}
+
+fn merge_with(path: &str, base: &str, a: &str, b: &str, opts: &MergeOptions) -> [Option<String>; 2] {
     [[a, b], [b, a]].map(|[ours, theirs]| {
-        let opts = MergeOptions::default();
-        match merge_files(Path::new(path), base, ours, theirs, &opts).unwrap() {
+        match merge_files(Path::new(path), base, ours, theirs, opts).unwrap() {
             MergeOutcome::Clean(text) => Some(text),
             MergeOutcome::Conflict { .. } => None,
         }
@@ -235,6 +245,71 @@ fn a_class_stays_in_place_when_the_one_before_it_is_deleted() {
                 want.sort_unstable();
                 assert_eq!(tops, want, "{what}\n{got}");
             }
+        }
+    }
+}
+
+/// So does an empty class added after a class with members that the other side
+/// deletes while it adds an empty one at the top. With the sides swapped a
+/// conflict will do, but not another order.
+#[test]
+fn an_empty_class_stays_in_place_when_a_class_with_members_before_it_is_deleted() {
+    const F: &str = "function f0() {\n  return 0;\n}";
+    const W: &str = "const w0 = 0;";
+    const ONE: &str = "class C1 {\n  m1() {\n    return 1;\n  }\n}";
+    const TWO: &str = "class C1 {\n  m1() {}\n\n  m2() {}\n}";
+    const KEPT: &str = "class K {\n  k() {}\n}";
+    const JF: &str = "class F {\n  void f() {}\n}";
+    const JC: &str = "class C1 {\n  void m1() {}\n}";
+    const RC: &str = "impl A {\n  fn a() {}\n}";
+    let [after, top] = ["class E200 {\n}", "class E100 {\n}"];
+    let noted = "// note\nclass E200 {\n}";
+    // (path, the code that stays, the old class, one after it, one at the top)
+    let cases = [
+        ("a.ts", F, ONE, after, top),
+        ("a.ts", F, TWO, after, top),
+        ("a.ts", W, ONE, after, top),
+        ("a.ts", KEPT, ONE, after, top),
+        ("a.ts", F, ONE, noted, top),
+        ("a.js", F, ONE, after, top),
+        ("A.java", JF, JC, after, top),
+        ("A.cs", JF, JC, after, top),
+        ("a.rs", "fn f() {\n  g();\n}", RC, "impl B {\n}", "impl C {\n}"),
+    ];
+    for (path, kept, old, after, top) in cases {
+        // Code after the old class that both sides keep, too.
+        for last in [None, Some(kept.replace(['f', 'w'], "z").replace(['F', 'K'], "Z"))] {
+            let join = |chunks: &[&str]| {
+                let chunks: Vec<&str> = chunks.iter().copied().chain(last.as_deref()).collect();
+                file(&chunks)
+            };
+            let what = format!("{path}, {kept:?}, {old:?}, {after:?}, {last:?}");
+            let base = join(&[kept, old]);
+            let ours = join(&[kept, old, after]);
+            let theirs = join(&[top, kept]);
+            let want = join(&[top, kept, after]);
+            for merge in [merge, merge_as_git] {
+                let [got, swapped] = merge(path, &base, &ours, &theirs);
+                assert_eq!(got.as_ref(), Some(&want), "{what}");
+                if let Some(swapped) = swapped {
+                    assert_eq!(swapped, want, "{what}, swapped");
+                }
+            }
+        }
+    }
+}
+
+/// The other side edited the class with members too: still a conflict.
+#[test]
+fn an_edit_of_a_deleted_class_beside_added_empty_ones_conflicts() {
+    let f = "function f0() {\n  return 0;\n}";
+    let old = "class C1 {\n  m1() {\n    return 1;\n  }\n}";
+    for edited in [old.replace("return 1", "return 2"), old.replace("C1", "C1 extends X")] {
+        let ours = file(&[f, &edited, "class E200 {\n}"]);
+        let theirs = file(&["class E100 {\n}", f]);
+        for merge in [merge, merge_as_git] {
+            let got = merge("a.ts", &file(&[f, old]), &ours, &theirs);
+            assert_eq!(got, [None, None], "{edited}");
         }
     }
 }

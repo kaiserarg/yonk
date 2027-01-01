@@ -183,9 +183,9 @@ pub fn match_entities_with(
     match_entities_unless(base, ours, theirs, src, opts, false)
 }
 
-/// [`match_entities_with`]. With `unpair_empty`, a top-level class without
-/// members that a side seems to have renamed and moved is one it deleted and
-/// another it added.
+/// [`match_entities_with`]. With `unpair_empty`, a top-level class that a side
+/// seems to have renamed, moved and left without members is one it deleted and
+/// another, empty one it added.
 pub(crate) fn match_entities_unless(
     base: &[Entity],
     ours: &[Entity],
@@ -468,8 +468,9 @@ fn unpair_out_of_deleted(
     }
 }
 
-/// Undo each rename of a top-level class without members that also moved it
-/// across an entity its side kept.
+/// Undo each rename of a top-level class that also moved it across an entity
+/// its side kept, and left it without members. Base may have some: a class is
+/// matched by its header alone.
 fn unpair_empty_classes(
     groups: &mut [Group],
     base: &[Entity],
@@ -481,7 +482,6 @@ fn unpair_empty_classes(
         .filter_map(|g| {
             let (b, s) = (groups[g].base?, groups[g].side(sel)?);
             (base[b].kind == EntityKind::Class
-                && !has_members(base, b)
                 && !has_members(side, s)
                 && crossed_rename(groups, g, base, side, sel))
             .then_some((g, s))
@@ -1867,17 +1867,28 @@ class C {
         }
     }
 
-    /// Only a class without members that also moved stops being a rename.
+    /// Only a class that also moved and has no members stops being a rename.
     #[test]
-    fn unpair_empty_undoes_only_a_moved_rename_of_an_empty_class() {
+    fn unpair_empty_undoes_only_a_moved_rename_to_an_empty_class() {
         let base = "const w = 0;\n\nclass A {\n}\n";
         let full = "const w = 0;\n\nclass A {\n  f() {}\n}\n";
         for (base, ours, renamed) in [
             (base, "class B {\n}\n\nconst w = 0;\n", false),
             (base, "const w = 0;\n\nclass B {\n}\n", true),
+            (full, "class B {\n}\n\nconst w = 0;\n", false),
+            (full, "const w = 0;\n\nclass B {\n}\n", true),
             (full, "class B {\n  f() {}\n}\n\nconst w = 0;\n", true),
         ] {
-            let [b, o] = [base, ours].map(|s| parse_entities(Language::TypeScript, s).unwrap());
+            // A class is its header line alone, as in the merge's units.
+            let [b, o] = [base, ours].map(|s| {
+                let mut entities = parse_entities(Language::TypeScript, s).unwrap();
+                for e in &mut entities {
+                    if e.kind == EntityKind::Class {
+                        e.span.end = e.span.start + s[e.span.start..].find('\n').unwrap() + 1;
+                    }
+                }
+                entities
+            });
             let src = Sources {
                 base,
                 ours,
