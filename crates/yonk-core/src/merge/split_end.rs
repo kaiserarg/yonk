@@ -8,7 +8,8 @@ use crate::{
     Language,
 };
 
-/// Which added classes without members get a closer of their own.
+/// Which added classes get a closer of their own, beside those with members
+/// on a side that still has every base class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Empties {
     None,
@@ -17,10 +18,15 @@ pub(super) enum Empties {
     /// Also those on a side without some base class: each can be that class
     /// renamed, whose closer pairs better where it is in base.
     BesideRenamed,
-    /// Every one, and every class in base, with members too. And one that
-    /// could be another renamed and moved is a class added and another
-    /// deleted: with no members, only the place could tell that it is the
-    /// same class.
+    /// Those of `BesideRenamed`, and the added classes with members on a side
+    /// without some base class. Otherwise the closer of such a class, and the
+    /// blank line after it, lead the next unit: a class the other side adds
+    /// there can end up between the two.
+    WithMembers,
+    /// Every one without members, and every class in base, with members too.
+    /// And one that could be another renamed and moved is a class added and
+    /// another deleted: with no members before or after, only the place could
+    /// tell that it is the same class.
     Unpaired,
 }
 
@@ -31,7 +37,8 @@ pub(super) fn split_ends(versions: [(&[Entity], &str); 3], empties: Empties) -> 
     ends(versions, empties).0
 }
 
-/// [`split_ends`], and whether one of them is a class without members.
+/// [`split_ends`], and whether `empties` adds to them: whether one is an added
+/// class without members, or one with members that only `WithMembers` splits.
 fn ends(versions: [(&[Entity], &str); 3], empties: Empties) -> (HashSet<String>, bool) {
     let mut repeated = HashSet::new();
     let [(base_classes, base), (ours_classes, ours), (theirs_classes, theirs)] =
@@ -90,7 +97,7 @@ fn ends(versions: [(&[Entity], &str); 3], empties: Empties) -> (HashSet<String>,
                 .then(|| name.to_owned())
         })
         .collect();
-    let mut split_empty = false;
+    let mut more = false;
     if empties == Empties::Unpaired {
         // With members too: the class added after one carries its closer.
         let whole = base_classes.iter().filter(|(name, _, closer_apart)| {
@@ -107,7 +114,7 @@ fn ends(versions: [(&[Entity], &str); 3], empties: Empties) -> (HashSet<String>,
         let split_empties = match empties {
             Empties::None => false,
             Empties::Added => complete,
-            Empties::BesideRenamed | Empties::Unpaired => true,
+            Empties::BesideRenamed | Empties::WithMembers | Empties::Unpaired => true,
         };
         if !complete && !split_empties {
             continue;
@@ -118,20 +125,23 @@ fn ends(versions: [(&[Entity], &str); 3], empties: Empties) -> (HashSet<String>,
             // when its header carries the closer of the class before it: its
             // own then stands in for that one in the next unit.
             let empty = split_empties && closer_apart && before.map_or(true, |b| out.contains(b));
-            if ((complete && followers.contains_key(name)) || empty)
+            let members = followers.contains_key(name);
+            let beside = members && !complete && empties == Empties::WithMembers;
+            if ((complete && members) || beside || empty)
                 && !repeated.contains(name)
                 && !base_classes.contains(name)
             {
                 out.insert(name.to_owned());
-                split_empty |= empty;
+                more |= empty || beside;
             }
         }
     }
-    (out, split_empty)
+    (out, more)
 }
 
-/// Whether [`split_ends`] splits the closer of an added class without members.
-pub(super) fn splits_empty(versions: [(&[Entity], &str); 3], empties: Empties) -> bool {
+/// Whether `empties` splits the closers of more added classes than
+/// [`Empties::None`] does.
+pub(super) fn splits_more(versions: [(&[Entity], &str); 3], empties: Empties) -> bool {
     ends(versions, empties).1
 }
 
@@ -143,8 +153,8 @@ pub(super) enum Doubt {
     /// A conflict only because the clean unit merge had code in the wrong
     /// place and was refused: other units may put it right.
     Refused,
-    /// Clean, with a blank line between the braces of an empty block that
-    /// neither side has there.
+    /// Clean, with a blank line before a closing brace that neither side has
+    /// there.
     Blank,
     /// Clean, but it lost one side's delete or edit of loose code, or put
     /// code in another order than a side has it.
@@ -171,7 +181,7 @@ pub(super) fn doubt(lang: Language, src: Sources, entities: [&[Entity]; 3], merg
     {
         return Doubt::Code;
     }
-    if blank_blocks(merged) > blank_blocks(src.ours).max(blank_blocks(src.theirs)) {
+    if blank_slid_in(src, merged) {
         return Doubt::Blank;
     }
     Doubt::None
@@ -211,19 +221,35 @@ fn order_kept(side: &str, merged: &str, counts: fn(&str) -> bool) -> bool {
     places.windows(2).all(|pair| pair[0] < pair[1])
 }
 
-/// How many blocks hold only blank lines.
-fn blank_blocks(text: &str) -> usize {
-    let mut count = 0;
-    let (mut opened, mut blank) = (false, false);
-    for line in text.lines().map(str::trim) {
-        if line.is_empty() {
-            blank = true;
-            continue;
+/// Whether `merged` has a blank line right before a closing brace that the
+/// sides' own changes don't explain: the one after a block slid into it.
+/// Counted by the code line before it, so one that a side deletes elsewhere
+/// hides none. Both sides can add some of their own, and more than the larger
+/// side has is then right: counting those as a doubt could turn a right merge
+/// into a conflict.
+fn blank_slid_in(src: Sources, merged: &str) -> bool {
+    fn ends(text: &str) -> HashMap<&str, usize> {
+        let mut out = HashMap::new();
+        let (mut code, mut blank) = ("", false);
+        for line in text.lines().map(str::trim) {
+            if line.is_empty() {
+                blank = true;
+                continue;
+            }
+            if blank && line.starts_with('}') {
+                *out.entry(code).or_default() += 1;
+            }
+            (code, blank) = (line, false);
         }
-        count += usize::from(opened && blank && line.starts_with('}'));
-        (opened, blank) = (line.ends_with('{'), false);
+        out
     }
-    count
+    let sides = [src.base, src.ours, src.theirs].map(ends);
+    ends(merged).into_iter().any(|(code, n)| {
+        let [b, o, t] = sides
+            .each_ref()
+            .map(|side| side.get(code).copied().unwrap_or_default());
+        n > (o + t).saturating_sub(b).max(o).max(t)
+    })
 }
 
 /// A final inner suite can share a gap with the outer suite's closer.
@@ -669,6 +695,56 @@ mod tests {
             let got = shared_closers(&parse_entities(lang, &src).unwrap(), &src);
             let want = want.iter().map(|n| (EntityKind::Class, (*n).to_owned()));
             assert_eq!(got, want.collect(), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_blank_line_slid_in_only_if_no_side_explains_it() {
+        let class = |n: u8, gap: &str| format!("class C{n} {{\n  f() {{\n  }}\n{gap}}}\n\n");
+        let [c1, c2, c3] = [1, 2, 3].map(|n| class(n, ""));
+        let [b1, b2, b3] = [1, 2, 3].map(|n| class(n, "\n"));
+        let empty = "class E {\n}\n";
+        let blank = "class E {\n\n}\n";
+        for (base, ours, theirs, merged, slid) in [
+            // Neither side has one.
+            (
+                c1.clone(),
+                c1.clone() + &c2,
+                c3.clone() + &c1,
+                c3.clone() + &b1 + &c2,
+                true,
+            ),
+            // Each side adds one of its own.
+            (
+                c1.clone(),
+                c1.clone() + &b2,
+                b3.clone() + &c1,
+                b3.clone() + &c1 + &b2,
+                false,
+            ),
+            // One more than that.
+            (
+                c1.clone(),
+                c1.clone() + &b2,
+                b3.clone() + &c1,
+                b3.clone() + &b1 + &b2,
+                true,
+            ),
+            // A deleted one doesn't make room for one in an empty class.
+            (
+                b1.clone(),
+                b1.clone() + empty,
+                c2.clone(),
+                c2.clone() + blank,
+                true,
+            ),
+        ] {
+            let src = Sources {
+                base: &base,
+                ours: &ours,
+                theirs: &theirs,
+            };
+            assert_eq!(blank_slid_in(src, &merged), slid, "{merged}");
         }
     }
 }

@@ -557,7 +557,10 @@ fn parse_failure_reason<T>(results: &[Result<T, ParseError>]) -> FallbackReason 
 /// clean without a doubt with them: its added class can be the renamed one.
 /// The same goes for reading that class as a deleted and an added one
 /// ([`split_end::Empties::Unpaired`]): what the other side added after the
-/// old class otherwise goes along to the new one's place. When none of them
+/// old class otherwise goes along to the new one's place. And for the closer
+/// of an added class with members on such a side
+/// ([`split_end::Empties::WithMembers`]), which otherwise ends up after a class
+/// the other side adds there, with a blank line before it. When none of them
 /// is free of doubt and the clean one has code in an order that no side asked
 /// for ([`split_end::misordered`]), the merge conflicts.
 fn merge_with_empty_ends(
@@ -572,9 +575,11 @@ fn merge_with_empty_ends(
     let Sources { base, ours, theirs } = src;
     let [pb, po, pt] = parses.map(|p| p.entities.as_slice());
     let calls = Default::default();
-    let splits = |empties| split_end::splits_empty([(pb, base), (po, ours), (pt, theirs)], empties);
-    // Every class that `Added` splits, `BesideRenamed` splits too.
-    if !splits(Empties::BesideRenamed) {
+    let splits = |empties| split_end::splits_more([(pb, base), (po, ours), (pt, theirs)], empties);
+    // Every class that `Added` or `BesideRenamed` splits, these two split too,
+    // but neither covers the other: `WithMembers` alone splits added classes
+    // with members, `Unpaired` alone an empty one after a class of base.
+    if !splits(Empties::WithMembers) && !splits(Empties::Unpaired) {
         return entity_merge(
             lang,
             src,
@@ -616,15 +621,23 @@ fn merge_with_empty_ends(
         Empties::None
     };
     let mut best = run(first)?;
+    let doubtful = best.0 > Doubt::Conflict;
     if first == Empties::Added && best.0 != Doubt::None {
         let without = run(Empties::None)?;
         if without.0 < best.0 {
             best = without;
         }
     }
-    if best.0 > Doubt::Conflict {
+    // Also when a conflict only stands in for a doubtful result. Either gives
+    // way only to a merge without any doubt: nothing out of order, and each
+    // blank line in its place.
+    if doubtful && best.0 != Doubt::None {
         let mut conflict = None;
-        for empties in [Empties::BesideRenamed, Empties::Unpaired] {
+        for empties in [
+            Empties::BesideRenamed,
+            Empties::WithMembers,
+            Empties::Unpaired,
+        ] {
             let other = run(empties)?;
             if other.0 == Doubt::None {
                 best = other;
@@ -635,7 +648,8 @@ fn merge_with_empty_ends(
             }
         }
         // Nothing explains code in another order than a side wrote it in when
-        // neither side moved any: never clean.
+        // neither side moved any: never clean. Last, so that no reading can
+        // undo this conflict.
         let wrong = match &best.1.outcome {
             MergeOutcome::Clean(text) => split_end::misordered(src, text),
             MergeOutcome::Conflict { .. } => false,

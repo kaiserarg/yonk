@@ -249,6 +249,64 @@ fn a_class_stays_in_place_when_the_one_before_it_is_deleted() {
     }
 }
 
+/// One side deletes the last class, which is empty, and adds classes at the top,
+/// one of which looks like the old one renamed and moved. The empty class the
+/// other side adds at the end stays below the class both keep.
+#[test]
+fn an_empty_class_added_at_the_end_stays_there() {
+    let ts = |n: u32| format!("class C{n} {{\n  m{n}() {{\n    return {n};\n  }}\n}}");
+    let java = |n: u32| format!("class C{n} {{\n  int m{n}() {{\n    return {n};\n  }}\n}}");
+    let rust = |n: u32| format!("impl C{n} {{\n  fn m{n}() {{\n    f({n});\n  }}\n}}");
+    let [e1, e100, e200] = ["class E1 {\n}", "class E100 {\n}", "class E200 {\n}"];
+    type Class<'a> = &'a dyn Fn(u32) -> String;
+    let cases: [(&str, Class, [&str; 3]); 5] = [
+        ("a.ts", &ts, [e1, e100, e200]),
+        ("a.js", &ts, [e1, e100, e200]),
+        ("A.java", &java, [e1, e100, e200]),
+        ("A.cs", &java, [e1, e100, e200]),
+        (
+            "a.rs",
+            &rust,
+            ["impl E1 {\n}", "impl E100 {\n}", "impl E200 {\n}"],
+        ),
+    ];
+    for (path, class, [old, top, last]) in cases {
+        let (kept, full, more) = (class(5), class(101), class(102));
+        let base = file(&[&kept, old]);
+        let ours = file(&[&kept, old, last]);
+        for tops in [vec![full.as_str(), top], vec![&full, &more, top]] {
+            let theirs: Vec<&str> = tops.iter().copied().chain([kept.as_str()]).collect();
+            let want: Vec<&str> = theirs.iter().copied().chain([last]).collect();
+            let got = merge(path, &base, &ours, &file(&theirs));
+            let clean = got.iter().flatten().count();
+            for (i, got) in got.into_iter().enumerate() {
+                let Some(got) = got else { continue };
+                assert_eq!(got, file(&want), "{path}, order {i}");
+            }
+            // With two classes with members on top, one order may conflict.
+            assert!(clean >= 4 - tops.len(), "{path}: {clean} clean\n{theirs:?}");
+        }
+    }
+}
+
+/// Nor does the merge take the blank line after a class into that class: where
+/// the units can't place it, the merge conflicts.
+#[test]
+fn a_blank_line_never_slides_into_a_class_with_members() {
+    let class = |n: u32| format!("class C{n} {{\n  m{n}() {{\n    x{n}();\n  }}\n}}");
+    let [c1, c100, c101, c202] = [1, 100, 101, 202].map(class);
+    let [e2, e200, e201] = ["class E2 {\n}", "class E200 {\n}", "class E201 {\n}"];
+    let base = file(&[&c1, e2]);
+    let ours = file(&[&c100, &c101, &c1]);
+    let theirs = file(&[e200, &c202, &c1, e2, e201]);
+    let texts = [&base, &ours, &theirs];
+    for [base, ours, theirs] in [texts.map(String::as_str), texts.map(|s| s.trim_end())] {
+        for got in merge("a.ts", base, ours, theirs).into_iter().flatten() {
+            assert!(!got.contains("\n\n}"), "{got}");
+        }
+    }
+}
+
 /// So does an empty class added after a class with members that the other side
 /// deletes while it adds an empty one at the top. With the sides swapped a
 /// conflict will do, but not another order.
@@ -357,6 +415,41 @@ fn a_function_stays_above_the_one_it_was_added_above() {
             let at = |code: &str| got.find(code).unwrap_or_else(|| panic!("no {code}\n{got}"));
             let (f9, f2, empty) = (at("function f9"), at("function f2"), at("class E"));
             assert!(f9 < f2 && f2 < empty, "order {i}, {export:?}\n{got}");
+        }
+    }
+}
+
+/// Each side adds a class at the top, and one of them also deletes another
+/// class: both added classes stay as written, with the blank line after the
+/// first one between them and not before the second one's closing brace.
+#[test]
+fn a_class_with_members_added_beside_a_delete_stays_whole() {
+    let method = |n: u32, head: &str, sig: &str| {
+        format!("{head}{n} {{\n  {sig}{n}() {{\n    return {n};\n  }}\n}}")
+    };
+    // (path, how a class starts, how its method does, whether the merge is
+    // clean with the delete in ours and in theirs)
+    let cases = [
+        ("a.ts", "class C", "m", [true, false]),
+        ("a.js", "export class C", "m", [true, false]),
+        ("A.java", "class C", "int m", [true, false]),
+        ("a.rs", "impl C", "fn m", [true, false]),
+    ];
+    for (path, head, sig, clean) in cases {
+        let [c100, c200, c3] = [100, 200, 3].map(|n| method(n, head, sig));
+        let [e1, e2] = [1, 2].map(|n| format!("{head}{n} {{\n}}"));
+        for gone in [&e2, &c3] {
+            let base = file(&[&e1, gone]);
+            let a = file(&[&c100, &e1]);
+            let b = file(&[&c200, &e1, gone]);
+            let want = [[&c200, &c100], [&c100, &c200]].map(|[x, y]| file(&[x, y, &e1]));
+            for (i, got) in merge(path, &base, &a, &b).into_iter().enumerate() {
+                let what = format!("{path}, order {i}, without {gone:?}");
+                assert_eq!(got.is_some(), clean[i], "{what}: {got:?}");
+                if let Some(got) = got {
+                    assert!(want.contains(&got), "{what}\n{got}");
+                }
+            }
         }
     }
 }

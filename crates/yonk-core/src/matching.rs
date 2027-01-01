@@ -184,8 +184,8 @@ pub fn match_entities_with(
 }
 
 /// [`match_entities_with`]. With `unpair_empty`, a top-level class that a side
-/// seems to have renamed, moved and left without members is one it deleted and
-/// another, empty one it added.
+/// seems to have renamed and moved, and that has no members in base or on that
+/// side, is one it deleted and another it added.
 pub(crate) fn match_entities_unless(
     base: &[Entity],
     ours: &[Entity],
@@ -469,8 +469,8 @@ fn unpair_out_of_deleted(
 }
 
 /// Undo each rename of a top-level class that also moved it across an entity
-/// its side kept, and left it without members. Base may have some: a class is
-/// matched by its header alone.
+/// its side kept, when it has no members in base or on that side. The other
+/// may have some: a class is matched by its header alone.
 fn unpair_empty_classes(
     groups: &mut [Group],
     base: &[Entity],
@@ -482,7 +482,7 @@ fn unpair_empty_classes(
         .filter_map(|g| {
             let (b, s) = (groups[g].base?, groups[g].side(sel)?);
             (base[b].kind == EntityKind::Class
-                && !has_members(side, s)
+                && !(has_members(base, b) && has_members(side, s))
                 && crossed_rename(groups, g, base, side, sel))
             .then_some((g, s))
         })
