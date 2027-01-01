@@ -1,5 +1,5 @@
-//! An item of a list that one side moved and the other removed, or moved
-//! elsewhere.
+//! An item of a list, or a key of an object, that one side moved and the other
+//! removed, or moved elsewhere.
 //!
 //! ```java
 //! class A {
@@ -23,20 +23,25 @@
 //! is all a call gets (`new Set([...])`), Java's `List.of(...)` and Rust's
 //! `vec![...]`.
 //!
+//! A TypeScript object, a Python dict and a Go map or struct literal count as
+//! the list of their keys ([`entry_key`]): a key that one side removed must not
+//! come back, whatever its value is. `object_keys` refuses that only in a
+//! constant of TypeScript or Python at the top level.
+//!
 //! A list is found again in each version by its name and the types and
 //! functions around it, and by its name alone, as a side may rename a type. A
 //! name that a version has twice is not judged.
 //!
-//! Not judged: a list without a name of its own (an argument among others, a
-//! returned list, the value of a key, an item of another list), and an item
-//! that a version has twice.
+//! Not judged: a list or an object without a name of its own (an argument among
+//! others, a returned list, the value of a key, an item of another list), and an
+//! item that a version has twice.
 
 use super::doubled_members_csharp::{self, in_any_branch};
 use super::list_append::{differs, item_key, wanted, Counts};
 use super::{
     doubled_bindings_ecma, local_cases_go, local_cases_java, local_cases_python, local_cases_rust,
 };
-use crate::parse::{named_children, parse_with_tree};
+use crate::parse::{known_name, named_children, parse_with_tree};
 use crate::Language;
 use std::collections::HashMap;
 use tree_sitter::Node;
@@ -292,7 +297,8 @@ fn named_values<'t>(node: Node<'t>, src: &str) -> Vec<(String, Node<'t>)> {
         .collect()
 }
 
-/// How often the list `value` holds each item. `None` if it is no list.
+/// How often the list `value` holds each item, or an object each key.
+/// `None` if it is neither.
 fn items_of(value: Node, src: &str) -> Option<Counts> {
     let is_item = |n: &Node| !n.kind().ends_with("comment") && !n.kind().starts_with("preproc");
     let only = |mut nodes: Vec<Node>| {
@@ -300,6 +306,7 @@ fn items_of(value: Node, src: &str) -> Option<Counts> {
         let one = nodes.pop().filter(|_| nodes.is_empty())?;
         items_of(one, src)
     };
+    let mut keyed = matches!(value.kind(), "object" | "dictionary");
     let list = match value.kind() {
         // TypeScript, Python, Rust, Java and C#
         "array"
@@ -310,20 +317,17 @@ fn items_of(value: Node, src: &str) -> Option<Counts> {
         | "array_initializer"
         | "element_value_array_initializer"
         | "initializer_expression"
-        | "collection_expression" => value,
-        // Go. A struct or a map has keys.
+        | "collection_expression"
+        // With keys: TypeScript, and Python
+        | "object"
+        | "dictionary" => value,
+        // Go
         "composite_literal" => {
-            let body = value.child_by_field_name("body")?;
-            let kind = value.child_by_field_name("type")?.kind();
-            let sequence = matches!(
-                kind,
+            keyed = !matches!(
+                value.child_by_field_name("type")?.kind(),
                 "slice_type" | "array_type" | "implicit_length_array_type"
             );
-            let keyed = |n: &Node| n.kind() == "keyed_element";
-            if !sequence && named_children(body).iter().any(keyed) {
-                return None;
-            }
-            body
+            value.child_by_field_name("body")?
         }
         "macro_invocation" => {
             let name = text(value.child_by_field_name("macro")?, src);
@@ -333,6 +337,8 @@ fn items_of(value: Node, src: &str) -> Option<Counts> {
         }
         // `&[...]`, `[...] as const`, `(...)`
         "reference_expression" => return items_of(value.child_by_field_name("value")?, src),
+        // Go's `&T{...}`
+        "unary_expression" => return items_of(value.child_by_field_name("operand")?, src),
         "as_expression" | "satisfies_expression" | "parenthesized_expression" => {
             return items_of(*named_children(value).first()?, src)
         }
@@ -362,9 +368,28 @@ fn items_of(value: Node, src: &str) -> Option<Counts> {
     };
     let mut items = Counts::new();
     for item in named_children(list).into_iter().filter(is_item) {
-        *items.entry(item_key(text(item, src))).or_default() += 1;
+        let key = keyed.then(|| entry_key(item, src)).flatten();
+        let key = key.unwrap_or_else(|| item_key(text(item, src)));
+        *items.entry(key).or_default() += 1;
     }
     Some(items)
+}
+
+/// The key that an entry of an object, a dict or a Go literal sets. `None` for
+/// an entry without one, such as a spread, which counts by its text.
+fn entry_key(entry: Node, src: &str) -> Option<String> {
+    let key = match entry.kind() {
+        // A getter and its setter have one key: it is there twice, so it is
+        // not judged.
+        "method_definition" => entry.child_by_field_name("name")?,
+        "pair" | "keyed_element" => entry.child_by_field_name("key")?,
+        _ => return None,
+    };
+    // JavaScript's `a`, `'a'` and `["a"]` are one key. Elsewhere `1` and `"1"`
+    // are two.
+    let in_object = entry.parent().is_some_and(|n| n.kind() == "object");
+    let name = in_object.then(|| known_name(key, src)).flatten();
+    Some(name.map_or_else(|| item_key(text(key, src)), |n| n.into_owned()))
 }
 
 /// Whether a Java call makes a list or a set of its arguments: `List.of(...)`,
