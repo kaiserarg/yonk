@@ -1,4 +1,5 @@
 import contextlib
+import datetime as dt
 import io
 import os
 import re
@@ -42,8 +43,9 @@ class Shard(unittest.TestCase):
 
 class GitHub:
     """Answers what land_check asks, from a list of states that a run goes through."""
-    def __init__(self, states, runs=(), log=""):
+    def __init__(self, states, runs=(), log="", line=()):
         self.states, self.runs, self.log, self.asked = list(states), list(runs), log, []
+        self.line = list(line)   # older runs, newest first
 
     def __call__(self, path, method="GET", raw=False):
         self.asked.append((method, path))
@@ -53,6 +55,9 @@ class GitHub:
             return self.log
         if "per_page=40" in path:
             return {"workflow_runs": self.runs}
+        if "created=" in path:
+            page = int(path.rpartition("=")[2])
+            return {"workflow_runs": self.line[100 * page - 100:100 * page]}
         if "head_sha=" in path:
             self.now = self.states.pop(0) if len(self.states) > 1 else self.states[0]
             return None if self.now is None else {"workflow_runs": [{"id": 7, "status": self.now[0], "conclusion": self.now[1]}]}
@@ -143,6 +148,73 @@ class Land(unittest.TestCase):
                 self.assertEqual(("POST", "repos/o/r/actions/runs/7/cancel") in self.api.asked, steps_back)
                 self.assertEqual(landing.branch, f"land/task-{mine[:8]}" + "r" * steps_back)
 
+    def one_peer(self):
+        """A change of a peer and one of this task to the same file, and a run of the peer's."""
+        land_check.git("switch", "-q", "-c", "peer")
+        peer = self.commit("a", "peer")
+        self.push("land/peer")
+        land_check.git("switch", "-q", "-c", "mine", self.base)
+        def run(number, minutes=0, **more):
+            began = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            return {"id": number, "head_branch": f"land/peer-{peer[:8]}", "head_sha": peer, "status": "in_progress",
+                    "conclusion": None, "created_at": began, "updated_at": began, **more}
+        return self.commit("a", "mine"), run
+
+    def test_of_those_that_start_together_the_one_that_waited_longest_goes_on(self):
+        mine, run = self.one_peer()
+        running = ("in_progress", None, [("passed", None)]), ("in_progress", None, [("passed", "success")])
+        def old(number, task):
+            return {"id": number, "head_branch": f"land/{task}-12345678r", "head_sha": "0" * 40, "status": "completed", "conclusion": "cancelled"}
+        many = [old(n, "other") for n in range(5, 4 - 150, -1)]   # the first runs are on the second page
+        # This run is number 7. The number of the peer's run says nothing once a task ran before.
+        for name, other, line, steps_back in (
+                ("mine waited longer", 6, [old(3, "peer"), old(2, "task")], False),
+                ("the peer waited longer", 8, [old(3, "task"), old(2, "peer")], True),
+                ("only mine ran before", 6, [old(2, "task")], False),
+                ("only the peer ran before", 8, [old(2, "peer")], True),
+                ("mine waited longer, far back", 6, [*many, old(-200, "peer"), old(-201, "task")], False),
+                ("the peer waited longer, far back", 8, [*many, old(-200, "task"), old(-201, "peer")], True)):
+            with self.subTest(name):
+                landing = self.landing(mine, *running, runs=[run(other)], line=line)
+                self.assertEqual(landing.check(), land_check.STEP_BACK if steps_back else None)
+
+    def test_a_run_makes_way_for_one_that_waited_longer_and_starts_later(self):
+        mine, run = self.one_peer()
+        going = ("in_progress", None, [("passed", None)])
+        landing = self.landing(mine, *[going] * 9, ("in_progress", None, [("passed", "success")]))
+        sleep = landing.sleep
+        def later(seconds):
+            sleep(seconds)
+            if self.time > 60:
+                self.api.runs = [run(8), {**run(2), "status": "completed", "conclusion": "cancelled"}]
+        landing.sleep = later
+        self.assertEqual(landing.check(), land_check.STEP_BACK)
+        self.assertEqual(landing.place(), 7)   # and it keeps its own place
+
+    def test_one_that_waited_longest_takes_the_turn_of_a_young_run_only(self):
+        mine, run = self.one_peer()
+        mine_before = {**run(2), "head_branch": "land/task-12345678", "status": "completed", "conclusion": "cancelled"}
+        peer_before = {**mine_before, "id": 1, "head_branch": "land/peer-12345678"}
+        passed = {"status": "completed", "conclusion": "success"}
+        for name, other, line, waits in (
+                ("young", run(6, 1), [mine_before], False),
+                ("well on its way", run(6, 10), [mine_before], True),
+                ("stuck", run(6, 30), [mine_before], False),
+                ("about to land", run(6, 1, **passed), [mine_before], True),
+                ("young, and it waited longer", run(6, 1), [mine_before, peer_before], True),
+                ("young, and mine has no place yet", run(6, 1), [], True)):
+            with self.subTest(name):
+                self.assertEqual(self.landing(mine, runs=[other], line=line).peer(), "peer" if waits else None)
+
+    def test_the_line_is_read_again_when_github_did_not_answer(self):
+        mine, run = self.one_peer()
+        landing = self.landing(mine, runs=[run(6, 1)], line=[{**run(2), "head_branch": "land/task-12345678"}])
+        answer = landing.api
+        landing.api = lambda path, *more: None if "created=" in path else answer(path, *more)
+        self.assertEqual(landing.peer(), "peer")
+        landing.api = answer
+        self.assertIsNone(landing.peer())
+
     def test_it_waits_for_a_peer_with_a_file_in_common(self):
         land_check.git("switch", "-q", "-c", "peer")
         peer = self.commit("a", "peer")
@@ -150,7 +222,7 @@ class Land(unittest.TestCase):
         land_check.git("switch", "-q", "-c", "mine", self.base)
         mine = self.commit("a", "mine")
         def run(**more):
-            return {"head_branch": f"land/peer-{peer[:8]}", "head_sha": peer, "status": "in_progress", "conclusion": None, "updated_at": "2027-01-01T00:00:00Z", **more}
+            return {"id": 6, "head_branch": f"land/peer-{peer[:8]}", "head_sha": peer, "status": "in_progress", "conclusion": None, "updated_at": "2027-01-01T00:00:00Z", **more}
         self.assertEqual(self.landing(mine, runs=[run()]).peer(), "peer")
         for other in (run(status="completed", conclusion="success"), run(head_branch="main"), run(head_branch="land/task-12345678")):
             self.assertIsNone(self.landing(mine, runs=[other]).peer())

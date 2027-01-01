@@ -11,7 +11,9 @@ it passed. In this order:
 2. Only clippy, here, when this change already passed in full and main has since moved only in
    files it doesn't touch. Peers land all the time.
 3. A turn: changes to the same files are checked one at a time, since all but the first would
-   have to be checked again. Exit code 75 means that main moved in them: take it in, try again.
+   have to be checked again. The one whose task had its first run on GitHub the longest ago goes
+   first, also when its landing was started again since. Exit code 75 means that main moved in
+   them: take it in, try again.
 4. landing.yml, about 10 minutes.
 
 Without FLEET_COMMIT, or with uncommitted changes, it runs scripts/ci/fast-gate.sh.
@@ -30,7 +32,10 @@ import time
 WORKFLOW = "landing.yml"
 CLEANUP = "delete the branch"   # the name of its last job, which says nothing about the code
 AGAIN = 75        # EX_TEMPFAIL
-WAIT_MIN = 15     # for a peer: a little more than one check, so a stuck one holds nobody up for longer
+WAIT_MIN = 15     # without a run so far: then it starts one, which gives it a place in the line
+YOUNG_S = 180     # a run this young makes way for a change that has waited longer
+STUCK_S = 25 * 60 # and so does one that takes longer than nearly all do
+LINE_H = 24       # how far back the line looks for a task's first run
 LANDING_S = 180   # from a passed check to the push
 RUN_MIN = 40      # waiting for free machines included
 POLL_S = 15
@@ -75,6 +80,16 @@ def failure(log: str) -> str:
     return "\n".join(lines[errors[0]:errors[0] + 25] if errors else lines[-20:])
 
 
+def age(time: str) -> float:
+    """Seconds since a time as GitHub writes it."""
+    return (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(time.replace("Z", "+00:00"))).total_seconds()
+
+
+def task_of(run: dict) -> str | None:
+    branch = str(run["head_branch"])
+    return branch.removeprefix("land/").rpartition("-")[0] if branch.startswith("land/") else None
+
+
 class Landing:
     def __init__(self, commit: str, task: str, slug: str, url: str, api=gh, sleep=time.sleep, clock=time.monotonic):
         self.commit, self.task, self.url = commit, task, url
@@ -86,6 +101,8 @@ class Landing:
         self.stamp = git("rev-parse", "--path-format=absolute", "--git-path", "landing-passed")
         self.run = None
         self.seen: dict[str, set[str]] = {}
+        self.first: dict[str, int] = {}   # each task's first run: the lower its number, the longer it has waited
+        self.line_read = False
 
     # A change that passed before, on a slightly older main.
     def passed_before(self) -> bool:
@@ -113,13 +130,37 @@ class Landing:
                 "so main must go in before the check. If landing ends here, run the same command again.")
             raise SystemExit(AGAIN)
 
-    def peer(self, before: int | None = None) -> str | None:
-        """A task with a file in common that is being checked, or has just passed. With BEFORE, only
-        one whose run is older than that one."""
-        for run in (self.api(f"{self.actions}/workflows/{WORKFLOW}/runs?per_page=40") or {}).get("workflow_runs") or []:
-            branch, sha = str(run["head_branch"]), run["head_sha"]
-            task = branch.removeprefix("land/").rpartition("-")[0]
-            if not branch.startswith("land/") or task == self.task or not self.counts(run) or (before and run["id"] >= before):
+    def note(self, runs: list[dict]) -> None:
+        for run in runs:
+            if task := task_of(run):
+                self.first[task] = min(run["id"], self.first.get(task, run["id"]))
+
+    def read_line(self) -> None:
+        """Every task's first run, from GitHub, so that a landing that was started again keeps its place."""
+        since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=LINE_H)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for page in range(1, 11):   # GitHub gives no more than 1000
+            answer = self.api(f"{self.actions}/workflows/{WORKFLOW}/runs?created=%3E%3D{since}&per_page=100&page={page}")
+            if answer is None:
+                return   # the next look tries again
+            runs = answer.get("workflow_runs") or []
+            self.note(runs)
+            if len(runs) < 100:
+                break
+        self.line_read = True
+
+    def place(self) -> float:
+        """This task's first run. Without one it is behind everyone."""
+        return min(self.first.get(self.task, float("inf")), self.run["id"] if self.run else float("inf"))
+
+    def peer(self) -> str | None:
+        """A task with a file in common whose run goes before this change."""
+        runs = (self.api(f"{self.actions}/workflows/{WORKFLOW}/runs?per_page=40") or {}).get("workflow_runs") or []
+        self.note(runs)
+        if not self.line_read:
+            self.read_line()
+        for run in runs:
+            task, sha = task_of(run), run["head_sha"]
+            if not task or task == self.task or not self.counts(run) or not self.goes_first(run, task):
                 continue
             if sha not in self.seen:
                 self.seen[sha] = set()   # also when its commit can't be had: then nobody waits for it
@@ -132,11 +173,17 @@ class Landing:
                 return task
         return None
 
+    def goes_first(self, run: dict, task: str) -> bool:
+        """Of two that run, the one that has waited longest goes on, so that they never both stop or
+        both go on. One that hasn't started yet also leaves a run alone that is well on its way."""
+        if self.first[task] < self.place():
+            return True
+        return not self.run and (run["status"] == "completed" or YOUNG_S < age(run["created_at"]) < STUCK_S)
+
     def counts(self, run: dict) -> bool:
         if run["status"] != "completed":
             return True
-        ended = dt.datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00"))
-        return run["conclusion"] == "success" and (dt.datetime.now(dt.timezone.utc) - ended).total_seconds() < LANDING_S
+        return run["conclusion"] == "success" and age(run["updated_at"]) < LANDING_S
 
     def wait(self) -> None:
         began, told = self.clock(), None
@@ -145,8 +192,8 @@ class Landing:
             peer = self.peer()
             if not peer:
                 return
-            if self.clock() - began > WAIT_MIN * 60:
-                return say(f"waited {WAIT_MIN} minutes for {peer}; going ahead")
+            if self.task not in self.first and self.clock() - began > WAIT_MIN * 60:
+                return say(f"waited {WAIT_MIN} minutes for {peer}; starting a run to get a place in the line")
             if peer != told:
                 say(f"{peer} changes the same files and is being checked, so this one waits")
                 told = peer
@@ -157,10 +204,10 @@ class Landing:
             self.api(f"{self.actions}/runs/{self.run['id']}/cancel", "POST")
 
     def check(self) -> str | None:
-        """None when everything passed on GitHub, else what didn't. STEP_BACK when an older run has a
-        file in common: all that waited for one change start together once it has landed."""
+        """None when everything passed on GitHub, else what didn't. STEP_BACK when a change that has
+        waited longer runs too: all that waited for one change start together once it has landed."""
         subprocess.run(["git", "push", "-q", "--force", self.url, f"{self.commit}:refs/heads/{self.branch}"], check=True)
-        began, settled = self.clock(), False
+        began = self.clock()
         while True:
             self.sleep(POLL_S)
             runs = (self.api(f"{self.actions}/workflows/{WORKFLOW}/runs?head_sha={self.commit}&branch={self.branch}&per_page=1") or {}).get("workflow_runs")
@@ -179,14 +226,14 @@ class Landing:
                 elif self.run["status"] == "completed":
                     return f"GitHub ended the run without an answer ({self.run['conclusion']}). Land again."
             self.look()
-            if self.run and not settled:
-                if first := self.peer(before=self.run["id"]):
-                    say(f"{first} changes the same files and was first, so this one waits")
-                    self.cancel()
-                    self.run = None
-                    self.branch += "r"   # a commit that is pushed to the same branch again starts nothing
-                    return STEP_BACK
-                settled = True
+            # Each time, since one that has waited longer can start a little later than this one.
+            if self.run and (first := self.peer()):
+                say(f"{first} changes the same files and has waited longer, so this one waits")
+                self.note([{**self.run, "head_branch": self.branch}])
+                self.cancel()
+                self.run = None
+                self.branch += "r"   # a commit that is pushed to the same branch again starts nothing
+                return STEP_BACK
             if self.clock() - began > RUN_MIN * 60:
                 self.cancel()
                 return f"no answer from GitHub in {RUN_MIN} minutes. That is no fault of your work: land again later."
