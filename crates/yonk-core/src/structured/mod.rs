@@ -550,7 +550,13 @@ pub fn merge_with(
         && match format {
             Format::Json | Format::JsonConfig => {
                 json::version_parts_split(base, ours, theirs)
-                    || jsonc::moved_and_deleted(base, ours, theirs, format == Format::Json)
+                    || jsonc::moved_and_deleted(
+                        base,
+                        ours,
+                        theirs,
+                        format == Format::Json,
+                        diff_algorithm,
+                    )
             }
             Format::NpmLock => json::version_parts_split(base, ours, theirs),
             Format::Toml => toml::version_parts_split(base, ours, theirs),

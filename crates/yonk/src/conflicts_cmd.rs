@@ -56,6 +56,7 @@ use serde_json::{json, Value};
 use yonk_core::checks::crossfile_conflicts::{Link, RivalTests, RunLog};
 use yonk_core::line::{DEFAULT_MARKER_SIZE, MAX_MARKER_SIZE};
 use yonk_core::packet as core_packet;
+use yonk_core::parse::shown_name;
 use yonk_core::provenance::{self, Decision, Trace};
 
 use crate::json_out;
@@ -768,7 +769,10 @@ pub fn run(args: ConflictsArgs) -> Result<ExitCode> {
             for e in &p.entities {
                 println!(
                     "  {} {}  ours: {}, theirs: {}",
-                    e.kind, e.name, e.ours, e.theirs
+                    e.kind,
+                    shown_name(&p.path, &e.name),
+                    e.ours,
+                    e.theirs
                 );
             }
             for l in linked(p) {
@@ -887,7 +891,10 @@ fn show(
             let _ = writeln!(
                 out,
                 "  {} {}  ours: {}, theirs: {}",
-                e.kind, e.name, e.ours, e.theirs
+                e.kind,
+                shown_name(&p.path, &e.name),
+                e.ours,
+                e.theirs
             );
         }
     }
@@ -921,7 +928,7 @@ fn show(
                 .iter()
                 .find(|c| c.entity.as_deref() == Some(name))
                 .map_or("", |c| c.kind.as_str());
-            let _ = writeln!(out, "  {id} {kind} {name}");
+            let _ = writeln!(out, "  {id} {kind} {}", shown_name(&p.path, name));
         }
     }
     let finding = |out: &mut String, f: &core_packet::PacketFinding| {
@@ -936,7 +943,12 @@ fn show(
         if c.callers.is_empty() && c.findings.is_empty() {
             continue;
         }
-        let _ = writeln!(out, "{} {}", c.kind, c.entity.as_deref().unwrap_or(""));
+        let _ = writeln!(
+            out,
+            "{} {}",
+            c.kind,
+            shown_name(&p.path, c.entity.as_deref().unwrap_or(""))
+        );
         if !c.callers.is_empty() {
             let names: Vec<&str> = c.callers.iter().map(|k| k.name.as_str()).collect();
             let _ = writeln!(out, "  called by: {}", names.join(", "));

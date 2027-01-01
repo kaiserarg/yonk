@@ -192,3 +192,33 @@ impl Drop for Temp {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// An interface's member with a dot in its name is found as it is shown and as
+/// the source spells it.
+#[test]
+fn find_a_member_with_a_dot_in_its_name() {
+    let dir = repo("dotted-members");
+    let src = "interface A {\n  [Symbol.iterator](): number;\n  [A.b]: number;\n}\n\ninterface D {\n  'x.y': number;\n  z: string;\n}\n";
+    dir.write("web/d.ts", src);
+    let (iterator, ab, xy) = (
+        "web/d.ts::A.[Symbol.iterator]  method 2-2\n",
+        "web/d.ts::A.[A.b]  field 3-3\n",
+        "web/d.ts::D.x.y  field 7-7\n",
+    );
+    for (pattern, want) in [
+        ("A.[Symbol.iterator]", iterator),
+        ("*[Symbol.*", iterator),
+        ("A.[A.b]", ab),
+        ("A.[ A.b ]", ab),
+        ("D.'x.y'", xy),
+        ("D[\"x.y\"]", xy),
+        ("'x.y'", xy),
+        ("D.x.y", xy),
+    ] {
+        assert_eq!(
+            stdout_ok(&yonk(&dir.0, &["find", pattern])),
+            want,
+            "{pattern}"
+        );
+    }
+}

@@ -32,7 +32,7 @@ use serde::Serialize;
 
 use crate::claims::{Board, Claim, Target};
 use crate::claims_sync;
-use crate::parse::{canonical, parse_entities};
+use crate::parse::{canonical, names_key, parse_entities};
 use crate::{EntityKind, Language};
 
 /// Version of the JSON report (`yonk radar --json`).
@@ -303,7 +303,10 @@ pub fn entity_changes(
     let keys: BTreeSet<&(&'static str, String)> = base_map.keys().chain(their_map.keys()).collect();
     let mut out = Vec::new();
     for key in keys {
-        if symbol.as_deref().is_some_and(|s| !covers(s, &key.1)) {
+        if symbol
+            .as_deref()
+            .is_some_and(|s| !covers(s, &key.1) && !names_key(path, &key.1, s))
+        {
             continue;
         }
         let (b, t) = (base_map.get(key), their_map.get(key));

@@ -25,7 +25,7 @@ use std::process::{Command, ExitCode};
 use anyhow::{Context, Result};
 use clap::Args;
 use serde_json::json;
-use yonk_core::parse::{is_ecma, last_part, member_patterns};
+use yonk_core::parse::{is_ecma, last_part, member_keys, member_patterns};
 use yonk_core::{EntityKind, Language};
 
 use crate::outline::{self, Item, Outline};
@@ -297,7 +297,13 @@ impl Matcher {
             Some((path, name)) => (Some(path), name),
             None => (None, pattern),
         };
-        let keyed = member_patterns(name).into_iter().map(|name| {
+        let mut names = member_patterns(name);
+        if !name.contains(['*', '?']) {
+            names.extend(member_keys(Language::TypeScript, name));
+            names.sort();
+            names.dedup();
+        }
+        let keyed = names.into_iter().map(|name| {
             Matcher::plain(&match path {
                 Some(path) => format!("{path}::{name}"),
                 None => name,

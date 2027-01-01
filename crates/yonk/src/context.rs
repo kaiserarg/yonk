@@ -625,7 +625,7 @@ fn to_json(path: &str, found: &Item, src: &str, units: &[Unit]) -> Value {
             })),
         }
     }
-    json!({
+    let mut out = json!({
         "path": path,
         "name": found.name,
         "kind": found.label,
@@ -634,7 +634,12 @@ fn to_json(path: &str, found: &Item, src: &str, units: &[Unit]) -> Value {
         "source": src.get(found.bytes.clone()).unwrap_or(""),
         "callers": callers,
         "tests": tests,
-    })
+    });
+    // As in `show`: the name to print, where it isn't the key.
+    if found.display != found.name && found.cs.is_none() {
+        out["display"] = json!(found.display);
+    }
+    out
 }
 
 #[cfg(test)]

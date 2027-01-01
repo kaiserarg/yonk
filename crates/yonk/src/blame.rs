@@ -39,7 +39,7 @@ use clap::Args;
 use serde_json::{json, Value};
 use yonk_core::claims::Target;
 use yonk_core::matching::{match_entities_with, Change, MatchOptions, Sources};
-use yonk_core::parse::{member_key, parse_entities};
+use yonk_core::parse::{names_key, parse_entities, shown_name};
 use yonk_core::{Entity, EntityKind, Language};
 
 #[derive(Args, Debug)]
@@ -309,8 +309,11 @@ pub(crate) fn walk(
         bail!("{path} does not parse at {tip}");
     };
     // A TS/JS member may be asked for as the source spells it: `C['k']`.
-    let key = member_key(lang, symbol)
-        .filter(|k| find(ents, symbol).is_none() && find(ents, k).is_some());
+    let named = |e: &&Entity| e.kind == EntityKind::Method && names_key(path, &e.name, symbol);
+    let key = match find(ents, symbol) {
+        Some(_) => None,
+        None => ents.iter().find(named).map(|e| e.name.clone()),
+    };
     let symbol = key.as_deref().unwrap_or(symbol);
     if find(ents, symbol).is_none() {
         bail!("no entity {symbol:?} in {path} at {tip}");
@@ -376,6 +379,10 @@ pub(crate) fn walk(
                 touches.pop()
             };
             if let Some(touch) = touch {
+                let touch = match touch {
+                    Touch::Renamed(from) => Touch::Renamed(shown_name(&c.path, &from).into_owned()),
+                    other => other,
+                };
                 hits.push(Hit {
                     sha: c.sha.clone(),
                     date: c.date.clone(),
@@ -383,7 +390,7 @@ pub(crate) fn walk(
                     subject: c.subject.clone(),
                     bead: c.bead.clone(),
                     path: c.path.clone(),
-                    entity: name.clone(),
+                    entity: shown_name(&c.path, &name).into_owned(),
                     touch,
                 });
                 if hits.len() >= limit {

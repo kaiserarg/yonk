@@ -194,3 +194,61 @@ fn a_time_limit_is_told_and_holds_for_what_is_run() {
         );
     }
 }
+
+/// The commands of a [`FailedBatch`] side by side: each waits for the other,
+/// and the one that is dropped dies with all it started.
+#[test]
+fn what_is_started_runs_side_by_side_until_it_is_dropped() {
+    let (dir, mut state) = repo("queue-blame-start");
+    let notes = TempDir::new("queue-blame-start-notes");
+    let at = notes.to_path_buf();
+    let side_by_side = move |failed: &FailedBatch<'_>| {
+        assert_eq!(failed.at_once(), 2);
+        let sh = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]).current_dir(&at);
+            failed.start(&mut command)
+        };
+        let wait = |file: &str| {
+            let start = std::time::Instant::now();
+            while !at.join(file).exists() {
+                assert!(start.elapsed() < Duration::from_secs(30), "no {file}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let mut both = [
+            sh("touch a; while [ ! -e b ]; do sleep 0.01; done")?,
+            sh("touch b; while [ ! -e a ]; do sleep 0.01; done; exit 3")?,
+        ];
+        let codes = both.each_mut().map(|command| loop {
+            if let Some(status) = command.ended().unwrap() {
+                break status.code();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        });
+        assert_eq!(codes, [Some(0), Some(3)]);
+
+        let mut hangs = sh("sleep 60 & echo $$ > pid; mv pid group; wait")?;
+        wait("group");
+        assert_eq!(hangs.ended()?, None);
+        drop(hangs);
+        let group = std::fs::read_to_string(at.join("group")).unwrap();
+        let alive = || {
+            let mut kill = Command::new("sh");
+            kill.args(["-c", r#"kill -s 0 -- "-$1" 2>/dev/null"#, "sh"]);
+            kill.arg(group.trim()).status().unwrap().success()
+        };
+        // Killed already, but its `sleep` counts until init has waited for it.
+        let start = std::time::Instant::now();
+        while alive() {
+            assert!(start.elapsed() < Duration::from_secs(30), "{group} runs");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::write(at.join("done"), "").unwrap();
+        Ok(Vec::new())
+    };
+    let seen = run(&dir, &mut state, TEST, 2, None, Box::new(side_by_side));
+    assert!(seen[0].starts_with("split"), "{seen:?}");
+    // No assertion above failed unseen: an error only splits the batch.
+    assert!(notes.join("done").exists());
+}

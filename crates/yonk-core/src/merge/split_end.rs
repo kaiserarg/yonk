@@ -1,6 +1,6 @@
 use super::{
-    block_of, empty_class_closer, family, Entity, EntityChange, EntityKind, HashMap, HashSet,
-    Sources,
+    block_of, empty_class_closer, family, split_member, Entity, EntityChange, EntityKind, HashMap,
+    HashSet, Sources,
 };
 use crate::{
     parse::parse_entities,
@@ -244,7 +244,7 @@ pub(super) fn shared_closers(entities: &[Entity], src: &str) -> Containers {
         if !mid_line || !closers {
             continue;
         }
-        let Some((owner, _)) = family(&member.name).rsplit_once('.') else {
+        let Some((owner, _)) = split_member(family(&member.name)) else {
             continue;
         };
         // Members don't carry their block's `#n`: it is the nearest one above.

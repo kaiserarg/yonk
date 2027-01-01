@@ -46,7 +46,7 @@ use std::process::{Command, ExitCode, Stdio};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use serde_json::{json, Value};
-use yonk_core::parse::parse_entities;
+use yonk_core::parse::{parse_entities, shown_name};
 use yonk_core::radar::{entity_changes, entity_label, ChangeKind};
 use yonk_core::{EntityKind, Language};
 
@@ -313,7 +313,7 @@ fn collect(top: &Path) -> Result<Status> {
             fs.entities = entity_changes(&fs.path, base, current.as_deref(), None)
                 .into_iter()
                 .filter_map(|c| {
-                    let name = c.name?;
+                    let name = shown_name(&fs.path, &c.name?).into_owned();
                     let sign = match c.change {
                         ChangeKind::Added => '+',
                         ChangeKind::Deleted => '-',
@@ -548,7 +548,7 @@ fn conflicted_entities(path: &str, text: &str) -> (usize, Vec<EntityLine>) {
                 if hit
                     && !out
                         .iter()
-                        .any(|o| o.name == ent.name && o.kind == Some(ent.kind))
+                        .any(|o| o.name == shown_name(path, &ent.name) && o.kind == Some(ent.kind))
                 {
                     let text = side.text.get(ent.span.clone()).unwrap_or_default();
                     let container = |outer: &str| {
@@ -561,7 +561,7 @@ fn conflicted_entities(path: &str, text: &str) -> (usize, Vec<EntityLine>) {
                         sign: '!',
                         kind: Some(ent.kind),
                         label: Some(label),
-                        name: ent.name.clone(),
+                        name: shown_name(path, &ent.name).into_owned(),
                     });
                 }
             }

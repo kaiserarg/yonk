@@ -33,7 +33,7 @@ use yonk_core::entity_diff::{
     diff_file, line_of, unified, DeltaKind, EntityDelta, Fallback, FileDiff,
 };
 
-use yonk_core::parse::{last_part, names_key};
+use yonk_core::parse::{last_part, names_key, shown_member};
 
 use crate::gitread;
 use crate::outline::kind_label;
@@ -359,13 +359,15 @@ fn file_letter(e: &Entry) -> char {
     }
 }
 
-/// The entity name `key` as it is printed: a C# key has its dots escaped.
-/// Any other language prints the key.
+/// The entity name `key` as it is printed: a C# key and one of a TS/JS type's
+/// member have their dots escaped. Any other language prints the key.
 fn printed(f: &Loaded, key: &str) -> String {
     f.diff
         .language
-        .filter(|l| l.name() == "csharp")
-        .and_then(|l| l.display_name("", key))
+        .and_then(|l| match l.name() {
+            "csharp" => l.display_name("", key),
+            _ => shown_member(l, key),
+        })
         .unwrap_or_else(|| key.to_string())
 }
 

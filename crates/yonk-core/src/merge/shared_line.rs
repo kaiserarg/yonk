@@ -1,12 +1,10 @@
 //! Keep definitions on a shared line together through matching and emission.
-use super::{family, starts_mid_line, Entity, EntityKind};
+use super::{family, split_member, starts_mid_line, Entity, EntityKind};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 fn scope(name: &str) -> &str {
-    family(name)
-        .rsplit_once('.')
-        .map_or("", |(parent, _)| parent)
+    split_member(family(name)).map_or("", |(parent, _)| parent)
 }
 
 fn groups(units: &[Entity], src: &str) -> Option<Vec<Range<usize>>> {

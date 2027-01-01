@@ -53,7 +53,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::parse::{is_ecma, member_patterns};
+use crate::parse::{is_ecma, member_patterns, shown_member};
 use crate::Language;
 
 /// Errors from building a policy.
@@ -414,8 +414,13 @@ impl EntityGlob {
     }
 
     fn matches(&self, path: &str, name: &str) -> bool {
-        let ecma = || Language::from_path(Path::new(path)).is_some_and(is_ecma);
+        let lang = || Language::from_path(Path::new(path));
+        let ecma = || lang().is_some_and(is_ecma);
         self.glob.matches(name)
+            || (name.contains("%2E")
+                && lang()
+                    .and_then(|l| shown_member(l, name))
+                    .is_some_and(|shown| self.glob.matches(&shown)))
             || (!self.keyed.is_empty() && ecma() && self.keyed.iter().any(|g| g.matches(name)))
     }
 }

@@ -326,3 +326,110 @@ fn definitions_both_sides_add_above_a_decorator_still_merge() {
         MergeOutcome::Clean(want)
     );
 }
+
+/// Both sides delete a definition but not its decorator, which then stands
+/// over another definition on each side: it was written over both. (Ticket
+/// bug-yonk-merge-a-decorator-of-a-function.)
+#[test]
+fn a_decorator_of_a_deleted_definition_taken_over_twice_conflicts() {
+    let py = "@one\n<*>@two\ndef g(): return 5\n";
+    let f = "def f(): return 1\n\n\n";
+    let a = "def a():\n    x = 7\n    return x\n\n\n";
+    let ts = "class A {\n  @log\n<*>  size() {\n    return 0;\n  }\n}\n";
+    let java = "class BoxTest {\n    @Test\n<*>    void size() {\n        new Box().size();\n    }\n}\n";
+    // (what, path, marked text, the deleted definition, one side's text in
+    // its place, the other's, the line, how often base has it)
+    let cases = [
+        ("one side only deletes", "a.py", py, f, a, "", "@one", 1),
+        (
+            "both replace it",
+            "a.py",
+            py,
+            f,
+            a,
+            "class B:\n    y = 1\n\n\n",
+            "@one",
+            1,
+        ),
+        (
+            "the next definition has the same decorator",
+            "a.py",
+            "@one\n<*>@one\ndef g(): return 5\n",
+            f,
+            a,
+            "",
+            "@one",
+            2,
+        ),
+        (
+            "Python method",
+            "a.py",
+            "class A:\n    x = 1\n\n    @property\n<*>    def size(self):\n        return self.n\n",
+            "    def old(self):\n        return 1\n\n",
+            "    def new(self):\n        y = [k for k in self.all]\n        return y\n\n",
+            "",
+            "@property",
+            1,
+        ),
+        (
+            "TypeScript",
+            "a.ts",
+            ts,
+            "  old() {\n    return 1;\n  }\n\n",
+            "  fresh(a: string) {\n    for (const c of a) this.add(c);\n  }\n\n",
+            "",
+            "@log",
+            1,
+        ),
+        (
+            "Java",
+            "BoxTest.java",
+            java,
+            "    void old() {\n        one();\n    }\n\n",
+            "    void fresh() {\n        for (int i = 0; i < 9; i++) add(i);\n    }\n\n",
+            "",
+            "@Test",
+            1,
+        ),
+    ];
+    for (what, path, marked, old, one, two, line, times) in cases {
+        let [base, one, two] = [old, one, two].map(|text| marked.replace("<*>", text));
+        for (o, t) in [(&one, &two), (&two, &one)] {
+            let MergeOutcome::Conflict { merged, .. } = merge(path, &base, o, t) else {
+                panic!("{what}: clean");
+            };
+            assert_eq!(merged.matches(line).count(), times, "{what}\n{merged}");
+        }
+    }
+}
+
+#[test]
+fn a_decorator_of_a_deleted_definition_taken_over_once_stays_clean() {
+    let g = "@two\ndef g(): return 5\n";
+    let new = "def a():\n    x = 7\n    return x\n\n\n";
+    let base = format!("import x\n\n\n@one\ndef f(): return 1\n\n\n{g}");
+    let replaced = format!("import x\n\n\n@one\n{new}{g}");
+    let only_line = format!("import x\n\n\n@one\n{g}");
+    let below = format!("import x\n\n\n{g}\n\n@one\n{}\n", new.trim_end());
+    // (what, ours, theirs, merged)
+    let cases = [
+        ("the same definition", &replaced, &replaced, &replaced),
+        ("both only delete it", &only_line, &only_line, &only_line),
+        ("one side leaves it alone", &replaced, &base, &replaced),
+        (
+            "a new one with its own decorator, elsewhere",
+            &below,
+            &format!("import x\n\n\n{g}"),
+            &below,
+        ),
+    ];
+    for (what, ours, theirs, want) in cases {
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            assert_eq!(
+                merge("a.py", &base, o, t),
+                MergeOutcome::Clean(want.clone()),
+                "{what}"
+            );
+        }
+    }
+}

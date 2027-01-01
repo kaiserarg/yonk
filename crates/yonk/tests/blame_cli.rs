@@ -268,3 +268,18 @@ fn blame_finds_a_quoted_member() {
     }
     assert!(!r.yonk(&["blame", "a.ts::C.'j'"]).status.success());
 }
+
+#[test]
+fn blame_finds_an_interface_member_with_a_dot_in_its_name() {
+    let r = Repo::new("dotted");
+    let src = |t: &str| {
+        format!("interface A {{\n  [A.b]: {t};\n  z: 1;\n}}\n\ninterface D {{\n  'x.y': {t};\n  z: 1;\n}}\n")
+    };
+    let c1 = r.commit("a.ts", &src("1"), "add");
+    let c2 = r.commit("a.ts", &src("2"), "edit");
+    for name in ["A.[A.b]", "A.[(A.b)]", "D.'x.y'", "D['x.y']", "D.x.y"] {
+        let out = r.ok(&["blame", &format!("a.ts::{name}")]);
+        assert!(out.contains(&c1) && out.contains(&c2), "{name}: {out}");
+        assert!(!out.contains("%2E"), "{name}: {out}");
+    }
+}

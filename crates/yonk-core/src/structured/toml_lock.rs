@@ -13,8 +13,11 @@
 //! changed for a different dependency on each side (poetry),
 //! and grouped by name, so a package (or the project itself) moved to a
 //! different version on each side is a conflict, not two packages.
-//! So is a package that one side renamed, with nothing else in its block
-//! changed, and that the other side deleted or renamed too.
+//! So is a package that one side renamed and that the other side deleted or
+//! renamed too: one with the same hash, or with the same version and a
+//! dependency in common where there are no hashes. A side that deleted a
+//! package only in part, so that its last lines stand under the package above
+//! it, is [`Structured::Unsupported`].
 //!
 //! Blocks are written sorted by name, then version (compared piece by
 //! piece, numbers as numbers), then source, as Cargo, uv and Poetry write
@@ -144,13 +147,95 @@ pub fn merge<'a>(flavor: Flavor, base: &'a str, ours: &'a str, theirs: &'a str) 
     if (outside(&o) || outside(&t)) && toml_moved::moved_and_gone(base, ours, theirs) {
         return Structured::unnamed_conflict();
     }
+    if cut_in_part(&b, &o) || cut_in_part(&b, &t) {
+        return Structured::Unsupported;
+    }
     Structured::Clean(text)
 }
 
-/// A base package that one side renamed, every other line kept, and that the
-/// other side deleted or gave another name. To the block merge the old name is
-/// gone and the new one added, so a deleted package would stay and one that
-/// both sides renamed would stand twice.
+/// Whether `side` deleted the first lines of a package but not its last ones.
+/// Those then belong to what stands above them, where the other side's changes
+/// to the package don't meet them.
+fn cut_in_part(b: &Doc<'_, Key<'_>>, side: &Doc<'_, Key<'_>>) -> bool {
+    let mut at: HashMap<Key<'_>, usize> = HashMap::with_capacity(b.blocks.len());
+    at.extend(b.blocks.iter().enumerate().map(|(i, p)| (p.key, i)));
+    if side.pre == b.pre
+        && b.blocks
+            .iter()
+            .zip(&side.blocks)
+            .all(|(x, y)| x.key == y.key)
+    {
+        return false;
+    }
+    let names = singles(b);
+    // What ends above the next package that base has too: its text in base and
+    // on this side, and the index of the package after it in base.
+    let mut above = (b.pre, side.pre, 0);
+    let places = side.blocks.iter().filter_map(|p| {
+        let i = at.get(&p.key).copied();
+        let i = i.or_else(|| names.get(p.key.name).copied().flatten())?;
+        Some((i, b.blocks[i].text, p.text))
+    });
+    for (i, was, is) in places.chain([(b.blocks.len(), "", "")]) {
+        if i > above.2 && ends_as(above.0, above.1, b.blocks[i - 1].text) {
+            return true;
+        }
+        above = (was, is, i + 1);
+    }
+    false
+}
+
+/// Whether `is` is the start of `was` and then the last lines of `gone`, the
+/// package below it. Not when those read as a change to the dependencies of
+/// `was`: its first ones, or other items in the same array or table.
+fn ends_as(was: &str, is: &str, gone: &str) -> bool {
+    if was == is {
+        return false;
+    }
+    // The blank line below a package is not in its text.
+    let was_lines = was.split_inclusive('\n').chain(["\n"]);
+    let kept = was_lines
+        .zip(is.split_inclusive('\n'))
+        .take_while(|(x, y)| x == y)
+        .map(|(_, y)| y.len())
+        .sum();
+    let (head, rest) = is.split_at(kept);
+    let rest = rest.trim_end_matches('\n');
+    if rest.is_empty() {
+        return false;
+    }
+    let gone_head = match gone.trim_end_matches('\n').strip_suffix(rest) {
+        Some(h) if h.ends_with('\n') => h,
+        _ => return false,
+    };
+    // Above the first package, nothing is a dependency.
+    if !head.starts_with("[[package]]\n") {
+        return true;
+    }
+    let first = rest.lines().next().unwrap_or("");
+    let last = head.lines().next_back().unwrap_or("");
+    fn table(text: &str) -> Option<&str> {
+        text.lines().rfind(|l| l.starts_with('['))
+    }
+    let reads_as_dependencies = if first.starts_with("[package.") {
+        !head.lines().any(|l| l == first)
+    } else if last.is_empty() {
+        false
+    } else if first == "dependencies = [" {
+        !head.lines().any(|l| l.starts_with("dependencies = "))
+    } else if first.starts_with([' ', ']']) {
+        last.starts_with(' ') || last.ends_with('[')
+    } else {
+        let t = table(head);
+        t != Some("[[package]]") && t == table(gone_head)
+    };
+    !reads_as_dependencies
+}
+
+/// A base package that one side renamed and that the other side deleted or
+/// gave another name. To the block merge the old name is gone and the new one
+/// added, so a deleted package would stay and one that both sides renamed
+/// would stand twice.
 fn renamed_and_gone<'a>(
     b: &Doc<'a, Key<'a>>,
     o: &Doc<'_, Key<'_>>,
@@ -167,25 +252,48 @@ fn renamed_and_gone<'a>(
         .peekable();
     gone.peek()?;
     let in_b = names(b);
-    // The packages that only one side adds, without their names.
+    // What the packages that only one side adds can be known by.
     let mut added = HashSet::new();
     for (side, other) in [(o, &in_t), (t, &in_o)] {
         let new = |name: &str| !in_b.contains(name) && !other.contains(name);
-        added.extend(
-            side.blocks
-                .iter()
-                .filter(|p| new(p.key.name))
-                .filter_map(|p| nameless(p.text)),
-        );
+        for p in side.blocks.iter().filter(|p| new(p.key.name)) {
+            added.extend(marks(p));
+        }
     }
-    gone.find(|p| nameless(p.text).is_some_and(|rest| added.contains(&rest)))
+    gone.find(|p| marks(p).iter().any(|m| added.contains(m)))
         .map(|p| p.key.name)
 }
 
-/// A package's text before and after its `name` line.
-fn nameless(block: &str) -> Option<(&str, &str)> {
-    let (head, rest) = block.split_once("\nname = ")?;
-    Some((head, rest.split_once('\n')?.1))
+/// What a package is known by when its name changes.
+#[derive(PartialEq, Eq, Hash)]
+enum Mark<'a> {
+    /// Its text before and after its `name` line.
+    Nameless(&'a str, &'a str),
+    /// The hash of one of its files.
+    Hash(&'a str),
+    /// Without any hash (a workspace member): its version and a dependency.
+    Dependency(&'a str, &'a str),
+}
+
+fn marks<'a>(p: &Block<'a, Key<'a>>) -> Vec<Mark<'a>> {
+    let mut out: Vec<Mark<'a>> = p
+        .text
+        .lines()
+        .filter_map(|l| {
+            let (_, hash) = l
+                .split_once("checksum = \"")
+                .or_else(|| l.split_once("sha256:"))?;
+            hash.split('"').next().map(Mark::Hash)
+        })
+        .collect();
+    if out.is_empty() {
+        let items = p.text.lines().filter(|l| l.starts_with(' '));
+        out.extend(items.map(|l| Mark::Dependency(p.key.version, l.trim())));
+    }
+    if let Some((head, rest)) = p.text.split_once("\nname = ") {
+        out.extend(rest.split_once('\n').map(|(_, r)| Mark::Nameless(head, r)));
+    }
+    out
 }
 
 /// A package bumped on both sides, resolved to the higher side's block.

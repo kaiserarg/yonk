@@ -415,3 +415,189 @@ fn a_version_in_a_string_is_no_column() {
         assert!(clean(path, &texts), "{path}");
     }
 }
+
+/// How a language writes an override that calls the base class's method, in a
+/// class `head` ... `tail`.
+struct Overrides {
+    path: &'static str,
+    head: &'static str,
+    /// `@` is the method's name.
+    method: &'static str,
+    tail: &'static str,
+}
+
+const OVERRIDES: [Overrides; 6] = [
+    Overrides {
+        path: "T.cs",
+        head: "class SqlTest : TestBase\n{\n",
+        method: "    public override Task @(bool a)\n        => Check(() => base.@(a));\n\n",
+        tail: "}\n",
+    },
+    // No call of the base class's method.
+    Overrides {
+        path: "T.cs",
+        head: "class SqlTest : TestBase\n{\n",
+        method: "    public override Task @(bool a)\n    {\n        return Check(a);\n    }\n\n",
+        tail: "}\n",
+    },
+    Overrides {
+        path: "T.java",
+        head: "class SqlTest extends TestBase {\n",
+        method: "    @Override\n    Task @(boolean a) {\n        return check(super.@(a));\n    }\n\n",
+        tail: "}\n",
+    },
+    Overrides {
+        path: "t.ts",
+        head: "class SqlTest extends TestBase {\n",
+        method: "  override @(a: boolean) {\n    return check(a);\n  }\n\n",
+        tail: "}\n",
+    },
+    Overrides {
+        path: "t.js",
+        head: "class SqlTest extends TestBase {\n",
+        method: "  @(a) {\n    return check(super.@(a));\n  }\n\n",
+        tail: "}\n",
+    },
+    Overrides {
+        path: "t.py",
+        head: "class SqlTest(TestBase):\n",
+        method: "    def @(self, a):\n        return check(super().@(a))\n\n",
+        tail: "",
+    },
+];
+
+impl Overrides {
+    fn file(&self, names: &[&str]) -> String {
+        // `@Override` is no name.
+        let method = |n: &&str| {
+            let text = self.method.replace("@Override", "%");
+            text.replace('@', n).replace('%', "@Override")
+        };
+        let methods: String = names.iter().map(method).collect();
+        [self.head, &methods, self.tail].concat()
+    }
+
+    /// The merge of files with overrides of these names, ours first.
+    fn merge(&self, names: [&[&str]; 3]) -> MergeOutcome {
+        let [base, ours, theirs] = names.map(|n| self.file(n));
+        assert!(git_conflicts(&base, &ours, &theirs), "{}", self.path);
+        merge(self.path, &base, &ours, &theirs)
+    }
+}
+
+const RELATED: [&str; 3] = [
+    "select_related",
+    "select_optional_related",
+    "select_related_twice",
+];
+const ASSOCIATE: [&str; 3] = [
+    "select_associate",
+    "select_optional_associate",
+    "select_associate_twice",
+];
+
+#[test]
+fn an_added_override_with_the_word_that_the_other_side_replaced_is_a_conflict() {
+    let camel = |names: [&'static str; 3]| match names[0] {
+        "select_related" => ["selectRelated", "selectOptionalRelated", "selectRelatedTwice"],
+        _ => ["selectLinkedItem", "selectOptionalLinkedItem", "selectLinkedItemTwice"],
+    };
+    for case in &OVERRIDES {
+        for (base, renamed, new) in [
+            (RELATED, ASSOCIATE, "select_unmapped_related"),
+            (camel(RELATED), camel(ASSOCIATE), "selectUnmappedRelated"),
+        ] {
+            let added = [base[0], base[1], new, base[2]];
+            for names in [[&base[..], &renamed, &added], [&base, &added, &renamed]] {
+                let MergeOutcome::Conflict { merged, conflicts } = case.merge(names) else {
+                    panic!("{}: a clean merge", case.path);
+                };
+                assert_eq!(conflicts, 1, "{}:\n{merged}", case.path);
+                let (out, inside) = split(&merged);
+                assert!(inside.contains(new), "{}:\n{merged}", case.path);
+                assert!(!out.contains(new), "{}:\n{merged}", case.path);
+                // The rename stands outside the conflict.
+                assert!(out.contains(renamed[0]), "{}:\n{merged}", case.path);
+            }
+        }
+    }
+}
+
+#[test]
+fn other_added_overrides_stay_clean() {
+    let [a, b, c] = RELATED;
+    let [x, y, z] = ASSOCIATE;
+    let (kept, last) = ("keep_related", "last_related");
+    let (one, two) = ("select_scalar", "select_twice");
+    let cases: [(&str, [&[&str]; 3]); 6] = [
+        (
+            "a name without the word",
+            [&[a, b, c], &[x, y, z], &[a, b, "unmapped_scalar", c]],
+        ),
+        (
+            "a word that is only part of another",
+            [&[a, b, c], &[x, y, z], &[a, b, "select_unrelated", c]],
+        ),
+        (
+            "a side that still has the word in half of the names",
+            [
+                &[kept, a, b, last],
+                &[kept, x, y, last],
+                &[kept, a, "unmapped_related", b, last],
+            ],
+        ),
+        (
+            "one override with the word",
+            [&[one, two, a], &[one, two, x], &[one, two, "unmapped_related", a]],
+        ),
+        (
+            "another new word in each",
+            [
+                &[a, b, c],
+                &[x, "select_optional_child", "select_item_twice"],
+                &[a, b, "unmapped_related", c],
+            ],
+        ),
+        (
+            "the new word",
+            [&[a, b, c], &[x, y, z], &[a, b, "unmapped_associate", c]],
+        ),
+    ];
+    for case in &OVERRIDES {
+        for (what, names) in cases {
+            let MergeOutcome::Clean(text) = case.merge(names) else {
+                panic!("{}: {what}: a conflict", case.path);
+            };
+            assert!(text.contains(names[2][2]), "{}: {what}:\n{text}", case.path);
+        }
+    }
+}
+
+/// People miss a few names in a rename.
+#[test]
+fn a_rename_that_left_one_override_as_it_was() {
+    let [a, b, c] = RELATED;
+    let [x, _, z] = ASSOCIATE;
+    for case in &OVERRIDES {
+        let names: [&[&str]; 3] = [&[b, a, c], &[b, x, z], &[b, a, "unmapped_related", c]];
+        let MergeOutcome::Conflict { merged, conflicts } = case.merge(names) else {
+            panic!("{}: a clean merge", case.path);
+        };
+        assert_eq!(conflicts, 1, "{}:\n{merged}", case.path);
+        assert!(!split(&merged).0.contains("unmapped_related"), "{merged}");
+    }
+}
+
+#[test]
+fn methods_that_override_nothing_stay_clean() {
+    let case = Overrides {
+        path: "T.cs",
+        head: "class SqlTest\n{\n",
+        method: "    public Task @(bool a)\n        => Check(a);\n\n",
+        tail: "}\n",
+    };
+    let [a, b, c] = RELATED;
+    let added = [a, b, "select_unmapped_related", c];
+    let merged = case.merge([&RELATED, &ASSOCIATE, &added]);
+    assert!(matches!(merged, MergeOutcome::Clean(_)), "{merged:?}");
+}

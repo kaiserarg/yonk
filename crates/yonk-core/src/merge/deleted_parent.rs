@@ -20,7 +20,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use super::{family, is_container, same_code, CLASS_END};
+use super::{family, is_container, same_code, split_member, CLASS_END};
 use crate::matching::{Change, EntityChange, Sources};
 use crate::{Entity, EntityKind};
 
@@ -142,7 +142,7 @@ fn side_groups(
             if deleted.contains(s) {
                 root = Some(s);
             }
-            match s.rsplit_once('.') {
+            match split_member(s) {
                 Some((outer, _)) => s = outer,
                 None => break,
             }
@@ -369,7 +369,7 @@ pub(super) fn member_added_to_deleted(changes: &[EntityChange], units: [&[Entity
             }
             s = scope;
         }
-        while let Some((outer, _)) = s.rsplit_once('.') {
+        while let Some((outer, _)) = split_member(s) {
             if lost.contains(outer) {
                 return true;
             }

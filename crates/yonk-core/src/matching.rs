@@ -6,7 +6,8 @@
 //! 1. Entities are matched by key `(kind, name)`.
 //! 2. Named entities left over on one side are matched to leftover base
 //!    entities of the same kind by body similarity ([`MatchOptions::rename_threshold`]),
-//!    which detects renames. The old name is ignored when comparing bodies,
+//!    which detects renames. The old name is ignored when comparing bodies
+//!    (unless the line that holds it is still the same, as a doc comment's),
 //!    and so is whatever the language pack's body normaliser drops (e.g.
 //!    comment-only lines). Normalised text only scores rename candidates;
 //!    it never decides Unchanged vs Modified and never reaches merged output.
@@ -26,7 +27,7 @@
 //! added elsewhere), and the addition belongs where its side put it.
 
 use crate::merge::COMMENT;
-use crate::parse::BLOCK_SEP;
+use crate::parse::{split_member, BLOCK_SEP};
 use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -372,7 +373,7 @@ fn unpair_out_of_deleted(
     theirs_group: &mut [Option<usize>],
 ) {
     fn ancestors(name: &str) -> impl Iterator<Item = &str> {
-        std::iter::successors(Some(name), |s| s.rsplit_once('.').map(|(parent, _)| parent)).skip(1)
+        std::iter::successors(Some(name), |s| split_member(s).map(|(parent, _)| parent)).skip(1)
     }
     // Per side, the containers it lost that the other side changed,
     // all found before any rename is undone.
@@ -689,27 +690,23 @@ fn match_side(
     if free_base.is_empty() || free_side.is_empty() {
         return out;
     }
-    let base_norm: Vec<String> = free_base
+    // Each candidate's text, as written and with its own name replaced.
+    let texts = |src: &str, e: &Entity| -> (String, String) {
+        let body = opts.normalize_body(text(src, e));
+        let norm = normalize(&body, &e.name);
+        let norm = match e.kind {
+            EntityKind::Class | EntityKind::Method => normalize_test_call(norm, &e.name),
+            _ => norm,
+        };
+        (body.into_owned(), norm)
+    };
+    let base_texts: Vec<_> = free_base
         .iter()
-        .map(|&bi| {
-            let e = &base[bi];
-            let body = normalize(&opts.normalize_body(text(base_src, e)), &e.name);
-            match e.kind {
-                EntityKind::Class | EntityKind::Method => normalize_test_call(body, &e.name),
-                _ => body,
-            }
-        })
+        .map(|&bi| texts(base_src, &base[bi]))
         .collect();
-    let side_norm: Vec<String> = free_side
+    let side_texts: Vec<_> = free_side
         .iter()
-        .map(|&si| {
-            let e = &side[si];
-            let body = normalize(&opts.normalize_body(text(side_src, e)), &e.name);
-            match e.kind {
-                EntityKind::Class | EntityKind::Method => normalize_test_call(body, &e.name),
-                _ => body,
-            }
-        })
+        .map(|&si| texts(side_src, &side[si]))
         .collect();
     let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
     for (a, &bi) in free_base.iter().enumerate() {
@@ -717,11 +714,16 @@ fn match_side(
             if base[bi].kind != side[si].kind {
                 continue;
             }
-            let mut score = similarity(&base_norm[a], &side_norm[b], opts.rename_threshold);
+            let ((was, was_norm), (is, is_norm)) = (&base_texts[a], &side_texts[b]);
+            let mut score = similarity(was_norm, is_norm, opts.rename_threshold);
+            if score < opts.rename_threshold {
+                score =
+                    similarity_as_written([was, was_norm], [is, is_norm], opts.rename_threshold);
+            }
             if score < opts.rename_threshold && rescoped(&base[bi], &side[si]) {
                 score = similarity(
-                    &definition(&base_norm[a]),
-                    &definition(&side_norm[b]),
+                    &definition(was_norm),
+                    &definition(is_norm),
                     opts.rename_threshold,
                 );
             }
@@ -1002,13 +1004,49 @@ pub(crate) fn similarity(a: &str, b: &str, threshold: f64) -> f64 {
     2.0 * lcs_len(&la, &lb) as f64 / total as f64
 }
 
-/// Longest common subsequence length, O(n*m) time and O(m) memory.
+/// [`similarity`] of two entities, each given as written and normalised (see
+/// [`normalize`]), where a line that is the same as written counts too. A
+/// rename may leave the old name in a line (`/** A. */` above what is now
+/// `class B`): normalising replaces it on the old side only, so the line
+/// nobody touched would read as edited. Returns 0.0 when no line could differ
+/// that way, or the two forms don't line up.
+fn similarity_as_written(a: [&str; 2], b: [&str; 2], threshold: f64) -> f64 {
+    fn lines([raw, norm]: [&str; 2]) -> Option<Vec<(&str, &str)>> {
+        // A test's title can span lines, which its placeholder doesn't.
+        (raw.lines().count() == norm.lines().count()).then(|| {
+            raw.lines()
+                .zip(norm.lines())
+                .map(|(raw, norm)| (raw.trim(), norm.trim()))
+                .filter(|(raw, _)| !raw.is_empty())
+                .collect()
+        })
+    }
+    if a[0] == a[1] && b[0] == b[1] {
+        return 0.0;
+    }
+    let (Some(a), Some(b)) = (lines(a), lines(b)) else {
+        return 0.0;
+    };
+    let total = a.len() + b.len();
+    if total == 0 || 2.0 * a.len().min(b.len()) as f64 / (total as f64) < threshold {
+        return 0.0;
+    }
+    let same = |x: &(&str, &str), y: &(&str, &str)| x.0 == y.0 || x.1 == y.1;
+    2.0 * lcs_len_by(&a, &b, same) as f64 / total as f64
+}
+
+/// Longest common subsequence length.
 fn lcs_len(a: &[&str], b: &[&str]) -> usize {
+    lcs_len_by(a, b, |x, y| x == y)
+}
+
+/// [`lcs_len`] with `same` as equality, O(n*m) time and O(m) memory.
+fn lcs_len_by<T>(a: &[T], b: &[T], same: impl Fn(&T, &T) -> bool) -> usize {
     let mut prev = vec![0usize; b.len() + 1];
     let mut cur = vec![0usize; b.len() + 1];
     for x in a {
         for (j, y) in b.iter().enumerate() {
-            cur[j + 1] = if x == y {
+            cur[j + 1] = if same(x, y) {
                 prev[j] + 1
             } else {
                 prev[j + 1].max(cur[j])
@@ -1597,6 +1635,46 @@ class C {
                 from: "fact".to_string()
             }
         );
+    }
+
+    /// A line the rename left alone is unchanged, also when it holds the old
+    /// name.
+    #[test]
+    fn a_rename_that_leaves_the_old_name_in_a_comment_is_a_rename() {
+        for (lang, base, ours, now, was) in [
+            (
+                Language::TypeScript,
+                "/** A. */\nclass A {\n  f() {\n  }\n}\n",
+                "/** A. */\nclass Renamed {\n  f() {\n  }\n}\n",
+                "Renamed",
+                "A",
+            ),
+            (
+                Language::Go,
+                "package p\n\n// f adds one.\nfunc f(x int) int {\n\treturn x + 1\n}\n",
+                "package p\n\n// f adds one.\nfunc inc(x int) int {\n\treturn x + 1\n}\n",
+                "inc",
+                "f",
+            ),
+        ] {
+            let out = run(lang, base, ours, base);
+            assert_eq!(
+                change_of(&out, now).ours.change,
+                Change::Renamed { from: was.into() },
+                "{out:#?}"
+            );
+            assert!(!named(&out).contains(&was), "{out:#?}");
+        }
+    }
+
+    /// Another class under another comment stays one deleted and one added.
+    #[test]
+    fn a_class_with_another_comment_is_not_a_rename() {
+        let base = "/** A. */\nclass A {\n  f() {\n    one();\n  }\n}\n";
+        let ours = "/** Not A. */\nclass K {\n  g() {\n    two();\n  }\n}\n";
+        let out = run(Language::TypeScript, base, ours, base);
+        assert_eq!(change_of(&out, "A").ours.change, Change::Deleted);
+        assert_eq!(change_of(&out, "K").ours.change, Change::Added);
     }
 
     #[test]

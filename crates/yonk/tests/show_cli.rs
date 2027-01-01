@@ -469,3 +469,41 @@ fn show_callers_ignore_comments_and_strings() {
         assert!(got.ends_with("# callers: real\n"), "{target}: {got}");
     }
 }
+
+/// A member of an interface with a dot in its name is asked for as it is shown
+/// or as the source spells it, and no text shows the key's `%2E`.
+#[test]
+fn a_member_with_a_dot_in_its_name() {
+    let dir = Temp::new("dotted-members");
+    let src = "interface A {\n  [Symbol.iterator](): number;\n  [A.b]: number;\n}\n\ninterface D {\n  'x.y': number;\n  z: string;\n}\n\nclass C {\n  [A.b]() {}\n  'x.y'() {}\n}\n";
+    dir.write("a.ts", src);
+    for (asked, shown, line) in [
+        ("A.[Symbol.iterator]", "A.[Symbol.iterator]", 2),
+        ("[Symbol.iterator]", "A.[Symbol.iterator]", 2),
+        ("A.[A.b]", "A.[A.b]", 3),
+        ("A.[(A.b)]", "A.[A.b]", 3),
+        ("D.'x.y'", "D.x.y", 7),
+        ("D.\"x.y\"", "D.x.y", 7),
+        ("D['x.y']", "D.x.y", 7),
+        ("D.x.y", "D.x.y", 7),
+        ("C.[A.b]", "C.[A.b]", 12),
+        ("C.'x.y'", "C.'x.y'", 13),
+    ] {
+        let target = format!("a.ts::{asked}");
+        for command in ["show", "context"] {
+            let out = stdout_ok(&yonk(&dir.0, &[command, &target]));
+            let head = out.lines().next().unwrap_or_default();
+            assert!(head.starts_with(&format!("# a.ts:{line}-{line} ")), "{out}");
+            assert!(head.ends_with(&format!(" {shown}")), "{asked}: {out}");
+        }
+        let json = stdout_ok(&yonk(&dir.0, &["show", &target, "--json"]));
+        let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let name = json.get("display").unwrap_or(&json["name"]);
+        assert_eq!(name, shown, "{asked}");
+    }
+    for missing in ["A.[Symbol.other]", "D.'x.z'", "A.'x.y'"] {
+        let out = yonk(&dir.0, &["show", &format!("a.ts::{missing}")]);
+        assert!(!out.status.success(), "{missing}");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("%2E"));
+    }
+}

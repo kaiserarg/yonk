@@ -82,7 +82,8 @@ fn merge_lf(texts: [&str; 3], opts: &line::MergeOptions, lang: Language) -> Opti
     let ((pb, gb), (po, go), (pt, gt)) = (b.ok()?, o.ok()?, t.ok()?);
     let parses = [&pb, &po, &pt];
     let src = Sources { base, ours, theirs };
-    if !crate::parse::DottedWhole::active() && super::dotted_must_stay_whole(parses, src) {
+    if !crate::parse::KeepWhole::active() && !super::types_kept_whole(lang, parses, src).is_empty()
+    {
         return None;
     }
     let file_opts = MergeOptions {

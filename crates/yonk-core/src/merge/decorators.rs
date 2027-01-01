@@ -89,6 +89,8 @@ pub(super) fn merge(texts: [&str; 3], opts: &line::MergeOptions, lang: Language)
 /// off `size()` and each new method brings it along, clean: a deleted line is
 /// back, or one line is written twice. By lines the edits touch. Where both
 /// sides added the same definition, its own merge settles it: not a clash.
+/// Nor can the units show it when both sides deleted the definition itself
+/// but kept its decorator, over two different ones (see [`taken_from_deleted`]).
 pub(super) fn taken_over_twice_or_deleted(
     lang: Language,
     changes: &[EntityChange],
@@ -112,7 +114,7 @@ pub(super) fn taken_over_twice_or_deleted(
         out
     };
     let mut sides: Option<[Vec<Option<usize>>; 2]> = None;
-    changes.iter().any(|c| {
+    let clash = changes.iter().any(|c| {
         if !c.ours.change.is_changed() || !c.theirs.change.is_changed() {
             return false;
         }
@@ -155,6 +157,78 @@ pub(super) fn taken_over_twice_or_deleted(
                 _ => true,
             },
         )
+    });
+    clash || taken_from_deleted(changes, units, of)
+}
+
+/// Whether both sides deleted a definition but kept one of its decorators,
+/// each over another definition: ours replaced `f` in `@one def f` by `a`,
+/// and theirs deleted only `def f`, so that `@one` is now the first line of
+/// the `g` below it. By units each side just changed its own definition, and
+/// the one line is written over both. `of` gives the decorators of a unit of
+/// a version.
+fn taken_from_deleted<'a>(
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    of: impl Fn(usize, Option<usize>) -> Option<Vec<&'a str>>,
+) -> bool {
+    let mut deleted = changes
+        .iter()
+        .filter(|c| c.ours.index.is_none() && c.theirs.index.is_none())
+        .filter_map(|c| Some((c.base?, of(0, c.base)?)))
+        .filter(|(_, decorators)| !decorators.is_empty())
+        .peekable();
+    if deleted.peek().is_none() {
+        return false;
+    }
+    // For each side: the base unit of each of its units, and the other way
+    // round.
+    let pairs = [1, 2].map(|version: usize| {
+        let mut origins = vec![None; units[version].len()];
+        let mut places = vec![None; units[0].len()];
+        for c in changes {
+            let side = if version == 1 { &c.ours } else { &c.theirs };
+            if let (Some(b), Some(i)) = (c.base, side.index) {
+                if let (Some(origin), Some(place)) = (origins.get_mut(i), places.get_mut(b)) {
+                    (*origin, *place) = (Some(b), Some(i));
+                }
+            }
+        }
+        (origins, places)
+    });
+    let count = |version: usize, index: Option<usize>, d: &str| {
+        of(version, index).map_or(0, |all| all.iter().filter(|x| **x == d).count())
+    };
+    // The units that stand where base unit `b` was and have `d` once more
+    // than before: the ones a side added there, and the next one it kept.
+    let takers = |version: usize, b: usize, d: &str| -> Vec<usize> {
+        let (origins, places) = &pairs[version - 1];
+        let above = places[..b].iter().rev().find_map(|place| *place);
+        let mut out = Vec::new();
+        for (i, origin) in origins.iter().enumerate().skip(above.map_or(0, |i| i + 1)) {
+            if count(version, Some(i), d) > count(0, *origin, d) {
+                out.push(i);
+            }
+            if origin.is_some() {
+                break;
+            }
+        }
+        out
+    };
+    deleted.any(|(b, decorators)| {
+        decorators.iter().any(|d| {
+            let ours = takers(1, b, d);
+            if ours.is_empty() {
+                return false;
+            }
+            let theirs = takers(2, b, d);
+            // Over the same definition in both, its own merge settles it.
+            !theirs.is_empty()
+                && !changes.iter().any(|c| {
+                    c.ours.index.is_some_and(|i| ours.contains(&i))
+                        && c.theirs.index.is_some_and(|i| theirs.contains(&i))
+                })
+        })
     })
 }
 

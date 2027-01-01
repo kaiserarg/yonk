@@ -167,3 +167,71 @@ fn a_dependency_moved_between_sections_stays() {
     let want = ours.replace("    \"x\"", "    \"c\": \"1.0.0\",\n    \"x\"");
     assert_clean("moved", "package.json", base, &ours, &theirs, &want);
 }
+
+/// One member per line, in two dependency sections.
+fn two_sections(dependencies: &[&str], dev: &[&str]) -> String {
+    let section = |name: &str, keys: &[&str]| {
+        let lines: Vec<String> = keys
+            .iter()
+            .map(|k| format!("    \"{k}\": \"1.0.0\""))
+            .collect();
+        format!("  \"{name}\": {{\n{}\n  }}", lines.join(",\n"))
+    };
+    let mut sections = vec![section("dependencies", dependencies)];
+    if !dev.is_empty() {
+        sections.push(section("devDependencies", dev));
+    }
+    format!("{{\n{}\n}}\n", sections.join(",\n"))
+}
+
+/// A side that deletes or adds the lines of an object's header leaves the
+/// members after it where they are, under another key. They are not moved
+/// there: where the other side deleted one, it must not come back.
+#[test]
+fn members_under_a_changed_header_do_not_come_back() {
+    let base = two_sections(
+        &["type", "utils", "vary"],
+        &["after", "connect", "cookie", "zed"],
+    );
+    let one = two_sections(&["type", "utils", "vary", "ws"], &[]);
+    for (name, base, ours, theirs) in [
+        (
+            "both delete the header, and other lines",
+            &base,
+            two_sections(&["type", "utils", "zed"], &[]),
+            two_sections(&["connect", "cookie", "zed"], &[]),
+        ),
+        (
+            "ours deletes the whole section, theirs its header",
+            &base,
+            two_sections(&["type", "utils", "vary"], &[]),
+            two_sections(
+                &[
+                    "type", "utils", "vary", "after", "connect", "cookie", "zed",
+                ],
+                &[],
+            ),
+        ),
+        (
+            "ours deletes a member, theirs adds a header above it",
+            &one,
+            two_sections(&["type", "utils", "ws"], &[]),
+            two_sections(&["type", "utils"], &["vary", "ws"]),
+        ),
+    ] {
+        for path in ["package.json", "composer.json", "x.json"] {
+            assert_git_or_conflict(name, path, base, &ours, &theirs);
+        }
+    }
+}
+
+/// The last dependency of a section moved to another one, and the section
+/// went with it: the move still wins over the deletion.
+#[test]
+fn a_dependency_moved_out_of_a_section_that_went_away_stays() {
+    let base = two_sections(&["a", "c", "e"], &["b"]);
+    let ours = two_sections(&["a", "b", "c", "e"], &[]);
+    let theirs = two_sections(&["a", "c", "e", "f"], &[]);
+    let want = two_sections(&["a", "b", "c", "e", "f"], &[]);
+    assert_clean("moved", "package.json", &base, &ours, &theirs, &want);
+}

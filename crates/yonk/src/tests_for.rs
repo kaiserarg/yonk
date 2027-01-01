@@ -20,7 +20,7 @@ use std::process::{Command, ExitCode};
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Args;
 use serde_json::json;
-use yonk_core::parse::{canonical, parse_entities};
+use yonk_core::parse::{canonical, member_keys, parse_entities};
 use yonk_core::verify::{ChangedEntity, TestFile, TestMap, MAX_FILE_BYTES};
 use yonk_core::{EntityKind, Language};
 
@@ -108,7 +108,12 @@ fn find(cwd: &Path, target: &str) -> Result<Found> {
     // A TS/JS member may be spelled as in the source: `C['k']` is `C.k`.
     let key = entity.map(|e| match defines(&root, &rel, e) {
         true => e.into(),
-        false => canonical(&rel, e),
+        false => Language::from_path(Path::new(&rel))
+            .and_then(|l| {
+                let mut keys = member_keys(l, e).into_iter();
+                keys.find(|k| defines(&root, &rel, k))
+            })
+            .map_or_else(|| canonical(&rel, e), Into::into),
     });
     let tests = select(&root, &rel, key.as_deref())?;
     Ok(Found {

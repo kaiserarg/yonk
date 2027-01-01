@@ -43,6 +43,11 @@
 //! patches `"app.utils.cache.datetime"` names a module. A whole literal (`x["key"]` in code) is not a
 //! column.
 //!
+//! # Overrides
+//!
+//! An added override has a name of its own, so [`super::renamed_override`] looks
+//! at the words in it. The last part of the rule holds for it too.
+//!
 //! # What it doesn't see
 //!
 //! The same mistake where git is clean, a file that conflicts elsewhere (it
@@ -50,6 +55,7 @@
 //! most places, a column without quotes (`r.related`) whose name the side still
 //! has behind a dot in code, other words in strings, and comments.
 
+use super::renamed_override::{outdated, Inherited};
 use super::whole_conflict;
 use crate::line::{self, diff_ranges, token_hunks};
 use crate::parse::{parse_with_tree, Parsed};
@@ -82,10 +88,14 @@ pub(super) fn check(
     // Most merges stop here, before any tree is walked.
     let [had, has] = [base, merged].map(Words::of);
     let gone = [ours, theirs].map(|side| had.lost(&Words::of(side), &has));
-    if gone.iter().all(Words::is_empty) {
+    let overrides = outdated_overrides(lang, texts, parses);
+    if gone.iter().all(Words::is_empty) && overrides.iter().all(Vec::is_empty) {
         return None;
     }
-    let before = leaves(parses[0].tree.root_node(), base);
+    let before = match gone.iter().all(Words::is_empty) {
+        true => Vec::new(),
+        false => leaves(parses[0].tree.root_node(), base),
+    };
     let names = [0, 1].map(|side| match gone[side].is_empty() {
         true => HashSet::new(),
         false => {
@@ -93,12 +103,16 @@ pub(super) fn check(
             renamed(&before, &after, &gone[side])
         }
     });
-    if names.iter().all(HashSet::is_empty) {
+    if names.iter().all(HashSet::is_empty) && overrides.iter().all(Vec::is_empty) {
         return None;
     }
     let git = git()?;
     let tree = parse_with_tree(lang, merged).ok()?;
     let after = leaves(tree.tree.root_node(), merged);
+    let places = overrides.map(|names| match names.is_empty() {
+        true => Vec::new(),
+        false => Inherited::of(tree.tree.root_node(), merged).places(&names),
+    });
     let rows: Vec<&str> = merged.split_inclusive('\n').collect();
     // Git settled a line that both resolutions of its conflicts have.
     let count = |text: &str, row: &str| text.split_inclusive('\n').filter(|l| *l == row).count();
@@ -108,7 +122,10 @@ pub(super) fn check(
     for (side, names) in names.iter().enumerate() {
         let used: Vec<&Leaf> = after
             .iter()
-            .filter(|l| l.member.is_some_and(|m| names.contains(&(m, l.text))))
+            .filter(|l| {
+                l.member.is_some_and(|m| names.contains(&(m, l.text)))
+                    || places[side].contains(&l.at)
+            })
             .filter(|l| rows.get(l.line).is_some_and(|row| contested(row)))
             .collect();
         if used.is_empty() {
@@ -160,6 +177,24 @@ pub(super) fn check(
         conflicts,
         entities,
     })
+}
+
+/// For each side, the overrides that the other side added under a word that
+/// this side replaced in its own ([`renamed_override`](super::renamed_override)).
+fn outdated_overrides<'a>(
+    lang: Language,
+    texts: [&'a str; 3],
+    parses: [&Parsed; 3],
+) -> [Vec<&'a str>; 2] {
+    if !texts.iter().all(|src| Inherited::possible(lang, src)) {
+        return [Vec::new(), Vec::new()];
+    }
+    let of = |i: usize| Inherited::of(parses[i].tree.root_node(), texts[i]);
+    let [base, ours, theirs] = [of(0), of(1), of(2)];
+    [
+        outdated(&base, &ours, &theirs),
+        outdated(&base, &theirs, &ours),
+    ]
 }
 
 /// Lines of the merge that become a conflict.

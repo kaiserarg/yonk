@@ -367,10 +367,16 @@ fn a_property_read_in_the_other_way_is_the_same_member() {
             let base = with(one, end);
             let rewritten = with(other, end);
             let edited = with(one, other_end);
-            for theirs in [&edited, &list(shell, "", "")] {
-                for r in both_orders(path, &base, &rewritten, theirs) {
-                    assert!(matches!(r, MergeOutcome::Conflict { .. }), "{path} {r:?}");
-                }
+            // Clean only with both edits: the new spelling and the new value.
+            let both = MergeOutcome::Clean(with(other, other_end));
+            for r in both_orders(path, &base, &rewritten, &edited) {
+                assert!(
+                    r == both || matches!(r, MergeOutcome::Conflict { .. }),
+                    "{path} {r:?}"
+                );
+            }
+            for r in both_orders(path, &base, &rewritten, &list(shell, "", "")) {
+                assert!(matches!(r, MergeOutcome::Conflict { .. }), "{path} {r:?}");
             }
         }
     }

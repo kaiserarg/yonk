@@ -98,7 +98,7 @@ use crate::matching::{match_entities_with, Change, EntityChange, MatchOptions, S
 #[cfg(test)]
 use crate::parse::parse_entities;
 use crate::parse::{parse_for_merge_many, parse_with_tree, ParseError, Parsed, BLOCK_SEP};
-use crate::parse::{DottedWhole, ParseThreads};
+use crate::parse::{split_member, KeepWhole, ParseThreads};
 use crate::structured::{bump, with_bump_policy};
 #[cfg(test)]
 use crate::validate::blocks_kept;
@@ -448,19 +448,22 @@ fn merge_code(
         return Ok(refuse_misplaced(lang, src, &opts.line, r, trace));
     };
     let parses = [&pb, &po, &pt];
-    // A type with a dotted member name splits only if all three versions
-    // allow it; else all are parsed again, here, with such types whole.
-    if !DottedWhole::active() && dotted_must_stay_whole(parses, src) {
-        let _whole = DottedWhole::new();
-        return crate::parse::with_parse_threads(ParseThreads::Serial, || {
-            merge_files_traced(path, base, ours, theirs, opts, trace)
-        });
+    // A type splits into its members only if they allow it in all three
+    // versions; else all are parsed again, here, with such types whole.
+    if !KeepWhole::active() {
+        let whole = types_kept_whole(lang, parses, src);
+        if !whole.is_empty() {
+            let _whole = KeepWhole::new(whole);
+            return crate::parse::with_parse_threads(ParseThreads::Serial, || {
+                merge_files_traced(path, base, ours, theirs, opts, trace)
+            });
+        }
     }
     let grouped = Some([gb, go, gt]);
     let traced = trace.as_deref_mut();
     let r = merge_with_empty_ends(lang, src, parses, grouped, opts, traced)?;
     let r = whole_file_rules(lang, src, parses, &opts.line, r, trace.as_deref_mut());
-    let mut r = refuse_delete_against_move(lang, src, parses, &opts.line, r, trace.as_deref_mut());
+    let mut r = refuse_by_changes(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     // A version with an error the grammar let pass (a Python `def` without a
     // body) has units that don't hold what they seem to, so a clean result
     // can have code where neither side put it: the line merge decides, as for
@@ -480,14 +483,46 @@ fn merge_code(
     ))
 }
 
-/// [`crate::parse::dotted_must_stay_whole`], asked only when a version
-/// split a type at a dotted member name.
-fn dotted_must_stay_whole(parses: [&Parsed; 3], src: Sources) -> bool {
-    let split = parses
-        .iter()
-        .any(|p| p.entities.iter().any(|e| e.name.contains("%2E")));
+/// [`crate::parse::types_kept_whole`] of three TypeScript versions.
+fn types_kept_whole(lang: Language, parses: [&Parsed; 3], src: Sources) -> HashSet<String> {
+    if !matches!(lang, Language::TypeScript | Language::Tsx) {
+        return HashSet::new();
+    }
+    let entities = parses.map(|p| p.entities.as_slice());
+    crate::parse::types_kept_whole(roots(parses, src), entities)
+}
+
+/// The tree and the text of each version.
+fn roots<'a>(parses: [&'a Parsed; 3], src: Sources<'a>) -> [(tree_sitter::Node<'a>, &'a str); 3] {
     let [b, o, t] = parses.map(|p| p.tree.root_node());
-    split && crate::parse::dotted_must_stay_whole([(b, src.base), (o, src.ours), (t, src.theirs)])
+    [(b, src.base), (o, src.ours), (t, src.theirs)]
+}
+
+/// The whole TypeScript types that both sides changed and must conflict in
+/// ([`crate::parse::rival_types`]).
+fn rival_whole_types(
+    lang: Language,
+    changes: &[EntityChange],
+    parses: [&Parsed; 3],
+    src: Sources,
+) -> Vec<usize> {
+    let both = |c: &EntityChange| {
+        c.kind == EntityKind::Type
+            && c.ours.change == Change::Modified
+            && c.theirs.change == Change::Modified
+    };
+    if !matches!(lang, Language::TypeScript | Language::Tsx) || !changes.iter().any(both) {
+        return Vec::new();
+    }
+    let rivals = crate::parse::rival_types(roots(parses, src));
+    let named = |c: &EntityChange| {
+        let name = family(&c.name);
+        rivals.contains(name.rsplit_once('/').map_or(name, |(_, last)| last))
+    };
+    (changes.iter().enumerate())
+        .filter(|(_, c)| both(c) && named(c))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// Why parsing the three versions failed: [`FallbackReason::ParseCancelled`]
@@ -878,6 +913,7 @@ fn entity_merge(
         if nested {
             mixed.extend(replaced_members(changes, units, src, &line_clean));
         }
+        mixed.extend(rival_whole_types(lang, changes, parses, src));
         mixed
     };
     // Whether a clean line merge of the file defines what both sides added
@@ -1959,7 +1995,7 @@ fn renamed_containers<'a>(
         units
             .iter()
             .filter(|e| e.kind != EntityKind::Interstitial)
-            .filter_map(|e| family(&e.name).rsplit_once('.'))
+            .filter_map(|e| split_member(family(&e.name)))
             .filter(|(scope, _)| *scope == of)
             .map(|(_, member)| member)
             .collect()
@@ -2020,7 +2056,7 @@ fn replaced_members(
     let has = |side: usize, name: &str| units[side].iter().any(|e| family(&e.name) == name);
     // A member's container and its own name there.
     let member = |e: &Entity| -> Option<(String, String)> {
-        let (scope, name) = family(&e.name).rsplit_once('.')?;
+        let (scope, name) = split_member(family(&e.name))?;
         (e.kind == EntityKind::Method).then(|| (scope.to_owned(), name.to_owned()))
     };
     // The side that renamed the container; base's, that side's and the other
@@ -2242,6 +2278,15 @@ fn caught_reading(
     let ours: SideUnits = (units[1], src.ours, &cores[1], |c| c.ours.index);
     let theirs: SideUnits = (units[2], src.theirs, &cores[2], |c| c.theirs.index);
     let same = |e: &Entity, unit: &Entity| family(&e.name) == family(&unit.name);
+    // Or only its container has a new name (`A.f`, now `B.f`).
+    let renamed = renamed_containers(changes, units);
+    let follows = |e: &Entity, unit: &Entity| {
+        renamed.iter().any(|(now, was)| {
+            let member = family(&e.name).strip_prefix(now);
+            member.is_some_and(|m| m.starts_with('.'))
+                && member == family(&unit.name).strip_prefix(was)
+        })
+    };
     // A member added to a container the other side deleted.
     if deleted_parent::member_added_to_deleted(changes, units) {
         return true;
@@ -2272,7 +2317,7 @@ fn caught_reading(
         .any(|(i, side, lost)| {
             let mut outer = unit.name.as_str();
             let inside = std::iter::from_fn(|| {
-                outer = outer.rsplit_once('.')?.0;
+                outer = split_member(outer)?.0;
                 Some(outer)
             })
             .any(|o| lost.contains(o));
@@ -2359,9 +2404,10 @@ fn caught_reading(
             c.ours.index.and_then(|i| text_of(ours, i)),
             c.theirs.index.and_then(|i| text_of(theirs, i)),
         );
-        // Both kept it under its name: do their edits to the code overlap?
+        // Both kept it under its name (or its container's new one): do their
+        // edits to the code overlap?
         if let (Some((oe, ot)), Some((te, tt))) = (o, t) {
-            if same(oe, unit) && same(te, unit) {
+            if [oe, te].iter().all(|e| same(e, unit) || follows(e, unit)) {
                 let oc = core_of(ours, oe).unwrap_or(ot);
                 let tc = core_of(theirs, te).unwrap_or(tt);
                 // Unless one side only moved the code elsewhere and git's
@@ -2478,7 +2524,7 @@ fn definitions_placed(
     let key = |name: &str| {
         let name = family(name);
         let name = renamed.get(name).copied().unwrap_or(name);
-        let (scope, member) = name.rsplit_once('.').unwrap_or(("", name));
+        let (scope, member) = split_member(name).unwrap_or(("", name));
         let scope = renamed.get(scope).copied().unwrap_or(scope);
         (scope.to_owned(), member.to_owned())
     };
@@ -3056,7 +3102,8 @@ fn whole_file_rules(
         || !unbound::unresolved(lang, &changes, units, src, parses, &text).is_empty()
         || comments::openers(lang)
             .is_some_and(|openers| comments::misplaced(texts, &text, openers))
-        || (!followed && copied());
+        || (!followed && copied())
+        || !rival_whole_types(lang, &changes, parses, src).is_empty();
     if refused {
         return r;
     }
@@ -3234,8 +3281,10 @@ fn delete_against_move(
 /// `r`, or a whole-file conflict when it is clean and one side deleted a
 /// definition that the other moved ([`delete_against_move`]): git's text can
 /// keep the moved copy, losing the delete without a word (bead yonk-fae20).
-/// The line merge, git's or a fallback's, can't be trusted here either.
-fn refuse_delete_against_move(
+/// The line merge, git's or a fallback's, can't be trusted here either. Nor can
+/// any path when the sides renamed two definitions to one name
+/// ([`doubled_definitions::renamed_together`]), which needs the same matching.
+fn refuse_by_changes(
     lang: Language,
     src: Sources,
     parses: [&Parsed; 3],
@@ -3247,7 +3296,7 @@ fn refuse_delete_against_move(
         return r;
     };
     let [b, o, t] = parses.map(|p| p.entities.as_slice());
-    // Most merges delete nothing: skip matching when both sides kept every name.
+    // Most merges delete and rename nothing: skip matching when both sides kept every name.
     fn names(v: &[Entity]) -> HashSet<&str> {
         v.iter().map(|e| e.name.as_str()).collect()
     }
@@ -3258,7 +3307,9 @@ fn refuse_delete_against_move(
         return r;
     }
     let changes = match_entities_with(b, o, t, src, &MatchOptions::for_language(lang));
-    if !delete_against_move(&changes, b, src, text) {
+    if !delete_against_move(&changes, b, src, text)
+        && !doubled_definitions::renamed_together(lang, src, parses, &changes, text)
+    {
         return r;
     }
     refused(src, opts, r, trace)
@@ -3520,14 +3571,14 @@ fn units_with_ends(
                 .is_some_and(|prev| prev.kind == EntityKind::Method);
         let ordered_end = member_end
             && out.last().is_some_and(|prev| {
-                let Some((owner, _)) = family(&prev.name).rsplit_once('.') else {
+                let Some((owner, _)) = split_member(family(&prev.name)) else {
                     return false;
                 };
                 let holder = container.and_then(|at| out.get(at));
                 holder.is_some_and(|h| h.kind != EntityKind::Class || family(&h.name) != owner)
                     && !entities.peek().is_some_and(|n| {
                         n.kind == EntityKind::Method
-                            && family(&n.name).rsplit_once('.').map(|(o, _)| o) == Some(owner)
+                            && split_member(family(&n.name)).map(|(o, _)| o) == Some(owner)
                     })
             });
         let split_end = member_end
@@ -3586,7 +3637,7 @@ fn units_with_ends(
                     _ if !nested => None,
                     // The closer of an empty nested type.
                     EntityKind::Method if open_header => Some(family(&prev.name)),
-                    EntityKind::Method => family(&prev.name).rsplit_once('.').map(|(c, _)| c),
+                    EntityKind::Method => split_member(family(&prev.name)).map(|(c, _)| c),
                     // The closer split off a member-less class.
                     EntityKind::Class if split_closer => Some(family(&prev.name)),
                     _ => None,
@@ -3594,7 +3645,7 @@ fn units_with_ends(
                 .filter(|&c| {
                     !entities.peek().is_some_and(|n| {
                         n.kind == EntityKind::Method
-                            && family(&n.name).rsplit_once('.').map(|(nc, _)| nc) == Some(c)
+                            && split_member(family(&n.name)).map(|(nc, _)| nc) == Some(c)
                     })
                 });
                 let section = comments.and_then(|openers| {
@@ -3753,9 +3804,9 @@ fn units_with_ends(
         // mid-file instead of conflicting over the trailer.
         let text = bytes.get(start..).unwrap_or_default();
         let class = match out.last() {
-            Some(prev) if nested && prev.kind == EntityKind::Method => family(&prev.name)
-                .rsplit_once('.')
-                .map(|(c, _)| c.to_owned()),
+            Some(prev) if nested && prev.kind == EntityKind::Method => {
+                split_member(family(&prev.name)).map(|(c, _)| c.to_owned())
+            }
             _ => None,
         };
         let closers = text
@@ -4314,10 +4365,9 @@ fn ordered_members_moved(changes: &[EntityChange], base: &[Entity], deep: bool) 
             EntityKind::Method => {
                 // A member of a member (an arm of a method's match) is
                 // ordered whatever holds the method.
-                let owner = family(&e.name).rsplit_once('.').map(|(o, _)| o);
-                let in_member = |name: &str| {
-                    owner.and_then(|o| o.rsplit_once('.')).map(|(p, _)| p) == Some(name)
-                };
+                let owner = split_member(family(&e.name)).map(|(o, _)| o);
+                let in_member =
+                    |name: &str| owner.and_then(|o| split_member(o)).map(|(p, _)| p) == Some(name);
                 if container.is_some_and(|(k, name)| {
                     k != EntityKind::Class || (owner != Some(name) && (deep || !in_member(name)))
                 }) {
@@ -4350,7 +4400,7 @@ fn has_deep_members(units: &[Entity]) -> bool {
             EntityKind::Interstitial => {}
             EntityKind::Method => {
                 let name = family(&e.name);
-                let owner = name.rsplit_once('.').map(|(o, _)| o);
+                let owner = split_member(name).map(|(o, _)| o);
                 if owner.is_some() && owner == last_member {
                     return true;
                 }
@@ -4414,7 +4464,7 @@ fn unit_scope(name: &str, kind: EntityKind, nested: bool) -> &str {
     if !nested || kind != EntityKind::Method {
         return "";
     }
-    family(name).rsplit_once('.').map_or("", |(cls, _)| cls)
+    split_member(family(name)).map_or("", |(cls, _)| cls)
 }
 
 /// Whether a unit comes first in its scope when `prev` (name and kind) is
@@ -4676,7 +4726,7 @@ fn scope(c: &EntityChange, nested: bool) -> &str {
     if !nested || c.kind != EntityKind::Method {
         return "";
     }
-    family(&c.name).rsplit_once('.').map_or("", |(cls, _)| cls)
+    split_member(family(&c.name)).map_or("", |(cls, _)| cls)
 }
 
 /// Whether an entity with a duplicated name (`#n` key in any version) was
@@ -5089,7 +5139,7 @@ fn merge_units(
                     if gone.contains(s) {
                         break true;
                     }
-                    match s.rsplit_once('.') {
+                    match split_member(s) {
                         Some((outer, _)) => s = outer,
                         None => break false,
                     }
@@ -6044,9 +6094,10 @@ fn unit_merge_unchecked(
 /// "deletions" plus the moved code silently keeps code the other side meant
 /// to remove, along with whatever it removed with it (an import), so the
 /// carrier must conflict. When both sides carry it in one unit, both kept it:
-/// no conflict here, unless one of them kept only a cut-down rename. When each
-/// carries it in a new unit of its own (one function renamed two ways), the
-/// merge would hold it twice: both conflict.
+/// no conflict here, unless one of them kept only a cut-down rename, or a
+/// rename that only its place and its name or body show
+/// ([`renamed_in_place`]). When each carries it in a new unit of its own (one
+/// function renamed two ways), the merge would hold it twice: both conflict.
 fn relocated(
     changes: &[EntityChange],
     base: &[Entity],
@@ -6055,15 +6106,16 @@ fn relocated(
     src: Sources,
 ) -> (HashSet<usize>, HashSet<usize>) {
     let mut carriers = (HashSet::new(), HashSet::new());
-    let lost: Vec<(&str, &str)> = changes
+    let lost: Vec<(usize, &str, &str)> = changes
         .iter()
         .filter(|c| c.ours.index.is_none() && c.theirs.index.is_none())
         .filter_map(|c| {
-            let e = base.get(c.base?)?;
+            let at = c.base?;
+            let e = base.get(at)?;
             // Only definitions get wrapped or moved into a block; loose
             // statements (the file's trailer) just shift between units.
             (e.kind != EntityKind::Interstitial)
-                .then(|| Some((src.base.get(e.span.clone())?, short_name(&e.name))))?
+                .then(|| Some((at, src.base.get(e.span.clone())?, short_name(&e.name))))?
         })
         .collect();
     if lost.is_empty() {
@@ -6087,26 +6139,36 @@ fn relocated(
             }
         }
     }
+    let ours_kept = Kept::new(changes, (base.len(), ours.len()), |c| c.ours.index);
+    let theirs_kept = Kept::new(changes, (base.len(), theirs.len()), |c| c.theirs.index);
     // The carriers on one side: those that hold most of the unit, then those
-    // that are only a cut-down rename of it.
+    // that are only a cut-down rename of it, or a rename in its place.
     type Side<'a> = [(usize, &'a str, &'a str, bool)];
-    let carrying = |side: &Side, unit: &str, name: &str| -> (Vec<usize>, Vec<usize>) {
+    type Units<'a> = (&'a [Entity], &'a Kept);
+    let carrying = |side: &Side,
+                    (units, kept): Units,
+                    (at, unit, name): (usize, &str, &str)|
+     -> (Vec<usize>, Vec<usize>) {
         let own = own_lines(unit, name, &base_lines);
         let (mut most, mut cut) = (Vec::new(), Vec::new());
         for &(i, t, n, added) in side {
             let has_own = || t.lines().filter_map(code_line).any(|l| own.contains(&l));
             if carries(t, unit, name) || (added && resembles(t, n, unit, name) && has_own()) {
                 most.push(i);
-            } else if added && cut_down(t, n, unit, name) && has_own() {
+            } else if added
+                && (cut_down(t, n, unit, name) && has_own()
+                    || kept.in_place(i, at)
+                        && renamed_in_place((&base[at], unit), (&units[i], t), has_own))
+            {
                 cut.push(i);
             }
         }
         (most, cut)
     };
     let is_added = |side: &Side, i: usize| side.iter().any(|&(at, _, _, added)| added && at == i);
-    for (unit, name) in lost {
-        let (o, mut o_cut) = carrying(&ours_changed, unit, name);
-        let (t, mut t_cut) = carrying(&theirs_changed, unit, name);
+    for unit in lost {
+        let (o, mut o_cut) = carrying(&ours_changed, (ours, &ours_kept), unit);
+        let (t, mut t_cut) = carrying(&theirs_changed, (theirs, &theirs_kept), unit);
         if !o.is_empty() && !t.is_empty() {
             let paired = changes.iter().any(|c| {
                 c.ours.index.is_some_and(|i| o.contains(&i))
@@ -6121,7 +6183,7 @@ fn relocated(
             }
             continue;
         }
-        // A cut-down rename only ever adds a conflict: it is too weak a sign
+        // Such a rename only ever adds a conflict: it is too weak a sign
         // that its side kept the unit to cancel the other side's carrier.
         // One function that both sides added is no rename against a delete.
         for c in changes {
@@ -6438,6 +6500,105 @@ fn cut_down(text: &str, text_name: &str, unit: &str, name: &str) -> bool {
         && common_lines(&a[1..], &b[1..]) * 2 > b.len() - 1
 }
 
+/// Which base units a side kept: for each of its units, the base unit it is
+/// matched with, and for each base unit, whether the side has it.
+struct Kept {
+    from: Vec<Option<usize>>,
+    base: Vec<bool>,
+}
+
+impl Kept {
+    fn new(
+        changes: &[EntityChange],
+        (base, side): (usize, usize),
+        index: fn(&EntityChange) -> Option<usize>,
+    ) -> Kept {
+        let mut kept = Kept {
+            from: vec![None; side],
+            base: vec![false; base],
+        };
+        for c in changes {
+            if let (Some(i), Some(b)) = (index(c), c.base) {
+                kept.from[i] = Some(b);
+                kept.base[b] = true;
+            }
+        }
+        kept
+    }
+
+    /// Whether the side's added unit `i` stands where base unit `at`, which
+    /// the side lacks, stood: the side kept no unit between `at` and the kept
+    /// unit before `i`, or between `at` and the one after `i`. Without one,
+    /// the file's start or end counts.
+    fn in_place(&self, i: usize, at: usize) -> bool {
+        let gone = |from: usize, to: usize| {
+            from <= to && self.base.get(from..to).is_some_and(|b| !b.contains(&true))
+        };
+        let before = self.from[..i].iter().rev().find_map(|&b| b);
+        let after = self.from[i + 1..].iter().find_map(|&b| b);
+        gone(before.map_or(0, |b| b + 1), at) || gone(at + 1, after.unwrap_or(self.base.len()))
+    }
+}
+
+/// Whether `new`, an added unit that stands where the lost unit `old` stood,
+/// is `old` renamed, although little else says so (each with its text): one
+/// name is the other with words added (`total`, `totalTheirs`), whatever is
+/// left of the code, or all of the old body is still there in order, with a
+/// line of its own (`has_own`), in a body that grew. Both must be definitions
+/// of one kind, in one scope.
+///
+/// Only for a unit in the same place, where git's line merge sees the other
+/// side's delete against this change and conflicts. Elsewhere, a new function
+/// named after a deleted one is just new.
+fn renamed_in_place(
+    old: (&Entity, &str),
+    new: (&Entity, &str),
+    has_own: impl Fn() -> bool,
+) -> bool {
+    let ((a, a_text), (b, b_text)) = (old, new);
+    let (a_name, b_name) = (short_name(&a.name), short_name(&b.name));
+    let scope = |name| family(name).rsplit_once('.').map(|(outer, _)| outer);
+    if a.kind != b.kind || scope(&a.name) != scope(&b.name) {
+        return false;
+    }
+    let (Some(a), Some(b)) = (nameless_code(a_text, a_name), nameless_code(b_text, b_name)) else {
+        return false;
+    };
+    extends_name(a_name, b_name)
+        || extends_name(b_name, a_name)
+        || (a.len() > 1 && common_lines(&a[1..], &b[1..]) == a.len() - 1 && has_own())
+}
+
+/// Whether `long` holds all words of the identifier `short`, in order, in any
+/// case: `total` and `totalTheirs`, `g_three` and `gO_three`, not `totally`.
+fn extends_name(short: &str, long: &str) -> bool {
+    let (short, long) = (name_words(short), name_words(long));
+    let mut rest = long.iter();
+    !short.is_empty() && short.iter().all(|w| rest.any(|l| l == w))
+}
+
+/// The words of an identifier in lower case: `get_userID2` is `get`, `user`,
+/// `id`, `2`.
+fn name_words(name: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut last = '_';
+    for c in name.chars() {
+        let starts = !last.is_alphanumeric()
+            || (c.is_uppercase() && !last.is_uppercase())
+            || c.is_numeric() != last.is_numeric();
+        if c.is_alphanumeric() {
+            if starts {
+                words.push(String::new());
+            }
+            if let Some(w) = words.last_mut() {
+                w.extend(c.to_lowercase());
+            }
+        }
+        last = c;
+    }
+    words
+}
+
 /// The code lines of `src`, a unit named `name`, with the name replaced by a
 /// placeholder, from the line defining the name on: statements folded in
 /// front of a definition are not its code, and a side that deleted the
@@ -6739,6 +6900,7 @@ mod reflowed; // bead yonk-cw5k9.2
 mod reindent;
 mod renamed_beside; // bead yonk-cw5k9.43
 mod renamed_member;
+mod renamed_override;
 mod renamed_statement;
 mod same_edit; // bead yonk-cw5k9.2
 mod same_statement; // bead yonk-ba6r

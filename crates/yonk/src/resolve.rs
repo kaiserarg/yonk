@@ -126,7 +126,7 @@ use clap::{ArgGroup, Args, ValueEnum};
 use serde_json::{json, Value};
 use yonk_core::checks::{self, FindingKind};
 use yonk_core::packet::{self, EntityConflict, Packet};
-use yonk_core::parse::{parse_entities, parse_entities_many, same_name};
+use yonk_core::parse::{parse_entities, parse_entities_many, same_name, shown_name};
 use yonk_core::{Entity, EntityKind, Language};
 
 use crate::absorbed::{later_conflicts, later_side, Guard, Kept, SideText};
@@ -234,7 +234,7 @@ fn plan(
             "none".to_owned()
         } else {
             ids.iter()
-                .map(|(id, n)| format!("{n} ({id})"))
+                .map(|(id, n)| format!("{} ({id})", shown_name(rel, n)))
                 .collect::<Vec<_>>()
                 .join(", ")
         }

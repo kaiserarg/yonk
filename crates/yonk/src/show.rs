@@ -22,7 +22,7 @@ use clap::Args;
 use serde_json::json;
 use yonk_core::checks::identifier_offsets;
 pub(crate) use yonk_core::parse::last_part;
-use yonk_core::parse::member_key;
+use yonk_core::parse::member_keys;
 use yonk_core::{EntityKind, Language};
 
 use crate::outline::{self, Item, Outline};
@@ -198,22 +198,23 @@ pub(crate) enum Lookup<'a> {
 /// `f` never silently means the first of an overload set (bead yonk-0qlup);
 /// `C.f`, a full name, still does. A number in the query is never dropped.
 /// When nothing matches, a TS/JS member still answers to the other spellings
-/// of its name: `C."k"`, `['k']` and `'k'` find `C.k` ([`member_key`]).
+/// of its name: `C."k"`, `['k']` and `'k'` find `C.k` ([`member_keys`]).
 pub(crate) fn lookup<'a>(lang: Option<Language>, all: &[&'a Item], name: &str) -> Lookup<'a> {
     let found = lookup_key(all, name);
     if !matches!(found, Lookup::Missing) {
         return found;
     }
-    let Some(key) = lang.and_then(|l| member_key(l, name)) else {
-        return Lookup::Missing;
-    };
+    let keys = lang.map_or_else(Vec::new, |l| member_keys(l, name));
     // Only a member's name can be in quotes, not a function's.
     let members: Vec<&Item> = all
         .iter()
         .copied()
         .filter(|i| i.kind == EntityKind::Method)
         .collect();
-    lookup_key(&members, &key)
+    let mut found = keys.iter().map(|key| lookup_key(&members, key));
+    found
+        .find(|f| !matches!(f, Lookup::Missing))
+        .unwrap_or(Lookup::Missing)
 }
 
 fn lookup_key<'a>(all: &[&'a Item], name: &str) -> Lookup<'a> {

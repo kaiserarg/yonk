@@ -106,16 +106,6 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        ticket: "bug-yonk-merge-package-json-clean-when",
-        law: 4,
-        matches: |c, _| c.ext() == "json" && touching(c).is_some(),
-        example: Example {
-            path: "package.json",
-            base: "{\n  \"dependencies\": {\n    \"type\": \"2\",\n    \"utils\": \"1\",\n    \"vary\": \"1\"\n  },\n  \"devDependencies\": {\n    \"after\": \"0\",\n    \"connect\": \"3\",\n    \"cookie\": \"1\",\n    \"zed\": \"5\"\n  }\n}\n",
-            changes: &[(true, 4, 6, ""), (false, 2, 6, "")],
-        },
-    },
-    Known {
         ticket: "bug-yonk-merge-both-sides-delete",
         law: 4,
         matches: |c, _| !is_keyed(c) && touching(c) == Some(false),

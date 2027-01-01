@@ -145,6 +145,59 @@ fn a_lockfile_package_that_both_sides_rename_or_delete_is_a_conflict() {
     merges("Cargo.lock", LOCK, &other, &deleted, &other);
 }
 
+/// A lockfile of three packages. The second one has an array, whose end stands
+/// alone when the lines above it are deleted.
+fn lock_with_dependencies(checksums: bool) -> String {
+    let package = |name: &str, hash: &str, deps: &str| {
+        let sum = format!("source = \"registry+x\"\nchecksum = \"{}\"\n", hash.repeat(64));
+        let sum = if checksums { sum.as_str() } else { "" };
+        format!("\n[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\n{sum}{deps}")
+    };
+    [
+        "version = 4\n".to_string(),
+        package("a", "1", ""),
+        package("m", "2", "dependencies = [\n \"a\",\n \"z\",\n]\n"),
+        package("z", "3", ""),
+    ]
+    .concat()
+}
+
+#[test]
+fn a_lockfile_package_renamed_and_edited_is_a_conflict_when_any_of_it_is_deleted() {
+    let mut wrong = Vec::new();
+    for checksums in [true, false] {
+        for first in [true, false] {
+            let mut base = lock_with_dependencies(checksums);
+            if first {
+                // The package is the first one: what is left of it stands
+                // above every `[[package]]` line.
+                let a = base.find("\n[[package]]\nname = \"a\"").unwrap();
+                let m = base.find("\n[[package]]\nname = \"m\"").unwrap();
+                base.replace_range(a..m, "");
+            }
+            let ours = base
+                .replace("name = \"m\"", "name = \"n\"")
+                .replace(" \"z\",\n", "");
+            let lines: Vec<&str> = base.split_inclusive('\n').collect();
+            let name = lines.iter().position(|l| *l == "name = \"m\"\n").unwrap();
+            let end = lines.iter().position(|l| *l == "]\n").unwrap() + 1;
+            for path in ["Cargo.lock", "uv.lock", "poetry.lock"] {
+                for from in 0..end {
+                    for to in from.max(name) + 1..=lines.len() {
+                        let theirs = [&lines[..from], &lines[to..]].concat().concat();
+                        for (a, b) in [(&ours, &theirs), (&theirs, &ours)] {
+                            if let Some(m) = merge(path, &base, a, b) {
+                                wrong.push(format!("{path} {checksums} {first}: {from}..{to} of {name}..{end}\n{m}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} clean: {}", wrong.len(), wrong.join("\n---\n"));
+}
+
 #[test]
 fn tables_that_only_one_side_changes_still_merge() {
     let base = "[a]\nx = 1\n[b]\ny = 2\n[c]\nz = 3\n";
@@ -180,6 +233,65 @@ fn tables_that_only_one_side_changes_still_merge() {
         &format!("top = 1\n{base}"),
         &format!("top = 1\n[n]\nw = 2\n{base}"),
     );
+}
+
+#[test]
+fn what_is_left_of_a_lockfile_package_is_a_conflict_when_the_other_side_deletes_it() {
+    for checksums in [true, false] {
+        let base = lock_with_dependencies(checksums);
+        let start = base.find("[[package]]\nname = \"m\"").unwrap();
+        let end = base.find("[[package]]\nname = \"z\"").unwrap();
+        let deleted = [&base[..start], &base[end..]].concat();
+        // From its first line to every other one.
+        let inside: Vec<&str> = base[start..end].trim_end().split_inclusive('\n').collect();
+        for n in 1..inside.len() {
+            let cut = start + inside[..n].concat().len();
+            let left = [&base[..start], &base[cut..]].concat();
+            conflicts("Cargo.lock", &base, &deleted, &left);
+        }
+    }
+}
+
+#[test]
+fn a_dependency_like_one_of_the_deleted_package_below_still_merges() {
+    let base = lock_with_dependencies(true);
+    let start = base.find("[[package]]\nname = \"m\"").unwrap();
+    let end = base.find("[[package]]\nname = \"z\"").unwrap();
+    let added = "\n[[package]]\nname = \"zz\"\nversion = \"1.0.0\"\n";
+    // Package `a` depends on nothing, or on another version, and then on the
+    // same as `m`, which is gone.
+    let hash = format!("checksum = \"{}\"\n", "1".repeat(64));
+    for (was, is) in [
+        ("", "dependencies = [\n \"a\",\n \"z\",\n]\n"),
+        (
+            "dependencies = [\n \"z 0.9.0\",\n]\n",
+            "dependencies = [\n \"z\",\n]\n",
+        ),
+    ] {
+        let with = |deps: &str, text: &str| text.replace(&hash, &format!("{hash}{deps}"));
+        let theirs = [&base[..start], &base[end..]].concat();
+        merges(
+            "Cargo.lock",
+            &with(was, &base),
+            &with(was, &format!("{base}{added}")),
+            &with(is, &theirs),
+            &with(is, &format!("{theirs}{added}")),
+        );
+    }
+}
+
+#[test]
+fn lockfile_packages_that_only_look_alike_still_merge() {
+    // Both sides delete `m`, and one adds a package of the same version with
+    // the same dependencies, but another hash.
+    let base = lock_with_dependencies(true);
+    let start = base.find("[[package]]\nname = \"m\"").unwrap();
+    let end = base.find("[[package]]\nname = \"z\"").unwrap();
+    let deleted = [&base[..start], &base[end..]].concat();
+    let other = base
+        .replace("name = \"m\"", "name = \"n\"")
+        .replace(&"2".repeat(64), &"4".repeat(64));
+    merges("Cargo.lock", &base, &other, &deleted, &other);
 }
 
 /// Each key line with the header above it.

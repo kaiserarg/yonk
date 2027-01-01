@@ -2,8 +2,8 @@
 //! the three grammars agree on every node kind it looks at.
 
 use super::{
-    block_scope, canonical_name, field_text, in_block, leading_start, named_children, owns_lines,
-    push_class, push_class_nested, push_statement, statement_key, text, Item, LanguagePack,
+    block_scope, canonical_name, computed_expression, field_text, in_block, leading_start, named_children, owns_lines,
+    push_class, push_class_nested, push_statement, split_member, statement_key, text, Item, LanguagePack,
     BLOCK_SEP, CALLEE_GROUP, MAX_BLOCK_DEPTH, MAX_CLASS_NESTING,
 };
 use crate::merge::known_member_name;
@@ -486,7 +486,8 @@ fn block(body: Node, scope: &str, src: &str, items: &mut Vec<Item>, depth: usize
 /// the type must stay one [`EntityKind::Type`] entity:
 ///
 /// - it has no members, or a member shares a line with another node;
-/// - a member name holds `.`, `/` or `#` (the key separators), unless it is a
+/// - a member name holds `.`, `/` or `#` (the key separators), unless it is
+///   computed from a member expression ([`computed_key`]) or is a
 ///   dotted string ([`dotted_name`]), not alone in the type, and every other
 ///   member is clear ([`is_clear`]);
 /// - an enum member has no initializer: its value is implicit, so members
@@ -514,7 +515,7 @@ fn push_type_members(
     };
     let members = named_children(body);
     // A dotted name splits the type only if every member is clear.
-    if !DottedWhole::active() && dotted_keeps_whole(&members, src) {
+    if KeepWhole::keeps(name) || dotted_keeps_whole(&members, src) {
         return false;
     }
     let mut split = 0;
@@ -525,7 +526,7 @@ fn push_type_members(
         let Some(m_name) = type_member_name(*m, src) else {
             return false;
         };
-        if m_name.is_empty() || m_name.contains(['.', '/', '#']) {
+        if !is_readable(&m_name) {
             return false;
         }
         if !owns_member_lines(src, m.start_byte(), m.end_byte()) {
@@ -545,6 +546,26 @@ fn push_type_members(
         item.end = past(bytes, item.end, b',');
     }
     true
+}
+
+/// Whether a member name can be part of a key: it holds no key separator.
+fn is_readable(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['.', '/', '#'])
+}
+
+/// The key of a computed name that is a plain member expression, from its
+/// [`canonical_name`]: `[A.b]` is `[A%2Eb]`, so that the dot is no key
+/// separator. `None` for any other name (`[a?.b]`, `[1.5]`, `['a.b']`).
+fn computed_key(canonical: &str) -> Option<String> {
+    let path = canonical.strip_prefix('[')?.strip_suffix(']')?;
+    // `\u0061` is another spelling of `a`: no backslash.
+    let is_name = |part: &str| {
+        !part.starts_with(|c: char| c.is_numeric())
+            && !part.is_empty()
+            && (part.chars()).all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+    };
+    (path.contains('.') && path.split('.').all(is_name))
+        .then(|| format!("[{}]", path.replace('.', "%2E")))
 }
 
 /// The key of the name in `member`'s field `field`: one for all spellings of
@@ -592,14 +613,22 @@ fn name_key(member: Node, field: &str, src: &str) -> Option<String> {
 /// `[A['b']]`, whose key is `[A.b]`, is written without a dot, so it still
 /// splits its type: with the dot, a key separator, written `%2E`.
 fn type_member_name(member: Node, src: &str) -> Option<String> {
-    let undotted = |key: String| match field_text(member, "name", src) {
-        Some(written) if !written.contains('.') => key.replace('.', "%2E"),
-        _ => key,
+    let undotted = |key: String| {
+        let (accessor, name) = split_accessor(&key);
+        if let Some(name) = computed_key(name) {
+            return format!("{accessor}{name}");
+        }
+        match field_text(member, "name", src) {
+            Some(written) if !written.contains('.') => {
+                format!("{accessor}{}", bare_dotted(name.replace('.', "%2E")))
+            }
+            _ => key,
+        }
     };
     match member.kind() {
-        "property_signature" => dotted_name(member, src)
-            .filter(|_| !DottedWhole::active())
-            .or_else(|| name_key(member, "name", src).map(undotted)),
+        "property_signature" => {
+            dotted_name(member, src).or_else(|| name_key(member, "name", src).map(undotted))
+        }
         "method_signature" => member_name(member, src).map(undotted),
         "call_signature" => Some("()".to_string()),
         "construct_signature" => Some("new()".to_string()),
@@ -618,6 +647,22 @@ fn type_member_name(member: Node, src: &str) -> Option<String> {
     }
 }
 
+/// `get x` as `get ` and `x`; any other key has no accessor.
+fn split_accessor(key: &str) -> (&str, &str) {
+    let at = ["get ", "set "].iter().find(|a| key.starts_with(**a));
+    key.split_at(at.map_or(0, |a| a.len()))
+}
+
+/// The name key `key`, its dots written `%2E`, without the quotes that
+/// [`dotted_name`] leaves out too: `'a%2Eb'` is `a%2Eb`.
+pub(super) fn bare_dotted(key: String) -> String {
+    let inner = key.strip_prefix('\'').and_then(|k| k.strip_suffix('\''));
+    match inner {
+        Some(i) if i.contains("%2E") && is_plain(&i.replace("%2E", ".")) => i.to_string(),
+        _ => key,
+    }
+}
+
 /// The characters of a plain property name in a type with a dotted one.
 fn is_plain(name: &str) -> bool {
     !name.is_empty()
@@ -627,7 +672,7 @@ fn is_plain(name: &str) -> bool {
 }
 
 /// The key of a property named by a plain dotted string (`'a.b'`, `"a.b"` or
-/// `['a.b']`): one for all three spellings, with each dot, a key separator,
+/// `['a.b']`): one for all its spellings, with each dot, a key separator,
 /// written `%2E`. `None` for any other member.
 fn dotted_name(member: Node, src: &str) -> Option<String> {
     if member.kind() != "property_signature" {
@@ -635,7 +680,7 @@ fn dotted_name(member: Node, src: &str) -> Option<String> {
     }
     let mut name = member.child_by_field_name("name")?;
     if name.kind() == "computed_property_name" {
-        name = name.named_child(0)?;
+        name = computed_expression(name)?;
     }
     if name.kind() != "string" {
         return None;
@@ -669,26 +714,34 @@ fn is_clear(member: Node, src: &str) -> bool {
 }
 
 thread_local! {
-    static KEEP_DOTTED_WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static KEEP_WHOLE: std::cell::RefCell<Option<HashSet<String>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// While one lives, parses on its thread keep every type with a dotted member
-/// name whole ([`dotted_must_stay_whole`]).
-pub(crate) struct DottedWhole(bool);
+/// While one lives, parses on its thread keep every type it names whole
+/// ([`types_kept_whole`]).
+pub(crate) struct KeepWhole(Option<HashSet<String>>);
 
-impl DottedWhole {
-    pub(crate) fn new() -> Self {
-        DottedWhole(KEEP_DOTTED_WHOLE.with(|k| k.replace(true)))
+impl KeepWhole {
+    pub(crate) fn new(names: HashSet<String>) -> Self {
+        KeepWhole(KEEP_WHOLE.with(|k| k.replace(Some(names))))
     }
 
     pub(crate) fn active() -> bool {
-        KEEP_DOTTED_WHOLE.with(std::cell::Cell::get)
+        KEEP_WHOLE.with(|k| k.borrow().is_some())
+    }
+
+    fn keeps(name: &str) -> bool {
+        KEEP_WHOLE.with(|k| {
+            let names = k.borrow();
+            names.as_ref().is_some_and(|names| names.contains(name))
+        })
     }
 }
 
-impl Drop for DottedWhole {
+impl Drop for KeepWhole {
     fn drop(&mut self) {
-        KEEP_DOTTED_WHOLE.with(|k| k.set(self.0));
+        KEEP_WHOLE.with(|k| *k.borrow_mut() = self.0.take());
     }
 }
 
@@ -706,7 +759,15 @@ struct Declared {
     count: usize,
     dotted: bool,
     unclear: bool,
+    /// A member keeps the type whole ([`push_type_members`]): its name can't be
+    /// part of a key, or it shares a line in a type of several lines. A type
+    /// on one line is only laid out in another way.
+    indivisible: bool,
     keys: HashSet<String>,
+    /// The members that are not clear ([`is_clear`]).
+    unclear_keys: HashSet<String>,
+    /// The key and the text of each member, in order.
+    members: Vec<(String, String)>,
 }
 
 fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
@@ -729,16 +790,143 @@ fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
         entry.count += 1;
         let mut members = body.map(named_children).unwrap_or_default();
         members.retain(|m| m.kind() != "comment");
-        entry.unclear |= members.is_empty() || dotted_keeps_whole(&members, src);
+        let kept = dotted_keeps_whole(&members, src);
+        let lines = text(node, src).contains('\n');
+        entry.unclear |= members.is_empty() || kept;
+        entry.indivisible |= kept;
         for m in members {
             let dotted = dotted_name(m, src);
             entry.dotted |= dotted.is_some();
-            entry.unclear |= !is_clear(m, src);
-            let key = dotted.or_else(|| field_text(m, "name", src).map(str::to_string));
+            let key = type_member_name(m, src);
+            entry.indivisible |= !key.as_deref().is_some_and(is_readable)
+                || (lines && !owns_member_lines(src, m.start_byte(), m.end_byte()));
+            let written = text(m, src).to_string();
+            // One key, whether or not the dot is written: `[f().b]`, `[f()['b']]`.
+            let key = key.map_or_else(|| written.clone(), |k| {
+                let (accessor, name) = split_accessor(&k);
+                format!("{accessor}{}", bare_dotted(name.replace('.', "%2E")))
+            });
+            if !is_clear(m, src) {
+                entry.unclear = true;
+                entry.unclear_keys.insert(key.clone());
+            }
+            entry.members.push((key, written));
+            let key = dotted.or_else(|| name_key(m, "name", src));
             entry.keys.extend(key);
         }
     }
     out
+}
+
+/// The names of the types in `versions` (base, ours, theirs) that must stay
+/// whole in all of them, so that each is one unit everywhere: a type split in
+/// one version and whole in another pairs with nothing, and what a side added
+/// to it then lands outside its braces. `entities` are those of `versions`.
+///
+/// - A type that a member keeps whole in one version
+///   ([`Declared::indivisible`]) and that another version declares too.
+/// - Every type with a dotted member name, if they must
+///   ([`dotted_must_stay_whole`]).
+pub(crate) fn types_kept_whole(
+    versions: [(Node, &str); 3],
+    entities: [&[Entity]; 3],
+) -> HashSet<String> {
+    let dotted = entities
+        .iter()
+        .any(|v| v.iter().any(|e| e.name.contains("%2E")));
+    if !dotted && !kind_changed(&entities) {
+        return HashSet::new();
+    }
+    let all = versions.map(|(root, src)| declared(root, src));
+    let mut out: HashSet<String> = HashSet::new();
+    if dotted && dotted_must_stay_whole(&all) {
+        let dotted = all.iter().flatten().filter(|(_, d)| d.dotted);
+        out.extend(dotted.map(|(name, _)| name.clone()));
+    }
+    for (name, _) in all.iter().flatten().filter(|(_, d)| d.indivisible) {
+        if all.iter().filter(|v| v.contains_key(name)).count() > 1 {
+            out.insert(name.clone());
+        }
+    }
+    out
+}
+
+/// The types with a member that can keep them whole
+/// ([`Declared::indivisible`], or a dotted name) in which the two sides change one member in ways
+/// that git's line merge of the whole type can miss, so they must conflict:
+/// see [`rival_edits`] and [`rival_dotted_adds`].
+pub(crate) fn rival_types(versions: [(Node, &str); 3]) -> HashSet<String> {
+    let [base, ours, theirs] = versions.map(|(root, src)| declared(root, src));
+    let mut out = HashSet::new();
+    for (name, b) in base {
+        let (Some(o), Some(t)) = (ours.get(&name), theirs.get(&name)) else {
+            continue;
+        };
+        // A dotted name can keep the type whole ([`dotted_must_stay_whole`])
+        // though no version is indivisible alone.
+        if [&b, o, t].iter().any(|d| d.indivisible || d.dotted)
+            && (rival_edits(&b, o, t)
+                || rival_edits(&b, t, o)
+                || rival_dotted_adds(&b, o, t)
+                || rival_dotted_adds(&b, t, o))
+        {
+            out.insert(name);
+        }
+    }
+    out
+}
+
+/// Whether `one` and `other` both add a member with one key, not the same text
+/// at the same place, or `one` deletes or edits a member that `other` moves or
+/// changes in another way, or they move one member to different places.
+fn rival_edits(base: &Declared, one: &Declared, other: &Declared) -> bool {
+    // Per key: its texts, the key before its first one, and where that is.
+    type Member<'a> = (Vec<&'a str>, Option<&'a str>, usize);
+    fn index(d: &Declared) -> HashMap<&str, Member<'_>> {
+        let mut out: HashMap<&str, Member> = HashMap::new();
+        for (i, (key, text)) in d.members.iter().enumerate() {
+            let before = i.checked_sub(1).map(|p| d.members[p].0.as_str());
+            out.entry(key).or_insert((Vec::new(), before, i)).0.push(text);
+        }
+        out
+    }
+    let [b, o, t] = [base, one, other].map(index);
+    // Whether `key` stands on another side of a member in `x` than in `y`.
+    fn moved(x: &HashMap<&str, Member>, y: &HashMap<&str, Member>, key: &str) -> bool {
+        let (Some(was), Some(is)) = (x.get(key), y.get(key)) else {
+            return false;
+        };
+        x.iter().any(|(k, from)| {
+            let to = y.get(k);
+            *k != key && to.is_some_and(|to| (from.2 < was.2) != (to.2 < is.2))
+        })
+    }
+    // Moved by both sides, to two places: a line merge can keep both copies.
+    let moved_apart = |key: &str| moved(&b, &o, key) && moved(&b, &t, key) && moved(&o, &t, key);
+    let added_twice = o.iter().any(|(key, (texts, before, _))| {
+        let same = |t: &Member| t.0 == *texts && t.1 == *before;
+        !b.contains_key(key) && t.get(key).is_some_and(|t| !same(t))
+    });
+    added_twice
+        || (b.iter())
+            .any(|(key, was)| {
+                let (is_o, is_t) = (o.get(key).map(|m| &m.0), t.get(key).map(|m| &m.0));
+                let clash = is_t != Some(&was.0) && is_t != is_o;
+                moved_apart(key) || is_o != Some(&was.0) && (clash || moved(&b, &t, key))
+            })
+}
+
+/// Whether `one` adds a property named by a dotted string and `other` a member
+/// that is not clear ([`is_clear`]): `['a.b']` and `[KEY]` may be one name.
+/// Not if a name keeps the type whole in base or `other` too, or is a member
+/// expression there: git's line merge decides then.
+fn rival_dotted_adds(base: &Declared, one: &Declared, other: &Declared) -> bool {
+    let plain = |k: &String| is_readable(k) && !k.contains("%2E");
+    one.dotted
+        && !base.dotted
+        && !base.indivisible
+        && base.unclear_keys.iter().all(plain)
+        && (other.unclear_keys.iter()).any(|k| plain(k) && !base.unclear_keys.contains(k))
 }
 
 /// Whether the types with a dotted member name in `versions` (base, ours,
@@ -749,9 +937,8 @@ fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
 /// - a version lacks the type (renamed, or new) or declares it twice;
 /// - a version has a member that is not clear ([`is_clear`]);
 /// - both sides removed one member of base: rival renames.
-pub(crate) fn dotted_must_stay_whole(versions: [(Node, &str); 3]) -> bool {
-    let [base, ours, theirs] = versions.map(|(root, src)| declared(root, src));
-    let all = [&base, &ours, &theirs];
+fn dotted_must_stay_whole(all: &[HashMap<String, Declared>; 3]) -> bool {
+    let [base, ours, theirs] = all;
     all.iter()
         .flat_map(|v| v.iter())
         .filter(|(_, d)| d.dotted)
@@ -949,7 +1136,8 @@ fn test_call_label(text: &str) -> Option<&'static str> {
 /// the whole name unescapes. `None` for any other entity or a name with
 /// nothing escaped.
 fn display_name(label: &str, name: &str) -> Option<String> {
-    // A dotted member of a type ([`dotted_name`], [`type_member_name`]).
+    // A member with a dot in its name ([`dotted_name`], [`computed_key`],
+    // [`type_member_name`]).
     if matches!(label, "field" | "member" | "method") && name.contains("%2E") {
         return Some(name.replace("%2E", "."));
     }
@@ -1296,7 +1484,7 @@ fn rival_adds(versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
                 continue;
             }
             let member = e.kind == EntityKind::Method
-                && e.name.rsplit_once('.').is_some_and(|(parent, _)| {
+                && split_member(&e.name).is_some_and(|(parent, _)| {
                     parent == suite || out[start..].iter().any(|n| n == parent)
                 });
             if !member {
@@ -1549,7 +1737,7 @@ declare enum E {
             ("interface A {\n  // nothing yet\n}\n", "A"),
             // Names holding a key separator.
             ("interface A {\n  'a.b': string;\n}\n", "A"),
-            ("interface A {\n  [Symbol.iterator](): void;\n}\n", "A"),
+            ("interface A {\n  [a?.b]: string;\n}\n", "A"),
             // Implicit enum values, even one.
             ("enum A {\n  X,\n  Y,\n}\n", "A"),
             ("enum A {\n  X = 1,\n  Y,\n}\n", "A"),

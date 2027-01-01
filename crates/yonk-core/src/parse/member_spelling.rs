@@ -3,7 +3,7 @@
 //! of that name: `C."k"`, `C['k']` and `C.'k'` all mean `C.k`,
 //! `C."a-b"` means `C.'a-b'`, and `C.[ KEY ]` means `C.[KEY]`.
 
-use super::parse_entities;
+use super::{ecma::bare_dotted, parse_entities};
 use crate::{EntityKind, Language};
 use std::borrow::Cow;
 use std::path::Path;
@@ -64,6 +64,101 @@ pub fn member_key(lang: Language, name: &str) -> Option<String> {
         }
     }
     (out != name).then_some(out)
+}
+
+/// The keys that `name`, no key itself, may stand for: [`member_key`], and
+/// what an interface, an object type or an enum calls that member. There the
+/// dots of a name are written `%2E`: `T.[A.b]` is `T.[A%2Eb]`, and `T.'x.y'`
+/// is `T.x%2Ey`.
+pub fn member_keys(lang: Language, name: &str) -> Vec<String> {
+    if !is_ecma(lang) {
+        return Vec::new();
+    }
+    let key = member_key(lang, name);
+    let dotted = dotted_key(key.as_deref().unwrap_or(name));
+    key.into_iter().chain(dotted).collect()
+}
+
+/// `key` with the dots in its last part's own name written `%2E`.
+fn dotted_key(key: &str) -> Option<String> {
+    let last = split_member(key).map_or(key, |(_, last)| last);
+    let (last, number) = last.split_at(without_number(last).len());
+    let bare = without_accessor(last);
+    if !bare.contains('.') || !is_enclosed(bare) {
+        return None;
+    }
+    let head = &key[..key.len() - number.len() - bare.len()];
+    Some(format!(
+        "{head}{}{number}",
+        bare_dotted(bare.replace('.', "%2E"))
+    ))
+}
+
+/// The key `key` of an interface's, object type's or enum's member as it is
+/// shown: with the dots of its name for `%2E`. `None` for any other key, a
+/// test's (`describe('%2Esend()')`) too.
+pub fn shown_member(lang: Language, key: &str) -> Option<String> {
+    if !key.contains("%2E") || !is_ecma(lang) {
+        return None;
+    }
+    let (owner, last) = split_member(key)?;
+    let bare = without_accessor(last);
+    if !last.contains("%2E") || (bare.contains('(') && !bare.starts_with(['[', '\''])) {
+        return None;
+    }
+    Some(format!("{owner}.{}", last.replace("%2E", ".")))
+}
+
+/// The entity name `key` of the file `path` as it is shown: [`shown_member`],
+/// or as it is.
+pub fn shown_name<'a>(path: &str, key: &'a str) -> Cow<'a, str> {
+    if !key.contains("%2E") {
+        return Cow::Borrowed(key);
+    }
+    Language::from_path(Path::new(path))
+        .and_then(|lang| shown_member(lang, key))
+        .map_or(Cow::Borrowed(key), Cow::Owned)
+}
+
+/// The owner and the last part of an entity name: `C` and `inc` of `C.inc`.
+/// The dots in a name in quotes or brackets divide nothing: `C.[A.b]` is `C`
+/// and `[A.b]`.
+pub fn split_member(name: &str) -> Option<(&str, &str)> {
+    let whole = without_number(name);
+    if whole.ends_with(['\'', '"', ']']) {
+        for (at, _) in whole.rmatch_indices('.') {
+            if is_enclosed(without_accessor(&whole[at + 1..])) {
+                return Some((&name[..at], &name[at + 1..]));
+            }
+        }
+        if is_enclosed(without_accessor(whole)) {
+            return None;
+        }
+    }
+    name.rsplit_once('.')
+}
+
+/// Whether `part` is one name in quotes or in brackets.
+fn is_enclosed(part: &str) -> bool {
+    match part.chars().next() {
+        Some('[') => computed_len(part) == Some(part.len()),
+        Some(quote @ ('\'' | '"')) => part.len() > 1 && part.ends_with(quote),
+        _ => false,
+    }
+}
+
+/// `name` without the `#n` that numbers a repeated key.
+fn without_number(name: &str) -> &str {
+    match name.rsplit_once('#') {
+        Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => name,
+    }
+}
+
+fn without_accessor(part: &str) -> &str {
+    let accessor = ["get ", "set ", "field "].iter();
+    let mut found = accessor.filter_map(|a| part.strip_prefix(a));
+    found.next().unwrap_or(part)
 }
 
 /// The byte length of the string, number or `[...]` around one that `s` starts
@@ -165,13 +260,23 @@ pub(crate) fn written_key(written: &str) -> Option<String> {
 /// Whether the entity name `asked` means the entity keyed `key`, in a file
 /// named `path`: the key itself, or another spelling of it.
 pub fn names_key(path: &str, key: &str, asked: &str) -> bool {
-    key == asked || canonical(path, asked) == key
+    if key == asked || canonical(path, asked) == key {
+        return true;
+    }
+    let Some(lang) = Language::from_path(Path::new(path)).filter(|_| key.contains("%2E")) else {
+        return false;
+    };
+    shown_member(lang, key).as_deref() == Some(asked)
+        || member_keys(lang, asked).iter().any(|k| k == key)
 }
 
 /// Whether two entity names of the file `path`, neither surely a key, mean one
 /// entity.
 pub fn same_name(path: &str, a: &str, b: &str) -> bool {
-    a == b || canonical(path, a) == canonical(path, b)
+    a == b
+        || canonical(path, a) == canonical(path, b)
+        || names_key(path, a, b)
+        || names_key(path, b, a)
 }
 
 /// `name` as its key ([`member_key`]), or as it is.
@@ -301,6 +406,67 @@ mod tests {
         ] {
             assert_eq!(member_key(Language::JavaScript, name), None, "{name}");
         }
+    }
+
+    #[test]
+    fn owners() {
+        for (name, want) in [
+            ("C.m", Some(("C", "m"))),
+            ("A.B.m#2", Some(("A.B", "m#2"))),
+            ("C.[A.b]", Some(("C", "[A.b]"))),
+            ("C.[A.b]#2", Some(("C", "[A.b]#2"))),
+            ("A.B.get [A.b.c]", Some(("A.B", "get [A.b.c]"))),
+            ("C.[f(a, '].')]", Some(("C", "[f(a, '].')]"))),
+            ("C.[a?.[b]]", Some(("C", "[a?.[b]]"))),
+            ("N.[KEY].k", Some(("N.[KEY]", "k"))),
+            ("C.'x.y'", Some(("C", "'x.y'"))),
+            ("C.'it's.x'", Some(("C", "'it's.x'"))),
+            ("C.'x.'", Some(("C", "'x.'"))),
+            ("N.'a.b'.'c.d'", Some(("N.'a.b'", "'c.d'"))),
+            ("[A.b]", None),
+            ("'x.y'", None),
+            ("f", None),
+            // No member's name: at the last dot, as ever.
+            ("x = 'a.b'", Some(("x = 'a", "b'"))),
+            ("impl A for [b.c]", Some(("impl A for [b", "c]"))),
+        ] {
+            assert_eq!(split_member(name), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn dotted_names_of_a_type() {
+        let path = "a.ts";
+        for (key, shown, asked) in [
+            (
+                "T.[A%2Eb]",
+                "T.[A.b]",
+                &["T.[ A.b ]", "T.[(A.b)]", "T.[A['b']]"][..],
+            ),
+            ("T.get [A%2Eb]", "T.get [A.b]", &["T.get [ A.b ]"]),
+            ("T.[A%2Eb]#2", "T.[A.b]#2", &["T.[(A.b)]#2"]),
+            (
+                "T.x%2Ey",
+                "T.x.y",
+                &["T.'x.y'", "T.\"x.y\"", "T['x.y']", "T.['x.y']"],
+            ),
+        ] {
+            let lang = Language::TypeScript;
+            assert_eq!(shown_member(lang, key).as_deref(), Some(shown), "{key}");
+            for asked in asked.iter().chain([&key, &shown]) {
+                assert!(names_key(path, key, asked), "{key} {asked}");
+                assert!(same_name(path, asked, key), "{key} {asked}");
+                assert!(!names_key(path, "T.[A%2Ec]", asked), "{asked}");
+            }
+        }
+        for key in [
+            "C.[A.b]",
+            "describe('%2Esend()')",
+            "describe('a').it('%2Eb')",
+        ] {
+            assert_eq!(shown_member(Language::TypeScript, key), None, "{key}");
+        }
+        assert_eq!(shown_member(Language::Python, "T.x%2Ey"), None);
     }
 
     #[test]

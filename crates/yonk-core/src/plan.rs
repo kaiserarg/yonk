@@ -25,7 +25,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::parse::{last_part, member_key, names_key, parse_entities};
+use crate::parse::{last_part, member_keys, names_key, parse_entities};
 use crate::{EntityKind, Language};
 
 /// Version of the JSON plan (`yonk plan --json`).
@@ -293,11 +293,11 @@ impl EntityIndex {
     /// also answers to the other spellings of its name (`C['k']` for `C.k`).
     fn lookup(&self, symbol: &str) -> impl Iterator<Item = &EntityRef> {
         let named = |name: &str| self.by_name.get(name).into_iter().flatten();
-        let key = match self.by_name.contains_key(symbol) {
-            true => None,
-            false => member_key(Language::TypeScript, symbol),
+        let keys = match self.by_name.contains_key(symbol) {
+            true => Vec::new(),
+            false => member_keys(Language::TypeScript, symbol),
         };
-        let spelled = key.into_iter().flat_map(move |key| {
+        let spelled = keys.into_iter().flat_map(move |key| {
             named(&key).filter(move |&&i| {
                 let e = &self.entities[i];
                 last_segment(&e.name) != e.name && names_key(&e.path, &key, symbol)

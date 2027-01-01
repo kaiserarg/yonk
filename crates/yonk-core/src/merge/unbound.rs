@@ -26,7 +26,7 @@ use super::mentions;
 use crate::checks::privates_ecma::{has_privates, Privates};
 use crate::checks::{check_parsed, check_parsed_strict, FindingKind, MergeSide};
 use crate::matching::{Change, EntityChange, Side, Sources};
-use crate::parse::Parsed;
+use crate::parse::{split_member, Parsed};
 use crate::{Entity, EntityKind, Language};
 use std::collections::HashSet;
 use tree_sitter::Node;
@@ -627,7 +627,7 @@ impl Oo {
 /// (`K.n`, `K.get n`, `a::K<T>.n`, `Outer.K.n#2`) defines. `None` for one of
 /// a trait impl, whose methods the trait names.
 fn member(entity: &str) -> Option<(&str, &str)> {
-    let (owner, name) = super::family(entity).rsplit_once('.')?;
+    let (owner, name) = split_member(super::family(entity))?;
     if owner.contains(" for ") {
         return None;
     }

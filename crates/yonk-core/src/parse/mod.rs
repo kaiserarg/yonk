@@ -83,11 +83,12 @@ use crate::{Entity, EntityKind, Language};
 pub(crate) use computed_name::{
     bare, canonical_name, computed_expression, expression_key, known_name, literal_key, unescape,
 };
-pub(crate) use ecma::{dotted_must_stay_whole, DottedWhole};
+pub(crate) use ecma::{rival_types, types_kept_whole, KeepWhole};
 pub(crate) use import_type::is_import;
 pub(crate) use member_spelling::written_key;
 pub use member_spelling::{
-    canonical, is_ecma, last_part, member_key, member_patterns, names_key, same_name,
+    canonical, is_ecma, last_part, member_key, member_keys, member_patterns, names_key, same_name,
+    shown_member, shown_name, split_member,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};

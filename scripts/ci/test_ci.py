@@ -128,6 +128,21 @@ class Land(unittest.TestCase):
             self.landing(mine).look()
         self.assertEqual(end.exception.code, land_check.AGAIN)
 
+    def test_of_those_that_start_together_the_oldest_goes_on(self):
+        land_check.git("switch", "-q", "-c", "peer")
+        peer = self.commit("a", "peer")
+        self.push("land/peer")
+        land_check.git("switch", "-q", "-c", "mine", self.base)
+        mine = self.commit("a", "mine")
+        running = ("in_progress", None, [("passed", None)]), ("in_progress", None, [("passed", "success")])
+        for other, steps_back in ((6, True), (8, False)):
+            with self.subTest(other):
+                run = {"id": other, "head_branch": f"land/peer-{peer[:8]}", "head_sha": peer, "status": "in_progress", "conclusion": None}
+                landing = self.landing(mine, *running, runs=[run])
+                self.assertEqual(landing.check(), land_check.STEP_BACK if steps_back else None)
+                self.assertEqual(("POST", "repos/o/r/actions/runs/7/cancel") in self.api.asked, steps_back)
+                self.assertEqual(landing.branch, f"land/task-{mine[:8]}" + "r" * steps_back)
+
     def test_it_waits_for_a_peer_with_a_file_in_common(self):
         land_check.git("switch", "-q", "-c", "peer")
         peer = self.commit("a", "peer")

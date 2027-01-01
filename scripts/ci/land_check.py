@@ -34,6 +34,7 @@ WAIT_MIN = 15     # for a peer: a little more than one check, so a stuck one hol
 LANDING_S = 180   # from a passed check to the push
 RUN_MIN = 40      # waiting for free machines included
 POLL_S = 15
+STEP_BACK = "step back"
 
 
 def git(*args: str) -> str:
@@ -112,12 +113,13 @@ class Landing:
                 "so main must go in before the check. If landing ends here, run the same command again.")
             raise SystemExit(AGAIN)
 
-    def peer(self) -> str | None:
-        """A task with a file in common that is being checked, or has just passed."""
+    def peer(self, before: int | None = None) -> str | None:
+        """A task with a file in common that is being checked, or has just passed. With BEFORE, only
+        one whose run is older than that one."""
         for run in (self.api(f"{self.actions}/workflows/{WORKFLOW}/runs?per_page=40") or {}).get("workflow_runs") or []:
             branch, sha = str(run["head_branch"]), run["head_sha"]
             task = branch.removeprefix("land/").rpartition("-")[0]
-            if not branch.startswith("land/") or task == self.task or not self.counts(run):
+            if not branch.startswith("land/") or task == self.task or not self.counts(run) or (before and run["id"] >= before):
                 continue
             if sha not in self.seen:
                 self.seen[sha] = set()   # also when its commit can't be had: then nobody waits for it
@@ -155,12 +157,13 @@ class Landing:
             self.api(f"{self.actions}/runs/{self.run['id']}/cancel", "POST")
 
     def check(self) -> str | None:
-        """None when everything passed on GitHub, else what didn't."""
+        """None when everything passed on GitHub, else what didn't. STEP_BACK when an older run has a
+        file in common: all that waited for one change start together once it has landed."""
         subprocess.run(["git", "push", "-q", "--force", self.url, f"{self.commit}:refs/heads/{self.branch}"], check=True)
-        began = self.clock()
+        began, settled = self.clock(), False
         while True:
             self.sleep(POLL_S)
-            runs = (self.api(f"{self.actions}/workflows/{WORKFLOW}/runs?head_sha={self.commit}&per_page=1") or {}).get("workflow_runs")
+            runs = (self.api(f"{self.actions}/workflows/{WORKFLOW}/runs?head_sha={self.commit}&branch={self.branch}&per_page=1") or {}).get("workflow_runs")
             self.run = runs[0] if runs else self.run
             if self.run:
                 jobs = (self.api(f"{self.actions}/runs/{self.run['id']}/jobs?per_page=50") or {}).get("jobs") or []
@@ -176,6 +179,14 @@ class Landing:
                 elif self.run["status"] == "completed":
                     return f"GitHub ended the run without an answer ({self.run['conclusion']}). Land again."
             self.look()
+            if self.run and not settled:
+                if first := self.peer(before=self.run["id"]):
+                    say(f"{first} changes the same files and was first, so this one waits")
+                    self.cancel()
+                    self.run = None
+                    self.branch += "r"   # a commit that is pushed to the same branch again starts nothing
+                    return STEP_BACK
+                settled = True
             if self.clock() - began > RUN_MIN * 60:
                 self.cancel()
                 return f"no answer from GitHub in {RUN_MIN} minutes. That is no fault of your work: land again later."
@@ -198,9 +209,11 @@ def main() -> int:
         say("this change passed in full, and main has moved only in other files since, so only clippy")
         return subprocess.run(["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]).returncode
     try:
-        landing.wait()
-        say("the full check, on GitHub")
-        why = landing.check()
+        why = STEP_BACK
+        while why == STEP_BACK:
+            landing.wait()
+            say("the full check, on GitHub")
+            why = landing.check()
     except SystemExit:   # told to stop, or main moved: GitHub must not go on without us
         landing.cancel()
         raise

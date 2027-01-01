@@ -32,6 +32,7 @@
 use super::json::{decode_key, DEPENDENCY_SECTIONS};
 use super::keyed::{self, Body, Entry};
 use super::{Structured, MAX_CLASH_KEY_CHARS};
+use crate::line::{self, DiffAlgorithm};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -165,12 +166,20 @@ fn repeats(text: &str) -> Option<BTreeMap<KeyPlace, usize>> {
 ///
 /// In a `package.json` (`manifest`), a dependency moved from one top-level
 /// dependency section to another is no such case: there the move wins, and
-/// git's line merge says the same.
+/// git's line merge says the same. That holds only when the dependency's own
+/// line moved. Where the lines of a section's header went away or came in
+/// around it (see [`kept_under_another_key`]), git's line merge decides.
 ///
 /// `false` when a version is beyond this module's parser (invalid JSONC, a
 /// key with a backslash escape). Objects inside arrays have no path and are
 /// not looked at.
-pub(super) fn moved_and_deleted(base: &str, ours: &str, theirs: &str, manifest: bool) -> bool {
+pub(super) fn moved_and_deleted(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    manifest: bool,
+    diff_algorithm: DiffAlgorithm,
+) -> bool {
     let (Some(b), Some(o), Some(t)) = (parse(base), parse(ours), parse(theirs)) else {
         return false;
     };
@@ -204,7 +213,82 @@ pub(super) fn moved_and_deleted(base: &str, ours: &str, theirs: &str, manifest: 
             }
         }
     }
-    false
+    kept_under_another_key([base, ours, theirs], [&b, &o, &t], &gone, diff_algorithm)
+}
+
+/// Whether a side left the line of a member where it was but changed the
+/// lines around it, so that the member is now under another object, and the
+/// other side does not have it there. Say theirs deletes the lines from the
+/// end of `dependencies` to the first of `devDependencies`, so the rest of
+/// those are now `dependencies`, and ours deletes two of the rest and the
+/// header too. By key theirs added them to `dependencies`; by line it never
+/// touched them, and ours' deletion would be lost.
+///
+/// Lines are matched by the line diff from base, without their indentation
+/// and last comma, which change with the place.
+fn kept_under_another_key(
+    texts: [&str; 3],
+    roots: [&Obj<'_>; 3],
+    gone: &[Gone<'_, '_>],
+    diff_algorithm: DiffAlgorithm,
+) -> bool {
+    /// Every member with the offset of its key, those of objects included.
+    fn starts<'a>(members: &[Member<'a>], out: &mut Vec<(usize, &'a str)>) {
+        for m in members {
+            out.push((m.start, m.key));
+            if let Some(obj) = &m.obj {
+                starts(&obj.members, out);
+            }
+        }
+    }
+    let mut members = Vec::new();
+    for g in gone.iter().filter(|g| g.by.is_none()) {
+        starts(g.members, &mut members);
+    }
+    if members.is_empty() {
+        return false;
+    }
+    let bare = |text: &str| -> String {
+        text.split('\n')
+            .flat_map(|l| {
+                let l = l.trim();
+                [l.strip_suffix(',').unwrap_or(l), "\n"]
+            })
+            .collect()
+    };
+    let line_starts = texts.map(|text| -> Vec<usize> {
+        std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+            .collect()
+    });
+    let line_of =
+        |version: usize, at: usize| line_starts[version].partition_point(|s| *s <= at) - 1;
+    let bare_base = bare(texts[0]);
+    [(1, 2), (2, 1)].into_iter().any(|(side, other)| {
+        let hunks = line::diff_ranges(&bare_base, &bare(texts[side]), diff_algorithm);
+        // The members whose line `side` kept, by their line there.
+        let kept: HashSet<(usize, &str)> = members
+            .iter()
+            .filter_map(|&(start, key)| {
+                let at = line_of(0, start);
+                let before = hunks[..hunks.partition_point(|(a, _)| a.start <= at)].last();
+                let now = match before {
+                    Some((a, _)) if a.contains(&at) => return None,
+                    Some((a, b)) => at - a.end + b.end,
+                    None => at,
+                };
+                Some((now, key))
+            })
+            .collect();
+        let only_here = |path: &[&str], obj: &Obj<'_>| {
+            obj.members.iter().any(|m| {
+                kept.contains(&(line_of(side, m.start), m.key))
+                    && !at(roots[other], path)
+                        .is_some_and(|x| x.members.iter().any(|n| n.key == m.key))
+            })
+        };
+        !kept.is_empty() && any_object(roots[side], &mut Vec::new(), &only_here)
+    })
 }
 
 /// Members of one object in base that a side no longer has there.

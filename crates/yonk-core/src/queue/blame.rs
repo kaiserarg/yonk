@@ -10,12 +10,13 @@
 use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::Path;
-use std::process::{Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus};
 use std::time::Duration;
 
 use super::engine::{Blamed, Build, Entry};
 use super::error::{Context, Result};
-use super::git::{run_limited, strip_colors, GitBackend, Method, Worktree, LOG_READ};
+use super::git::{kill_group, run_limited, strip_colors, GitBackend, Method, Worktree, LOG_READ};
+use super::slots::Slots;
 
 /// Names the PRs that broke a batch; none if it can't tell. An error counts
 /// as that too.
@@ -92,5 +93,58 @@ impl FailedBatch<'_> {
         // Killed by that stop, or by itself?
         slots.check_stop()?;
         status.context("running a command on a failed batch")
+    }
+    /// How many commands may run at once: no test run is under way meanwhile.
+    pub fn at_once(&self) -> usize {
+        self.backend.slots.limit()
+    }
+
+    /// Start `command`, in a process group of its own, and don't wait for it:
+    /// for up to [`FailedBatch::at_once`] side by side. Unlike
+    /// [`FailedBatch::run`], a time limit is for the caller to keep. An error if
+    /// the queue was told to stop.
+    pub fn start(&self, command: &mut Command) -> Result<Started<'_>> {
+        let slots = &self.backend.slots;
+        slots.check_stop()?;
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(command, 0);
+        let child = command
+            .spawn()
+            .context("starting a command on a failed batch")?;
+        Ok(Started {
+            child,
+            reaped: false,
+            slots,
+        })
+    }
+}
+
+/// A command of [`FailedBatch::start`]. Dropping it kills it, with all it
+/// started, if it still runs.
+pub struct Started<'a> {
+    child: Child,
+    /// Set once the child is waited for: its process id may be reused then.
+    reaped: bool,
+    slots: &'a Slots,
+}
+
+impl Started<'_> {
+    /// How it ended; `None` while it runs. An error if the queue was told to
+    /// stop: drop it then.
+    pub fn ended(&mut self) -> Result<Option<ExitStatus>> {
+        // First: a stop may be what ended it.
+        self.slots.check_stop()?;
+        let status = self.child.try_wait();
+        let status = status.context("waiting for a command on a failed batch")?;
+        self.reaped |= status.is_some();
+        Ok(status)
+    }
+}
+
+impl Drop for Started<'_> {
+    fn drop(&mut self) {
+        if !self.reaped {
+            kill_group(&mut self.child);
+        }
     }
 }

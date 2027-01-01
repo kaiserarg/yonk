@@ -181,10 +181,12 @@ impl CsName {
 }
 
 impl Item {
-    /// The name to print where the key is: a C# key has its dots escaped.
+    /// The name to print where the key is: a C# key and one of a
+    /// TS/JS type's member have their dots escaped.
     pub(crate) fn printed(&self) -> &str {
         match self.cs {
             Some(_) => &self.display,
+            None if matches!(self.label, "field" | "member" | "method") => &self.display,
             None => &self.name,
         }
     }
