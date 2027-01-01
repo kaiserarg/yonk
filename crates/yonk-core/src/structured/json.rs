@@ -20,7 +20,9 @@
 //! the comma a last member gains or loses. Blanks merge like a value: a
 //! change on one side is taken, and different changes on both are a
 //! [`Structured::Conflict`]. An array, or an object written another way, is
-//! one value there (see `parse_loose` and `merge_loose`).
+//! one value there (see `parse_loose` and `merge_loose`). A value both sides
+//! wrote alike but for its blanks is no conflict, and CRLF files merge as LF
+//! ones do (see `merge_layouts`).
 //!
 //! Keys match by their spelling. A key may hold backslash escapes (a jest
 //! `transform` pattern like `"^.+\\.(t|j)s$"`).
@@ -224,8 +226,13 @@ pub fn merge_with(
 /// conflict there. Such a file goes to the JSONC merge first, and keeps that
 /// answer if it has one.
 ///
+/// Where that is not clean, two differences in layout alone stop being one:
+/// files with CRLF line ends merge as if they had LF, and a value that both
+/// sides wrote with other blanks is taken as ours has it (see
+/// `merge_layouts`).
+///
 /// Anything this merge cannot read (comments, as `tsconfig.json` allows;
-/// trailing commas; blank lines, CRLF or two members on a line; a
+/// trailing commas; blank lines or two members on a line; a
 /// duplicate key a side removed, moved or edited, that both sides added
 /// copies to, or that base does not have; in the looser layout, any copy a
 /// side added) is [`Structured::Unsupported`], so the caller runs the line
@@ -242,9 +249,23 @@ pub fn merge_config_with(
     theirs: &str,
     diff_algorithm: crate::line::DiffAlgorithm,
 ) -> Structured {
-    let (Some(b), Some(o), Some(t)) = (parse_doc(base), parse_doc(ours), parse_doc(theirs)) else {
-        return merge_loose(base, ours, theirs);
+    let (Some(b), Some(mut o), Some(t)) = (parse_doc(base), parse_doc(ours), parse_doc(theirs))
+    else {
+        let answer = merge_loose(base, ours, theirs);
+        if matches!(answer, Structured::Clean(_)) {
+            return answer;
+        }
+        return merge_layouts(base, ours, theirs, diff_algorithm).unwrap_or(answer);
     };
+    // Ours on one line, as `{}`, has no indent of its own.
+    if !ours.trim_end().contains('\n') {
+        let other = if theirs.trim_end().contains('\n') {
+            &t
+        } else {
+            &b
+        };
+        o.indent = other.indent;
+    }
     let Some(copies) = config_copies(&b, &o, &t) else {
         return Structured::Unsupported;
     };
@@ -338,6 +359,158 @@ fn merge_loose(base: &str, ours: &str, theirs: &str) -> Structured {
         }
     }
     merged
+}
+
+/// [`merge_config`] for versions outside the strict layout that did not merge
+/// as they are: with LF line ends when theirs are all CRLF, else with every
+/// value both sides wrote alike laid out as ours has it. `None`, so the caller
+/// keeps its answer, when neither applies or the result is not clean.
+fn merge_layouts(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    diff_algorithm: crate::line::DiffAlgorithm,
+) -> Option<Structured> {
+    let merged = |b: &str, o: &str, t: &str| {
+        let answer = match merge_config_with(b, o, t, diff_algorithm) {
+            Structured::Unsupported => super::jsonc::merge(b, o, t),
+            answer => answer,
+        };
+        match answer {
+            Structured::Clean(text) => Some(text),
+            _ => None,
+        }
+    };
+    let roots = parse_any_layout(base, ours, theirs)?;
+    // The caller's own check for this reads the strict layout only.
+    if version_parts_split_in(&roots[0], &roots[1], &roots[2], None) {
+        return None;
+    }
+    let versions = [base, ours, theirs];
+    let text = if versions.iter().any(|v| v.contains('\r')) {
+        // A string can't hold a raw line end, so only blanks change.
+        let crlf = |v: &&str| {
+            let ends = v.matches("\r\n").count();
+            v.matches('\n').count() == ends && v.matches('\r').count() == ends
+        };
+        if !versions.iter().all(crlf) {
+            return None;
+        }
+        let [b, o, t] = versions.map(|v| v.replace("\r\n", "\n"));
+        merged(&b, &o, &t)?.replace('\n', "\r\n")
+    } else {
+        merged(base, ours, &with_layout_of_ours(ours, theirs, &roots)?)?
+    };
+    Some(Structured::Clean(text))
+}
+
+/// The root values of three JSON documents in any layout. `None` when one has
+/// a comment, a trailing comma or a duplicate key.
+fn parse_any_layout<'a>(base: &'a str, ours: &'a str, theirs: &'a str) -> Option<[Value<'a>; 3]> {
+    let parse = |s: &'a str| {
+        let mut p = Parser::new(s);
+        let root = p.value(0)?;
+        p.ws();
+        (p.i == p.b.len() && !p.has_dups).then_some(root)
+    };
+    Some([parse(base)?, parse(ours)?, parse(theirs)?])
+}
+
+/// `theirs` with every member that both sides added, or changed, to the same
+/// value written as ours has it. `None` when that changes nothing. `roots`
+/// are base, ours and theirs (see [`parse_any_layout`]).
+fn with_layout_of_ours<'a>(
+    ours: &'a str,
+    theirs: &'a str,
+    [b, o, t]: &[Value<'a>; 3],
+) -> Option<String> {
+    fn members<'v, 'a>(v: &'v Value<'a>) -> Option<&'v Members<'a>> {
+        match &v.kind {
+            Kind::Object(m) => Some(m),
+            _ => None,
+        }
+    }
+    /// Collects the key of each such member, in ours and in theirs.
+    fn walk<'a>(
+        b: &Members<'a>,
+        o: &Members<'a>,
+        t: &Members<'a>,
+        out: &mut Vec<(&'a str, &'a str)>,
+    ) {
+        let index = |m| -> HashMap<&'a str, (&'a str, &Value<'a>)> {
+            let m: &Members<'a> = m;
+            m.iter().map(|(k, v)| (*k, (*k, v))).collect()
+        };
+        let (bi, oi) = (index(b), index(o));
+        let empty = Vec::new();
+        for (key, tv) in t {
+            let Some(&(ours_key, ov)) = oi.get(key) else {
+                continue;
+            };
+            let bv = bi.get(key).map(|(_, v)| *v);
+            if ov == tv {
+                if bv != Some(ov) {
+                    out.push((ours_key, *key));
+                }
+                continue;
+            }
+            // One side left it alone, or they are not three objects.
+            if bv == Some(ov) || bv == Some(tv) {
+                continue;
+            }
+            let bm = bv.map_or(Some(&empty), members);
+            if let (Some(bm), Some(om), Some(tm)) = (bm, members(ov), members(tv)) {
+                walk(bm, om, tm, out);
+            }
+        }
+    }
+    let mut keys = Vec::new();
+    walk(members(b)?, members(o)?, members(t)?, &mut keys);
+
+    let mut out = String::with_capacity(theirs.len() + 64);
+    let mut done = 0;
+    for (ours_key, key) in keys {
+        let (from, to) = (member_at(ours, ours_key)?, member_at(theirs, key)?);
+        // From the start of the line, if both have one of their own.
+        let (from_start, to_start) = match (from.line, to.line) {
+            (Some(f), Some(t)) => (f, t),
+            _ => (from.key, to.key),
+        };
+        out.push_str(theirs.get(done..to_start)?);
+        out.push_str(ours.get(from_start..from.end)?);
+        done = to.end;
+    }
+    out.push_str(theirs.get(done..)?);
+    (out != theirs).then_some(out)
+}
+
+/// Where a member is in the text of its document.
+struct MemberAt {
+    /// The start of the line after the one the text before it ends on.
+    line: Option<usize>,
+    key: usize,
+    /// The end of its value.
+    end: usize,
+}
+
+/// Where the member with this `key`, a slice of `text`, is.
+fn member_at(text: &str, key: &str) -> Option<MemberAt> {
+    let start = (key.as_ptr() as usize).checked_sub(text.as_ptr() as usize)?;
+    let before = text.get(..start)?.trim_end().len();
+    let line = text[before..start].find('\n').map(|i| before + i + 1);
+    let mut p = Parser::new(text);
+    p.i = start;
+    p.string()?;
+    p.ws();
+    if !p.eat(b':') {
+        return None;
+    }
+    p.value(0)?;
+    Some(MemberAt {
+        line,
+        key: start,
+        end: p.i,
+    })
 }
 
 /// Every key of a `package.json` that both sides changed differently, as
@@ -1431,13 +1604,7 @@ fn parse_doc(text: &str) -> Option<Doc<'_>> {
         Some(b) => (b, "\n"),
         None => (text, ""),
     };
-    let mut p = Parser {
-        s: body,
-        b: body.as_bytes(),
-        i: 0,
-        escaped_keys: false,
-        has_dups: false,
-    };
+    let mut p = Parser::new(body);
     let root = p.value(0)?;
     p.ws();
     if p.i != p.b.len() {
@@ -1473,13 +1640,7 @@ fn parse_loose(text: &str) -> Option<Doc<'_>> {
     {
         return None;
     }
-    let mut p = Parser {
-        s: body,
-        b: body.as_bytes(),
-        i: 0,
-        escaped_keys: false,
-        has_dups: false,
-    };
+    let mut p = Parser::new(body);
     let root = p.loose_object(0)?;
     if p.i != p.b.len() {
         return None;
@@ -1827,6 +1988,16 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
+    fn new(s: &'a str) -> Self {
+        Parser {
+            s,
+            b: s.as_bytes(),
+            i: 0,
+            escaped_keys: false,
+            has_dups: false,
+        }
+    }
+
     fn ws(&mut self) {
         while let Some(c) = self.b.get(self.i) {
             if matches!(c, b' ' | b'\t' | b'\n' | b'\r') {

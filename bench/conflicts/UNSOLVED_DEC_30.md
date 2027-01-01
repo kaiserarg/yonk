@@ -54,6 +54,7 @@ Each holds only what its files need. Acceptance for each: replay the listed file
 ### A1: keep removals and additions of different entries that sit together
 
 - **Files:** the 5 under [A1](#files-a1). The two price files are the clearest and come first.
+- **Solved on 2027-01-01:** the two price files. Removals beside additions already merged by key; what stopped them was one entry that both sides added with the same value and other blanks (`"key":     {` and `"key": {`). Such an entry is now taken as ours has it. Both files merge clean in both side orders, and each result, read as JSON, is the 3-way merge of the three versions. The merge commit itself can no longer be fetched, so the result was not compared with the landed file.
 - **Rule:** (1) In a JSON object, merge entry by entry and field by field also where one side removes entries beside the other's new ones: a removed entry the other side left alone stays removed. (2) In code, keep both when each side adds its own import, declaration, `elif` branch on a different value, or method at one place.
 - **Must stay a conflict:** A removed entry the other side changed. One key added twice with different values. Two branches whose conditions can both be true. List items where position matters, which includes bare strings unless the list is read as a set.
 - **Changes:** `crates/yonk-core/src/structured/json.rs`, `crates/yonk-core/src/merge/list_append.rs`, `crates/yonk-core/src/merge/both_added_statements.rs`
@@ -207,8 +208,8 @@ Run on 2027-01-01: each merge made with `git merge` and the Yonk driver, in a cl
 |---|---|---|---|---|---|
 | BerriAI/litellm+pairs | 7e1f17b503 | `litellm/proxy/_lazy_features.py` | A1 | one answer | Two different items added at one place in a list |
 | BerriAI/litellm+pairs | 7e1f17b503 | `litellm/proxy/pass_through_endpoints/success_handler.py` | A1 | one answer | Both sides add at three shared places |
-| BerriAI/litellm+pairs | ad15e7c87b | `litellm/model_prices_and_context_window_backup.json` | A1 | one answer | Entries one side removes sit where the other adds |
-| BerriAI/litellm+pairs | ad15e7c87b | `model_prices_and_context_window.json` | A1 | one answer | As in the backup file beside it |
+| BerriAI/litellm+pairs | ad15e7c87b | `litellm/model_prices_and_context_window_backup.json` | A1 | one answer, solved | One entry both sides added with other blanks, beside removals |
+| BerriAI/litellm+pairs | ad15e7c87b | `model_prices_and_context_window.json` | A1 | one answer, solved | As in the backup file beside it |
 | calcom/cal.com+pairs | 195b320836 | `.github/workflows/devin-conflict-resolver.yml` | A1 | one answer | Two declarations added at one place in a workflow's script |
 
 - `_lazy_features.py` (7e1f17b503): each side adds its own route prefixes to one list.
