@@ -233,6 +233,41 @@ fn show_missing_suggests_names() {
     }
 }
 
+/// With `--json`, a name that is not in the file is a `yonk/error`
+/// document on stdout, in human and in agent mode. The text on stderr and the
+/// exit code are those of the text form without hints (`--json` prints none),
+/// which prints nothing on stdout.
+#[test]
+fn show_json_reports_a_missing_name() {
+    let dir = Temp::new("json-errors");
+    dir.write("a.ts", TS);
+    dir.write("empty.ts", "");
+    let cases: &[(&str, &[&str])] = &[
+        ("a.ts::ad", &["no entity `ad` in a.ts", "closest: add"]),
+        ("empty.ts::f", &["no entity `f` in empty.ts (it has none)"]),
+    ];
+    for (target, parts) in cases {
+        let text = yonk_as(&dir.0, &["show", target], "1");
+        assert!(text.stdout.is_empty(), "{target}");
+        for agent in ["0", "1"] {
+            let out = yonk_as(&dir.0, &["show", target, "--json"], agent);
+            assert_eq!(out.status.code(), Some(1), "{target}");
+            assert_eq!(out.status.code(), text.status.code(), "{target}");
+            assert_eq!(out.stderr, text.stderr, "{target}");
+            let v: serde_json::Value = serde_json::from_slice(&out.stdout)
+                .unwrap_or_else(|e| panic!("{target}: stdout is not one JSON document: {e}"));
+            assert_eq!(v["schema"], "yonk/error", "{target}");
+            assert_eq!(v["code"], "not-found", "{target}");
+            assert_eq!(v["exit_code"], 1, "{target}");
+            let message = v["message"].as_str().unwrap();
+            assert!(!message.starts_with("yonk show"), "{message}");
+            for part in *parts {
+                assert!(message.contains(part), "{target}: {message}");
+            }
+        }
+    }
+}
+
 /// A bare member name finds a Rust struct field (`S.field x`) and a JS
 /// accessor (`C.get x`) when no entity has that exact name; a getter and
 /// setter pair stays ambiguous; an exact name still wins (bead yonk-d1r9).

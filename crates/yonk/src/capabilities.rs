@@ -935,8 +935,9 @@ impl ErrorCode {
                  `git init` first"
             }
             ErrorCode::NotFound => {
-                "check that the path or revision in the message exists (`ls <path>`, \
-                 `git rev-parse --verify <rev>`), then run the command again"
+                "check that the path, entity or revision in the message exists (`ls <path>`, \
+                 `yonk outline <path>`, `git rev-parse --verify <rev>`), then run the command \
+                 again"
             }
             ErrorCode::PermissionDenied => {
                 "make the file in the message readable and writable for this user, or run \

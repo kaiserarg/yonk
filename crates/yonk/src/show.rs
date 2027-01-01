@@ -12,7 +12,8 @@
 //! name `Counter.inc` is the key of the first one and means that one.
 //! Exit codes: 0 shown, 1 no such entity (the
 //! closest names are listed) or an error, 2 the name is ambiguous (the
-//! candidates are listed).
+//! candidates are listed). With `--json`, 1 also prints a `yonk/error` document on
+//! stdout.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -25,6 +26,7 @@ pub(crate) use yonk_core::parse::last_part;
 use yonk_core::parse::member_keys;
 use yonk_core::{EntityKind, Language};
 
+use crate::capabilities::ErrorCode;
 use crate::outline::{self, Item, Outline};
 
 const EXIT_MISSING: u8 = 1;
@@ -54,6 +56,9 @@ pub fn run(args: ShowArgs) -> Result<ExitCode> {
         }
         Ok(shown) => {
             eprint!("{}", shown.out);
+            if args.json && shown.code == EXIT_MISSING {
+                crate::json_out::print(&missing(&shown));
+            }
             Ok(ExitCode::from(shown.code))
         }
         Err(err) => Ok(crate::capabilities::report_error(
@@ -63,6 +68,14 @@ pub fn run(args: ShowArgs) -> Result<ExitCode> {
             EXIT_MISSING,
         )),
     }
+}
+
+/// The `yonk/error` document for a name that is not in the file: the text on
+/// stderr without its `yonk show: ` prefix.
+fn missing(shown: &Shown) -> serde_json::Value {
+    let text = shown.out.trim_end();
+    let message = text.strip_prefix("yonk show: ").unwrap_or(text);
+    crate::json_out::error(ErrorCode::NotFound, message, shown.code)
 }
 
 /// What `yonk show` prints: on stdout when `code` is 0, else on stderr

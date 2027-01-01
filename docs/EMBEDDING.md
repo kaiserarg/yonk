@@ -512,6 +512,8 @@ document:
 `retryable` is `true` when running the same command again unchanged may
 succeed. `exit_code` is the process's exit code: 2, except for `radar`,
 `check` and `show`, which reserve 2 for a result and report errors with 1.
+For `show`, a name that is not in the file is `not-found`, with the closest
+names in `message`.
 
 ### `yonk/capabilities` (`yonk capabilities --json`)
 
