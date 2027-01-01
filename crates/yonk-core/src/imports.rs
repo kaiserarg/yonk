@@ -46,7 +46,9 @@
 //! result that bind the same name where neither side had that, or a name
 //! that one side still uses but the result no longer binds (one side removed
 //! `import * as sinon` while the other added a test calling `sinon.spy()`;
-//! see `still_used`), or that the result binds to something else than the side
+//! see `still_used`), or that both sides still bind but the result does not
+//! (base imported it twice and each side removed another of the two; see
+//! `lost_by_both`), or that the result binds to something else than the side
 //! whose new code uses it (see `Block::rebound`). A false clean merge is the
 //! worst bug, so every doubt falls back.
 
@@ -313,6 +315,9 @@ pub fn merge_imports(
             return None;
         }
     }
+    if lost_by_both(syn, &result, [&o, &t], [files[1], files[2]]) {
+        return None;
+    }
     // Nor may new code use a name that stays bound, but to something else than
     // its side imports. No later check can notice that.
     if new_code_rebound((lang, syn), &result, [&b, &o, &t], files) {
@@ -329,7 +334,7 @@ pub fn merge_imports(
 
 /// Whether `result`, another merge of the import blocks `texts` (base, ours,
 /// theirs), binds a name that one side's new code uses to something else than
-/// that side does. A block that does not split into statements has no answer:
+/// that side does, or loses a name that both bind (see [`lost_by_both`]). A block that does not split into statements has no answer:
 /// `false`.
 pub(crate) fn rebinds(
     lang: Language,
@@ -344,10 +349,47 @@ pub(crate) fn rebinds(
     let (Some(b), Some(o), Some(t), Some(r)) = (b, o, t, r) else {
         return false;
     };
-    new_code_rebound((lang, syn), &r, [&b, &o, &t], files)
+    lost_by_both(syn, &r, [&o, &t], [files[1], files[2]])
+        || new_code_rebound((lang, syn), &r, [&b, &o, &t], files)
 }
 
-/// [`rebinds`] for blocks that are split already.
+/// Whether `result` no longer binds a name that both `sides` bind: base
+/// imported it twice, and each side removed a different one of the two because
+/// the other was left. Neither side meant the name to go, so it counts even
+/// where no code of the file uses it (another file may import it from here).
+///
+/// A Go path only hints at its name, and a dotted Python import is there for
+/// its submodule (`import a.b` and `import a.c` both bind `a`), so for those a
+/// line that both sides have must use the name. [`still_used`] sees the lines
+/// that one side added. `files` are the sides'.
+fn lost_by_both(syn: Syntax, result: &Block, sides: [&Block; 2], files: [&str; 2]) -> bool {
+    let binds = |block: &Block, name: &str| {
+        let mut bound = block.stmts.iter().flat_map(Stmt::meanings);
+        bound.any(|(n, _)| n == name)
+    };
+    let named = sides.map(Block::names);
+    let mut lost = sides[0]
+        .stmts
+        .iter()
+        .flat_map(Stmt::meanings)
+        .map(|(name, _)| name)
+        .filter(|name| binds(sides[1], name) && !binds(result, name))
+        .peekable();
+    if lost.peek().is_none() {
+        return false;
+    }
+    let ours = code_lines(files[0], sides[0]);
+    let theirs: HashSet<&str> = code_lines(files[1], sides[1]).into_iter().collect();
+    lost.any(|name| {
+        (syn != Syntax::Go && named.iter().all(|n| n.contains_key(name)))
+            || ours
+                .iter()
+                .any(|line| uses(syn, line, name) && theirs.contains(line))
+    })
+}
+
+/// Whether `result` binds a name that one side's new code uses to something
+/// else than that side does, for blocks that are split already.
 fn new_code_rebound(
     syntax: (Language, Syntax),
     result: &Block,
