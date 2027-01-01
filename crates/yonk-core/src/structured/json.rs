@@ -322,7 +322,7 @@ fn merge_loose(base: &str, ours: &str, theirs: &str) -> Structured {
         answer => return answer,
     }
     // A copy a side added is refused in this layout. The caller's own check
-    // for split version parts reads the strict layout only.
+    // for split version parts does not read a file with escaped keys.
     if !old_duplicates_kept(&b.root, &o.root, &t.root)
         || version_parts_split_in(&b.root, &o.root, &t.root, None)
     {
@@ -2888,9 +2888,12 @@ fn merge_members<'a>(
     Ok(out.into_iter().map(|((k, _), v)| (k, v)).collect())
 }
 
+/// Whether, in one object, ours changed one part of a version and theirs
+/// another: a merge by key would make a version that neither side wrote.
 pub(super) fn version_parts_split(base: &str, ours: &str, theirs: &str) -> bool {
     let Some((b, o, t)) = parse_all(base, ours, theirs) else {
-        return false;
+        // Comments, CRLF or other blanks.
+        return super::jsonc::version_parts_split(base, ours, theirs);
     };
     version_parts_split_in(&b.root, &o.root, &t.root, None)
 }

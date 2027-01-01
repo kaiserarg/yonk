@@ -156,6 +156,51 @@ fn repeats(text: &str) -> Option<BTreeMap<KeyPlace, usize>> {
     (p.i == p.b.len()).then_some(out)
 }
 
+/// [`super::json::version_parts_split`] for versions outside the strict
+/// layout: whether, in one object, ours changed one part of a version and
+/// theirs another. Values are compared without the blanks and comments around
+/// them. `false` when a version is beyond this module's parser, which
+/// [`merge`] refuses too.
+pub(super) fn version_parts_split(base: &str, ours: &str, theirs: &str) -> bool {
+    let (Some(b), Some(o), Some(t)) = (parse(base), parse(ours), parse(theirs)) else {
+        return false;
+    };
+    version_parts_split_in([base, ours, theirs], [&b, &o, &t], None)
+}
+
+/// [`version_parts_split`] for the objects of base, ours and theirs under the
+/// key `parent`.
+fn version_parts_split_in(
+    texts: [&str; 3],
+    [b, o, t]: [&Obj<'_>; 3],
+    parent: Option<&str>,
+) -> bool {
+    let (mut left, mut right) = (false, false);
+    for b in &b.members {
+        if b.obj.is_none() && !crate::merge::version_parts::is_part_in(b.key, parent) {
+            continue;
+        }
+        let same_key = |m: &&Member<'_>| m.key == b.key;
+        let (Some(o), Some(t)) = (
+            o.members.iter().find(same_key),
+            t.members.iter().find(same_key),
+        ) else {
+            continue;
+        };
+        if let (Some(bo), Some(oo), Some(to)) = (&b.obj, &o.obj, &t.obj) {
+            if version_parts_split_in(texts, [bo, oo, to], Some(b.key)) {
+                return true;
+            }
+        } else if let (Some(b), Some(o), Some(t)) =
+            (b.scalar(texts[0]), o.scalar(texts[1]), t.scalar(texts[2]))
+        {
+            left |= o != b && t == b;
+            right |= t != b && o == b;
+        }
+    }
+    left && right
+}
+
 /// Whether one side moved a member to another object while the other side
 /// deleted it, or added a key beside it, where it was. A key merge goes by
 /// path: it sees a member that both sides removed, and keeps the moved copy,
@@ -573,6 +618,7 @@ fn shift<'a>(obj: Obj<'a>, inserts: &[usize]) -> Obj<'a> {
                 Member {
                     key: m.key,
                     start: byte(m.start),
+                    value_start: byte(m.value_start),
                     value_end,
                     comma: match m.comma {
                         Some(c) => Some(byte(c)),
@@ -672,6 +718,8 @@ struct Member<'a> {
     key: &'a str,
     /// The opening quote of the key.
     start: usize,
+    /// The value's first byte.
+    value_start: usize,
     /// One past the value's last byte.
     value_end: usize,
     /// The comma after the value, if any.
@@ -689,6 +737,12 @@ impl Member<'_> {
     /// Its key and value in `text`, which it was parsed from.
     fn text<'t>(&self, text: &'t str) -> &'t str {
         text.get(self.start..self.value_end).unwrap_or_default()
+    }
+
+    /// Its value in `text`, when that is neither an object nor an array.
+    fn scalar<'t>(&self, text: &'t str) -> Option<&'t str> {
+        text.get(self.value_start..self.value_end)
+            .filter(|v| !v.starts_with(['{', '[']))
     }
 }
 
@@ -773,12 +827,14 @@ impl<'a> Parser<'a> {
                         return None;
                     }
                     self.trivia()?;
+                    let value_start = self.i;
                     let (value_end, obj) = self.value(depth + 1)?;
                     self.trivia()?;
                     let comma = (self.b.get(self.i) == Some(&b',')).then_some(self.i);
                     members.push(Member {
                         key,
                         start,
+                        value_start,
                         value_end,
                         comma,
                         obj,

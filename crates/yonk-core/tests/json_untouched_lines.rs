@@ -9,7 +9,7 @@ use proptest::prelude::*;
 use yonk_core::line::{merge_lines, Labels};
 use yonk_core::merge::merge_files_report;
 use yonk_core::structured::json::{merge, merge_config, merge_lock};
-use yonk_core::structured::Structured;
+use yonk_core::structured::{self, Format, Structured};
 use yonk_core::{MergeOptions, MergeOutcome};
 
 fn file_merge(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
@@ -332,6 +332,53 @@ fn version_parts_split_across_the_sides_are_refused() {
     for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
         assert_eq!(merge_config(&base, o, t), Structured::Unsupported);
         assert!(file_merge(&base, o, t).conflicts() > 0);
+    }
+}
+
+/// The JSONC merge reads these layouts, which the strict one does not.
+#[test]
+fn version_parts_split_in_another_layout_are_refused() {
+    let flat = "{\n  \"a\": 0,\n  \"version_major\": 1,\n  \"version_minor\": 2\n}\n";
+    let nested = "{\n  \"version\": {\n    \"major\": 1,\n    \"minor\": 2\n  }\n}\n";
+    type Layout = fn(&str) -> String;
+    let layouts: [(&str, Layout); 6] = [
+        ("LF", str::to_owned),
+        ("CRLF", |s| s.replace('\n', "\r\n")),
+        ("blanks", |s| s.replace(": ", ":  ")),
+        ("CRLF and blanks", |s| {
+            s.replace(": ", " :\t").replace('\n', " \r\n")
+        }),
+        ("comment", |s| s.replacen("{\n", "{\n  // note\n", 1)),
+        ("trailing comma", |s| s.replace(" 2\n", " 2,\n")),
+    ];
+    for (name, layout) in layouts {
+        for file in [flat, nested] {
+            let base = layout(file);
+            let (ours, theirs) = (edit(&base, "1", "2"), edit(&base, "2", "3"));
+            for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+                let got = structured::merge(Format::JsonConfig, &base, o, t);
+                assert_eq!(got, Structured::Unsupported, "{name}: {base}");
+                assert!(file_merge(&base, o, t).conflicts() > 0, "{name}: {base}");
+            }
+            // One side bumps both parts.
+            let both = base.replace('2', "3").replace('1', "2");
+            for (o, t) in [(&both, &base), (&base, &both), (&both, &both)] {
+                let got = structured::merge(Format::JsonConfig, &base, o, t);
+                assert!(matches!(got, Structured::Clean(_)), "{name}: {got:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn blanks_around_a_version_part_are_no_change_of_it() {
+    let base = "{\r\n  \"version_major\": 1,\r\n  \"version_minor\": 2\r\n}\r\n";
+    let ours = edit(base, ": 1", ":   1");
+    let theirs = edit(base, ": 2", ": 3");
+    let want = edit(&ours, ": 2", ": 3");
+    for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+        let got = structured::merge(Format::JsonConfig, base, o, t);
+        assert_eq!(got, Structured::Clean(want.clone()));
     }
 }
 
