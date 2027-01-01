@@ -82,6 +82,7 @@
             "properties": {
               "kind": { "type": "string" },
               "name": { "type": "string" },
+              "display": { "type": "string", "description": "Only when it differs from `name`: the name as printed." },
               "ours": { "$ref": "#/$defs/change" },
               "theirs": { "$ref": "#/$defs/change" }
             }
@@ -130,6 +131,7 @@
       "additionalProperties": false,
       "properties": {
         "entity": { "type": ["string", "null"], "description": "Entity name (`add`, `Class.method`); null for loose lines." },
+        "display": { "type": "string", "description": "Only when it differs from the key in `entity`: the name as printed, e.g. `D.x.y` for the key `D.x%2Ey` of a TypeScript interface's member `'x.y'`. `yonk resolve` accepts either." },
         "kind": { "type": "string", "description": "`function`, `class`, `method`, ..., or `lines` for loose lines." },
         "lines": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "1-based lines of the merged file where this entry's conflict blocks open." },
         "base": { "type": ["string", "null"], "description": "The entity's text in base; null when absent there." },
@@ -144,6 +146,7 @@
             "additionalProperties": false,
             "properties": {
               "name": { "type": "string" },
+              "display": { "type": "string", "description": "Only when it differs from `name`: the name as printed." },
               "kind": { "type": "string" },
               "text": { "type": "string", "description": "Its text in ours (theirs, if only theirs' text uses the name)." }
             }
@@ -163,6 +166,7 @@
       "properties": {
         "kind": { "type": "string" },
         "symbol": { "type": "string" },
+        "display": { "type": "string", "description": "Only when it differs from `symbol`: the name as printed." },
         "side": { "enum": ["ours", "theirs", null] },
         "message": { "type": "string" }
       }

@@ -4028,14 +4028,17 @@ fn both_edited(f: &FileAnalysis, out: &mut Vec<Finding>) {
         if csharp::is_csharp(f.lang) && !csharp::one_definition(f, entities()) {
             continue;
         }
+        // The symbol stays the key, which ties the finding to its entity.
         let name = strip_dup_suffix(&m.name);
+        let shown = crate::parse::shown_member(f.lang, name);
+        let shown = shown.as_deref().unwrap_or(name);
         out.push(Finding {
             path: f.path.map(str::to_string),
             kind: FindingKind::BothEdited,
             symbol: name.to_string(),
             side: None,
             message: format!(
-                "both sides edited `{name}`; the combined change was never seen by either \
+                "both sides edited `{shown}`; the combined change was never seen by either \
                  side, review it"
             ),
         });

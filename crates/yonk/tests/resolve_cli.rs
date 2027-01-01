@@ -607,3 +607,57 @@ fn a_quoted_member_is_resolved_in_any_spelling() {
         r.git(&["reset", "-q", "--hard"]);
     }
 }
+
+/// The key of a TypeScript type's member writes the dots of its name `%2E`.
+/// The texts of `yonk conflicts` show the dots, and both JSON documents give
+/// the shown name as `display` beside the key; any other name has none.
+#[test]
+fn a_dotted_member_is_shown_with_its_dots() {
+    let r = Repo::conflicted("dotted");
+    r.git(&["merge", "--abort"]);
+    r.write(".gitattributes", "*.ts merge=yonk\n");
+    let base = "interface D {\n  'x.y': number;\n  b: string;\n  z: number;\n}\n";
+    let commit = |to: &str| {
+        r.write("a.ts", &base.replace("number", to));
+        r.git(&["add", "."]);
+        r.git(&["commit", "-qm", to]);
+    };
+    commit("number");
+    r.git(&["checkout", "-qb", "side"]);
+    commit("number | null");
+    r.git(&["checkout", "-q", "main"]);
+    commit("number | string");
+    assert!(!r.git(&["merge", "-q", "side"]).status.success());
+
+    let text = r.yonk(&["conflicts", "a.ts"]);
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(text.contains("both-edited D.x.y: both sides edited `D.x.y`;"), "{text}");
+    assert!(!text.contains("D.x%2Ey"), "{text}");
+
+    let doc = json(&r.yonk(&["conflicts", "--json"]));
+    let p = &doc["packets"][0];
+    let of = |list: &serde_json::Value, key: &str| -> Vec<(String, Option<String>)> {
+        let text = |v: &serde_json::Value| v.as_str().map(str::to_owned);
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (text(&e[key]).unwrap(), text(&e["display"])))
+            .collect()
+    };
+    let dotted = ("D.x%2Ey".to_owned(), Some("D.x.y".to_owned()));
+    let plain = ("D.z".to_owned(), None);
+    assert_eq!(of(&p["entities"], "name"), [dotted.clone(), plain.clone()]);
+    assert_eq!(of(&p["conflicts"], "entity"), [dotted.clone(), plain]);
+    let findings = &p["conflicts"][0]["findings"];
+    assert_eq!(of(findings, "symbol"), [dotted]);
+    let message = findings[0]["message"].as_str().unwrap();
+    assert!(message.starts_with("both sides edited `D.x.y`;"), "{message}");
+    assert!(!r.read(".git/yonk/conflicts/a.ts.json").contains("\"display\""));
+
+    let done = json(&r.yonk(&["resolve", "a.ts::D.x.y", "--take", "ours"]));
+    assert_eq!(done["status"], "resolved", "{done}");
+    assert_eq!((&done["entity"], &done["display"]), (&"D.x%2Ey".into(), &"D.x.y".into()));
+    let done = json(&r.yonk(&["resolve", "a.ts::D.z", "--take", "ours"]));
+    assert_eq!(done["status"], "resolved", "{done}");
+    assert!(done.get("display").is_none(), "{done}");
+}

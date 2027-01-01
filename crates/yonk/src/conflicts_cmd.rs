@@ -47,6 +47,7 @@
 //! note on stderr, and nothing here touches the merged text or exit code.
 //! Clean merges spawn no git; they only check whether a stale packet exists.
 
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -729,6 +730,7 @@ pub fn run(args: ConflictsArgs) -> Result<ExitCode> {
             .iter()
             .map(|(file, p)| {
                 let mut v = p.to_json();
+                add_display(&mut v, &p.path);
                 if let Some(obj) = v.as_object_mut() {
                     obj.insert("packet_file".into(), json!(repo_relative(file, &top)));
                     let ids: serde_json::Map<String, Value> =
@@ -827,6 +829,36 @@ fn link_line(l: &Link) -> String {
         "linked: {} ({how}) uses `{}`; review it with this file",
         l.path, l.entity
     )
+}
+
+/// Add `display` to every entry of a packet's JSON whose `name`, `entity` or
+/// `symbol` is shown in another form than the key ([`shown_name`]), as `yonk
+/// show --json` does. Only for printing: the packet file holds the keys alone.
+fn add_display(v: &mut Value, path: &str) {
+    for (list, key) in [
+        ("entities", "name"),
+        ("conflicts", "entity"),
+        ("callers", "name"),
+        ("findings", "symbol"),
+    ] {
+        for entry in v
+            .get_mut(list)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            let shown = match entry[key].as_str().map(|name| shown_name(path, name)) {
+                Some(Cow::Owned(shown)) => Some(shown),
+                _ => None,
+            };
+            if let Some(shown) = shown {
+                entry["display"] = shown.into();
+            }
+            if list == "conflicts" {
+                add_display(entry, path);
+            }
+        }
+    }
 }
 
 /// The `linked` field of a packet in `yonk conflicts --json`.
@@ -937,7 +969,8 @@ fn show(
             .as_deref()
             .map(|s| format!(" ({s})"))
             .unwrap_or_default();
-        let _ = writeln!(out, "    {} {}{side}: {}", f.kind, f.symbol, f.message);
+        let symbol = shown_name(&p.path, &f.symbol);
+        let _ = writeln!(out, "    {} {symbol}{side}: {}", f.kind, f.message);
     };
     for c in p.conflicts.iter().filter(|c| c.entity.is_some()) {
         if c.callers.is_empty() && c.findings.is_empty() {
@@ -950,7 +983,11 @@ fn show(
             shown_name(&p.path, c.entity.as_deref().unwrap_or(""))
         );
         if !c.callers.is_empty() {
-            let names: Vec<&str> = c.callers.iter().map(|k| k.name.as_str()).collect();
+            let names: Vec<_> = c
+                .callers
+                .iter()
+                .map(|k| shown_name(&p.path, &k.name))
+                .collect();
             let _ = writeln!(out, "  called by: {}", names.join(", "));
         }
         if !c.findings.is_empty() {

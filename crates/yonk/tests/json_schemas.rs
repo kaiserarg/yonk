@@ -1535,6 +1535,38 @@ fn conflicts_json_with_rival_tests_matches_schema() {
     );
 }
 
+/// `yonk conflicts --json` where every list of names has one with a `display`:
+/// the member `'x.y'` conflicts and has a finding, and it calls `K`, which
+/// conflicts too.
+#[test]
+fn conflicts_json_with_a_dotted_member_matches_schema() {
+    let repo = Repo::named("dotted-member");
+    let text = |to: &str| {
+        format!("type K = {to};\n\ninterface D {{\n  'x.y': K | {to};\n  b: string;\n}}\n")
+    };
+    for (version, to) in [("base", "0"), ("ours", "1"), ("theirs", "2")] {
+        repo.write(&format!("m/{version}.ts"), &text(to));
+    }
+    let out = repo.yonk(&["merge", "m/base.ts", "m/ours.ts", "m/theirs.ts", "m/a.ts"]);
+    assert_eq!(out.status.code(), Some(1), "the merge must conflict");
+    std::fs::copy(repo.0.join("m/ours.ts"), repo.0.join("m/a.ts")).unwrap();
+
+    let doc: Value = serde_json::from_slice(&repo.yonk(&["conflicts", "--json"]).stdout).unwrap();
+    let schema = &schemas()["conflicts"];
+    assert_eq!(errors(schema, &doc), Vec::<String>::new(), "{doc}");
+    let packet = &doc["packets"][0];
+    for at in [
+        "/entities/1",
+        "/conflicts/0/callers/0",
+        "/conflicts/1",
+        "/conflicts/1/findings/0",
+    ] {
+        let entry = packet.pointer(at).unwrap_or(&Value::Null);
+        assert_eq!(entry["display"], "D.x.y", "{at}: {doc}");
+    }
+    assert!(packet["conflicts"][0].get("display").is_none(), "{doc}");
+}
+
 /// `feature` adds `extra` as src/extra.ts; `main` renames `foo` to `bar`
 /// with `yonk refactor --commit` (recording the trailer); `feature` is then
 /// rebased onto it, which leaves the new caller stale.

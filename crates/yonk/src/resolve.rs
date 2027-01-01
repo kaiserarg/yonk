@@ -374,6 +374,9 @@ pub fn run(args: ResolveArgs) -> Result<ExitCode> {
         };
         let outcome = fix.and_then(|fix| resolve(&ctx, &text, &packet.conflicts[idx], &fix));
         let mut report = json!({ "path": rel, "entity": name });
+        if let Cow::Owned(shown) = shown_name(&rel, name) {
+            report["display"] = shown.into();
+        }
         if let Some(id) = id {
             report["id"] = id.as_str().into();
         }

@@ -173,3 +173,42 @@ fn build_never_panics_on_odd_input() {
         }
     }
 }
+
+/// A finding's message shows the dots in the name of a type's member, which
+/// its key writes `%2E`. Its symbol is the key: that ties it to the entity.
+#[test]
+fn a_finding_shows_the_dots_of_a_members_name() {
+    for (member, key, shown) in [
+        ("'x.y'", "D.x%2Ey", "D.x.y"),
+        ("[A.b]", "D.[A%2Eb]", "D.[A.b]"),
+        ("z", "D.z", "D.z"),
+    ] {
+        let text = |to: &str| format!("interface D {{\n  {member}: {to};\n  b: string;\n}}\n");
+        let (base, ours, theirs) = (text("0"), text("1"), text("2"));
+        let options = MergeOptions::default();
+        let report =
+            merge_files_report(Path::new("a.ts"), &base, &ours, &theirs, &options).unwrap();
+        let MergeOutcome::Conflict { merged, .. } = &report.outcome else {
+            panic!("{member}: expected a conflict");
+        };
+        let input = PacketInput {
+            path: "a.ts",
+            base: &base,
+            ours: &ours,
+            theirs: &theirs,
+            merged,
+            marker_size: 0,
+        };
+        let packet = packet::build(&input, Intent::default());
+        let [conflict] = &packet.conflicts[..] else {
+            panic!("{member}: {packet:?}");
+        };
+        assert_eq!(conflict.entity.as_deref(), Some(key));
+        let [finding] = &conflict.findings[..] else {
+            panic!("{member}: {packet:?}");
+        };
+        assert_eq!(finding.symbol, key);
+        let start = format!("both sides edited `{shown}`;");
+        assert!(finding.message.starts_with(&start), "{}", finding.message);
+    }
+}
