@@ -9,6 +9,8 @@
 //!   naming the first bad record, when it is broken. It also checks the
 //!   head anchored outside the log in the git ref `refs/yonk/audit-head`
 //!   (bead yonk-ocuk), so a full rewrite of the file is caught too.
+//!   With `--log FILE --partial` the file may start at any record, as an
+//!   export of a period does.
 //! - `--remote NAME` reads the log `yonk queue run --remote NAME --record`
 //!   keeps in the ref `refs/yonk/audit` there ([`yonk_core::queue::audit_ref`]).
 
@@ -80,6 +82,10 @@ pub struct VerifyArgs {
     /// also against its history and what this clone saw there before.
     #[arg(long, value_name = "REMOTE")]
     pub remote: Option<String>,
+    /// With --log: the file may start at any record, like an export of a period. Hashes, chain and
+    /// sequence numbers are checked from its first record on; nothing before it is.
+    #[arg(long, requires = "log", conflicts_with = "remote")]
+    pub partial: bool,
 }
 
 fn parse_kind(s: &str) -> std::result::Result<EventKind, String> {
@@ -292,10 +298,71 @@ fn render_record(r: &Sealed, out: &mut String) {
     }
 }
 
+/// The `seq` a file's first line claims. Only to be trusted once that line has
+/// been verified.
+fn first_seq(path: &std::path::Path) -> Option<u64> {
+    let mut line = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(std::fs::File::open(path).ok()?),
+        &mut line,
+    )
+    .ok()?;
+    serde_json::from_str::<serde_json::Value>(&line)
+        .ok()?
+        .get("seq")?
+        .as_u64()
+}
+
+/// `verify --log FILE --partial`.
+fn verify_partial(log: &AuditLog, json: bool) -> std::result::Result<ExitCode, AuditError> {
+    let report = log.verify_partial()?;
+    let place = log.path().display().to_string();
+    let (first, last) = report.range.unzip();
+    if json {
+        let v = serde_json::json!({
+            "ok": true,
+            "log": place,
+            "records": report.records,
+            "head": report.head,
+            "anchor": null,
+            "partial": true,
+            "first": first,
+            "last": last,
+            "earlier_checked": false,
+        });
+        let v = crate::json_out::stamp("audit-verify", v);
+        println!("{v:#}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    println!(
+        "audit log part OK: {} record(s), head {} ({place})",
+        report.records, report.head
+    );
+    match report.range {
+        Some((first, last)) => {
+            println!("first record #{first}, last record #{last}");
+            if first > 0 {
+                println!("not checked: anything before record #{first}");
+            }
+            println!("not anchored: a rewrite of the file, or records cut off its end, would go unnoticed");
+        }
+        None => println!("the file holds no record; nothing was checked"),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn verify(args: VerifyArgs) -> Result<ExitCode> {
+    let from_file = args.log.is_some();
     let log = Source::open(args.log, args.remote)?;
     let anchor_ref = log.anchor_ref();
-    match log.verify() {
+    let verified = match &log {
+        Source::File(file) if args.partial => match verify_partial(file, args.json) {
+            Ok(code) => return Ok(code),
+            Err(e) => Err(e),
+        },
+        _ => log.verify(),
+    };
+    match verified {
         Ok(report) => {
             let anchor = report
                 .anchor
@@ -330,8 +397,14 @@ fn verify(args: VerifyArgs) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Err(AuditError::Tampered { path, line, reason }) => {
-            // Line N holds record seq N-1 in an intact log.
-            let seq = line.saturating_sub(1);
+            // Line N holds record seq N-1 in an intact log; in a part of one,
+            // counted from its first record, unknown when that one is bad.
+            let before = line.saturating_sub(1) as u64;
+            let seq = match args.partial {
+                false => Some(before),
+                true if before == 0 => None,
+                true => first_seq(&path).and_then(|first| first.checked_add(before)),
+            };
             if args.json {
                 let v = serde_json::json!({
                     "ok": false,
@@ -343,8 +416,12 @@ fn verify(args: VerifyArgs) -> Result<ExitCode> {
                 let v = crate::json_out::stamp("audit-verify", v);
                 println!("{}", serde_json::to_string_pretty(&v)?);
             } else {
+                let place = match seq {
+                    Some(seq) => format!("record #{seq} (line {line})"),
+                    None => format!("line {line}"),
+                };
                 println!(
-                    "audit log TAMPERED: record #{seq} (line {line}) of {}: {reason}",
+                    "audit log TAMPERED: {place} of {}: {reason}",
                     path.display()
                 );
                 if reason.contains(ANCHOR_REF) {
@@ -354,6 +431,15 @@ fn verify(args: VerifyArgs) -> Result<ExitCode> {
                 } else {
                     println!(
                         "records before it verify; this one and everything after it cannot be trusted."
+                    );
+                }
+                if from_file
+                    && !args.partial
+                    && line == 1
+                    && first_seq(&path).is_some_and(|s| s > 0)
+                {
+                    println!(
+                        "if this file is an export that starts later, check it with --partial"
                     );
                 }
             }

@@ -894,6 +894,7 @@
         "--json",
         "--log <FILE>",
         "--remote <REMOTE>",
+        "--partial",
         "--dry-run",
         "--output-mode <OUTPUT_MODE>",
         "--budget <TOKENS>",

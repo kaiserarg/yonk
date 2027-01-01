@@ -330,3 +330,85 @@ fn verify_with_an_explicit_log_is_unanchored() {
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["anchor"], serde_json::Value::Null);
 }
+
+#[test]
+fn partial_checks_a_file_that_starts_later() {
+    let repo = Repo::new("partial");
+    fixture(&repo);
+    let text = std::fs::read_to_string(repo.log().path()).unwrap();
+    let all: Vec<&str> = text.split_inclusive('\n').collect();
+    let part = repo.0.join("part.jsonl");
+    let file = part.to_str().unwrap();
+    let plain = ["audit", "verify", "--log", file];
+    let flagged = ["audit", "verify", "--log", file, "--partial"];
+    let json = ["audit", "verify", "--log", file, "--partial", "--json"];
+    let run = |args: &[&str]| {
+        let out = repo.yonk(args);
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        (out.status.code(), stdout)
+    };
+    let parse = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+
+    std::fs::write(&part, all[2..].concat()).unwrap();
+    let (code, out) = run(&plain);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("--partial"), "{out}");
+    let (code, out) = run(&flagged);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("first record #2, last record #3"), "{out}");
+    assert!(
+        out.contains("not checked: anything before record #2"),
+        "{out}"
+    );
+    let (code, out) = run(&json);
+    assert_eq!(code, Some(0), "{out}");
+    let v = parse(&out);
+    assert_eq!(v["schema"], "yonk/audit-verify");
+    assert_eq!((&v["ok"], &v["partial"]), (&true.into(), &true.into()));
+    assert_eq!((&v["first"], &v["last"]), (&2.into(), &3.into()));
+    assert_eq!(v["earlier_checked"], false);
+
+    // The record number is the log's, not the line's.
+    for (name, rows, names) in [
+        ("missing", [all[1], all[3]], Some(2)),
+        ("reordered", [all[3], all[2]], Some(4)),
+        (
+            "changed",
+            [all[1], &all[2].replace("carol", "mallory")],
+            Some(2),
+        ),
+        (
+            "changed first",
+            [&all[1].replace("bob", "mallory"), all[2]],
+            None,
+        ),
+    ] {
+        std::fs::write(&part, rows.concat()).unwrap();
+        let (code, out) = run(&json);
+        assert_eq!(code, Some(1), "{name}: {out}");
+        let v = parse(&out);
+        assert_eq!(v["ok"], false, "{name}");
+        assert_eq!(v["record"].as_u64(), names, "{name}: {out}");
+        let (code, out) = run(&flagged);
+        assert_eq!(code, Some(1), "{name}: {out}");
+        assert!(out.contains("TAMPERED"), "{name}: {out}");
+    }
+
+    std::fs::write(&part, "").unwrap();
+    let (code, out) = run(&flagged);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("0 record(s)"), "{out}");
+    let v = parse(&run(&json).1);
+    assert_eq!(
+        (&v["records"], &v["first"]),
+        (&0.into(), &serde_json::Value::Null)
+    );
+
+    // A file that is not there is not an empty export.
+    std::fs::remove_file(&part).unwrap();
+    assert_ne!(run(&flagged).0, Some(0));
+
+    // Only for a file.
+    let out = repo.yonk(&["audit", "verify", "--partial"]);
+    assert_eq!(out.status.code(), Some(2));
+}

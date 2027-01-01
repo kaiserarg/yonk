@@ -311,6 +311,16 @@ pub struct VerifyReport {
     pub anchor: Option<Anchor>,
 }
 
+/// Result of a successful [`AuditLog::verify_partial`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartialReport {
+    pub records: u64,
+    /// Sequence numbers of the first and last record; `None` for an empty file.
+    pub range: Option<(u64, u64)>,
+    /// Hash of the last record ([`GENESIS`] for an empty file).
+    pub head: String,
+}
+
 /// The head recorded outside the log, in [`ANCHOR_REF`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Anchor {
@@ -445,19 +455,33 @@ impl AuditLog {
     /// The records of `text`, the content of a log, after checking the whole
     /// chain.
     pub(crate) fn parse(&self, text: &str) -> Result<Vec<Sealed>, AuditError> {
+        self.parse_chain(text, false)
+    }
+
+    /// [`Self::parse`], where with `partial` the first record may be any in the
+    /// log: its `seq` and `prev` are then where the chain starts.
+    fn parse_chain(&self, text: &str, partial: bool) -> Result<Vec<Sealed>, AuditError> {
         let mut out = Vec::new();
         let mut prev = GENESIS.to_string();
+        let mut first = 0;
         for (i, line) in text.lines().enumerate() {
             let line_no = i + 1;
             if line.trim().is_empty() {
                 return Err(self.tampered(line_no, "blank line"));
             }
             let r = self.parse_line(line_no, line)?;
-            if r.seq != i as u64 {
-                return Err(self.tampered(
-                    line_no,
-                    &format!("sequence number {} where {} was expected", r.seq, i),
-                ));
+            // Record 0 starts the chain, so it is held to `GENESIS` either way.
+            if partial && i == 0 && r.seq != 0 {
+                first = r.seq;
+                prev.clone_from(&r.prev);
+            }
+            let expected = first.checked_add(i as u64);
+            if Some(r.seq) != expected {
+                let reason = match expected {
+                    Some(n) => format!("sequence number {} where {n} was expected", r.seq),
+                    None => format!("sequence number {} after the last possible one", r.seq),
+                };
+                return Err(self.tampered(line_no, &reason));
             }
             if r.prev != prev {
                 return Err(
@@ -482,6 +506,23 @@ impl AuditLog {
                 .last()
                 .map_or_else(|| GENESIS.to_string(), |r| r.hash.clone()),
             anchor,
+        })
+    }
+
+    /// Check a file that holds only part of a log, such as an export of a
+    /// period: every record's hash, and the chain and sequence numbers from the
+    /// file's first record on. What came before that record is not checked, and
+    /// no anchor is. A missing file is an error: an export that is not there is
+    /// not an empty one.
+    pub fn verify_partial(&self) -> Result<PartialReport, AuditError> {
+        let text = fs::read_to_string(&self.file).map_err(io_err(&self.file))?;
+        let all = self.parse_chain(&text, true)?;
+        Ok(PartialReport {
+            records: all.len() as u64,
+            range: all.first().zip(all.last()).map(|(a, b)| (a.seq, b.seq)),
+            head: all
+                .last()
+                .map_or_else(|| GENESIS.to_string(), |r| r.hash.clone()),
         })
     }
 
@@ -1039,6 +1080,95 @@ mod tests {
                 "{name}: append must not extend a broken chain"
             );
         }
+    }
+
+    #[test]
+    fn a_part_of_a_log_verifies_only_as_a_part() {
+        let (dir, log) = temp_log("partial");
+        for n in 0..5 {
+            log.append(landing("a", n)).unwrap();
+        }
+        let all = lines(&log);
+        let part = AuditLog::at(dir.join("part.jsonl"));
+
+        write_lines(&part, &all[2..]);
+        assert!(matches!(
+            part.verify(),
+            Err(AuditError::Tampered { line: 1, .. })
+        ));
+        let report = part.verify_partial().unwrap();
+        assert_eq!((report.records, report.range), (3, Some((2, 4))));
+        assert_eq!(report.head, log.verify().unwrap().head);
+
+        // One record, and a whole log.
+        write_lines(&part, &all[3..4]);
+        assert_eq!(part.verify_partial().unwrap().range, Some((3, 3)));
+        write_lines(&part, &all);
+        assert_eq!(part.verify_partial().unwrap().range, Some((0, 4)));
+
+        let mut rehashed = all.clone();
+        rehashed[3] = forged(&all[3], "prev", Value::from(GENESIS));
+        let cases: Vec<(&str, Vec<String>, usize)> = vec![
+            (
+                "changed first",
+                vec![all[2].replace("\"c2\"", "\"cx\""), all[3].clone()],
+                1,
+            ),
+            (
+                "changed later",
+                vec![all[2].clone(), all[3].replace("\"c3\"", "\"cx\"")],
+                2,
+            ),
+            ("missing", vec![all[2].clone(), all[4].clone()], 2),
+            (
+                "reordered",
+                vec![all[2].clone(), all[4].clone(), all[3].clone()],
+                2,
+            ),
+            ("repeated", vec![all[2].clone(), all[2].clone()], 2),
+            ("another chain", rehashed[2..].to_vec(), 2),
+            ("blank first", vec![String::new(), all[2].clone()], 1),
+            (
+                "record 0 without its start",
+                vec![forged(&all[0], "prev", Value::from("ab"))],
+                1,
+            ),
+            (
+                "past the last number",
+                vec![
+                    forged(&all[2], "seq", Value::from(u64::MAX)),
+                    all[3].clone(),
+                ],
+                2,
+            ),
+        ];
+        for (name, rows, bad_line) in cases {
+            write_lines(&part, &rows);
+            match part.verify_partial() {
+                Err(AuditError::Tampered { line, .. }) => assert_eq!(line, bad_line, "{name}"),
+                other => panic!("{name}: expected Tampered, got {other:?}"),
+            }
+        }
+
+        fs::write(part.path(), &all[2]).unwrap();
+        assert!(part.verify_partial().is_err(), "cut off");
+        fs::write(part.path(), "").unwrap();
+        let empty = part.verify_partial().unwrap();
+        assert_eq!((empty.records, empty.range), (0, None));
+        assert_eq!(empty.head, GENESIS);
+        fs::remove_file(part.path()).unwrap();
+        assert!(matches!(part.verify_partial(), Err(AuditError::Io { .. })));
+    }
+
+    /// `line` with `key` set to `value` and the hash made to fit again.
+    fn forged(line: &str, key: &str, value: Value) -> String {
+        let mut record: Value = serde_json::from_str(line).unwrap();
+        record[key] = value;
+        record["hash"] = Value::String(String::new());
+        record["hash"] = Value::String(hash_value(&record));
+        // As `append` writes it, fields in the record's own order.
+        let sealed: Sealed = serde_json::from_value(record).unwrap();
+        serde_json::to_string(&sealed).unwrap()
     }
 
     #[test]

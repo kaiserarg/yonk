@@ -1221,6 +1221,7 @@ Options:
       --json                       Print the result as JSON
       --log <FILE>                 Verify this log file instead of the repo's `<git-common-dir>/yonk/audit.jsonl`
       --remote <REMOTE>            Verify the log that `yonk queue run --record` keeps on this remote, in `refs/yonk/audit`, also against its history and what this clone saw there before
+      --partial                    With --log: the file may start at any record, like an export of a period. Hashes, chain and sequence numbers are checked from its first record on; nothing before it is
       --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
       --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
       --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
