@@ -57,24 +57,31 @@ fn counts(text: &str) -> HashMap<&str, usize> {
     m
 }
 
-/// Whether `side` still holds `body`'s code lines (at least two of them):
+/// Whether `side` still holds the code lines `body` (at least two of them):
 /// at least 60% of them, each as many times as `base` holds it, so a copy
 /// elsewhere in the file doesn't count for a deleted one.
-fn still_held(body: &str, base: &str, side: &str) -> bool {
-    let lines: Vec<&str> = body.lines().filter_map(super::code_line).collect();
-    if lines.len() < 2 {
-        return false;
-    }
-    let kept = lines
-        .iter()
-        .filter(|l| count_in(side, l) >= count_in(base, l))
-        .count();
-    kept * 5 >= lines.len() * 3
+fn still_held(body: &[&str], base: &Trimmed, side: &Trimmed) -> bool {
+    let kept = body.iter().filter(|l| side.count(l) >= base.count(l));
+    body.len() >= 2 && kept.count() * 5 >= body.len() * 3
 }
 
-/// How many lines of `text` trim to `line`.
-fn count_in(text: &str, line: &str) -> usize {
-    text.lines().filter(|s| s.trim() == line).count()
+/// How many lines of a whole file trim to a given one. Counted once per file:
+/// a definition can have thousands of lines, and looking through the file for
+/// each of them took 15 s on a 400 KB test class.
+struct Trimmed<'a>(HashMap<&'a str, usize>);
+
+impl<'a> Trimmed<'a> {
+    fn new(text: &'a str) -> Self {
+        let mut m = HashMap::new();
+        for l in text.lines() {
+            *m.entry(l.trim()).or_insert(0) += 1;
+        }
+        Trimmed(m)
+    }
+
+    fn count(&self, line: &str) -> usize {
+        self.0.get(line).copied().unwrap_or(0)
+    }
 }
 
 /// How often `run` occurs in `text` as adjacent lines; 0 for an empty run.
@@ -142,10 +149,8 @@ fn copy_left(core: &str, mover_core: &str, other_core: &str, base: &str, mover: 
 /// Not caught: a definition that keeps no copy, moved to two places by a
 /// `mover` that deletes the same line elsewhere.
 fn copied(touched: &[&str], core: &str, mover_core: &str, base: &str, mover: &str) -> bool {
-    if touched
-        .iter()
-        .any(|l| count_in(mover, l) > count_in(base, l))
-    {
+    let (in_base, in_mover) = (Trimmed::new(base), Trimmed::new(mover));
+    if touched.iter().any(|l| in_mover.count(l) > in_base.count(l)) {
         return true;
     }
     let kept = counts(mover_core);
@@ -158,18 +163,19 @@ fn copied(touched: &[&str], core: &str, mover_core: &str, base: &str, mover: &st
     );
     let (had, in_core) = (counts(core), pairs(core));
     let (base_out, mover_out) = (pairs(&base_rest), pairs(&mover_rest));
+    // The new copies outside the definition, per line.
+    let mut fresh: HashMap<&str, usize> = HashMap::new();
+    for (pair, n) in &mover_out {
+        *fresh.entry(pair.1).or_insert(0) += match base_out.get(pair) {
+            Some(old) if !in_core.contains_key(pair) => n.saturating_sub(*old),
+            _ => *n,
+        };
+    }
     touched.iter().any(|l| {
         let Some(kept) = kept.get(l) else {
             return false;
         };
-        let fresh: usize = mover_out
-            .iter()
-            .filter(|((_, line), _)| line == l)
-            .map(|(pair, n)| match base_out.get(pair) {
-                Some(old) if !in_core.contains_key(pair) => n.saturating_sub(*old),
-                _ => *n,
-            })
-            .sum();
+        let fresh = fresh.get(l).copied().unwrap_or(0);
         // An edit may reach past the definition, to a line `core` lacks.
         kept + fresh > had.get(l).copied().unwrap_or(0)
     })
@@ -360,15 +366,14 @@ pub(super) fn moved_edit(
     merged: &str,
 ) -> bool {
     let (b, m, o) = (counts(core), counts(mover_core), counts(other_core));
-    let mut dropped = String::new();
-    for l in core.lines().filter_map(super::code_line) {
-        // Each dropped occurrence once: `still_held` counts per line.
-        if m.get(l).copied().unwrap_or(0) < b[l] {
-            dropped.push_str(l);
-            dropped.push('\n');
-        }
+    // Each dropped occurrence once: `still_held` counts per line.
+    let mut dropped = code(core);
+    dropped.retain(|l| m.get(l).copied().unwrap_or(0) < b[l]);
+    if dropped.len() < 2 {
+        return false;
     }
-    if !still_held(&dropped, base, mover) {
+    let (in_base, in_mover) = (Trimmed::new(base), Trimmed::new(mover));
+    if !still_held(&dropped, &in_base, &in_mover) {
         return false;
     }
     let mut edited: Vec<&str> = b
@@ -381,9 +386,10 @@ pub(super) fn moved_edit(
         return false;
     }
     edited.sort_unstable();
+    let (in_other, in_merged) = (Trimmed::new(other), Trimmed::new(merged));
     let counted = edited.iter().all(|l| {
-        let want = (count_in(mover, l) + count_in(other, l)).checked_sub(count_in(base, l));
-        want == Some(count_in(merged, l))
+        let want = (in_mover.count(l) + in_other.count(l)).checked_sub(in_base.count(l));
+        want == Some(in_merged.count(l))
     });
     counted && landed_in_moved(core, other_core, base, mover, merged)
 }
@@ -4069,7 +4075,7 @@ fn read_beside(v: &Version, run: &Range<usize>, at: &Range<usize>, name: &str) -
 
 #[cfg(test)]
 mod tests {
-    use super::{copied, copy_left, copy_left_alone, moved_edit};
+    use super::{code, copied, copy_left, copy_left_alone, moved_edit};
     use crate::line::DiffAlgorithm;
 
     const BASE: &str = "\
@@ -4105,6 +4111,38 @@ func Lint(x int) {
     fn edit_applied_to_moved_code() {
         let merged = OURS.replace("check(b, \".yaml\")", "check(b, isYaml)");
         assert!(moved_edit(BASE, "", THEIRS, BASE, OURS, THEIRS, &merged));
+    }
+
+    /// A definition of thousands of lines: looking through the whole files
+    /// once for each of its lines took 15 s on a C# test class.
+    #[test]
+    fn long_definitions_are_quick() {
+        let body: String = (0..12_000).map(|i| format!("\tstep({i})\n")).collect();
+        let (base, other) = (format!("func f() {{\n{body}}}\n"), "\tstep(5)\n");
+        let edited = base.replacen(other, "\tstep(five)\n", 1);
+        let moved = base.replace("f()", "(t *T) f()");
+        let merged = edited.replace("f()", "(t *T) f()");
+        let start = std::time::Instant::now();
+        // Moved whole; deleted; and with every line edited.
+        let all = base.replace("step", "walk");
+        for (other, mover, merged, want) in [
+            (&edited, moved.as_str(), merged.as_str(), true),
+            (&edited, "", "", false),
+            (&all, moved.as_str(), all.as_str(), true),
+        ] {
+            let got = moved_edit(&base, "", other, &base, mover, other, merged);
+            assert_eq!(got, want);
+        }
+        assert!(copied(
+            &code(&body),
+            &base,
+            &base,
+            &base,
+            &format!("{base}{body}")
+        ));
+        assert!(!copied(&code(&body), &base, &base, &base, &base));
+        let took = start.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
     }
 
     /// `f`'s body moves into `d0`, above its near-copy `g`, and the other
