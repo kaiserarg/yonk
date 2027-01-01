@@ -1257,8 +1257,20 @@ fn entity_merge(
         line_conflicts = Some(lm.conflicts);
         git = Some(lm);
     }
-    // Keyed calls one side renamed and the other deleted.
-    let edited = renamed_statement::edited(&changes, [&b, &o, &t], src, &cores);
+    // Keyed calls and constants one side renamed and the other deleted.
+    let (renamed_constants, edited): (HashSet<usize>, HashSet<usize>) = renamed_statement::edited(
+        &changes,
+        [&b, &o, &t],
+        src,
+        &cores,
+        match_opts.rename_threshold,
+    )
+    .into_iter()
+    .partition(|i| {
+        changes
+            .get(*i)
+            .is_some_and(|c| c.kind == EntityKind::Constant)
+    });
     // Code a side left behind in another unit when it deleted the one between.
     let left = left_behind::find(
         &changes,
@@ -1369,6 +1381,7 @@ fn entity_merge(
         })
     };
     let mut valid = validated(&merged);
+    let mut theirs_first = false;
     // Both sides added members at the end of one block, ours' last one a
     // nested block: its closer is in the block's own closer unit, so theirs'
     // members landed inside it. With theirs' first they don't. Only a result
@@ -1386,7 +1399,64 @@ fn entity_merge(
             {
                 merged = other;
                 valid = other_valid;
+                theirs_first = true;
             }
+        }
+    }
+    // A constant one side renamed and the other deleted conflicts. Only now:
+    // a conflict is not validated, so a clean merge that fails the checks goes
+    // to the line merge below, as it does without such a constant.
+    if !renamed_constants.is_empty() && (merged.conflicts > 0 || matches!(valid, Some(Ok(_)))) {
+        let size = opts.line.marker_size;
+        // The constants that `text` keeps whichever side is taken.
+        let kept_in = |text: &str| {
+            let mut kept = renamed_constants.clone();
+            if let Some(picks) = line_picks(text, size) {
+                kept.retain(|i| {
+                    changes.get(*i).map_or(true, |c| {
+                        renamed_statement::in_both(c, [&o, &t], [ours, theirs], &cores, &picks)
+                    })
+                });
+            }
+            kept
+        };
+        // A conflict that has the constant in it already is the better one.
+        let force = if merged.conflicts == 0 {
+            renamed_constants.clone()
+        } else {
+            kept_in(&merged.text)
+        };
+        split_version.extend(&force);
+        let forced = (!force.is_empty())
+            .then(|| merge(&split_version, theirs_first))
+            .flatten();
+        if let Some(forced) = forced {
+            let picks = line_picks(&forced.text, size);
+            let broken = if merged.conflicts == 0 {
+                // The closer of a class can be in the constant's unit: the
+                // other side of the conflict would leave that class open.
+                !picks.is_some_and(|picks| {
+                    let mut picks = picks.iter();
+                    picks.all(|p| crate::parse::parse_entities(lang, p).is_ok())
+                })
+            } else {
+                // The wider conflict can take in a line that is also below it.
+                match (picks, line_picks(&merged.text, size)) {
+                    (Some(new), Some(old)) => {
+                        renamed_statement::repeats_line(&new, [ours, theirs, &old[0], &old[1]])
+                    }
+                    _ => false,
+                }
+            };
+            if broken {
+                let git = checked(git_fallback(FallbackReason::Ambiguous), &changes)?;
+                // A lost delete is worse than a conflict that is hard to read.
+                if kept_in(git.outcome.text()).is_empty() {
+                    return Ok(git);
+                }
+            }
+            valid = validated(&forced);
+            merged = forced;
         }
     }
     // With rival units, only a merge that is clean and valid without

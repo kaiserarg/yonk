@@ -1,12 +1,16 @@
-//! A keyed call that one side renamed and the other deleted.
+//! A keyed call or a constant that one side renamed and the other deleted.
 //!
 //! A statement such as `describe('x', function () {` is keyed by its callee
 //! and first string (see [`EntityKind::Statement`]). Editing either gives it
 //! another key, and one of a few lines is too short for the matcher to see a
 //! rename: base's statement reads as deleted by both sides and the edited one
 //! as new, so the merge would silently keep what the other side deleted.
+//!
+//! The matcher does see `K = f()` renamed to `J = f()`, but it compares whole
+//! units. When a side also adds or removes a statement next to the constant,
+//! that code is folded into the unit and outweighs the constant's one line.
 
-use super::family;
+use super::{code_line, family, replace_word, short_name};
 use crate::matching::{similarity, EntityChange, Sources};
 use crate::parse::unescape_key;
 use crate::validate::closer_only;
@@ -19,10 +23,12 @@ use std::ops::Range;
 const ALIKE: f64 = 0.6;
 
 /// The changes, by index, that are a keyed call of base with another callee
-/// or string. Neither side has that call any more, the edited one is in its
-/// place, and the other side doesn't have the edited one: they must conflict,
-/// whether the other side deleted the call or renamed it in another way.
+/// or string, or a constant of base with another name. Neither side has that
+/// statement any more, the edited one is in its place, and the other side
+/// doesn't have the edited one: they must conflict, whether the other side
+/// deleted the statement or renamed it in another way.
 ///
+/// `threshold` is how alike the matcher wants a renamed constant to be.
 /// `cores` holds the spans of each version's statements without the code
 /// folded into their units.
 pub(super) fn edited(
@@ -30,22 +36,27 @@ pub(super) fn edited(
     units: [&[Entity]; 3],
     src: Sources,
     cores: &[Vec<Range<usize>>; 3],
+    threshold: f64,
 ) -> HashSet<usize> {
     let texts = [src.base, src.ours, src.theirs];
-    let call = |v: usize, i: usize| {
+    let keyed = |v: usize, i: usize| {
         let unit = units[v].get(i)?;
-        if unit.kind != EntityKind::Statement {
+        if !matches!(unit.kind, EntityKind::Statement | EntityKind::Constant) {
             return None;
         }
         let at = cores[v].partition_point(|c| c.start < unit.span.start);
         let core = cores[v].get(at).filter(|c| c.end <= unit.span.end)?;
-        Call::new(&unit.name, texts[v].get(core.clone())?)
+        let text = texts[v].get(core.clone())?;
+        if unit.kind == EntityKind::Constant {
+            return Some(Keyed::Constant(replace_word(text, short_name(&unit.name))));
+        }
+        Call::new(&unit.name, text).map(Keyed::Call)
     };
     let mut out = HashSet::new();
-    let lost: Vec<(usize, Call)> = changes
+    let lost: Vec<(usize, Keyed)> = changes
         .iter()
         .filter(|c| c.ours.index.is_none() && c.theirs.index.is_none())
-        .filter_map(|c| Some((c.base?, call(0, c.base?)?)))
+        .filter_map(|c| Some((c.base?, keyed(0, c.base?)?)))
         .collect();
     if lost.is_empty() {
         return out;
@@ -68,7 +79,7 @@ pub(super) fn edited(
             if c.base.is_some() || (c.ours.index.is_some() && c.theirs.index.is_some()) {
                 continue;
             }
-            let Some((i, new)) = side(c).and_then(|i| Some((i, call(v, i)?))) else {
+            let Some((i, new)) = side(c).and_then(|i| Some((i, keyed(v, i)?))) else {
                 continue;
             };
             let before = was[..i].iter().rev().find_map(|b| *b);
@@ -76,13 +87,73 @@ pub(super) fn edited(
             if lost.iter().any(|(b, old)| {
                 before.map_or(true, |x| x < *b)
                     && after.map_or(true, |x| *b < x)
-                    && old.edited_to(&new, &base_lines)
+                    && match (old, &new) {
+                        (Keyed::Call(old), Keyed::Call(new)) => old.edited_to(new, &base_lines),
+                        (Keyed::Constant(old), Keyed::Constant(new)) => {
+                            similarity(old, new, threshold) >= threshold
+                        }
+                        _ => false,
+                    }
             }) {
                 out.insert(at);
             }
         }
     }
     out
+}
+
+/// Whether both `picks`, a conflicted text with one side taken everywhere,
+/// have the line that defines the constant of `change`, which one side has.
+pub(super) fn in_both(
+    change: &EntityChange,
+    units: [&[Entity]; 2],
+    texts: [&str; 2],
+    cores: &[Vec<Range<usize>>; 3],
+    picks: &[String; 2],
+) -> bool {
+    let line = [change.ours.index, change.theirs.index]
+        .into_iter()
+        .enumerate()
+        .find_map(|(v, i)| {
+            let unit = units[v].get(i?)?;
+            let cores = &cores[v + 1];
+            let core = cores.get(cores.partition_point(|c| c.start < unit.span.start))?;
+            let from = texts[v].get(..core.start)?.rfind('\n').map_or(0, |i| i + 1);
+            texts[v].get(from..)?.lines().next()
+        });
+    // Without that line nothing says that a side can drop it.
+    line.map_or(true, |line| {
+        let line = line.trim_end();
+        picks
+            .iter()
+            .all(|p| p.lines().any(|l| l.trim_end() == line))
+    })
+}
+
+/// Whether one of `picks` has a top-level line of code more often than each
+/// of `texts`.
+pub(super) fn repeats_line(picks: &[String; 2], texts: [&str; 4]) -> bool {
+    fn count(text: &str) -> HashMap<&str, usize> {
+        let mut out = HashMap::new();
+        for line in text.lines().filter(|l| !l.starts_with([' ', '\t'])) {
+            if let Some(line) = code_line(line) {
+                *out.entry(line).or_insert(0) += 1;
+            }
+        }
+        out
+    }
+    let texts = texts.map(count);
+    picks.iter().any(|pick| {
+        count(pick)
+            .iter()
+            .any(|(line, n)| texts.iter().all(|t| t.get(line).map_or(true, |m| m < n)))
+    })
+}
+
+enum Keyed<'a> {
+    Call(Call<'a>),
+    /// Its code, with a placeholder for its name.
+    Constant(String),
 }
 
 /// A call whose first argument is a plain string.
