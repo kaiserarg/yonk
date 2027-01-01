@@ -555,7 +555,9 @@ fn parse_failure_reason<T>(results: &[Result<T, ParseError>]) -> FallbackReason 
 /// clean without a doubt with them: its added class can be the renamed one.
 /// The same goes for reading that class as a deleted and an added one
 /// ([`split_end::Empties::Unpaired`]): what the other side added after the
-/// old class otherwise goes along to the new one's place.
+/// old class otherwise goes along to the new one's place. When none of them
+/// is free of doubt and the clean one has code in an order that no side asked
+/// for ([`split_end::misordered`]), the merge conflicts.
 fn merge_with_empty_ends(
     lang: Language,
     src: Sources,
@@ -619,12 +621,28 @@ fn merge_with_empty_ends(
         }
     }
     if best.0 > Doubt::Conflict {
+        let mut conflict = None;
         for empties in [Empties::BesideRenamed, Empties::Unpaired] {
             let other = run(empties)?;
             if other.0 == Doubt::None {
                 best = other;
                 break;
             }
+            if other.0 == Doubt::Conflict {
+                conflict.get_or_insert(other);
+            }
+        }
+        // Nothing explains code in another order than a side wrote it in when
+        // neither side moved any: never clean.
+        let wrong = match &best.1.outcome {
+            MergeOutcome::Clean(text) => split_end::misordered(src, text),
+            MergeOutcome::Conflict { .. } => false,
+        };
+        if wrong {
+            best = conflict.unwrap_or_else(|| {
+                let r = refused(src, &opts.line, best.1, None);
+                (Doubt::Conflict, r, best.2.map(|_| Default::default()))
+            });
         }
     }
     if let (Some(trace), Some(own)) = (trace, best.2) {

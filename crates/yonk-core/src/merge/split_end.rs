@@ -166,8 +166,8 @@ pub(super) fn doubt(lang: Language, src: Sources, entities: [&[Entity]; 3], merg
     let [b, o, t, _] = &loose;
     if !loose_edits_kept(loose.each_ref())
         || loose_line_rewritten([b, o, t])
-        || !order_kept(src.ours, merged)
-        || !order_kept(src.theirs, merged)
+        || !order_kept(src.ours, merged, |_| true)
+        || !order_kept(src.theirs, merged, |_| true)
     {
         return Doubt::Code;
     }
@@ -177,9 +177,23 @@ pub(super) fn doubt(lang: Language, src: Sources, entities: [&[Entity]; 3], merg
     Doubt::None
 }
 
-/// Whether the lines that `side` and `merged` both have once are in the same
-/// order in both. Not so when the other side moved code, either.
-fn order_kept(side: &str, merged: &str) -> bool {
+/// Whether `merged` has code in another order than a side has it, though
+/// neither side moved any: base and both sides agree on the order of the lines
+/// they share. Lines of brackets alone don't count: one that is there once in
+/// two versions can close different code in each.
+pub(super) fn misordered(src: Sources, merged: &str) -> bool {
+    let Sources { base, ours, theirs } = src;
+    let kept = |a, b| order_kept(a, b, |line| line.contains(char::is_alphanumeric));
+    (!kept(ours, merged) || !kept(theirs, merged))
+        && kept(base, ours)
+        && kept(base, theirs)
+        && kept(ours, theirs)
+}
+
+/// Whether the lines that `side` and `merged` both have once, and that
+/// `counts` allows, are in the same order in both. Not so when the other side
+/// moved code, either.
+fn order_kept(side: &str, merged: &str, counts: fn(&str) -> bool) -> bool {
     // Where each line is, or `None` if it repeats.
     let mut at: HashMap<&str, Option<usize>> = HashMap::new();
     for (i, line) in merged.lines().enumerate() {
@@ -191,7 +205,7 @@ fn order_kept(side: &str, merged: &str) -> bool {
     }
     let places: Vec<usize> = side
         .lines()
-        .filter(|line| once.get(line) == Some(&true))
+        .filter(|line| counts(line) && once.get(line) == Some(&true))
         .filter_map(|line| at.get(line).copied().flatten())
         .collect();
     places.windows(2).all(|pair| pair[0] < pair[1])

@@ -328,3 +328,35 @@ fn no_blank_line_lands_inside_the_class() {
         assert!(!got.contains("{\n\n"), "order {i}\n{got}");
     }
 }
+
+/// Each side deletes a class, and the one that adds an empty class deletes
+/// two: a function the other side added above a function both keep stays above
+/// it, or the merge conflicts.
+#[test]
+fn a_function_stays_above_the_one_it_was_added_above() {
+    let class = |n: u8| format!("class C{n} {{\n  m{n}() {{\n    return {n};\n  }}\n}}\n");
+    let function = |n: u8| format!("function f{n}() {{\n  return {n};\n}}\n");
+    let empty = "class E {\n}\n".to_owned();
+    for (export, gap, end) in [
+        ("", "\n", "\n"),
+        ("export ", "\n", "\n"),
+        ("", "", "\n"),
+        ("", "\n", ""),
+    ] {
+        let file = |chunks: &[&String]| {
+            let chunks: Vec<_> = chunks.iter().map(|c| format!("{export}{c}")).collect();
+            format!("{}{end}", chunks.join(gap).trim_end())
+        };
+        let (c1, c3, f2, f9) = (class(1), class(3), function(2), function(9));
+        let base = file(&[&c1, &f2, &c3]);
+        let a = file(&[&f2, &empty]);
+        let b = file(&[&c1, &f9, &f2]);
+        for (i, got) in merge("a.ts", &base, &a, &b).into_iter().enumerate() {
+            // A conflict is right too: git has one here.
+            let Some(got) = got else { continue };
+            let at = |code: &str| got.find(code).unwrap_or_else(|| panic!("no {code}\n{got}"));
+            let (f9, f2, empty) = (at("function f9"), at("function f2"), at("class E"));
+            assert!(f9 < f2 && f2 < empty, "order {i}, {export:?}\n{got}");
+        }
+    }
+}
