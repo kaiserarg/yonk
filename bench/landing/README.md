@@ -7,9 +7,9 @@ queue. Python 3.11+ standard library only; every call is a GET.
 
 ```bash
 # read a period, save it, report it (dates are UTC; --until is not included)
-python3 bench/landing/measure.py --repo kaiserarg/yonk --since 2026-12-15 --until 2026-12-24 \
-  --out bench/landing/baseline-yonk.json
-# the same report again, offline
+python3 bench/landing/measure.py --repo owner/name --since 2026-12-15 --until 2026-12-24 \
+  --out before.json
+# the report on a saved period again, offline
 python3 bench/landing/measure.py --from bench/landing/baseline-yonk.json
 # two saved periods side by side
 python3 bench/landing/measure.py --compare before.json after.json
@@ -22,10 +22,13 @@ workflows that must pass with `--workflow lint.yml`, repeated for more; the
 default is `ci.yml`. A fetch makes a request or more for each timed run and
 each merged PR, so `--job-sample 200` is much quicker than the default 1000.
 
-## Baseline: kaiserarg/yonk
+## Baseline: kaiserarg/yonk, before it was made anew
 
-This is the period before its own merge queue. Since December 24, 2026, pull requests
-to this repo land through `yonk queue run --strict-check`.
+These numbers are from an earlier repository of the same name. This one was made
+on December 29, 2026, without the old pull requests, runs and commits, so GitHub
+can't show them here. `baseline-yonk.json` keeps what the report needs. Changes
+here now land straight on main, without pull requests, so there is no period after
+it to compare with.
 
 ```text
 9.0 days, 260 merged PRs
@@ -60,7 +63,7 @@ reruns after a failure                    0
   passed on the same commit (flaky)       n/a
 ```
 
-- The one commit red from failing tests is `ebdcb06a0b`. A newer push cancelled
+- The one commit red from failing tests is `ebdcb06a0b` of the old repository. A newer push cancelled
   its run, but the `rust` job had already failed.
 - Half of main's commits never got a full result, because the next push
   cancelled their run. This is what a queue should change first.

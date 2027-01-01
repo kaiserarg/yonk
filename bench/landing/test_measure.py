@@ -236,6 +236,17 @@ class Offline(unittest.TestCase):
             _, out, _ = run_main("--from", str(BASELINE))
         self.assertIn(f"```text\n{out}```", (HERE / "README.md").read_text())
 
+    def test_readme_says_the_baseline_is_from_the_old_repository(self):
+        # This repository was made on this day and has no pull requests: nothing here landed through a queue.
+        made = "2026-12-29T03:07:35Z"
+        self.assertLess(json.loads(BASELINE.read_text())["until"], made)
+        readme = (HERE / "README.md").read_text()
+        intro = " ".join(readme.split("## Baseline: kaiserarg/yonk", 1)[1].split("```text", 1)[0].split())
+        self.assertIn("from an earlier repository of the same name. This one was made on December 29, 2026", intro)
+        self.assertNotIn("yonk queue", intro)
+        # Reading that period from GitHub again would find nothing.
+        self.assertNotIn("--repo kaiserarg/yonk", readme)
+
     def test_bad_files_and_arguments(self):
         with tempfile.TemporaryDirectory() as d:
             for text in ("", "[]", '{"schema": 99}'):
