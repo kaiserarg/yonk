@@ -1283,6 +1283,10 @@ fn entity_merge(
         // Spans didn't index the sources: never trust a partial result.
         return checked(git_fallback(FallbackReason::ParseError), &changes);
     };
+    // In a version with an error the grammar let pass, units don't hold what
+    // they seem to, so they can't show that code moved. The caller gives a
+    // clean result of such a version to git's line merge.
+    merged.twice = merged.twice && !crate::parse::missed_error(lang, parses);
     // A run of folded calls, or the statements of an unwrapped definition,
     // changed units: a clean result may have lost or misplaced the other
     // side's change to it, so the line merge decides. It also does when it
@@ -1299,7 +1303,7 @@ fn entity_merge(
     }
     // Never trust a clean entity merge unchecked.
     let validated = |m: &Merged| {
-        let trusted = m.conflicts == 0 && !m.misplaced && !m.passed && !m.relocated;
+        let trusted = m.conflicts == 0 && !m.misplaced && !m.twice && !m.passed && !m.relocated;
         trusted.then(|| {
             let check = |loose| {
                 let inputs = Inputs {
@@ -1376,12 +1380,28 @@ fn entity_merge(
     // path the line merge decides, as before bead yonk-ysd4.
     let rivals_fall_back = || checked(git_fallback(FallbackReason::Ambiguous), &changes);
     if !rival_units.is_empty()
-        && (merged.conflicts > 0 || merged.misplaced || merged.passed || merged.relocated)
+        && (merged.conflicts > 0
+            || merged.misplaced
+            || merged.twice
+            || merged.passed
+            || merged.relocated)
     {
         return rivals_fall_back();
     }
     if merged.misplaced {
         return checked(git_fallback(FallbackReason::Ambiguous), &changes);
+    }
+    // Nor is text with code twice: the line merge decides. Only where it is
+    // clean and the units conflict is that conflict handled like any other
+    // below, as git may have missed what they show.
+    if merged.twice {
+        let lm = git
+            .take()
+            .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
+        if merged.conflicts == 0 || !lm.is_clean() {
+            return checked(git_fallback(FallbackReason::Ambiguous), &changes);
+        }
+        git = Some(lm);
     }
     // The matcher's guess that theirs renamed a container placed its new
     // members: only a valid clean result, where git has none, rests on that.
@@ -4918,6 +4938,9 @@ struct Merged {
     conflicted_at: Vec<usize>,
     /// A class member was emitted outside its class.
     misplaced: bool,
+    /// Code that both sides moved, to different units, is in both of them, or
+    /// a line that one side deleted is back (see [`stranded`]).
+    twice: bool,
     /// A container only theirs renamed took theirs' name for its members
     /// (see `renamed_open` in [`merge_units`]).
     settled: bool,
@@ -4961,6 +4984,7 @@ impl Merged {
             conflicted: 0,
             conflicted_at: Vec::new(),
             misplaced: false,
+            twice: false,
             settled: false,
             import_sets: 0,
             relocated: false,
@@ -5238,6 +5262,7 @@ fn merge_units(
         conflicted: 0,
         conflicted_at: Vec::new(),
         misplaced: false,
+        twice: false,
         settled: false,
         import_sets: 0,
         relocated: false,
@@ -5281,7 +5306,9 @@ fn merge_units(
     let (ours_carriers, theirs_carriers) = relocated(changes, base, ours, theirs, src);
     // Units that carry code both sides cut from a unit they kept, on the
     // side that moved it: the other side deleted it.
-    let (mut ours_stranded, mut theirs_stranded) = stranded(changes, [base, ours, theirs], src);
+    let (mut ours_stranded, mut theirs_stranded, found) =
+        stranded(changes, [base, ours, theirs], src);
+    out.twice = found.twice;
     // So do units that hold what one side left of a definition the other
     // side deleted in full.
     let holders = left_lines::holders(changes, [base, ours, theirs], src, opts.diff_algorithm);
@@ -5834,6 +5861,11 @@ fn merge_units(
             out.members.push(names);
         }
     }
+    // One line may match by chance (a value that another function had), which
+    // is no reason to give up the units' own conflicts for git's. So it counts
+    // in a clean result, or if a copy of it is in a unit without a conflict.
+    let conflicted = |at: &usize| out.conflicted_at.contains(at);
+    out.twice |= found.line_back && out.conflicts == 0 || !found.line_twice.iter().all(conflicted);
     Some(out)
 }
 
@@ -6528,6 +6560,21 @@ fn relocated(
     carriers
 }
 
+/// By code line, the changes whose unit on one side has the line more often
+/// than in base, and how many times more.
+type Gains<'a> = HashMap<&'a str, Vec<(usize, usize)>>;
+
+/// Why the units of a merge may not be trusted (see [`stranded`]).
+#[derive(Default)]
+struct Doubt {
+    /// Taking every unit writes moved lines twice (see [`written_twice`]).
+    twice: bool,
+    /// Taking every unit may bring back one line that a side deleted.
+    line_back: bool,
+    /// As `twice`, but for one line: the changes whose units gained it.
+    line_twice: HashSet<usize>,
+}
+
 /// Units, by index on each side (ours, theirs), that carry code both sides
 /// cut out of a base unit they both kept: one side moved it into another
 /// unit, the other deleted it. The usual case is a loose statement folded
@@ -6542,13 +6589,18 @@ fn relocated(
 /// hold fewer times than base. A side carries them when its other changed
 /// units together gained (over their base copies) at least 60% of them, and
 /// at least two: the same test as [`body_kept`]. When both sides carry them,
-/// both moved them: no conflict here.
+/// both moved them: no conflict here. But if they moved them to different
+/// units (each added its own `def` in the middle of one function, which took
+/// over the lines below it), taking every unit writes the lines twice, with
+/// those that one side deleted: the units can't be trusted then (see
+/// [`Doubt`] and [`written_twice`]). So it is for a base unit that
+/// neither side kept, such as a field below the new `def` in a class.
 fn stranded<'a>(
     changes: &[EntityChange],
     units: [&[Entity]; 3],
     src: Sources<'a>,
-) -> (HashSet<usize>, HashSet<usize>) {
-    let mut carriers = (HashSet::new(), HashSet::new());
+) -> (HashSet<usize>, HashSet<usize>, Doubt) {
+    let mut carriers = (HashSet::new(), HashSet::new(), Doubt::default());
     let text = |v: usize, i: Option<usize>| -> Option<&'a str> {
         let s = [src.base, src.ours, src.theirs][v];
         s.get(units[v].get(i?)?.span.clone())
@@ -6562,13 +6614,36 @@ fn stranded<'a>(
         m
     };
     let get = |m: &HashMap<&str, usize>, l: &str| m.get(l).copied().unwrap_or(0);
-    for c in changes {
-        let (Some(b), Some(o), Some(t)) = (
-            text(0, c.base),
-            text(1, c.ours.index),
-            text(2, c.theirs.index),
-        ) else {
-            continue;
+    // The code lines the units of the side `v` hold more often than in base.
+    let gained = |v: usize, side: fn(&EntityChange) -> Option<usize>| {
+        let mut gains: Gains<'a> = HashMap::new();
+        for (at, a) in changes.iter().enumerate() {
+            let Some(now) = text(v, side(a)) else {
+                continue;
+            };
+            let was = text(0, a.base).unwrap_or("");
+            if now == was {
+                continue;
+            }
+            let was = counts(was);
+            for (l, n) in counts(now) {
+                let more = n.saturating_sub(get(&was, l));
+                if more > 0 {
+                    gains.entry(l).or_default().push((at, more));
+                }
+            }
+        }
+        gains
+    };
+    // Counted once for all base units, when the first needs it.
+    let mut gains: Option<[Gains; 2]> = None;
+    for (this, c) in changes.iter().enumerate() {
+        let Some(b) = text(0, c.base) else { continue };
+        // A unit both sides lost: one side's carriers are `relocated`'s.
+        let (o, t, lost) = match (text(1, c.ours.index), text(2, c.theirs.index)) {
+            (Some(o), Some(t)) => (o, t, false),
+            (None, None) => ("", "", true),
+            _ => continue,
         };
         if b == o || b == t {
             continue;
@@ -6583,49 +6658,103 @@ fn stranded<'a>(
             })
             .collect();
         let total: usize = cut.values().sum();
-        if total < 2 {
+        if total == 0 {
             continue;
         }
         // The other changed units of a side that gained cut lines, if
-        // together they gained enough of them.
-        let carrying = |v: usize, side: fn(&EntityChange) -> Option<usize>| {
-            let mut gained: HashMap<&str, usize> = HashMap::new();
-            let mut by: Vec<usize> = Vec::new();
-            for a in changes.iter().filter(|a| !std::ptr::eq(*a, c)) {
-                let Some(i) = side(a) else { continue };
-                let Some(now) = text(v, Some(i)) else {
-                    continue;
-                };
-                let was = text(0, a.base).unwrap_or("");
-                if now == was {
-                    continue;
-                }
-                let (nc, wc) = (counts(now), counts(was));
-                let mut any = false;
-                for (&l, &n) in &nc {
-                    let more = n.saturating_sub(get(&wc, l));
-                    if more > 0 && cut.contains_key(l) {
-                        *gained.entry(l).or_insert(0) += more;
-                        any = true;
+        // together they gained enough of them: each by its change, with the
+        // cut lines it gained.
+        let carrying = |gains: &Gains<'a>| {
+            let mut by: HashMap<usize, HashMap<&str, usize>> = HashMap::new();
+            let mut kept = 0;
+            for (&l, &n) in &cut {
+                let mut gained = 0;
+                for &(at, more) in gains.get(l).into_iter().flatten() {
+                    if at != this {
+                        gained += more;
+                        by.entry(at).or_default().insert(l, more);
                     }
                 }
-                if any {
-                    by.push(i);
-                }
+                kept += n.min(gained);
             }
-            let kept: usize = cut.iter().map(|(l, &n)| n.min(get(&gained, l))).sum();
             (kept * 5 >= total * 3).then_some(by)
         };
-        match (
-            carrying(1, |a| a.ours.index),
-            carrying(2, |a| a.theirs.index),
-        ) {
-            (Some(o), None) => carriers.0.extend(o),
-            (None, Some(t)) => carriers.1.extend(t),
-            _ => {}
+        let [in_ours, in_theirs] = gains
+            .get_or_insert_with(|| [gained(1, |a| a.ours.index), gained(2, |a| a.theirs.index)]);
+        let units = |by: HashMap<usize, _>, side: fn(&EntityChange) -> Option<usize>| {
+            by.into_keys().filter_map(move |at| side(&changes[at]))
+        };
+        match (carrying(in_ours), carrying(in_theirs)) {
+            // One line is little to go by, so no conflict of its own. But git
+            // decides on a clean result if only this unit had the line: the
+            // other side deleted it.
+            (Some(_), None) | (None, Some(_)) if total < 2 => {
+                carriers.2.line_back |= cut.keys().all(|l| own_line(l, b, src.base));
+            }
+            (Some(_), None) | (None, Some(_)) if lost => {}
+            (Some(o), None) => carriers.0.extend(units(o, |a| a.ours.index)),
+            (None, Some(t)) => carriers.1.extend(units(t, |a| a.theirs.index)),
+            (Some(o), Some(t)) if written_twice(&cut, &o, &t, b, src.base) => {
+                if total < 2 {
+                    carriers
+                        .2
+                        .line_twice
+                        .extend(o.into_keys().chain(t.into_keys()));
+                } else {
+                    carriers.2.twice = true;
+                }
+            }
+            (Some(_), Some(_)) => {}
+            (None, None) => {}
         }
     }
     carriers
+}
+
+/// Whether no code of `base` outside its unit `unit` has the code line `l`.
+fn own_line(l: &str, unit: &str, base: &str) -> bool {
+    let copies = |text: &str| {
+        text.lines()
+            .filter_map(code_line)
+            .filter(|x| *x == l)
+            .count()
+    };
+    copies(base) == copies(unit)
+}
+
+/// Whether taking every unit writes most of the lines both sides `cut` out of
+/// the base unit `unit` more often than one of the sides has them: a line both
+/// moved, but to different units, or one that only one side kept. `ours` and
+/// `theirs` hold, by change, the cut lines that change's unit gained. A unit
+/// both sides moved the lines to is merged by itself, so it counts once. One of
+/// the lines must be the unit's own: those that other base units hold too
+/// (`return err`) may be in new code of either side.
+fn written_twice(
+    cut: &HashMap<&str, usize>,
+    ours: &HashMap<usize, HashMap<&str, usize>>,
+    theirs: &HashMap<usize, HashMap<&str, usize>>,
+    unit: &str,
+    base: &str,
+) -> bool {
+    let gain = |by: &HashMap<usize, HashMap<&str, usize>>, at: usize, l: &str| {
+        by.get(&at).and_then(|m| m.get(l)).copied().unwrap_or(0)
+    };
+    let units: HashSet<usize> = ours.keys().chain(theirs.keys()).copied().collect();
+    let mut extra = 0;
+    let mut own = false;
+    for (&l, &n) in cut {
+        let (mut in_ours, mut in_theirs, mut merged) = (0, 0, 0);
+        for &at in &units {
+            let (o, t) = (gain(ours, at, l), gain(theirs, at, l));
+            in_ours += o;
+            in_theirs += t;
+            merged += o.max(t);
+        }
+        let more = n.min(merged - in_ours.min(in_theirs));
+        extra += more;
+        own |= more > 0 && own_line(l, unit, base);
+    }
+    own && extra * 5 >= cut.values().sum::<usize>() * 3
 }
 
 /// The code lines of `unit` after the line defining `name` that no other

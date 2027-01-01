@@ -42,8 +42,6 @@ const DATA_CASES: u64 = 6;
 struct Failure {
     law: u8,
     what: String,
-    /// Law 4: the deleted base line that came back.
-    back: Option<usize>,
     /// Law 4 or 5: every result that breaks it is `git merge-file`'s own.
     as_git: bool,
 }
@@ -92,20 +90,6 @@ impl Example {
 
 const KNOWN: &[Known] = &[
     Known {
-        ticket: "bug-yonk-merge-python-both-sides-add-a",
-        law: 4,
-        matches: |c, f| c.ext() == "py" && f.back.is_some_and(|at| added_beside(c, at, 4)),
-        example: Example {
-            path: "counter.py",
-            base: "def make_counter(start):\n    count = start\n\n    def step():\n        nonlocal count\n        count -= 1\n        return count\n\n    return step\n",
-            changes: &[
-                (false, 5, 2, ""),
-                (true, 2, 0, "def added_ours():\n    return 1\n\n"),
-                (false, 2, 0, "def added_theirs():\n    return 2\n\n"),
-            ],
-        },
-    },
-    Known {
         ticket: "bug-yonk-merge-pre-commit-config-yaml-a",
         law: 3,
         matches: |c, _| c.ext() == "yaml" && moves(c),
@@ -153,15 +137,6 @@ fn moves(case: &Case) -> bool {
             let taken = lines[out.at..out.at + out.remove].concat();
             ops(case, ours).any(|put| put.remove == 0 && put.insert == taken)
         })
-    })
-}
-
-/// Whether the deleted base line `at` came back next to lines the other side
-/// added, at most `within` lines away.
-fn added_beside(case: &Case, at: usize, within: usize) -> bool {
-    [true, false].iter().any(|&ours| {
-        ops(case, ours).any(|o| o.remove > 0 && (o.at..o.at + o.remove).contains(&at))
-            && ops(case, !ours).any(|o| o.remove == 0 && o.at.abs_diff(at) <= within)
     })
 }
 
@@ -403,10 +378,9 @@ fn counts<'a>(path: &str, text: &'a str) -> BTreeMap<&'a str, usize> {
     out
 }
 
-/// What `result` lost or brought back (law 4), with the base line that came
-/// back. "The other side kept" a base line when none of its changes removes
-/// it, a move included.
-fn lost(case: &Case, ours: &str, theirs: &str, result: &str) -> Option<(String, Option<usize>)> {
+/// What `result` lost or brought back (law 4). "The other side kept" a base
+/// line when none of its changes removes it, a move included.
+fn lost(case: &Case, ours: &str, theirs: &str, result: &str) -> Option<String> {
     let path = case.path.as_str();
     let base_lines: Vec<&str> = case.base.lines().collect();
     let base = counts(path, &case.base);
@@ -429,7 +403,7 @@ fn lost(case: &Case, ours: &str, theirs: &str, result: &str) -> Option<(String, 
         for (line, &n) in &sides[s] {
             let new = n == 1 && !base.contains_key(line) && !sides[o].contains_key(line);
             if new && !held.contains_key(line) && !joined {
-                return Some((format!("lost the added line {line:?}"), None));
+                return Some(format!("lost the added line {line:?}"));
             }
         }
         for &at in removed[s].difference(&removed[o]) {
@@ -437,7 +411,7 @@ fn lost(case: &Case, ours: &str, theirs: &str, result: &str) -> Option<(String, 
             let gone = !sides[s].contains_key(line);
             let once = base.get(line) == Some(&1) && sides[o].get(line) == Some(&1);
             if gone && once && held.contains_key(line) {
-                return Some((format!("brought back the deleted line {line:?}"), Some(at)));
+                return Some(format!("brought back the deleted line {line:?}"));
             }
         }
     }
@@ -473,23 +447,22 @@ fn broken(case: &Case, dir: &Path) -> Vec<Failure> {
     let (path, base) = (case.path.as_str(), case.base.as_str());
     let (ours, theirs) = (case.side(true), case.side(false));
     let mut out: Vec<Failure> = Vec::new();
-    let mut fail = |law, what, back, as_git| match out.iter_mut().find(|f| f.law == law) {
+    let mut fail = |law, what, as_git| match out.iter_mut().find(|f| f.law == law) {
         Some(f) => f.as_git &= as_git,
         None => out.push(Failure {
             law,
             what,
-            back,
             as_git,
         }),
     };
     for side in [&ours, &theirs] {
         for (a, b) in [(side.as_str(), base), (base, side.as_str())] {
             if merge(path, base, a, b).as_ref() != Some(side) {
-                fail(1, "one side unchanged".to_owned(), None, false);
+                fail(1, "one side unchanged".to_owned(), false);
             }
         }
         if merge(path, base, side, side).as_ref() != Some(side) {
-            fail(2, "both sides equal".to_owned(), None, false);
+            fail(2, "both sides equal".to_owned(), false);
         }
     }
     let one = merge(path, base, &ours, &theirs);
@@ -503,7 +476,7 @@ fn broken(case: &Case, dir: &Path) -> Vec<Failure> {
         _ => None,
     };
     if let Some(what) = swapped {
-        fail(3, what, None, false);
+        fail(3, what, false);
     }
     let inputs_parse = [base, &ours, &theirs]
         .iter()
@@ -516,11 +489,11 @@ fn broken(case: &Case, dir: &Path) -> Vec<Failure> {
             continue;
         }
         let git = as_git(dir, base, a, b, result);
-        if let Some((what, back)) = lost {
-            fail(4, format!("{what} in {result:?}"), back, git);
+        if let Some(what) = lost {
+            fail(4, format!("{what} in {result:?}"), git);
         }
         if unparsed {
-            fail(5, format!("does not parse: {result:?}"), None, git);
+            fail(5, format!("does not parse: {result:?}"), git);
         }
     }
     out
