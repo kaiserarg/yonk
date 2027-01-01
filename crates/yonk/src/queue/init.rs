@@ -469,7 +469,8 @@ jobs:
 {trial_inputs}{app_limit}          # Test up to 4 batches at once (give each its own ports and caches by
           # YONK_QUEUE_SLOT), and make batches smaller while tests often fail.
           # parallel: 4
-          # adaptive-batch: true{trial_comment}
+          # adaptive-batch: true
+          # record: true               # keep an audit entry for each landing, with who queued it{trial_comment}
 "#
     ))
 }

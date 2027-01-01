@@ -519,7 +519,7 @@ reference](../CLI.md#yonk-queue-run).
 
 | Permission | Needed to |
 | --- | --- |
-| `contents: write` | push the tested merge to main, save the queue in `refs/yonk/queue`, and move `refs/yonk/landing` with each landing |
+| `contents: write` | push the tested merge to main, save the queue in `refs/yonk/queue`, move `refs/yonk/landing` with each landing, and with `record` push the log to `refs/yonk/audit` |
 | `pull-requests: write` | [confirm the queued pull requests](merge-queue.md#what-github-has-to-confirm), write the comment, remove the label from a pull request that is sent back, taken out or refused, and close one that landed with `squash` |
 | `checks: read` | with `test-workflow` in a private repository, tell a job that ran past its `timeout-minutes` from a run that somebody cancelled |
 | `actions: write` | start, and if needed cancel, the workflow in `test-workflow`, start the one in `after-landing`, and with `stop-after` start the queue's own again; not needed without those inputs |
@@ -1228,9 +1228,17 @@ the run or changes what lands, and the report is not sent again.
 
 ## Keep a record of every landing
 
-With `--record`, the queue writes one entry to an audit log for each pull
-request that lands or is sent back. It is off by default, and the Action has no
-input for it yet.
+The queue can write one entry to an audit log for each pull request that lands
+or is sent back. It is off by default. With the Action, add `record: true` under
+the `with:` of the `run` step; any value but `true` and `false` stops the run. The
+summary of the step then says how many entries the run wrote, and the command
+that reads them. With `watch-only` nothing is recorded.
+
+It is on or off for the whole queue: **it can't be turned off for one pull
+request**, by its author or by whoever queues it. And **anyone who can read the
+repository can read the log**, in a public one everybody, logins included.
+
+In a terminal:
 
 ```bash
 yonk queue enqueue --remote origin --pr 7 --by alice
@@ -1245,7 +1253,10 @@ An entry holds:
 
 - who queued the pull request: the name given with `yonk queue enqueue --by
   NAME`, or else `agent`, or the `human` or `bot` that it was queued as. The
-  queue takes that word.
+  queue takes that word. The Action gives the login that added the label. In a
+  run started for one pull request (`workflow_dispatch`), that is the login that
+  started it. A pull request that `fix-command` repaired was queued again by the
+  queue itself, so its entry has no login.
 - its number, its branch and the target. The branch of a fork, or one that has
   moved on, is written as `refs/pull/7/head`.
 - the commit it became on the target, or its own head if it was sent back.
@@ -1269,8 +1280,10 @@ main by one `git push --atomic`: no landing without its entry, and no entry
 without its landing. If main or the log moved meanwhile, nothing lands, and the
 batch is built and tested again. The entry of a pull request that is sent back
 is pushed right after the queue is saved; if that fails, the run stops with an
-error. Without `--remote`, the log is `yonk/audit.jsonl` in the repository's Git
-directory.
+error. If the remote doesn't take the log, such as for a ruleset or a key that may
+only read, nothing lands, every pull request that would have landed keeps its
+place, and the Action's error says which right the key lacks. Without `--remote`,
+the log is `yonk/audit.jsonl` in the repository's Git directory.
 
 **What `verify` finds.** Each entry holds the hash of the one before it, so a
 changed, removed or added one is found, and the queue lands nothing on a log

@@ -61,6 +61,8 @@ fn step_env(step: &str, inputs: &[(&str, &str)], before: &str) -> Vec<(String, S
             "${{ steps.queue.outputs.out }}" | "${{ steps.reviews.outputs.file }}" => {
                 return String::new()
             }
+            // There is no event; a test of one sets `SENDER`.
+            "${{ github.event.sender.login }}" => return String::new(),
             _ => {}
         }
         // Only in a trial; a test of one sets them itself.
@@ -2425,9 +2427,9 @@ fn an_input_that_needs_a_newer_release_fails_at_install_in_one_line() {
         path
     };
     let old = fake("old", "--max-batch");
-    let new = fake("new", "--max-batch --method --ci-changes --watch-only");
-    let install = |yonk: &std::path::Path, command: &str, inputs: [&str; 3]| {
-        let [method, ci_changes, watch_only] = inputs;
+    let new = fake("new", "--max-batch --method --ci-changes --watch-only --record");
+    let install = |yonk: &std::path::Path, command: &str, inputs: [&str; 4]| {
+        let [method, ci_changes, watch_only, record] = inputs;
         Command::new("bash")
             .args(["-e", "-c", &script])
             .env("YONK_PATH", yonk)
@@ -2435,15 +2437,17 @@ fn an_input_that_needs_a_newer_release_fails_at_install_in_one_line() {
             .env("METHOD", method)
             .env("CI_CHANGES", ci_changes)
             .env("WATCH_ONLY", watch_only)
+            .env("QUEUE_RECORD", record)
             .env("GITHUB_OUTPUT", dir.path().join("out"))
             .env("GITHUB_PATH", dir.path().join("path"))
             .output()
             .unwrap()
     };
     for (inputs, input) in [
-        (["squash", "allow", "false"], "`method`"),
-        (["merge", "send-back", "false"], "`ci-changes`"),
-        (["merge", "allow", "true"], "`watch-only`"),
+        (["squash", "allow", "false", "false"], "`method`"),
+        (["merge", "send-back", "false", "false"], "`ci-changes`"),
+        (["merge", "allow", "true", "false"], "`watch-only`"),
+        (["merge", "allow", "false", "true"], "`record`"),
     ] {
         let refused = install(&old, "run", inputs);
         assert!(!refused.status.success());
@@ -2455,10 +2459,10 @@ fn an_input_that_needs_a_newer_release_fails_at_install_in_one_line() {
     }
     // The defaults pass no flag the old release lacks, and only `run` uses it.
     for (yonk, command, inputs) in [
-        (&old, "run", ["merge", "allow", "false"]),
-        (&old, "run", ["", "", "false"]),
-        (&old, "enqueue", ["squash", "send-back", "true"]),
-        (&new, "run", ["squash", "send-back", "true"]),
+        (&old, "run", ["merge", "allow", "false", "false"]),
+        (&old, "run", ["", "", "false", "false"]),
+        (&old, "enqueue", ["squash", "send-back", "true", "true"]),
+        (&new, "run", ["squash", "send-back", "true", "true"]),
     ] {
         ok(&install(yonk, command, inputs));
     }
@@ -3959,6 +3963,356 @@ fn doctor_runs_nothing_in_a_hostile_branch_name() {
         name.starts_with("a%20b%3B%24%28touch%20") && !name.contains(['/', '#', '{', '$', '`']),
         "{name}"
     );
+}
+
+const AUDIT_REF: &str = "refs/yonk/audit";
+
+impl Fixture {
+    /// The Action's `enqueue` after `sender` caused `event`.
+    fn enqueue_by(&self, pr: &str, event: &str, sender: &str) -> Output {
+        let inputs = [
+            ("command", "enqueue"),
+            ("pr", pr),
+            ("head", &self.head),
+            ("event", event),
+        ];
+        let env = [("SENDER", sender)];
+        std::fs::write(self.output_file(), "").unwrap();
+        self.step(QUEUE, &inputs, "", &env)
+    }
+
+    /// The Action's `run` with `record` and these inputs, and its summary.
+    fn run_recorded(&self, inputs: &[(&str, &str)]) -> (Output, String) {
+        let all = [
+            inputs,
+            &[
+                ("command", "run"),
+                ("pr", ""),
+                ("head", ""),
+                ("record", "true"),
+                ("test-command", "true"),
+                ("verify-entries", "false"),
+            ],
+        ]
+        .concat();
+        let summary = self.tmp.join("summary");
+        std::fs::write(&summary, "").unwrap();
+        std::fs::write(self.output_file(), "").unwrap();
+        let env = [("GITHUB_STEP_SUMMARY", summary.to_str().unwrap())];
+        let out = self.step(QUEUE, &all, "", &env);
+        (out, std::fs::read_to_string(&summary).unwrap())
+    }
+
+    /// The records that this command, as the summary prints it, finds.
+    fn records(&self, command: &str) -> Vec<Value> {
+        let args: Vec<&str> = command.strip_prefix("yonk ").unwrap().split(' ').collect();
+        let mut cmd = Command::new(YONK);
+        cmd.args(args).arg("--json").current_dir(self.clone_dir());
+        let doc: Value = serde_json::from_str(&ok(&hermetic(&mut cmd).output().unwrap())).unwrap();
+        doc["records"].as_array().unwrap().clone()
+    }
+
+    fn audit_ref(&self) -> String {
+        self.git(&["ls-remote", "origin", AUDIT_REF])
+    }
+
+    /// The message of the last change of the queue, and what it says about who
+    /// stands behind pull request `pr`.
+    fn queued_as(&self, pr: &str) -> (String, Value) {
+        self.git(&["fetch", "-q", "origin", "refs/yonk/queue"]);
+        let message = self.git(&["log", "-1", "--format=%B", "FETCH_HEAD"]);
+        let state = self.git(&["cat-file", "blob", "FETCH_HEAD:queue.json"]);
+        let state: Value = serde_json::from_str(&state).unwrap();
+        (message, state["actors"][pr].clone())
+    }
+
+    fn update_hook(&self, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let hook = self.tmp.join("origin.git/hooks/update");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// The `yonk audit` command in a summary.
+fn audit_command(summary: &str) -> &str {
+    let mut lines = summary.lines().filter(|l| l.starts_with("yonk audit"));
+    let command = lines.next().unwrap_or_else(|| panic!("{summary}"));
+    assert_eq!(lines.next(), None, "{summary}");
+    command
+}
+
+#[test]
+fn with_record_each_landing_has_an_entry_that_names_who_queued_it() {
+    let f = Fixture::new();
+    ok(&f.enqueue_by("1", "labeled", "ann-lee"));
+    let (out, summary) = f.run_recorded(&[]);
+    assert!(ok(&out).contains("landed #1"), "{out:?}");
+    assert!(summary.contains("1 entry was written"), "{summary}");
+    let command = audit_command(&summary);
+    assert_eq!(command, "yonk audit --remote origin --limit 1");
+    let records = f.records(command);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["agent"], "ann-lee");
+    assert_eq!(records[0]["outcome"], "landed");
+    assert!(f.main().starts_with(records[0]["commit"].as_str().unwrap()));
+
+    // The next run counts only its own, and one that fails its tests too.
+    f.git(&["fetch", "-q", "origin"]);
+    for (pr, file) in [("2", "two.txt"), ("3", "bad.txt")] {
+        f.git(&["checkout", "-q", "--detach", "origin/main"]);
+        let head = f.commit(file);
+        ok(&f.action(&[("command", "enqueue"), ("pr", pr), ("head", &head)]));
+    }
+    let (out, summary) = f.run_recorded(&[("test-command", "test ! -e bad.txt")]);
+    assert!(summary.contains("2 entries were written"), "{out:?} {summary}");
+    let records = f.records(audit_command(&summary));
+    let mut outcomes: Vec<&str> = records
+        .iter()
+        .map(|r| r["outcome"].as_str().unwrap())
+        .collect();
+    outcomes.sort_unstable();
+    assert_eq!(outcomes, ["landed", "rejected"]);
+
+    // Nothing queued: nothing new, and the older ones can be read.
+    let (out, summary) = f.run_recorded(&[]);
+    ok(&out);
+    assert!(summary.contains("No entries were written"), "{summary}");
+    assert_eq!(f.records(audit_command(&summary)).len(), 3);
+}
+
+/// `stop-after` runs yonk in another way, and a failure ends the step early.
+#[test]
+fn the_entries_are_counted_however_the_run_ends() {
+    let f = Fixture::new();
+    f.enqueue("1");
+    let (out, summary) = f.run_recorded(&[("stop-after", "3000")]);
+    assert!(ok(&out).contains("landed #1"), "{out:?}");
+    assert!(summary.contains("1 entry was written"), "{summary}");
+
+    // The remote goes away while the tests run.
+    f.git(&["checkout", "-q", "--detach", "HEAD"]);
+    let head = f.commit("two.txt");
+    ok(&f.action(&[("command", "enqueue"), ("pr", "2"), ("head", &head)]));
+    let gone = f.tmp.join("origin.git");
+    let test = format!("rm -rf '{}'", gone.display());
+    let (out, summary) = f.run_recorded(&[("test-command", &test)]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(summary.contains("Could not count"), "{summary}");
+    assert_eq!(audit_command(&summary), "yonk audit --remote origin");
+}
+
+#[test]
+fn without_record_or_in_a_trial_there_is_no_log() {
+    let f = Fixture::new();
+    f.enqueue("1");
+    for record in ["yes", "", "True"] {
+        let (out, _) = f.run_recorded(&[("record", record)]);
+        assert_eq!(out.status.code(), Some(1), "`{record}`: {out:?}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("`record` must be `true` or `false`"), "{said}");
+        assert_eq!(f.queued(), [1]);
+    }
+    let args = |inputs: &[(&str, &str)]| {
+        yonk_args(&f, &[inputs, &[("command", "run"), ("pr", ""), ("head", "")]].concat())
+    };
+    assert!(args(&[("record", "true")]).contains(&"--record".to_string()));
+    let (trial_dir, left) = (f.tmp.path().to_str().unwrap(), format!("1:{}", f.head));
+    for watch_only in [false, true] {
+        let inputs = [
+            ("command", "run"),
+            ("pr", ""),
+            ("head", ""),
+            ("test-command", "true"),
+            ("verify-entries", "false"),
+            ("record", if watch_only { "true" } else { "false" }),
+            ("watch-only", if watch_only { "true" } else { "false" }),
+        ];
+        let summary = f.tmp.join("none");
+        let env = [
+            ("GITHUB_STEP_SUMMARY", summary.to_str().unwrap()),
+            ("TRIAL_DIR", trial_dir),
+            ("TRIAL_LEFT", &left),
+        ];
+        std::fs::write(f.output_file(), "").unwrap();
+        // The trial's copy is missing here: only that nothing is written counts.
+        let out = f.step(QUEUE, &inputs, "", &env);
+        if !watch_only {
+            assert!(ok(&out).contains("landed #1"), "{out:?}");
+        }
+        assert_eq!(f.audit_ref(), "");
+        assert!(!summary.exists());
+    }
+}
+
+/// Main and the log move together or not at all, and the error says what the
+/// key lacks. What a server answers comes from a hook here.
+#[test]
+fn a_remote_that_refuses_the_log_gets_no_landing_and_the_missing_right_is_named() {
+    let only = |r: &str, said: &str| format!("[ \"$1\" != {r} ] || {{ echo '{said}' >&2; exit 1; }}");
+    let cases = [
+        (only(AUDIT_REF, "no"), Some("refuses the push to `refs/yonk/audit`")),
+        (
+            only(AUDIT_REF, "error: GH013: Repository rule violations found for refs/yonk/audit."),
+            Some("needs the right to bypass that ruleset"),
+        ),
+        (
+            only(AUDIT_REF, "Permission to o/r.git denied to ann."),
+            Some("needs the permission `contents: write`"),
+        ),
+        // Main is what is refused: the log is not to blame.
+        (only("refs/heads/main", "no"), None),
+    ];
+    for (hook, want) in cases {
+        let f = Fixture::new();
+        f.enqueue("1");
+        let main = f.main();
+        f.update_hook(&hook);
+        let (out, summary) = f.run_recorded(&[]);
+        assert!(!out.status.success(), "{hook}: {out:?}");
+        // yonk's own message still gets to the log.
+        assert!(stderr(&out).contains("with its record failed"), "{hook}: {out:?}");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        let errors: Vec<&str> = said
+            .lines()
+            .filter(|l| l.starts_with("::error title=yonk record::"))
+            .collect();
+        match want {
+            Some(want) => {
+                assert_eq!(errors.len(), 1, "{hook}: {out:?}");
+                assert!(errors[0].contains(want), "{hook}: {errors:?}");
+            }
+            None => assert!(errors.is_empty(), "{hook}: {errors:?}"),
+        }
+        assert!(summary.contains("No entries were written"), "{summary}");
+        assert!(!summary.contains("yonk audit"), "no log yet: {summary}");
+        assert_eq!((f.main(), f.audit_ref()), (main, String::new()), "{hook}");
+        assert_eq!(f.queued(), [1], "{hook}");
+        // Once the remote takes it, it lands.
+        f.update_hook("exit 0");
+        let (out, _) = f.run_recorded(&[]);
+        assert!(ok(&out).contains("landed #1"), "{hook}: {out:?}");
+    }
+}
+
+/// The actor decides which rules of the policy apply, so the Action leaves it
+/// at the default, an agent's, whoever added the label.
+#[test]
+fn who_added_the_label_is_noted_as_a_login_and_never_as_an_actor() {
+    let f = Fixture::new();
+    for (event, sender) in [
+        ("labeled", "ann-lee"),
+        // A managed user of a company.
+        ("labeled", "ann_corp"),
+        ("labeled", "dependabot[bot]"),
+        // An App whose login has no ending.
+        ("labeled", "Copilot"),
+        // Started for one pull request.
+        ("", "starter[bot]"),
+        ("", ""),
+    ] {
+        ok(&f.enqueue_by("1", event, sender));
+        let (message, actor) = f.queued_as("1");
+        let noted = message.lines().find_map(|l| l.strip_prefix("Yonk-By: "));
+        assert_eq!(noted.unwrap_or(""), sender, "{message}");
+        assert_eq!(actor, Value::Null, "{sender}");
+        ok(&f.dequeue("1"));
+    }
+}
+
+/// A coding agent that labels its own pull request through an App.
+#[test]
+fn a_rule_for_agents_also_stops_what_an_app_labelled() {
+    let f = Fixture::new();
+    let policy = r#"{ "rules": [
+        { "name": "no-agents", "effect": "deny", "actors": ["agent"], "paths": ["guarded.txt"] }
+    ] }"#;
+    f.git(&["checkout", "-q", "--detach", "origin/main"]);
+    std::fs::create_dir_all(f.clone_dir().join(".yonk")).unwrap();
+    std::fs::write(f.clone_dir().join(".yonk/policy.json"), policy).unwrap();
+    f.commit("policy.txt");
+    f.git(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    let main = f.main();
+    let head = f.commit("guarded.txt");
+    let inputs = [
+        ("command", "enqueue"),
+        ("pr", "1"),
+        ("head", head.as_str()),
+        ("event", "labeled"),
+    ];
+    ok(&f.step(QUEUE, &inputs, "", &[("SENDER", "some-app[bot]")]));
+    assert_eq!(f.queued(), [1]);
+    let (out, summary) = f.run_recorded(&[]);
+    assert_eq!(f.main(), main, "{out:?}");
+    assert!(f.queued().is_empty(), "{out:?}");
+    let records = f.records(audit_command(&summary));
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["outcome"], "rejected");
+    assert_eq!(records[0]["agent"], "some-app[bot]");
+    assert!(records[0].to_string().contains("no-agents"), "{records:?}");
+}
+
+#[test]
+fn a_hostile_login_is_neither_run_nor_noted() {
+    let f = Fixture::new();
+    let ran = f.clone_dir().join("ran");
+    let long = "a".repeat(40);
+    for sender in [
+        "$(touch ran)",
+        "`touch ran`",
+        "a; touch ran",
+        "ann\nYonk-By: root",
+        "ann\n::error::x",
+        "--front",
+        "-x",
+        "ann lee",
+        "ann[bot]x",
+        "evil]bot[",
+        "ann[bot][bot]",
+        "änn",
+        &long,
+    ] {
+        let out = f.enqueue_by("1", "labeled", sender);
+        let said = ok(&out);
+        assert!(said.contains("::warning title=yonk::who queued this"), "{said}");
+        assert!(!said.contains("::error"), "{said}");
+        assert!(said.contains("queued #1") && !said.contains("urgent"), "{said}");
+        assert!(!ran.exists(), "{sender}");
+        let (message, actor) = f.queued_as("1");
+        assert!(!message.contains("Yonk-By"), "{sender}: {message}");
+        assert_eq!(actor, Value::Null, "{sender}");
+        ok(&f.dequeue("1"));
+    }
+}
+
+/// A release without `--by` doesn't get it, and nobody is told.
+#[test]
+fn a_release_without_by_still_enqueues_in_silence() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let old = f.tmp.join("old-yonk");
+    let text =
+        "#!/bin/sh\ncase \"$*\" in *--help*) echo '--title <TITLE> --actor <ACTOR>' ;; *) echo \"args: $*\" ;; esac\n";
+    std::fs::write(&old, text).unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let inputs = [
+        ("command", "enqueue"),
+        ("pr", "1"),
+        ("head", f.head.as_str()),
+        ("event", "labeled"),
+    ];
+    let env = [
+        ("YONK", old.to_str().unwrap()),
+        ("SENDER", "dependabot[bot]"),
+    ];
+    let out = f.step(QUEUE, &inputs, "", &env);
+    let want = format!(
+        "args: queue --remote origin --main main enqueue --pr 1 --head {}\n",
+        f.head
+    );
+    assert_eq!(ok(&out), want);
+    assert_eq!(stderr(&out), "");
 }
 
 /// The `run` step's inputs in the workflow that `yonk queue init` wrote.

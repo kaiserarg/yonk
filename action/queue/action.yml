@@ -133,6 +133,10 @@
 # is queued and comments what would have happened, and changes nothing else. See
 # "Try it before it lands anything" in the guide.
 #
+# To keep an audit entry for each pull request that lands or is sent back, with
+# who queued it, give `run` the input `record: true`. The log is in the ref
+# `refs/yonk/audit`. See "Keep a record of every landing" in the guide.
+#
 # To stop all landing for a while, give `command: pause` with a `reason`, and
 # later `command: resume`. The guide has a workflow for it that you start by
 # hand: see "Pause for a release or an incident".
@@ -273,6 +277,10 @@ inputs:
     description: "Address on a server you choose that gets one JSON report after each batch (`run`): commit ids, pull request numbers, the result and times, no code or logs. The job then needs the permission `id-token: write`, to sign the report with an OIDC token for this address; the test and quick commands don't get that right. With `watch-only`, it gets what would have become of each batch. A report that fails or takes over 10 seconds is a warning. Empty (the default): nothing is sent. See docs/guides/merge-queue.md."
     required: false
     default: ""
+  record:
+    description: "`true` writes an entry to the audit log in `refs/yonk/audit` for each PR that lands or is sent back (`run`): who queued it, the commit, the files, the checks and the policy rules, no code. Main and its entry are pushed together, so nothing lands that can't be recorded. Whoever can read the repository can read it. `yonk audit --remote origin` shows it. Ignored with `watch-only`. See \"Keep a record of every landing\" in the guide."
+    required: false
+    default: "false"
   version:
     description: Yonk release to install, or `latest` (the newest stable release; betas are skipped).
     required: false
@@ -300,6 +308,7 @@ runs:
         METHOD: ${{ inputs.method }}
         CI_CHANGES: ${{ inputs.ci-changes }}
         WATCH_ONLY: ${{ inputs.watch-only }}
+        QUEUE_RECORD: ${{ inputs.record }}
       run: |
         set -euo pipefail
         if [ -n "$YONK_PATH" ]; then
@@ -329,6 +338,11 @@ runs:
         if [ "$COMMAND" = run ] && [ "$WATCH_ONLY" = true ] &&
           [[ "$("$bin" queue run --help)" != *--watch-only* ]]; then
           echo "::error title=yonk::the \`watch-only\` input needs a newer Yonk than $("$bin" --version): set \`version\` to a release that has \`queue run --watch-only\`. Nothing was tried or landed"
+          exit 1
+        fi
+        if [ "$COMMAND" = run ] && [ "$QUEUE_RECORD" = true ] &&
+          [[ "$("$bin" queue run --help)" != *--record* ]]; then
+          echo "::error title=yonk::the \`record\` input needs a newer Yonk than $("$bin" --version): set \`version\` to a release that has \`queue run --record\`, or remove \`record\`"
           exit 1
         fi
         echo "bin=$bin" >> "$GITHUB_OUTPUT"
@@ -484,6 +498,9 @@ runs:
         EXTRA_WORKFLOW: ${{ inputs.extra-workflow }}
         OWN_CI_SH: ${{ github.action_path }}/own-ci.sh
         REPORT_URL: ${{ inputs.report-url }}
+        QUEUE_RECORD: ${{ inputs.record }}
+        # Who added the label, or started the run that queues the PR.
+        SENDER: ${{ github.event.sender.login }}
         REVIEWS: ${{ steps.reviews.outputs.file }}
         WATCH_ONLY: ${{ inputs.watch-only }}
         TRIAL_DIR: ${{ steps.trial.outputs.dir }}
@@ -507,6 +524,99 @@ runs:
           "$YONK" "${common[@]}" dequeue --pr "$PR" || code=$?
           if [ "$code" -gt 1 ]; then exit "$code"; fi
         }
+        # Whether $1 has the form of a login on GitHub, a person's or an App's.
+        is_login() {
+          local LC_ALL=C
+          [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,38}(\[bot\])?$ ]]
+        }
+        # How many entries the log that `record` keeps has; fails if it can't tell.
+        recorded() {
+          local id
+          id=$(git ls-remote "$REMOTE" refs/yonk/audit 2>/dev/null) || return 1
+          id=$(awk '$2 == "refs/yonk/audit" { print $1 }' <<<"$id")
+          if [ -z "$id" ]; then
+            echo 0
+            return
+          fi
+          git fetch --quiet --no-tags "$REMOTE" refs/yonk/audit 2>/dev/null &&
+            git cat-file blob "$id:audit.jsonl" | awk 'END { print NR }'
+        }
+        # Say which right is missing if the remote refused the log: $1 holds what
+        # yonk wrote. It is only matched, never printed: the PRs' code can write
+        # there too.
+        say_refused() {
+          local said='' log main why
+          # It comes through a pipe, so the end may be a moment late.
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            said=$(tail -n 60 "$1" | tr -d '\r')
+            case "$said" in
+              *'with its record failed'* | *'writing refs/yonk/audit on '*) break ;;
+            esac
+            said=''
+            sleep 0.2
+          done
+          if [ -z "$said" ]; then return; fi
+          # One push moves both refs. Of the one that was fine, git says that
+          # the atomic push failed.
+          log=$(grep -F -e '-> refs/yonk/audit (' <<<"$said" | grep -v '(atomic ')
+          main=$(grep -F -e "-> $MAIN (" -e "-> refs/heads/$MAIN (" <<<"$said" | grep -v '(atomic ')
+          if grep -qF 'violations found for refs/yonk/audit' <<<"$said"; then
+            log='rule violations' main=''
+          elif grep -qF "violations found for refs/heads/$MAIN" <<<"$said"; then
+            return # yonk's own error is about main
+          fi
+          case "$said" in
+            *'Write access to repository not granted'* | *'The requested URL returned error: 403'* | *'Permission to '*' denied to '* | *'key you are authenticating with has been marked as read only'*)
+              why='the key that `actions/checkout` left for the push may not write to this repository. It needs the permission `contents: write`' ;;
+            *)
+              if [ -z "$log" ]; then return; fi
+              case "$log" in
+                *'rule violations'*)
+                  why='a ruleset of this repository refuses the push to `refs/yonk/audit`. The key that pushes needs the right to bypass that ruleset, or the ruleset has to leave out this ref' ;;
+                *)
+                  why='the remote refuses the push to `refs/yonk/audit`. The key that pushes needs the permission `contents: write`, and the right to bypass any rule on this ref' ;;
+              esac
+              if [ -n "$main" ]; then why+=" and on \`$MAIN\`, which was refused as well"; fi ;;
+          esac
+          echo "::error title=yonk record::$why. Nothing lands without its entry in the log. The reason the remote gave is above. Or turn \`record\` off."
+        }
+        # At the end of a run with `record`, however it ends: a run that fails
+        # can have landed PRs before that.
+        say_recorded() {
+          local code=$? now new remote=origin
+          set +e
+          exec 2>&3
+          if [ "$code" -ne 0 ]; then say_refused "$said_file"; fi
+          rm -f "$said_file"
+          now=$(recorded)
+          if [[ "$REMOTE" =~ ^[A-Za-z0-9._/-]+$ ]]; then remote=$REMOTE; fi
+          {
+            printf '### Record of this run\n\n'
+            if ! [[ "$had:$now" =~ ^[0-9]+:[0-9]+$ ]] || [ "$now" -lt "$had" ]; then
+              printf 'Could not count the entries written to `refs/yonk/audit`. To read the log, in a clone:\n'
+              new=''
+            else
+              new=$((now - had))
+              case "$new" in
+                0) printf 'No entries were written to `refs/yonk/audit`.' ;;
+                1) printf '1 entry was written to `refs/yonk/audit`.' ;;
+                *) printf '%s entries were written to `refs/yonk/audit`.' "$new" ;;
+              esac
+              if [ "$now" -eq 0 ]; then
+                printf '\n'
+              elif [ "$new" -eq 0 ]; then
+                printf ' To read the older ones, in a clone:\n'
+              else
+                printf ' To read what is new, in a clone:\n'
+              fi
+            fi
+            if [ "$now" != 0 ]; then
+              printf '\n```bash\nyonk audit --remote %s' "$remote"
+              if [ "${new:-0}" -gt 0 ]; then printf ' --limit %s' "$new"; fi
+              printf '\n```\n'
+            fi
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+        }
         case "$COMMAND" in
           enqueue)
             if [ -n "$BASE" ] && [ "$BASE" != "$MAIN" ]; then
@@ -519,9 +629,17 @@ runs:
               git fetch --quiet --no-tags "$REMOTE" "refs/pull/$PR/head"
             fi
             args=(enqueue --pr "$PR" --head "$HEAD")
-            # Releases from before `--title` still enqueue.
-            if [ -n "$TITLE" ] && [[ "$("$YONK" queue enqueue --help)" == *--title* ]]; then
+            # Releases from before these flags still enqueue.
+            help=$("$YONK" queue enqueue --help)
+            if [ -n "$TITLE" ] && [[ "$help" == *--title* ]]; then
               args+=("--title=$TITLE")
+            fi
+            if [ -n "$SENDER" ] && [[ "$help" == *'--by <'* ]]; then
+              if is_login "$SENDER"; then
+                args+=("--by=$SENDER")
+              else
+                echo "::warning title=yonk::who queued this is not a valid login, so the queue doesn't note it"
+              fi
             fi
             "$YONK" "${common[@]}" "${args[@]}" ;;
           dequeue)
@@ -578,6 +696,12 @@ runs:
               true:true | true:false | false:true | false:false) ;;
               *)
                 echo "::error title=yonk::\`verify-entries\` and \`forks\` must be \`true\` or \`false\`. Nothing was tried or landed"
+                exit 1 ;;
+            esac
+            case "$QUEUE_RECORD" in
+              true | false) ;;
+              *)
+                echo "::error title=yonk::\`record\` must be \`true\` or \`false\`. Nothing was tried or landed"
                 exit 1 ;;
             esac
             if [ -n "$EXTRA_WORKFLOW" ]; then
@@ -679,6 +803,15 @@ runs:
                 unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
                 echo "::warning title=yonk::this yonk release has no \`--report-url\`: nothing is sent"
               fi
+            fi
+            if [ "$QUEUE_RECORD" = true ] && [ "$WATCH_ONLY" = false ]; then
+              args+=(--record)
+              had=$(recorded) || had=unknown
+              said_file=$(mktemp)
+              # A copy of what goes to stderr, for `say_refused`. A cancelled run
+              # still has to be able to write there.
+              exec 3>&2 2> >(trap '' INT TERM; exec tee "$said_file" >&3)
+              trap say_recorded EXIT
             fi
             code=0
             if [ "$WATCH_ONLY" = true ]; then
