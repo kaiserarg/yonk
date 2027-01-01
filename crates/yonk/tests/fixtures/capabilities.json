@@ -1052,6 +1052,7 @@
         "--test-workflow <FILE>",
         "--app-client-id <ID>",
         "--watch-only",
+        "--from-mergify <PATH>",
         "--repo <REPO>",
         "--remote <REMOTE>",
         "--main <MAIN>",

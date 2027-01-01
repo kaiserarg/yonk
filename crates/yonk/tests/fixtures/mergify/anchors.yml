@@ -1,0 +1,18 @@
+# Anchors and `shared`, as in https://docs.mergify.com/configuration/sharing/
+shared:
+  my_ci: &common_checks
+    - check-success = test
+  rule: &rule
+    merge_method: squash
+    batch_size: 3
+queue_rules:
+  - name: default
+    <<: *rule
+    batch_size: 4
+    queue_conditions:
+      - and: &CheckRuns
+          - base = develop
+          - label = merge-me
+    merge_conditions:
+      - and: *CheckRuns
+      - and: *common_checks

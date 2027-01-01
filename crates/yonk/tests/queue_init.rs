@@ -561,6 +561,186 @@ fn a_trial_takes_no_app_and_replaces_nothing_unasked() {
     assert_eq!(read(&dir, WORKFLOW), "name: mine\n");
 }
 
+const MERGIFY: &str = ".mergify.yml";
+const MINIMAL: &str = include_str!("fixtures/mergify/minimal.yml");
+const LARGE: &str = include_str!("fixtures/mergify/large.yml");
+const AUTOMATION: &str = include_str!("fixtures/mergify/automation.yml");
+const ANCHORS: &str = include_str!("fixtures/mergify/anchors.yml");
+const BROKEN: &str = include_str!("fixtures/mergify/broken.yml");
+
+/// `yonk queue init --from-mergify` on a repository with this file: the `run`
+/// step, what was said, and the directory.
+fn from_mergify(mergify: &str, extra: &[&str]) -> (Yaml, String, TempDir) {
+    let files = [CASES[0].1, &[(MERGIFY, mergify)]].concat();
+    let dir = repo(&files);
+    let out = init(&dir, &[&["--from-mergify"], extra].concat());
+    assert!(out.status.success(), "{}", text(&out));
+    let wf = parse(&read(dir.path(), WORKFLOW)).unwrap();
+    let run = (*queue_steps(&wf).last().unwrap()).clone();
+    // The file is only read.
+    assert_eq!(read(dir.path(), MERGIFY), mergify);
+    (run, String::from_utf8(out.stderr).unwrap(), dir)
+}
+
+/// The part of the report under `title`.
+fn group<'a>(said: &'a str, title: &str) -> &'a str {
+    let from = said.split(&format!("\n{title} (")).nth(1).unwrap();
+    from.split("\n\n").next().unwrap()
+}
+
+#[test]
+fn from_mergify_writes_a_trial_and_says_what_became_of_each_rule() {
+    let (run, said, _dir) = from_mergify(MINIMAL, &[]);
+    for (input, value) in [("method", "squash"), ("max-batch", "5"), ("watch-only", "true")] {
+        assert_eq!(run.at(&[input]).str(), value, "{input}");
+    }
+    assert!(run.at(&["test-command"]).str().ends_with(VERIFY));
+    let carried = group(&said, "Carried over");
+    assert!(carried.contains("merge_method: squash  ->  method: squash"), "{said}");
+    assert!(carried.contains("batch_size: 5  ->  max-batch: 5"), "{said}");
+    assert!(group(&said, "Done another way in Yonk").contains("check-success = myci"));
+    assert!(said.contains("Not possible (0):"), "{said}");
+    for want in ["only read", "both land on one branch", "watch-only: false"] {
+        assert!(said.contains(want), "no {want:?} in {said}");
+    }
+}
+
+#[test]
+fn from_mergify_leaves_no_key_out() {
+    let (run, said, dir) = from_mergify(LARGE, &[]);
+    for (input, value) in [
+        ("label", "ready to merge"),
+        ("max-batch", "10"),
+        ("adaptive-batch", "true"),
+        ("retries", "2"),
+        ("test-timeout", "3600"),
+        ("parallel", "3"),
+    ] {
+        assert_eq!(run.at(&[input]).str(), value, "{input}");
+    }
+    assert!(run.get("method").is_none());
+    let (carried, other, not) = (
+        group(&said, "Carried over"),
+        group(&said, "Done another way in Yonk"),
+        group(&said, "Not possible"),
+    );
+    for (list, want) in [
+        (carried, "conditions: base=main  ->  main: main"),
+        (carried, "max_parallel_checks: 3  ->  parallel: 3"),
+        (other, "#approved-reviews-by>=1"),
+        (other, "-label=wip"),
+        (other, "allow_inplace_checks: true"),
+        (other, "check-success = lint"),
+        (other, "commands_restrictions.queue"),
+        (other, "scopes.source"),
+        (not, "speculative_checks: 5"),
+        (not, "merge_method: rebase"),
+        (not, "-draft"),
+        (not, "{or: ["),
+        (not, "schedule="),
+        (not, "queue_rules[urgent].merge_conditions"),
+        (not, "priority_rules[high priority].priority"),
+        (not, "merge_protections[two approvals].success_conditions"),
+        (not, "scopes.capacities"),
+        (not, "something_new: 1  ->  unknown"),
+        (not, "unknown_section: {a: 1}  ->  unknown"),
+    ] {
+        assert!(list.contains(want), "no {want:?} in {list}\n{said}");
+    }
+    // The label is the one the whole workflow asks for, and the notes name.
+    let written = read(dir.path(), WORKFLOW);
+    assert!(!written.contains("'queue'") && !written.contains("== \"queue\""), "{written}");
+    assert_eq!(written.matches("\n          label: \"ready to merge\"\n").count(), 3);
+    assert!(said.contains("gh label create 'ready to merge'"), "{said}");
+    // Set from the file, so not offered again.
+    assert!(!written.contains("# parallel") && !written.contains("# adaptive-batch"));
+}
+
+#[test]
+fn from_mergify_with_only_automation_rules_writes_the_usual_queue() {
+    let (run, said, _dir) = from_mergify(AUTOMATION, &[]);
+    for input in ["method", "max-batch", "label"] {
+        assert!(run.get(input).is_none(), "{input}");
+    }
+    assert_eq!(run.at(&["watch-only"]).str(), "true");
+    assert!(said.contains("Carried over (0):"), "{said}");
+    let not = group(&said, "Not possible");
+    for want in ["title ~= WIP", "author = jd", ".actions.label", ".actions.comment"] {
+        assert!(not.contains(want), "no {want:?} in {said}");
+    }
+}
+
+#[test]
+fn from_mergify_reads_anchors_and_the_branch_and_label_of_conditions() {
+    let (run, said, _dir) = from_mergify(ANCHORS, &[]);
+    for (input, value) in [
+        ("main", "develop"),
+        ("label", "merge-me"),
+        ("method", "squash"),
+        ("max-batch", "4"),
+    ] {
+        assert_eq!(run.at(&[input]).str(), value, "{input}");
+    }
+    assert!(group(&said, "Done another way in Yonk").contains("shared:"), "{said}");
+    // `--main` wins over the file.
+    let (run, said, _dir) = from_mergify(ANCHORS, &["--main", "main"]);
+    assert_eq!(run.at(&["main"]).str(), "main");
+    assert!(group(&said, "Not possible").contains("base = develop"), "{said}");
+}
+
+#[test]
+fn from_mergify_writes_nothing_from_a_broken_or_missing_file() {
+    for (files, want) in [
+        (&[(MERGIFY, BROKEN)][..], "line 5: expected"),
+        (&[(MERGIFY, "- a\n")][..], "not a mapping"),
+        (&[][..], "no Mergify file"),
+    ] {
+        let dir = repo(&[CASES[0].1, files].concat());
+        let out = init(&dir, &["--from-mergify"]);
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+        assert!(text(&out).contains(want), "no {want:?}: {}", text(&out));
+        assert!(!dir.path().join(WORKFLOW).exists());
+    }
+}
+
+/// A file by name, the order of Mergify's own names, `--force`, and the checks
+/// that one workflow of the repository runs.
+#[test]
+fn from_mergify_finds_the_file_and_the_workflow_of_the_checks() {
+    let files = [
+        CASES[0].1,
+        &[
+            (".github/mergify.yml", "queue_rules: [{name: a, batch_size: 7}]\n"),
+            ("other.yml", "queue_rules: [{name: b, batch_size: 9}]\n"),
+        ],
+    ]
+    .concat();
+    let dir = repo(&files);
+    let run = |dir: &TempDir| {
+        let wf = parse(&read(dir.path(), WORKFLOW)).unwrap();
+        (*queue_steps(&wf).last().unwrap()).clone()
+    };
+    ok_init(&dir, &["--from-mergify"]);
+    assert_eq!(run(&dir).at(&["max-batch"]).str(), "7");
+    let out = init(&dir, &["--from-mergify", "other.yml"]);
+    assert!(text(&out).contains("--force"), "{}", text(&out));
+    ok_init(&dir, &["--from-mergify", "other.yml", "--force"]);
+    assert_eq!(run(&dir).at(&["max-batch"]).str(), "9");
+    write(&dir, MERGIFY, "queue_rules: [{name: c, merge_conditions: [check-success=test]}]\n");
+    write(&dir, CI, READY);
+    ok_init(&dir, &["--from-mergify", "--force"]);
+    assert_eq!(run(&dir).at(&["test-workflow"]).str(), "ci.yml");
+    assert!(run(&dir).get("test-command").is_none());
+    // A command that was asked for stays.
+    ok_init(&dir, &["--from-mergify", "--force", "--test-cmd", "make"]);
+    assert_eq!(run(&dir).at(&["test-command"]).str(), "make");
+}
+
+fn ok_init(dir: &TempDir, args: &[&str]) {
+    let out = init(dir, args);
+    assert!(out.status.success(), "{}", text(&out));
+}
+
 #[test]
 fn queue_init_never_checks_out_a_fork() {
     let dir = repo(CASES[0].1);

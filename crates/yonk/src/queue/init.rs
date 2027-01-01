@@ -17,6 +17,7 @@
 //! stored. No code of a pull request may run in that job, so it needs
 //! `--test-workflow`.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -24,6 +25,7 @@ use anyhow::{bail, Context as _, Result};
 use clap::Args;
 use yonk_core::queue::git::{sh_quote, Git};
 
+use super::from_mergify::{self, Plan, Workflow};
 use crate::ci_init::{
     js_install, python_install, quote, test_commands, toolchain_steps, write_workflow,
 };
@@ -88,6 +90,11 @@ pub struct InitArgs {
     // A trial pushes nothing to main, so it has no use for the App's token.
     #[arg(long, conflicts_with = "app_client_id")]
     pub watch_only: bool,
+    /// Write the queue that a Mergify configuration file asks for, as a trial,
+    /// and list what is carried over, done another way and not possible. Reads
+    /// PATH, or else Mergify's own file in the repository.
+    #[arg(long, value_name = "PATH", conflicts_with = "app_client_id")]
+    pub from_mergify: Option<Option<PathBuf>>,
     /// Set by the global `--dry-run`: print the workflow, write nothing.
     #[arg(skip)]
     pub dry_run: bool,
@@ -120,14 +127,25 @@ pub fn run(start: &Path, main: Option<&str>, args: &InitArgs) -> Result<ExitCode
     let root = PathBuf::from(top.trim_end_matches(['\r', '\n']));
     git.repo.clone_from(&root);
 
-    let main = main_branch(&git, main)?;
-    let (cmds, workflow, warnings) = match &args.test_workflow {
+    let mut plan = match &args.from_mergify {
+        Some(path) => Some(from_mergify::load(&root, start, path.as_deref(), main)?),
+        None => None,
+    };
+    // A queue read from another one is tried before it lands anything.
+    let trial = args.watch_only || plan.is_some();
+    let main = main_branch(&git, main.or(plan.as_ref().and_then(|p| p.main.as_deref())))?;
+    let found = plan.as_mut().and_then(|plan| {
+        let given = args.test_workflow.as_deref();
+        plan.place_checks(&workflows(&root), given, args.test_cmd.is_some())
+    });
+    let test_workflow = args.test_workflow.clone().or(found);
+    let (cmds, workflow, warnings) = match &test_workflow {
         Some(file) => {
             let own = own_workflow(&root, file)?;
             let test = format!("test-workflow: {}", quote(&own.name)?);
             (
                 Vec::new(),
-                render(&root, &main, &[], &test, app, args.watch_only)?,
+                render(&root, &main, &[], &test, app, trial, plan.as_ref())?,
                 own.warnings,
             )
         }
@@ -146,7 +164,7 @@ pub fn run(start: &Path, main: Option<&str>, args: &InitArgs) -> Result<ExitCode
             };
             let test = quote(&test).context("the test command can't go in the workflow")?;
             let test = format!("test-command: {test}");
-            let workflow = render(&root, &main, &cmds, &test, None, args.watch_only)?;
+            let workflow = render(&root, &main, &cmds, &test, None, trial, plan.as_ref())?;
             (cmds, workflow, Vec::new())
         }
     };
@@ -167,8 +185,19 @@ pub fn run(start: &Path, main: Option<&str>, args: &InitArgs) -> Result<ExitCode
     for warning in warnings {
         eprintln!("yonk queue init: warning: {warning}");
     }
-    notes(&main, &cmds, args);
-    if args.test_workflow.is_none() {
+    if let Some(plan) = &plan {
+        eprintln!("{}", plan.report());
+    }
+    let label = plan.as_ref().and_then(|p| p.label.as_deref());
+    notes(
+        &main,
+        &cmds,
+        args,
+        trial,
+        test_workflow.is_some(),
+        label.unwrap_or("queue"),
+    );
+    if test_workflow.is_none() {
         if let Some(name) = pull_request_workflow(&root) {
             eprintln!(
                 "\nyonk queue init: note: to test merges in your own CI, away from the token \
@@ -177,6 +206,50 @@ pub fn run(start: &Path, main: Option<&str>, args: &InitArgs) -> Result<ExitCode
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The repository's workflows, other than the queue's, with their jobs.
+fn workflows(root: &Path) -> Vec<Workflow> {
+    let Ok(dir) = std::fs::read_dir(root.join(WORKFLOWS)) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = dir
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| workflow_name(name) && !WORKFLOW_PATH.ends_with(&format!("/{name}")))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let text = std::fs::read_to_string(root.join(WORKFLOWS).join(&name)).ok()?;
+            let startable = triggers(&text)
+                .events
+                .iter()
+                .any(|(event, _)| event == "workflow_dispatch");
+            Some(Workflow {
+                jobs: job_names(&text),
+                name,
+                startable,
+            })
+        })
+        .collect()
+}
+
+/// Each job's id, and its `name` if it has one.
+fn job_names(text: &str) -> Vec<String> {
+    let top = entries(&significant(text));
+    let Some((_, inline, block)) = top.into_iter().find(|(key, ..)| key == "jobs") else {
+        return Vec::new();
+    };
+    let Yaml::Map(jobs) = value(&inline, &block) else {
+        return Vec::new();
+    };
+    jobs.into_iter()
+        .flat_map(|(id, job)| {
+            let name = job.get("name").map(|n| n.strings().concat());
+            std::iter::once(id).chain(name)
+        })
+        .collect()
 }
 
 /// Refuse what can't be a client ID, above all the App's numeric ID, which
@@ -275,7 +348,8 @@ fn branch_filter(branch: &str) -> String {
 
 /// `test` is the `run` step's input that says how a merge is tested. `app` is
 /// the client ID of the App that pushes; only with the repository's own workflow.
-/// `trial` writes a workflow that lands nothing, never with `app`.
+/// `trial` writes a workflow that lands nothing, never with `app`. `plan` has
+/// the label and the inputs of another queue's configuration.
 fn render(
     root: &Path,
     main: &str,
@@ -283,6 +357,7 @@ fn render(
     test: &str,
     app: Option<&str>,
     trial: bool,
+    plan: Option<&Plan>,
 ) -> Result<String> {
     let own_ci = test.starts_with("test-workflow:");
     // The installs run in the test command, not in the checkout.
@@ -347,6 +422,26 @@ fn render(
              \n          # watch-only: true"
         ),
     };
+    let set = plan.map_or(&[][..], |p| &p.inputs);
+    let has = |name: &str| set.iter().any(|(n, _)| *n == name);
+    let set_inputs: String = set
+        .iter()
+        .map(|(name, value)| format!("          {name}: {value}\n"))
+        .collect();
+    // What is set already is not offered again.
+    let mut offered = String::new();
+    for (name, value) in [("parallel", "4"), ("adaptive-batch", "true")] {
+        if !has(name) {
+            let _ = write!(offered, "\n          # {name}: {value}");
+        }
+    }
+    let about = match offered.is_empty() {
+        true => "",
+        false => {
+            "          # Test up to 4 batches at once (give each its own ports and caches by\n          \
+             # YONK_QUEUE_SLOT), and make batches smaller while tests often fail."
+        }
+    };
     // A job's `permissions` replace the workflow's, so they name all it needs.
     // The App's token does the pushing: the job's own only has to read.
     let (rights, app_step, app_token, app_limit) = match app {
@@ -388,7 +483,7 @@ fn render(
     };
     let filter = quote(&branch_filter(main))?;
     let main = quote(main)?;
-    Ok(format!(
+    let written = format!(
         r#"{title}
 # Written by `yonk queue init`; add --force to write it again.
 #
@@ -466,17 +561,39 @@ jobs:
           # Sends back a PR that `yonk check` finds would break main, even if the tests pass.
           strict-check: true
           {test}
-{trial_inputs}{app_limit}          # Test up to 4 batches at once (give each its own ports and caches by
-          # YONK_QUEUE_SLOT), and make batches smaller while tests often fail.
-          # parallel: 4
-          # adaptive-batch: true
+{set_inputs}{trial_inputs}{app_limit}{about}{offered}
           # record: true               # keep an audit entry for each landing, with who queued it{trial_comment}
 "#
-    ))
+    );
+    Ok(match plan.and_then(|p| p.label.as_deref()) {
+        Some(label) if label != "queue" => relabel(&written, label)?,
+        _ => written,
+    })
+}
+
+/// The workflow with `label` instead of `queue` as the label that queues.
+/// `label` holds no quote, `#` or `: ` (see `plain_label`).
+fn relabel(workflow: &str, label: &str) -> Result<String> {
+    // GitHub's `==` ignores case, and `jq` is given the name in lower case.
+    let lower = label.to_ascii_lowercase();
+    let input = format!("          label: {}\n", quote(label)?);
+    let mut out = workflow
+        .replace("labeled `queue`", &format!("labeled `{label}`"))
+        .replace("label.name == 'queue'", &format!("label.name == '{label}'"))
+        .replace(
+            "labels.*.name, 'queue')",
+            &format!("labels.*.name, '{label}')"),
+        )
+        .replace("== \"queue\")", &format!("== \"{lower}\")"));
+    for command in ["enqueue", "dequeue", "run"] {
+        let line = format!("          command: {command}\n");
+        out = out.replace(&line, &format!("{line}{input}"));
+    }
+    Ok(out)
 }
 
 /// What is left for a person, on stderr: a dry run prints only YAML on stdout.
-fn notes(main: &str, cmds: &[RunCmd], args: &InitArgs) {
+fn notes(main: &str, cmds: &[RunCmd], args: &InitArgs, trial: bool, own_ci: bool, label: &str) {
     let app = args.app_client_id.is_some();
     if args.test_cmd.is_some() {
         eprintln!(
@@ -492,7 +609,7 @@ fn notes(main: &str, cmds: &[RunCmd], args: &InitArgs) {
         );
     }
     // A trial pushes nothing to main.
-    let when = match args.watch_only {
+    let when = match trial {
         true => "Not needed for the trial, only to land: ",
         false => "",
     };
@@ -521,18 +638,18 @@ fn notes(main: &str, cmds: &[RunCmd], args: &InitArgs) {
      `token` to `actions/checkout` in the `run` job."
         )
     };
-    let fork = match (&args.test_workflow, args.watch_only) {
-        (Some(_), _) => {
+    let fork = match (own_ci, trial) {
+        (true, _) => {
             "no job of this workflow runs its code, but your own workflow does, with your secrets."
         }
-        (None, true) => "the `run` job executes its code.",
-        (None, false) => "the `run` job executes its code with a write token.",
+        (false, true) => "the `run` job executes its code.",
+        (false, false) => "the `run` job executes its code with a write token.",
     };
-    let (result, landing) = if args.watch_only {
+    let (result, landing) = if trial {
         // With its own workflow the job already has the rights to land.
-        let change = match args.test_workflow {
-            Some(_) => "change `watch-only: true` to `watch-only: false` in the `run` job",
-            None => {
+        let change = match own_ci {
+            true => "change `watch-only: true` to `watch-only: false` in the `run` job",
+            false => {
                 "in the `run` job, change `watch-only: true` to `watch-only: false`, and
 `contents: read` to `contents: write` (or write the file again without --watch-only, with
 --force)"
@@ -557,13 +674,17 @@ workflow again with --watch-only and --force."
                 .to_string(),
         )
     };
+    let create = match label.contains(' ') {
+        true => sh_quote(label),
+        false => label.to_string(),
+    };
     eprintln!(
         "\nLeft for you to do:
   1. Commit {WORKFLOW_PATH} to the repository's default branch.
   2. Create the label that queues a pull request:
-       gh label create queue --description \"Land this with the merge queue\"
+       gh label create {create} --description \"Land this with the merge queue\"
   3. {key}
-  4. Add the label `queue` to a pull request. {result}
+  4. Add the label `{label}` to a pull request. {result}
 {landing}
 Never queue a pull request from a fork: {fork}"
     );

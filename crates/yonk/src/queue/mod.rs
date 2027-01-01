@@ -89,6 +89,7 @@ use crate::policy_cmd::Actor;
 
 pub mod env;
 mod fix;
+mod from_mergify;
 pub mod init;
 pub mod mine;
 mod outage;

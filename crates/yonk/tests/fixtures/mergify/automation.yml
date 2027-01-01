@@ -1,0 +1,23 @@
+# Only automation rules, after the examples of https://docs.mergify.com/workflow/
+# and https://docs.mergify.com/configuration/file-format/
+pull_request_rules:
+  - name: add "WIP" label when the title contains "WIP"
+    conditions:
+      - title ~= WIP
+    actions:
+      label:
+        toggle:
+          - WIP
+  - name: add label when author is jd
+    description: jd needs his own label because reasons
+    conditions:
+      - author = jd
+    actions:
+      label:
+        add:
+          - jd
+      comment:
+        message: |
+          Thanks, @{{author}}.
+
+          A person will look at it.

@@ -1,0 +1,4 @@
+queue_rules:
+  - name: default
+    queue_conditions: [check-success = test
+    merge_method: squash

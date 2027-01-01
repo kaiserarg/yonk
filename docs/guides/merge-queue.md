@@ -224,6 +224,37 @@ Six more inputs of the `run` step are worth knowing:
 If you already have a workflow that tests your repository, the queue can run
 that instead of a command: see the next section.
 
+## Coming from Mergify
+
+`yonk queue init --from-mergify` reads your Mergify configuration file and
+writes the Yonk workflow for it:
+
+```bash
+yonk queue init --from-mergify
+```
+
+<!-- needs 0.0.1-beta.2 -->
+From version 0.0.1-beta.2.
+
+It reads the first of `.mergify.yml`, `.mergify.yaml`, `.mergify/config.yml`,
+`.mergify/config.yaml`, `.github/mergify.yml` and `.github/mergify.yaml`, or the
+file you name after the flag. It uses no network, and never changes that file.
+
+It carries over what has a match: the branch and the label that the queue's
+conditions name, `batch_size`, `max_parallel_checks`, `merge_method` (`merge`
+or `squash`), `checks_timeout` and `max_checks_retries`. If one workflow of your
+repository with a `workflow_dispatch` trigger has a job for every
+`check-success` condition, the queue tests with that workflow. Then it prints
+every rule it read in three lists: carried over, done another way in Yonk, and
+not possible, with what you would lose. A key it doesn't know is in the third.
+
+The queue is made from the rule named `default`, or else the first one. Files
+that `extends` names are not read.
+
+The workflow is a [trial](merge-queue.md#set-it-up): it has `watch-only: true`
+and lands nothing. Before you turn landing on, stop Mergify's queue for that
+branch. Both must not land on one branch at the same time.
+
 ## Check your setup
 
 A missing label, a blocked event or a main that the workflow can't push to all
