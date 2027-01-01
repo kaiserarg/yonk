@@ -173,6 +173,94 @@ fn a_comment_reworded_below_an_attribute_conflicts_too() {
     }
 }
 
+/// As in [`BELOW_ATTRIBUTES`], with the comment inside the attribute.
+const INSIDE_ATTRIBUTES: [(&str, &str, &str, &str, &str); 9] = [
+    (
+        "a.rs",
+        "const Z: i32 = 1;\n",
+        "// note\n",
+        "// note 2\n",
+        "#[cfg(\n    {}    test\n)]\nfn f() {\n    g();\n}\n",
+    ),
+    (
+        "a.rs",
+        "const Z: i32 = 1;\n",
+        "/* note */\n",
+        "/* note 2 */\n",
+        "#[cfg(\n    {}    test\n)]\nfn f() {\n    g();\n}\n",
+    ),
+    // The definition starts on the attribute's last line.
+    (
+        "a.rs",
+        "const Z: i32 = 1;\n",
+        "// note\n",
+        "// note 2\n",
+        "#[cfg(\n    {}    test\n)] fn f() {\n    g();\n}\n",
+    ),
+    // In the second attribute of a line.
+    (
+        "a.rs",
+        "const Z: i32 = 1;\n",
+        "// note\n",
+        "// note 2\n",
+        "#[test] #[cfg(\n    {}    test\n)]\nfn f() {\n    g();\n}\n",
+    ),
+    (
+        "a.py",
+        "z = 1\n",
+        "# note\n",
+        "# note 2\n",
+        "@d(\n    {}    1,\n)\ndef f():\n    g()\n",
+    ),
+    (
+        "a.ts",
+        "const z = 1;\n",
+        "// note\n",
+        "// note 2\n",
+        "@D({\n  {}  a: 1,\n})\nclass F {\n  m() {\n    g();\n  }\n}\n",
+    ),
+    (
+        "a.ts",
+        "const z = 1;\n",
+        "// note\n",
+        "// note 2\n",
+        "@D<A, B>(\n  {}  1,\n)\nclass F {\n  m() {\n    g();\n  }\n}\n",
+    ),
+    (
+        "A.java",
+        "class H {\n  int a;\n}\n\n",
+        "// note\n",
+        "// note 2\n",
+        "@SuppressWarnings({\n  {}  \"a\"\n})\nclass F {\n  int m() {\n    return 1;\n  }\n}\n",
+    ),
+    (
+        "A.cs",
+        "class H {\n  int a;\n}\n\n",
+        "// note\n",
+        "// note 2\n",
+        "[Obsolete(\n  {}  \"a\"\n)]\nclass F {\n  int M() {\n    return 1;\n  }\n}\n",
+    ),
+];
+
+#[test]
+fn a_comment_reworded_inside_an_attribute_conflicts_too() {
+    for (path, before, note, reworded, def) in INSIDE_ATTRIBUTES {
+        let base = format!("{before}{note}");
+        let theirs = format!("{before}{}", def.replace("{}", reworded));
+        let got = merge(path, [&base, before, &theirs]);
+        assert_eq!(got, [None, None], "{path} {theirs:?}");
+    }
+}
+
+/// A line of a string in the attribute only looks like a comment.
+#[test]
+fn a_string_inside_an_attribute_stays_clean() {
+    let want = "z = 1\n@d(\"\"\"\n# doc\n\"\"\")\ndef f():\n    g()\n";
+    for got in merge("a.py", ["z = 1\n# note\n", "z = 1\n", want]) {
+        assert_eq!(got.as_deref(), Some(want));
+    }
+}
+
 /// The comment stood below an attribute of a definition both sides keep.
 #[test]
 fn a_comment_deleted_below_an_attribute_conflicts_too() {
@@ -192,6 +280,8 @@ fn a_comment_in_the_body_below_an_attribute_stays_clean() {
         "#[test]\nfn f() {\n    // doc\n    g();\n}\n",
         "#[test] fn f() {\n    // doc\n    g();\n}\n",
         "#[test] fn f()\n{\n    // doc\n    g();\n}\n",
+        "#[cfg(\n    test\n)] fn f() {\n    // doc\n    g();\n}\n",
+        "#[test] fn f(\n    // doc\n    a: i32,\n) {\n    g();\n}\n",
     ] {
         let want = format!("{z}{def}");
         for got in merge("a.rs", [&format!("{z}// note\n"), z, &want]) {

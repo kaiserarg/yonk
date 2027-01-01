@@ -245,8 +245,9 @@ pub(super) fn reworded_above_added(
 
 /// The trimmed lines of the comments that `unit` starts with, up to its first
 /// line of code other than decorators, annotations and attributes: a comment
-/// can stand below `#[test]` too. One inside such an attribute, or after the
-/// definition it shares its line with, doesn't count. A line without a letter
+/// can stand below `#[test]` too, or on a line of its own inside an attribute
+/// of several lines. One in the body of a definition that shares its line with
+/// an attribute doesn't count. A line without a letter
 /// or digit is no code (the closer of the class before it, which its unit can
 /// start with), and no comment either (`/**`, `*/`).
 fn lines_above(lang: Language, unit: &str) -> Vec<&str> {
@@ -257,24 +258,22 @@ fn lines_above(lang: Language, unit: &str) -> Vec<&str> {
 /// [`lines_above`], each with its line number in `unit`.
 fn comments_above(lang: Language, unit: &str) -> Vec<(usize, &str)> {
     let mut above = Vec::new();
-    // The attribute being read, and whether there was one.
+    // The attribute being read.
     let mut open: Option<Scan> = None;
-    let mut attribute = false;
     for (n, line, comment) in lines(lang, unit) {
-        let starts = !comment && starts_one(line, lang);
-        if open.is_some() || starts {
-            attribute = true;
+        let in_string = open.as_ref().is_some_and(Scan::in_string);
+        if comment && !in_string && has_word(line) {
+            above.push((n, line));
+        }
+        if open.is_some() || !comment && starts_one(line, lang) {
             let mut scan = open
                 .take()
                 .unwrap_or_else(|| Scan::new(lang == Language::Python));
-            if scan.line(line).is_none() {
+            if scan.line(line).is_none() || scan.reached_code() {
                 break;
             }
             open = (!scan.closed()).then_some(scan);
-        } else if comment {
-            above.extend(has_word(line).then_some((n, line)));
-        } else if has_word(line) || attribute && line.starts_with('{') {
-            // The body of `#[test] fn f()` can start on a line of its own.
+        } else if !comment && has_word(line) {
             break;
         }
     }

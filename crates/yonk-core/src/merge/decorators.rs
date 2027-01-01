@@ -350,6 +350,11 @@ pub(super) struct Scan {
     string: Option<&'static [u8]>,
     block_comment: bool,
     continued: bool,
+    /// Whether the decorator can be over, so that a word now is code.
+    ended: bool,
+    /// How many `<` of a decorator's type arguments (`@a<B, C>()`) are open.
+    angles: usize,
+    code: bool,
 }
 
 impl Scan {
@@ -360,6 +365,37 @@ impl Scan {
             string: None,
             block_comment: false,
             continued: false,
+            ended: false,
+            angles: 0,
+            code: false,
+        }
+    }
+
+    /// Whether the definition itself starts on a line read: the
+    /// `fn f() {` in `#[test] fn f() {`. Never in Python, whose decorators
+    /// have their lines to themselves.
+    pub(super) fn reached_code(&self) -> bool {
+        self.code
+    }
+
+    /// Whether the last line read ends in a string, which the next one is
+    /// then part of.
+    pub(super) fn in_string(&self) -> bool {
+        self.string.is_some()
+    }
+
+    /// Note what the byte `c` outside all brackets says about where the
+    /// decorator ends. More decorators can follow it on the same line.
+    fn outside(&mut self, c: u8) {
+        match c {
+            b'{' => self.code = true,
+            b'@' | b'#' | b'.' => self.ended = false,
+            b'(' | b'[' => {}
+            b'<' if !self.ended => self.angles += 1,
+            b'>' if self.angles > 0 => self.angles -= 1,
+            _ if self.angles > 0 => {}
+            _ if c.is_ascii_whitespace() => self.ended = true,
+            _ => self.code |= self.ended,
         }
     }
 
@@ -406,8 +442,15 @@ impl Scan {
                     i += 2;
                     continue;
                 }
+                c if self.depth == 0 && !self.python => self.outside(c),
+                _ => {}
+            }
+            match rest[0] {
                 b'(' | b'[' | b'{' => self.depth += 1,
-                b')' | b']' | b'}' => self.depth = self.depth.checked_sub(1)?,
+                b')' | b']' | b'}' => {
+                    self.depth = self.depth.checked_sub(1)?;
+                    self.ended |= self.depth == 0;
+                }
                 b'\\' if rest[1..].iter().all(u8::is_ascii_whitespace) => {
                     self.continued = true;
                     break;
@@ -790,6 +833,38 @@ mod tests {
                 .try_for_each(|l| scan.line(l))
                 .map(|()| scan.closed());
             assert_eq!(got, want, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn scan_reads_where_the_definition_starts() {
+        // (lines, python, whether the definition starts on them)
+        let cases: &[(&[&str], bool, bool)] = &[
+            (&["#[test]"], false, false),
+            (&["#[test] // fn"], false, false),
+            (&["#[test] fn f() {"], false, true),
+            (&["#[test]fn f() {"], false, true),
+            (&["#[test] #[cfg("], false, false),
+            (&["#[cfg(", "test", ")]"], false, false),
+            (&["#[cfg(", "test", ")] fn f() {"], false, true),
+            (&["[A] [B("], false, false),
+            (&["[A] class F {"], false, true),
+            (&["@A (", "x = 1"], false, false),
+            (&["@A({"], false, false),
+            (&["@A void f("], false, true),
+            (&["@A(1) @B("], false, false),
+            (&["@A(1) F("], false, true),
+            (&["@a.b<C, D>("], false, false),
+            (&["@a().b("], false, false),
+            (&["@a() /* x */ m<T>("], false, true),
+            (&["@interface F {"], false, true),
+            (&["@media {"], false, true),
+            (&["@a if b else c("], true, false),
+        ];
+        for &(lines, python, want) in cases {
+            let mut scan = Scan::new(python);
+            lines.iter().try_for_each(|l| scan.line(l)).unwrap();
+            assert_eq!(scan.reached_code(), want, "{lines:?}");
         }
     }
 }
