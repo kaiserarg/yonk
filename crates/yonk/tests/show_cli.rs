@@ -543,6 +543,39 @@ fn a_member_with_a_dot_in_its_name() {
     }
 }
 
+/// A member with a dot in its computed name is found without its owner too, as
+/// one without a dot is.
+#[test]
+fn a_member_with_a_dot_in_its_name_without_its_owner() {
+    let dir = Temp::new("dotted-members-alone");
+    let src = "class C {\n  [A.b]() {}\n  get [A.g]() {\n    return 1;\n  }\n  [KEY]() {}\n}\n\ninterface I {\n  [A.c]: number;\n}\n\nclass D {\n  [A.two]() {}\n}\n\nclass E {\n  [A.two]() {}\n}\n";
+    dir.write("a.ts", src);
+    for (asked, shown, lines) in [
+        ("[A.b]", "C.[A.b]", "2-2"),
+        ("[A['b']]", "C.[A.b]", "2-2"),
+        ("[ A.b ]", "C.[A.b]", "2-2"),
+        ("[A.g]", "C.get [A.g]", "3-5"),
+        ("get [A.g]", "C.get [A.g]", "3-5"),
+        ("[KEY]", "C.[KEY]", "6-6"),
+        ("[A.c]", "I.[A.c]", "10-10"),
+        ("[A['c']]", "I.[A.c]", "10-10"),
+    ] {
+        for command in ["show", "context"] {
+            let out = stdout_ok(&yonk(&dir.0, &[command, &format!("a.ts::{asked}")]));
+            let head = out.lines().next().unwrap_or_default();
+            assert!(head.starts_with(&format!("# a.ts:{lines} ")), "{out}");
+            assert!(head.ends_with(&format!(" {shown}")), "{asked}: {out}");
+        }
+    }
+    // No part of the name alone, and no guess between two.
+    for (asked, said) in [("b]", "no entity"), ("[A.two]", "D.[A.two]")] {
+        let out = yonk(&dir.0, &["show", &format!("a.ts::{asked}")]);
+        assert!(!out.status.success(), "{asked}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(said), "{asked}: {err}");
+    }
+}
+
 /// `['constructor']` is a member like any other in an interface, an object type
 /// and an enum. In a class it is a method, and never means the constructor.
 #[test]

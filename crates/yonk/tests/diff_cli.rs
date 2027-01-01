@@ -478,7 +478,7 @@ fn budgeted_view_records_the_page_printed() {
 #[test]
 fn entity_opens_a_quoted_member() {
     let r = Repo::new("quoted");
-    let old = "class C {\n  'k'() { return 1; }\n  \"a.b\"() { return 1; }\n}\n";
+    let old = "class C {\n  'k'() { return 1; }\n  \"a.b\"() { return 1; }\n  [A.b]() { return 1; }\n}\n";
     r.write("a.ts", old);
     r.commit("base");
     r.write("a.ts", &old.replace('1', "2"));
@@ -487,6 +487,10 @@ fn entity_opens_a_quoted_member() {
         (
             ["C.'a.b'", "C.\"a.b\"", "C['a.b']", "'a.b'", "\"a.b\"", "['a.b']"],
             "C.'a.b'",
+        ),
+        (
+            ["C.[A.b]", "C.[ A.b ]", "C.[A['b']]", "[A.b]", "[ A.b ]", "[A['b']]"],
+            "C.[A.b]",
         ),
     ] {
         for name in names {

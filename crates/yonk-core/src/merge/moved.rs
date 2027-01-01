@@ -4173,7 +4173,8 @@ func Lint(x int) {
         ));
         assert!(!copied(&code(&body), &base, &base, &base, &base));
         let took = start.elapsed();
-        assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
+        // Wide, for slow machines: the code before the fix took 333 s on a fast one.
+        assert!(took < std::time::Duration::from_secs(60), "took {took:?}");
     }
 
     /// `f`'s body moves into `d0`, above its near-copy `g`, and the other

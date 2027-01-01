@@ -390,9 +390,9 @@ fn covers(outer: &str, inner: &str) -> bool {
             && inner.as_bytes()[outer.len()] == b'/')
 }
 
-/// `C.k` -> `k`, `C.'a.b'` -> `'a.b'`.
+/// `C.k` -> `k`, `C.'a.b'` -> `'a.b'`, `C.[A.b]` -> `[A.b]`.
 fn last_segment(name: &str) -> &str {
-    if name.ends_with(['\'', '"']) {
+    if name.ends_with(['\'', '"', ']']) {
         last_part(name)
     } else {
         name.rsplit('.').next().unwrap_or(name)
@@ -784,7 +784,7 @@ mod tests {
 
     #[test]
     fn a_member_is_named_in_any_spelling() {
-        let src = "class C {\n  'k'() {}\n  \"a.b\"() {}\n}\nfunction f() {}\n";
+        let src = "class C {\n  'k'() {}\n  \"a.b\"() {}\n  [A.b]() {}\n}\nfunction f() {}\n";
         let idx = EntityIndex::from_sources([("a.ts", src), ("b.py", "class C:\n    k = 1\n")]);
         for (symbol, want) in [
             ("C.'k'", &["C.k"][..]),
@@ -792,6 +792,9 @@ mod tests {
             ("'k'", &["C.k"]),
             ("\"a.b\"", &["C.'a.b'"]),
             ("C['a.b']", &["C.'a.b'"]),
+            ("[A.b]", &["C.[A.b]"]),
+            ("[A['b']]", &["C.[A.b]"]),
+            ("b]", &[]),
             ("'f'", &[]),
             ("'j'", &[]),
         ] {

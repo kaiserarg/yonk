@@ -324,29 +324,21 @@ pub fn member_patterns(pattern: &str) -> Vec<String> {
 }
 
 /// The last part of an entity name: `Counter.inc` -> `inc`,
-/// `if TYPE_CHECKING/foo` -> `foo`, `C.'a.b'` -> `'a.b'`.
+/// `if TYPE_CHECKING/foo` -> `foo`, `C.'a.b'` -> `'a.b'`, `C.[A.b]` ->
+/// `[A.b]`.
 pub fn last_part(name: &str) -> &str {
-    let numbered = name
-        .rsplit_once('#')
-        .filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    let whole = numbered.map_or(name, |(head, _)| head);
-    // A quoted name may hold the characters that divide the parts.
-    for quote in ['\'', '"'] {
-        let open = whole
-            .strip_suffix(quote)
-            .and_then(|inner| inner.rfind(quote));
-        let Some(open) = open else { continue };
-        let before = &name[..open];
-        let accessor = ["get ", "set ", "field "]
-            .iter()
-            .find(|a| before.ends_with(**a));
-        let start = open - accessor.map_or(0, |a| a.len());
-        if start == 0 || name[..start].ends_with(['.', '/']) {
-            return &name[start..];
+    let whole = without_number(name);
+    // A name in quotes or brackets may hold the characters that divide the
+    // parts.
+    if whole.ends_with(['\'', '"', ']']) {
+        let starts = whole.rmatch_indices(['.', '/']).map(|(at, _)| at + 1);
+        for start in starts.chain([0]) {
+            if is_enclosed(without_accessor(&whole[start..])) {
+                return &name[start..];
+            }
         }
     }
-    let tail = name.rsplit('/').next().unwrap_or(name);
-    tail.rsplit('.').next().unwrap_or(tail)
+    name.rsplit(['.', '/']).next().unwrap_or(name)
 }
 
 #[cfg(test)]
@@ -522,6 +514,23 @@ mod tests {
             ("C.'a#1'", "'a#1'"),
             ("'", "'"),
             ("x = 'a.b'", "b'"),
+            ("C.'it's.x'", "'it's.x'"),
+            ("C.[KEY]", "[KEY]"),
+            ("C.[A.b]", "[A.b]"),
+            ("[A.b]", "[A.b]"),
+            ("[A.b]#2", "[A.b]#2"),
+            ("C.[A.b]#2", "[A.b]#2"),
+            ("C.get [A.b.c]", "get [A.b.c]"),
+            ("I.[A%2Eb]", "[A%2Eb]"),
+            ("N.[A.b].k", "k"),
+            ("N.[A.b].[C.d]", "[C.d]"),
+            ("if (x)/C.[A.b]", "[A.b]"),
+            ("C.[a/b]", "[a/b]"),
+            ("C.[f(a, '].')]", "[f(a, '].')]"),
+            ("C.[a?.[b]]", "[a?.[b]]"),
+            // No member's name: at the last dot, as ever.
+            ("C.this[A.b]", "b]"),
+            ("impl A for [b.c]", "c]"),
         ] {
             assert_eq!(last_part(name), last, "{name}");
         }
