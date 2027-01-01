@@ -7563,7 +7563,7 @@ mod sorted_mods; // bead yonk-u9f45
 mod split_end;
 mod statements; // bead yonk-he0h
 mod trailing_comment; // bead yonk-cw5k9.37
-mod unbound;
+pub(crate) mod unbound;
 mod union_members; // bead yonk-cw5k9.66
 mod version; // bead yonk-slg.64
 pub(crate) mod version_parts; // bead yonk-d95h

@@ -53,7 +53,8 @@
 //! worst bug, so every doubt falls back.
 
 use crate::line::{merge_lines_with_options, DiffAlgorithm, Labels, MergeOptions};
-use crate::parse::parse_entities_many;
+use crate::merge::unbound::uncovered;
+use crate::parse::{parse_with_tree_many, Parsed};
 use crate::{Entity, EntityKind, Language};
 use std::cell::OnceCell;
 use std::cmp::Ordering;
@@ -646,7 +647,9 @@ struct SideCode<'a> {
     syn: Syntax,
     /// The whole base file and this side's.
     files: [&'a str; 2],
-    /// See [`SideCode::changed`]; parsed at most once, and only when needed.
+    /// See [`SideCode::parsed`].
+    parsed: OnceCell<Option<[Parsed; 2]>>,
+    /// See [`SideCode::changed`].
     changed: OnceCell<Option<Vec<Changed<'a>>>>,
 }
 
@@ -691,8 +694,21 @@ impl<'a> SideCode<'a> {
             lang,
             syn,
             files,
+            parsed: OnceCell::new(),
             changed: OnceCell::new(),
         }
+    }
+
+    /// Base's file and this side's, parsed at most once, and only when
+    /// needed. `None` when one does not parse.
+    fn parsed(&self) -> Option<[&Parsed; 2]> {
+        self.parsed
+            .get_or_init(|| {
+                let [base, side] = parse_with_tree_many(self.lang, self.files);
+                Some([base.ok()?, side.ok()?])
+            })
+            .as_ref()
+            .map(|both| both.each_ref())
     }
 
     /// The entities this side added or edited, imports aside. `None` when a
@@ -700,8 +716,7 @@ impl<'a> SideCode<'a> {
     fn changed(&self) -> Option<&[Changed<'a>]> {
         self.changed
             .get_or_init(|| {
-                let [base, side] = parse_entities_many(self.lang, self.files);
-                let (base, side) = (base.ok()?, side.ok()?);
+                let [base, side] = self.parsed()?.map(|p| &p.entities);
                 // Code between entities is matched by its text alone.
                 fn name(e: &Entity) -> &str {
                     if e.kind == EntityKind::Interstitial {
@@ -712,7 +727,7 @@ impl<'a> SideCode<'a> {
                 }
                 let keys: HashSet<_> = base.iter().map(|e| (e.kind, name(e))).collect();
                 let mut same: HashMap<_, usize> = HashMap::new();
-                for e in &base {
+                for e in base {
                     let text = self.files[0].get(e.span.clone())?.trim();
                     *same.entry((e.kind, name(e), text)).or_insert(0) += 1;
                 }
@@ -740,7 +755,8 @@ impl<'a> SideCode<'a> {
 
     /// Whether code this side wrote may use `name`: a line it added, or any
     /// line of an entity it added, even one that a line diff matches to a
-    /// line of the entity it replaced. With `edits`, any line of an entity
+    /// line of the entity it replaced. So does a line it kept, when it took
+    /// away the parameter or local that `name` was there. With `edits`, any line of an entity
     /// it edited counts too.
     fn new_use(&self, name: &str, edits: bool) -> bool {
         if !self.uses(name) {
@@ -751,6 +767,9 @@ impl<'a> SideCode<'a> {
                 changed
                     .iter()
                     .any(|c| (edits || !c.edited) && uses(self.syn, c.text, name))
+            })
+            || self.parsed().map_or(true, |parsed| {
+                uncovered(self.lang, self.files, parsed, name)
             })
     }
 }

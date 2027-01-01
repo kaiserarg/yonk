@@ -32,6 +32,9 @@ use std::collections::HashSet;
 use tree_sitter::Node;
 
 mod reads;
+mod unhidden;
+
+pub(crate) use unhidden::uncovered;
 
 fn scoped(lang: Language) -> bool {
     matches!(

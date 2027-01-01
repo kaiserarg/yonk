@@ -395,3 +395,138 @@ fn a_rebound_import_that_git_merges_stays_clean() {
         Some(&want),
     );
 }
+
+/// Base's and ours' `g`, whose line that uses `c` is the same in both, and
+/// what `c` is there in base. In ours it is the import.
+struct Uncovered {
+    name: &'static str,
+    path: &'static str,
+    base: &'static str,
+    ours: &'static str,
+}
+
+const UNCOVERED: &[Uncovered] = &[
+    Uncovered {
+        name: "a parameter",
+        path: "x.py",
+        base: "def g(c):\n    x = 1\n    return c(1)\n",
+        ours: "def g():\n    x = 1\n    return c(1)\n",
+    },
+    Uncovered {
+        name: "a local",
+        path: "x.py",
+        base: "def g():\n    c = str\n    x = 1\n    return c(1)\n",
+        ours: "def g():\n    x = 1\n    return c(1)\n",
+    },
+    Uncovered {
+        name: "a parameter, read through a member",
+        path: "x.py",
+        base: "def g(c):\n    x = 1\n    return c.x\n",
+        ours: "def g():\n    x = 1\n    return c.x\n",
+    },
+    Uncovered {
+        name: "a method's parameter",
+        path: "x.py",
+        base: "class K:\n    def g(self, c):\n        x = 1\n        return c(1)\n",
+        ours: "class K:\n    def g(self):\n        x = 1\n        return c(1)\n",
+    },
+    Uncovered {
+        name: "a parameter, beside a function that reads the import in both",
+        path: "x.py",
+        base: "def f():\n    return c(1)\n\n\ndef g(c):\n    x = 1\n    return c(1)\n",
+        ours: "def f():\n    return c(1)\n\n\ndef g():\n    x = 1\n    return c(1)\n",
+    },
+    Uncovered {
+        name: "a parameter, where a function with the same line goes",
+        path: "x.py",
+        base: "def f():\n    return c(1)\n\n\ndef g(c):\n    x = 1\n    return c(1)\n",
+        ours: "def g():\n    x = 1\n    return c(1)\n",
+    },
+    Uncovered {
+        name: "a parameter",
+        path: "x.ts",
+        base: "function g(c: F) {\n  const x = 1;\n  return c(x);\n}\n",
+        ours: "function g() {\n  const x = 1;\n  return c(x);\n}\n",
+    },
+    Uncovered {
+        name: "a parameter",
+        path: "x.js",
+        base: "const g = (c) => {\n  const x = 1;\n  return c(x);\n};\n",
+        ours: "const g = () => {\n  const x = 1;\n  return c(x);\n};\n",
+    },
+    Uncovered {
+        name: "a parameter",
+        path: "x.go",
+        base: "func g(c T) int {\n\tx := 1\n\treturn c.F(x)\n}\n",
+        ours: "func g() int {\n\tx := 1\n\treturn c.F(x)\n}\n",
+    },
+];
+
+/// Base's imports, ours' (an import moved or added) and theirs' (`c` is
+/// something else), which git does not merge.
+fn rebound_c(path: &str) -> [&'static str; 3] {
+    match path.rsplit_once('.') {
+        Some((_, "py")) => [
+            "import json\nfrom me import c\n\n\n",
+            "from me import c\nimport json\n\n\n",
+            "import json\nimport zz\nfrom other import c\n\n\n",
+        ],
+        Some((_, "go")) => [
+            "package p\n\nimport (\n\t\"m/a\"\n\t\"m/c\"\n)\n\n",
+            "package p\n\nimport (\n\t\"m/a\"\n\t\"m/b\"\n\t\"m/c\"\n)\n\n",
+            "package p\n\nimport (\n\t\"m/a\"\n\tc \"m/z\"\n)\n\n",
+        ],
+        _ => [
+            "import j from \"./j\";\nimport { c } from \"./me\";\n\n",
+            "import { c } from \"./me\";\nimport j from \"./j\";\n\n",
+            "import j from \"./j\";\nimport zz from \"./zz\";\nimport { c } from \"./other\";\n\n",
+        ],
+    }
+}
+
+/// Ours takes away what hid the import on a line it keeps: the line now uses
+/// ours' import, and must not get theirs.
+#[test]
+fn a_kept_line_that_now_uses_the_rebound_import_conflicts() {
+    for u in UNCOVERED {
+        let [base, ours, theirs] = rebound_c(u.path);
+        let base = format!("{base}{}", u.base);
+        let ours = format!("{ours}{}", u.ours);
+        let theirs = format!("{theirs}{}", u.base);
+        check(u.name, &[u.path], [&base, &ours, &theirs], None);
+    }
+}
+
+/// Ours edits `g`, where `c` stays what it was: a local, or an import that
+/// theirs may change under it.
+#[test]
+fn a_kept_line_that_uses_what_it_did_merges() {
+    for u in UNCOVERED {
+        // The local stays; then the import was used all along.
+        for body in [u.base, u.ours] {
+            let edited = body.replace("x = 1", "x = 2").replace("x := 1", "x := 2");
+            assert_ne!(edited, body, "{}", u.name);
+            let [base, ours, theirs] = rebound_c(u.path);
+            let base = format!("{base}{body}");
+            let ours = format!("{ours}{edited}");
+            let want = format!("{theirs}{body}");
+            for (o, t) in [(&ours, &want), (&want, &ours)] {
+                let merged = merge(u.path, &base, o, t);
+                assert!(merged.is_some(), "{}: {}: {body}", u.name, u.path);
+            }
+        }
+    }
+}
+
+/// Git merges these clean, and so does Yonk: ours leaves the imports alone.
+#[test]
+fn a_kept_line_that_now_uses_the_rebound_import_stays_clean_as_in_git() {
+    for u in UNCOVERED {
+        let [base, _, theirs] = rebound_c(u.path);
+        let want = format!("{theirs}{}", u.ours);
+        let ours = format!("{base}{}", u.ours);
+        let base = format!("{base}{}", u.base);
+        let theirs = format!("{theirs}{}", u.base);
+        check(u.name, &[u.path], [&base, &ours, &theirs], Some(&want));
+    }
+}

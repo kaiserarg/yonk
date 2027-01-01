@@ -405,7 +405,6 @@ pub fn parse_entities_many<const N: usize>(
 
 /// [`parse_with_tree`] on every source in `srcs`, in order, threaded like
 /// [`parse_entities_many`] (the merge uses [`parse_for_merge_many`]).
-#[cfg(test)]
 pub(crate) fn parse_with_tree_many<const N: usize>(
     lang: Language,
     srcs: [&str; N],

@@ -65,7 +65,17 @@ pub(super) fn reads(lang: Language, src: &str, parsed: Option<&Parsed>, name: &s
             Err(_) => return false,
         },
     };
-    scan(fam, tree, src, name, false)
+    !scan(fam, tree, src, name, false).is_empty()
+}
+
+/// Where `src` reads the top-level name `name`, as [`reads`] sees it.
+pub(super) fn top_level(lang: Language, src: &str, parsed: &Parsed, name: &str) -> Vec<usize> {
+    match family(lang) {
+        Some(fam) if !name.is_empty() && super::super::mentions(src, name) => {
+            scan(fam, &parsed.tree, src, name, false)
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Only an unambiguous top-level read on the removing side establishes
@@ -73,7 +83,7 @@ pub(super) fn reads(lang: Language, src: &str, parsed: Option<&Parsed>, name: &s
 pub(super) fn definite(lang: Language, src: &str, parsed: &Parsed, name: &str) -> bool {
     !name.is_empty()
         && super::super::mentions(src, name)
-        && family(lang).is_some_and(|fam| scan(fam, &parsed.tree, src, name, true))
+        && family(lang).is_some_and(|fam| !scan(fam, &parsed.tree, src, name, true).is_empty())
 }
 
 /// A read of the name.
@@ -139,8 +149,8 @@ impl Shadow {
     }
 }
 
-/// The scan behind [`reads`].
-fn scan(fam: Family, tree: &Tree, src: &str, name: &str, definite: bool) -> bool {
+/// The scan behind [`reads`]: where each read is that no local binding hides.
+fn scan(fam: Family, tree: &Tree, src: &str, name: &str, definite: bool) -> Vec<usize> {
     let mut uses: Vec<Use> = Vec::new();
     let mut shadows: Vec<Shadow> = Vec::new();
     // Python scopes that declare `global name`.
@@ -177,7 +187,7 @@ fn scan(fam: Family, tree: &Tree, src: &str, name: &str, definite: bool) -> bool
         }
         loop {
             if !cursor.goto_parent() {
-                return uses.iter().any(|u| {
+                let top_level = |u: &&Use| {
                     if globals.is_empty() {
                         return !shadows.iter().any(|s| s.hides(u));
                     }
@@ -200,7 +210,8 @@ fn scan(fam: Family, tree: &Tree, src: &str, name: &str, definite: bool) -> bool
                         }
                     }
                     true
-                });
+                };
+                return uses.iter().filter(top_level).map(|u| u.at).collect();
             }
             if cursor.goto_next_sibling() {
                 break;
