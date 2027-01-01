@@ -18,6 +18,14 @@ use serde_json::{json, Value};
 use test_support::TempDir;
 
 const MARKER: &str = "<!-- yonk-queue-comment -->";
+/// The line above the text of every comment.
+const LOGO: &str = "<img src=\"https://raw.githubusercontent.com/kaiserarg/yonk/main/docs/social/icon.png\" \
+                    width=\"20\" height=\"20\" align=\"top\" alt=\"\"> **yonk**";
+
+/// The comment that `text` becomes.
+fn comment(text: &str) -> String {
+    format!("{MARKER}\n{LOGO}\n\n{text}")
+}
 const TOKEN: &str = "ghs_secretToken123";
 
 struct Comment {
@@ -312,7 +320,7 @@ fn posts_once_then_updates_in_place() {
     let log = f.run("queued", "Queued.\n", &[]);
     assert!(!warned(&log), "{log}");
     assert_eq!(f.calls(), ["read", "add"]);
-    let queued = format!("{MARKER}\nQueued.");
+    let queued = comment("Queued.");
     assert_eq!(f.bodies(), [theirs.clone(), other.clone(), queued.clone()]);
 
     f.run("queued", "Queued.\n", &[]);
@@ -320,7 +328,7 @@ fn posts_once_then_updates_in_place() {
 
     f.run("landed", "Landed.\n", &[]);
     assert_eq!(f.calls(), ["read", "update"]);
-    assert_eq!(f.bodies(), [theirs, other, format!("{MARKER}\nLanded.")]);
+    assert_eq!(f.bodies(), [theirs, other, comment("Landed.")]);
     assert_eq!(f.labels(), ["bug", "queue"], "only `sent back` unlabels");
     let auth = &f.state.lock().unwrap().auth;
     assert!(auth.iter().all(|a| a == &format!("token {TOKEN}")));
@@ -333,14 +341,14 @@ fn line_ends_and_colors_are_not_a_change() {
     let Some(f) = Fixture::new("queue-comment-crlf") else {
         return;
     };
-    f.add(&format!("{MARKER}\r\na\r\n\r\nb\r\n"), true);
+    f.add(&format!("{MARKER}\r\n{LOGO}\r\n\r\na\r\n\r\nb\r\n"), true);
     f.run("queued", "a\n\nb\n\n", &[]);
     assert_eq!(f.calls(), ["read"]);
 
     let colors = "\u{1b}[31mred\u{1b}[0m\u{1}\u{7f}\u{85} \u{a0}à\tend";
     f.run("queued", colors, &[]);
     assert_eq!(f.calls(), ["read", "update"]);
-    assert_eq!(f.bodies(), [format!("{MARKER}\n[31mred[0m \u{a0}à\tend")]);
+    assert_eq!(f.bodies(), [comment("[31mred[0m \u{a0}à\tend")]);
     f.run("queued", colors, &[]);
     assert_eq!(f.calls(), ["read"]);
 }
@@ -378,7 +386,7 @@ fn finds_its_comment_among_hundreds() {
     f.run("landed", "Landed.", &[]);
     assert_eq!(f.calls(), ["read", "read", "read", "update"]);
     assert_eq!(f.bodies().len(), 231);
-    assert_eq!(f.bodies()[230], format!("{MARKER}\nLanded."));
+    assert_eq!(f.bodies()[230], comment("Landed."));
 }
 
 #[test]
@@ -468,7 +476,7 @@ fn hostile_text_runs_nothing_and_arrives_as_written() {
     f.state.lock().unwrap().labels = vec![branch.into(), "queue".into()];
     let log = f.run("sent back", &markdown, &[("LABEL", branch)]);
     assert!(!warned(&log), "{log}");
-    assert_eq!(f.bodies(), [format!("{MARKER}\n{markdown}")]);
+    assert_eq!(f.bodies(), [comment(&markdown)]);
     assert_eq!(f.labels(), ["queue"]);
     f.calls();
     f.run("sent back", &markdown, &[]);
@@ -520,7 +528,7 @@ fn a_long_text_arrives_whole() {
     };
     let markdown = "é\"\\\n".repeat(16_000) + "end";
     f.run("queued", &markdown, &[]);
-    assert_eq!(f.bodies(), [format!("{MARKER}\n{markdown}")]);
+    assert_eq!(f.bodies(), [comment(&markdown)]);
     f.calls();
     f.run("queued", &markdown, &[]);
     assert_eq!(f.calls(), ["read"]);

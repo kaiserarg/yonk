@@ -5,138 +5,173 @@
 
 use std::fmt::Write as _;
 
+use crate::goose;
 use yonk_core::stats::{self, Period, Totals};
 
 const W: u32 = 1200;
 const H: u32 = 630;
-const BG: &str = "#0f172a";
-const PANEL: &str = "#1e293b";
-const TEXT: &str = "#f8fafc";
-const MUTED: &str = "#94a3b8";
-const ACCENT: &str = "#4ade80";
-const BAR: &str = "#38bdf8";
-const FONT: &str = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif";
+const BG: &str = "#0f1112";
+const TEXT: &str = "#ffffff";
+const MUTED: &str = "#a5abb0";
+const LINE: &str = "#3a3f43";
+const TRACK: &str = "#2b2f32";
+const ACCENT: &str = "#ff7a3d";
+const FONT: &str = "'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif";
+
+/// Squares in a language's bar.
+const SQUARES: u64 = 18;
 
 /// Render the card. Deterministic: the same totals and period give the same
 /// bytes, so the output can be snapshot-tested.
 pub fn render(t: &Totals, period: Period) -> String {
-    let mut s = String::with_capacity(4096);
+    let mut s = String::with_capacity(8192);
     let avoided = t.conflicts_avoided;
     let headline = format!(
         "merge conflict{} avoided {}",
         if avoided == 1 { "" } else { "s" },
         period.label()
     );
+    let n = group(avoided);
+    let art = pixel_number(&n);
+    let columns = art[0].len() as u32;
     let _ = write!(
         s,
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-labelledby="title">
 <title id="title">yonk: {n} {headline}</title>
-<rect width="{W}" height="{H}" rx="24" fill="{BG}"/>
+<rect width="{W}" height="{H}" fill="{BG}"/>
+<g transform="translate(60 52) scale(3)" shape-rendering="crispEdges">{goose}</g>
+<path transform="translate(60 {ny}) scale({px})" shape-rendering="crispEdges" fill="{TEXT}" d="{digits}"/>
 <g font-family="{FONT}">
-<text x="64" y="104" font-size="44" font-weight="700" fill="{TEXT}">yonk</text>
-<text x="190" y="104" font-size="24" fill="{MUTED}">semantic merges for parallel agents</text>
-<rect x="{px}" y="66" width="200" height="48" rx="24" fill="{PANEL}"/>
-<text x="{pcx}" y="99" font-size="22" font-weight="600" fill="{ACCENT}" text-anchor="middle">{period_up}</text>
-<text x="64" y="300" font-size="{hero_fs}" font-weight="800" fill="{ACCENT}">{n}</text>
-<text x="64" y="356" font-size="32" fill="{TEXT}">{headline}</text>
+<text x="122" y="88" font-size="36" font-weight="600" letter-spacing="-1.6" fill="{TEXT}">yonk</text>
+<text x="1140" y="84" font-size="20" fill="{MUTED}" text-anchor="end">github.com/kaiserarg/yonk</text>
+<text x="60" y="424" font-size="36" font-weight="500" letter-spacing="-0.9" fill="{TEXT}">{headline}</text>
 "#,
-        n = group(avoided),
-        hero_fs = fit(&group(avoided), 168, 640),
-        px = W - 64 - 200,
-        pcx = W - 64 - 100,
-        period_up = period.label().to_ascii_uppercase(),
+        goose = goose::svg(TEXT, ACCENT),
+        // As large as fits beside the languages, standing on one line.
+        px = pixel_size(columns),
+        ny = 360 - 7 * pixel_size(columns),
+        digits = goose::pixels(&art, b'#'),
     );
 
-    // Tokens saved by agent views, under the headline, once any were recorded.
-    if t.views > 0 {
-        let tokens = t.tokens_saved();
-        let _ = writeln!(
-            s,
-            r#"<text x="64" y="392" font-size="22" fill="{MUTED}"><tspan font-weight="700" fill="{BAR}">~{n} token{ts}</tspan> saved by agent views (vs git output)</text>"#,
-            n = group(tokens),
-            ts = if tokens == 1 { "" } else { "s" },
-        );
-    }
-
-    // Three tiles under the headline.
+    // Three numbers under the headline.
     let tiles = [
-        (t.merges, "merges"),
-        (t.merges_saved, "merges git would have conflicted"),
-        (t.breaks_caught, "semantic breaks caught"),
+        (t.merges, "merges", TEXT),
+        (t.merges_saved, "Git would have stopped", TEXT),
+        (t.breaks_caught, "semantic breaks caught", ACCENT),
     ];
-    for (i, (value, label)) in tiles.iter().enumerate() {
-        let x = 64 + i as u32 * 216;
+    for (i, (value, label, color)) in tiles.iter().enumerate() {
+        let v = group(*value);
         let _ = write!(
             s,
-            r#"<rect x="{x}" y="408" width="200" height="132" rx="16" fill="{PANEL}"/>
-<text x="{tx}" y="470" font-size="{fs}" font-weight="700" fill="{TEXT}">{v}</text>
+            r#"<rect x="{x}" y="484" width="339" height="1" fill="{LINE}"/>
+<text x="{x}" y="538" font-size="{fs}" font-weight="500" letter-spacing="-1" fill="{color}">{v}</text>
+<text x="{x}" y="570" font-size="20" fill="{MUTED}">{label}</text>
 "#,
-            tx = x + 24,
-            v = group(*value),
-            fs = fit(&group(*value), 48, 160),
+            x = 60 + i as u32 * 371,
+            fs = fit(&v, 44, 330),
         );
-        // Wrap the label onto at most two short lines.
-        for (j, line) in wrap(label, 20).iter().enumerate() {
-            let _ = writeln!(
-                s,
-                r#"<text x="{tx}" y="{ty}" font-size="18" fill="{MUTED}">{l}</text>"#,
-                tx = x + 24,
-                ty = 500 + j as u32 * 22,
-                l = escape(line),
-            );
-        }
     }
 
-    // Top languages, as bars scaled to the busiest one.
-    let lx = 760;
-    let _ = write!(
-        s,
-        r#"<rect x="{lx}" y="168" width="376" height="372" rx="16" fill="{PANEL}"/>
-<text x="{tx}" y="216" font-size="22" font-weight="600" fill="{MUTED}">TOP LANGUAGES</text>
-"#,
-        tx = lx + 28,
-    );
+    // Top languages, as rows of squares scaled to the busiest one.
     let top = stats::top_languages(t, 4);
     if top.is_empty() {
         let _ = writeln!(
             s,
-            r#"<text x="{tx}" y="268" font-size="22" fill="{MUTED}">no merges yet</text>"#,
-            tx = lx + 28,
+            r#"<text x="784" y="360" font-size="22" fill="{MUTED}">no merges yet</text>"#,
         );
     }
     let max = top.iter().map(|(_, b)| b.merges).max().unwrap_or(1).max(1);
     for (i, (name, b)) in top.iter().enumerate() {
-        let y = 262 + i as u32 * 72;
-        let bar = ((b.merges as f64 / max as f64) * 320.0).round().max(4.0) as u32;
+        // The last one ends level with the headline.
+        let y = 408 - (top.len() - i) as u32 * 68 + 68;
+        let full = (b.merges as f64 / max as f64 * SQUARES as f64).round() as u64;
+        let full = full.clamp(1, SQUARES);
         let _ = write!(
             s,
-            r#"<text x="{tx}" y="{y}" font-size="24" font-weight="600" fill="{TEXT}">{name}</text>
-<text x="{rx}" y="{y}" font-size="20" fill="{MUTED}" text-anchor="end">{m} merge{ms}</text>
-<rect x="{tx}" y="{by}" width="320" height="10" rx="5" fill="{BG}"/>
-<rect x="{tx}" y="{by}" width="{bar}" height="10" rx="5" fill="{BAR}"/>
+            r#"<text x="784" y="{ty}" font-size="22" font-weight="600" fill="{TEXT}">{name}</text>
+<text x="1140" y="{ty}" font-size="20" fill="{MUTED}" text-anchor="end">{m} merge{ms}</text>
+<path shape-rendering="crispEdges" fill="{TEXT}" d="{on}"/>
 "#,
-            tx = lx + 28,
-            rx = lx + 348,
-            by = y + 14,
+            ty = y - 12,
             name = escape(&display_name(name)),
             m = group(b.merges),
             ms = if b.merges == 1 { "" } else { "s" },
+            on = squares(0..full, y),
         );
+        if full < SQUARES {
+            let _ = writeln!(
+                s,
+                r#"<path shape-rendering="crispEdges" fill="{TRACK}" d="{}"/>"#,
+                squares(full..SQUARES, y)
+            );
+        }
     }
-
-    let _ = write!(
-        s,
-        r#"<text x="64" y="594" font-size="20" fill="{MUTED}">Counted locally by yonk. github.com/kaiserarg/yonk</text>
-</g>
-</svg>
-"#
-    );
+    s.push_str("</g>\n</svg>\n");
     s
 }
 
-/// A font size, at most `max`, at which `text` fits in `width` px (bold
-/// digits are about 0.6 em wide), so huge counts shrink instead of
-/// overflowing their box.
+/// The path of the squares `range` of the bar whose top is at `y`.
+fn squares(range: std::ops::Range<u64>, y: u32) -> String {
+    range
+        .map(|i| format!("M{} {y}h16v16h-16z", 784 + i * 20))
+        .collect()
+}
+
+/// The size of a pixel, so that a number this many pixels wide ends before
+/// the languages.
+fn pixel_size(columns: u32) -> u32 {
+    (660 / columns.max(1)).clamp(1, 28)
+}
+
+/// A number from [`group`] in the pixels of the logo: 7 rows, `#` is ink.
+fn pixel_number(text: &str) -> [String; 7] {
+    let mut rows: [String; 7] = Default::default();
+    for c in text.chars() {
+        let glyph: [&str; 7] = match c {
+            '0' => [
+                ".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###.",
+            ],
+            '1' => [
+                "..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###.",
+            ],
+            '2' => [
+                "####.", "....#", "....#", ".###.", "#....", "#....", "#####",
+            ],
+            '3' => [
+                "####.", "....#", "....#", ".###.", "....#", "....#", "####.",
+            ],
+            '4' => [
+                "#..#.", "#..#.", "#..#.", "#####", "...#.", "...#.", "...#.",
+            ],
+            '5' => [
+                "#####", "#....", "#....", "####.", "....#", "....#", "####.",
+            ],
+            '6' => [
+                ".###.", "#....", "#....", "####.", "#...#", "#...#", ".###.",
+            ],
+            '7' => [
+                "#####", "....#", "...#.", "...#.", "..#..", "..#..", "..#..",
+            ],
+            '8' => [
+                ".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###.",
+            ],
+            '9' => [
+                ".###.", "#...#", "#...#", ".####", "....#", "....#", ".###.",
+            ],
+            _ => [".", ".", ".", ".", ".", "#", "#"],
+        };
+        for (row, part) in rows.iter_mut().zip(glyph) {
+            if !row.is_empty() {
+                row.push('.');
+            }
+            row.push_str(part);
+        }
+    }
+    rows
+}
+
+/// A font size, at most `max`, at which `text` fits in `width` px (digits are
+/// about 0.6 em wide), so huge counts shrink instead of overflowing.
 fn fit(text: &str, max: u32, width: u32) -> u32 {
     let chars = text.chars().count().max(1) as u32;
     (width * 10 / (chars * 6)).clamp(12, max)
@@ -178,22 +213,6 @@ fn display_name(key: &str) -> String {
         name.push('…');
     }
     name
-}
-
-/// Greedy word wrap into lines of at most `width` chars (a long word gets
-/// its own line).
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
-        match lines.last_mut() {
-            Some(l) if l.chars().count() + 1 + word.chars().count() <= width => {
-                l.push(' ');
-                l.push_str(word);
-            }
-            _ => lines.push(word.to_owned()),
-        }
-    }
-    lines
 }
 
 /// Escape text for an SVG text node or attribute.
@@ -279,7 +298,7 @@ mod tests {
         assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>\n"));
         assert!(!svg.contains("<script>"), "{svg}");
         assert!(svg.contains("&lt;script&gt;&amp;&quot;&apos;"), "{svg}");
-        assert!(svg.contains("ALL TIME"));
+        assert!(svg.contains("avoided all time<"));
         // Balanced tags: every opening element is closed or self-closing.
         let starts = svg.matches('<').count() - svg.matches("</").count();
         let ends = svg.matches("</").count() + svg.matches("/>").count();
@@ -292,18 +311,35 @@ mod tests {
         assert!(svg.contains("no merges yet"));
         assert!(svg.contains("merge conflicts avoided this month"));
         assert!(svg.contains(">0</text>"));
-        // No agent views recorded: no tokens line.
-        assert!(!svg.contains("token"), "{svg}");
+    }
+
+    /// Saved tokens are an estimate nobody has measured on real agents, so a
+    /// card that people post doesn't claim them.
+    #[test]
+    fn card_claims_no_tokens() {
+        assert!(!render(&fixed(), Period::Week).contains("token"));
     }
 
     #[test]
-    fn card_shows_tokens_saved_by_views() {
-        let svg = render(&fixed(), Period::Week);
-        // (2,431,000 - 183,000) / 4 bytes per token.
-        assert!(
-            svg.contains(">~562,000 tokens</tspan> saved by agent views"),
-            "{svg}"
-        );
+    fn the_number_is_drawn_in_pixels_and_always_fits() {
+        for (n, size) in [
+            (7, 28),
+            (347, 28),
+            (12_345, 21),
+            (1_234_567, 14),
+            (u64::MAX, 5),
+        ] {
+            let text = group(n);
+            let art = pixel_number(&text);
+            let columns = art[0].len();
+            assert!(art.iter().all(|row| row.len() == columns), "{text}");
+            assert_eq!(pixel_size(columns as u32), size, "{text}: {columns}");
+            assert!(columns as u32 * size <= 660, "{text}");
+        }
+        // No two digits look the same.
+        let digits: std::collections::BTreeSet<_> =
+            (0..10).map(|n| pixel_number(&group(n))).collect();
+        assert_eq!(digits.len(), 10);
     }
 
     #[test]
@@ -316,10 +352,6 @@ mod tests {
         ] {
             assert_eq!(group(n), want);
         }
-        assert_eq!(
-            wrap("merges git would have conflicted", 20),
-            ["merges git would", "have conflicted"]
-        );
         assert_eq!(display_name("go"), "Go");
         assert_eq!(fit("347", 168, 640), 168);
         assert!(fit("18,446,744,073,709,551,615", 168, 640) < 168);

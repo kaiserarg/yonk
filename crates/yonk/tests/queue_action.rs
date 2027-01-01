@@ -2147,7 +2147,8 @@ fn an_outage_comments_that_it_is_nobodys_fault() {
     let start = "In the merge queue, waiting: CI could not be reached since 20";
     assert!(comment.contains(start), "{comment}");
     assert!(comment.contains(" UTC. That is not the fault of this pull request"));
-    assert!(!comment.contains("github"), "no log: {comment}");
+    let (_, text) = comment.split_once("**yonk**").unwrap(); // the logo has a URL
+    assert!(!text.contains("github"), "no log: {comment}");
     assert_eq!(g.pr(1).labels, ["bug", "queue"]);
     assert_eq!(g.f.queued(), [1]);
 

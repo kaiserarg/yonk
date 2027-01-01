@@ -30,6 +30,9 @@ python3 site/test_site.py       # build, HTML validity, accessibility, data chec
   near-black with an orange bill. Use it large and once a page, never as a
   character. The logo mark is a 16 by 16 pixel goose, typed
   out in `art/mark.txt`; `art/mark.py` prints its SVG. Size it in multiples of 16.
+- **The head.** Small square icons, such as the plugin's and profile pictures,
+  show only the goose's head on near-black: `docs/social/icon.png`, drawn in
+  `integrations/claude-plugin/.claude-plugin/icon.svg`. The logo stays the whole goose.
 - **Colour.** Near-black `#0f1112`, white, grey `#f4f5f5`, and one accent, the
   bill's orange `#ff7a3d`, kept for the main action, conflicts and breaks.
   Agent A is always blue, agent B always violet.
@@ -41,7 +44,8 @@ python3 site/test_site.py       # build, HTML validity, accessibility, data chec
   the misses with the wins, and describe only what has shipped.
 
 `test_site.py` checks the palette, WCAG AA contrast and the fonts. The README
-banner and link preview, `docs/social/social-preview.svg`, uses the same brand.
+banner and link preview, `docs/social/social-preview.svg`, uses the same brand, and
+so does `docs/social/launch.svg`, the image for posts.
 
 The build also copies `docs/social/social-preview.png`, `llms.txt` and
 `llms-full.txt` into `dist/`. To change a benchmark number, change its source

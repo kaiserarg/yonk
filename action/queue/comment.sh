@@ -32,6 +32,8 @@ set -uo pipefail
 export LC_ALL=C # match bytes: the same on every runner, and faster
 
 MARKER='<!-- yonk-queue-comment -->'
+# The line above the text, so that it shows whose comment this is.
+LOGO='<img src="https://raw.githubusercontent.com/kaiserarg/yonk/main/docs/social/icon.png" width="20" height="20" align="top" alt=""> **yonk**'
 
 # A warning annotation. Escaped, so text from GitHub can't start a new workflow
 # command.
@@ -183,7 +185,13 @@ said=''
 
 # Only with the whole list read: a comment we failed to see would be doubled.
 if [ -n "$listed" ] && [ -n "$text" ]; then
-  body="$MARKER"$'\n'"$text"
+  # A trial's mark stays on the line after the marker, where `tried` reads it.
+  mark=''
+  if [ "$state" = trial ] && [[ "$text" == '<!-- yonk-queue-trial '* ]]; then
+    mark="${text%%$'\n'*}"$'\n'
+    text="${text#*$'\n'}"
+  fi
+  body="$MARKER"$'\n'"$mark$LOGO"$'\n\n'"$text"
   clean old "$old"
   json body_json "$body"
   if [ -z "$comment_id" ]; then

@@ -19,6 +19,7 @@
   "engines": {
     "vscode": "^1.85.0"
   },
+  "icon": "media/icon.png",
   "main": "./out/src/extension.js",
   "activationEvents": ["onStartupFinished"],
   "capabilities": {

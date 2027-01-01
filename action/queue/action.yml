@@ -143,7 +143,7 @@ name: Yonk queue
 description: Merge queue that batches non-overlapping PRs, merges them with Yonk and lands only tested merges.
 branding:
   icon: git-merge
-  color: purple
+  color: orange
 
 inputs:
   command:

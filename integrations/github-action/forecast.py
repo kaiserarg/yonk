@@ -33,6 +33,10 @@ import urllib.error
 import urllib.request
 
 MARKER = "<!-- yonk-conflict-forecast -->"
+LOGO = (
+    '<img src="https://raw.githubusercontent.com/kaiserarg/yonk/main/docs/social/icon.png"'
+    ' width="20" height="20" align="top" alt="">'
+)
 INSTALL = "npm install -g yonk-cli && yonk setup"
 REPO_URL = "https://github.com/kaiserarg/yonk"
 
@@ -191,7 +195,7 @@ def render(result, base_label="the base branch"):
             "**Yonk would not resolve this conflict either**: both sides changed "
             "the same code in:\n\n%s\n\n%s" % (_files(unresolved), install)
         )
-    return "%s\n### Yonk conflict forecast\n\n%s\n" % (MARKER, body)
+    return "%s\n### %s Yonk conflict forecast\n\n%s\n" % (MARKER, LOGO, body)
 
 
 def plan(result, existing):

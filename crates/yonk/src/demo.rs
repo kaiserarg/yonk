@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
 use std::time::Duration;
 
+use crate::goose;
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use yonk_core::checks::{check_merge_in, FileVersions, Finding, RepoFiles};
@@ -736,7 +737,18 @@ impl Ui<'_> {
         let git = self.paint(RED, &git);
         let yonk = self.paint(GREEN, &yonk);
         let title = self.paint(BOLD, "Result");
-        writeln!(self.out, "\n{title}\n{git}\n{yonk}")?;
+        let lines = [title, git, yonk];
+        if self.color {
+            // The result stands beside the logo, at about half its height.
+            writeln!(self.out)?;
+            for (i, goose) in goose::terminal().iter().enumerate() {
+                let text = i.checked_sub(3).and_then(|i| lines.get(i));
+                let text = text.map_or("", String::as_str);
+                writeln!(self.out, "{}", format!("  {goose}  {text}").trim_end())?;
+            }
+        } else {
+            writeln!(self.out, "\n{}", lines.join("\n"))?;
+        }
         self.out.flush()?;
         Ok(())
     }
@@ -776,6 +788,32 @@ mod tests {
             ("  <<<<<<< indented is not a marker\n", 0),
         ] {
             assert_eq!(count_conflicts(text), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_result_has_the_goose_beside_it_only_in_color() {
+        let score = Score {
+            git_conflicts: 3,
+            git_stopped: 3,
+            git_silent: 1,
+            yonk_flagged: 1,
+            ..Score::default()
+        };
+        for color in [false, true] {
+            let mut out = Vec::new();
+            let mut ui = Ui {
+                out: &mut out,
+                color,
+                speed: 1000.0,
+            };
+            ui.summary(&score).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            assert_eq!(text.contains('█'), color, "{text}");
+            assert_eq!(text.lines().count(), if color { 9 } else { 4 }, "{text}");
+            for line in ["Result", "  git:  3 conflicts", "  yonk: 0 conflicts"] {
+                assert!(text.contains(line), "{text}");
+            }
         }
     }
 

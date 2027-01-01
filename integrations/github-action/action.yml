@@ -28,7 +28,7 @@ name: Yonk conflict forecast
 description: On a conflicted pull request, comment whether Yonk's entity-level merge would resolve the conflict.
 branding:
   icon: git-merge
-  color: purple
+  color: orange
 
 inputs:
   conflict-comment:

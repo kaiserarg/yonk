@@ -2,7 +2,7 @@
   <img src="docs/social/social-preview.png" alt="yonk: semantic merge for parallel AI coding agents" width="720">
 </p>
 
-<h1 align="center">Yonk: git for agents that think in functions</h1>
+<h1 align="center">Git merges lines. Yonk merges functions.</h1>
 
 <p align="center">
   <a href="https://github.com/kaiserarg/yonk/actions/workflows/ci.yml"><img src="https://github.com/kaiserarg/yonk/actions/workflows/ci.yml/badge.svg" alt="CI"></a>

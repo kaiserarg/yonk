@@ -18,6 +18,7 @@ LABEL=${LABEL:-yonk-sync}
 GH=${GH:-gh}
 REMOTE=${REMOTE:-origin}
 MARKER='<!-- yonk-sync -->'
+LOGO='<img src="https://raw.githubusercontent.com/kaiserarg/yonk/main/docs/social/icon.png" width="20" height="20" align="top" alt="">'
 
 prs=$("$GH" pr list --label "$LABEL" --state open --limit 200 \
   --json number,headRefName,baseRefName,isCrossRepository) || {
@@ -79,7 +80,7 @@ for ((i = 0; i < n; i++)); do
       body=$(mktemp)
       {
         echo "$MARKER"
-        echo "**Yonk sync:** \`$base\` no longer merges cleanly into this branch, even with Yonk's function-level merge, so nothing was pushed. Conflicted files:"
+        echo "$LOGO **Yonk sync:** \`$base\` no longer merges cleanly into this branch, even with Yonk's function-level merge, so nothing was pushed. Conflicted files:"
         echo
         # Each file, then its packet summary: the conflicted entities and
         # why each side changed the file (ours is this branch, theirs $base).

@@ -3,7 +3,7 @@ description: Install the Yonk semantic merge driver (`yonk`) from a GitHub Relea
 author: kaiserarg
 branding:
   icon: git-merge
-  color: purple
+  color: orange
 
 # Usage: `- uses: kaiserarg/yonk/setup-action@main`. Docs: setup-action/README.md.
 # All logic lives in setup-yonk.sh; inputs reach it through env, never through

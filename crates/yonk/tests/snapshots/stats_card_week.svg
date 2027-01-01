@@ -1,39 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title">
 <title id="title">yonk: 347 merge conflicts avoided this week</title>
-<rect width="1200" height="630" rx="24" fill="#0f172a"/>
-<g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-<text x="64" y="104" font-size="44" font-weight="700" fill="#f8fafc">yonk</text>
-<text x="190" y="104" font-size="24" fill="#94a3b8">semantic merges for parallel agents</text>
-<rect x="936" y="66" width="200" height="48" rx="24" fill="#1e293b"/>
-<text x="1036" y="99" font-size="22" font-weight="600" fill="#4ade80" text-anchor="middle">THIS WEEK</text>
-<text x="64" y="300" font-size="168" font-weight="800" fill="#4ade80">347</text>
-<text x="64" y="356" font-size="32" fill="#f8fafc">merge conflicts avoided this week</text>
-<text x="64" y="392" font-size="22" fill="#94a3b8"><tspan font-weight="700" fill="#38bdf8">~562,000 tokens</tspan> saved by agent views (vs git output)</text>
-<rect x="64" y="408" width="200" height="132" rx="16" fill="#1e293b"/>
-<text x="88" y="470" font-size="48" font-weight="700" fill="#f8fafc">1,284</text>
-<text x="88" y="500" font-size="18" fill="#94a3b8">merges</text>
-<rect x="280" y="408" width="200" height="132" rx="16" fill="#1e293b"/>
-<text x="304" y="470" font-size="48" font-weight="700" fill="#f8fafc">213</text>
-<text x="304" y="500" font-size="18" fill="#94a3b8">merges git would</text>
-<text x="304" y="522" font-size="18" fill="#94a3b8">have conflicted</text>
-<rect x="496" y="408" width="200" height="132" rx="16" fill="#1e293b"/>
-<text x="520" y="470" font-size="48" font-weight="700" fill="#f8fafc">5</text>
-<text x="520" y="500" font-size="18" fill="#94a3b8">semantic breaks</text>
-<text x="520" y="522" font-size="18" fill="#94a3b8">caught</text>
-<rect x="760" y="168" width="376" height="372" rx="16" fill="#1e293b"/>
-<text x="788" y="216" font-size="22" font-weight="600" fill="#94a3b8">TOP LANGUAGES</text>
-<text x="788" y="262" font-size="24" font-weight="600" fill="#f8fafc">TypeScript</text>
-<text x="1108" y="262" font-size="20" fill="#94a3b8" text-anchor="end">802 merges</text>
-<rect x="788" y="276" width="320" height="10" rx="5" fill="#0f172a"/>
-<rect x="788" y="276" width="320" height="10" rx="5" fill="#38bdf8"/>
-<text x="788" y="334" font-size="24" font-weight="600" fill="#f8fafc">Python</text>
-<text x="1108" y="334" font-size="20" fill="#94a3b8" text-anchor="end">311 merges</text>
-<rect x="788" y="348" width="320" height="10" rx="5" fill="#0f172a"/>
-<rect x="788" y="348" width="124" height="10" rx="5" fill="#38bdf8"/>
-<text x="788" y="406" font-size="24" font-weight="600" fill="#f8fafc">Go</text>
-<text x="1108" y="406" font-size="20" fill="#94a3b8" text-anchor="end">140 merges</text>
-<rect x="788" y="420" width="320" height="10" rx="5" fill="#0f172a"/>
-<rect x="788" y="420" width="56" height="10" rx="5" fill="#38bdf8"/>
-<text x="64" y="594" font-size="20" fill="#94a3b8">Counted locally by yonk. github.com/kaiserarg/yonk</text>
+<rect width="1200" height="630" fill="#0f1112"/>
+<g transform="translate(60 52) scale(3)" shape-rendering="crispEdges"><path fill="#ffffff" d="M10 0h3v1h-3zM9 1h5v1h-5zM9 2h2v1h-2zM12 2h1v1h-1zM9 3h5v1h-5zM9 4h3v1h-3zM9 5h3v1h-3zM9 6h3v1h-3zM0 7h1v1h-1zM9 7h3v1h-3zM0 8h2v1h-2zM7 8h5v1h-5zM0 9h12v1h-12zM0 10h13v1h-13zM0 11h4v1h-4zM9 11h4v1h-4zM1 12h4v1h-4zM8 12h4v1h-4zM2 13h9v1h-9z"/><path fill="#ff7a3d" d="M13 2h2v1h-2zM14 3h2v1h-2zM5 14h1v1h-1zM8 14h1v1h-1zM5 15h2v1h-2zM8 15h2v1h-2z"/></g>
+<path transform="translate(60 164) scale(28)" shape-rendering="crispEdges" fill="#ffffff" d="M0 0h4v1h-4zM6 0h1v1h-1zM9 0h1v1h-1zM12 0h5v1h-5zM4 1h1v1h-1zM6 1h1v1h-1zM9 1h1v1h-1zM16 1h1v1h-1zM4 2h1v1h-1zM6 2h1v1h-1zM9 2h1v1h-1zM15 2h1v1h-1zM1 3h3v1h-3zM6 3h5v1h-5zM15 3h1v1h-1zM4 4h1v1h-1zM9 4h1v1h-1zM14 4h1v1h-1zM4 5h1v1h-1zM9 5h1v1h-1zM14 5h1v1h-1zM0 6h4v1h-4zM9 6h1v1h-1zM14 6h1v1h-1z"/>
+<g font-family="'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<text x="122" y="88" font-size="36" font-weight="600" letter-spacing="-1.6" fill="#ffffff">yonk</text>
+<text x="1140" y="84" font-size="20" fill="#a5abb0" text-anchor="end">github.com/kaiserarg/yonk</text>
+<text x="60" y="424" font-size="36" font-weight="500" letter-spacing="-0.9" fill="#ffffff">merge conflicts avoided this week</text>
+<rect x="60" y="484" width="339" height="1" fill="#3a3f43"/>
+<text x="60" y="538" font-size="44" font-weight="500" letter-spacing="-1" fill="#ffffff">1,284</text>
+<text x="60" y="570" font-size="20" fill="#a5abb0">merges</text>
+<rect x="431" y="484" width="339" height="1" fill="#3a3f43"/>
+<text x="431" y="538" font-size="44" font-weight="500" letter-spacing="-1" fill="#ffffff">213</text>
+<text x="431" y="570" font-size="20" fill="#a5abb0">Git would have stopped</text>
+<rect x="802" y="484" width="339" height="1" fill="#3a3f43"/>
+<text x="802" y="538" font-size="44" font-weight="500" letter-spacing="-1" fill="#ff7a3d">5</text>
+<text x="802" y="570" font-size="20" fill="#a5abb0">semantic breaks caught</text>
+<text x="784" y="260" font-size="22" font-weight="600" fill="#ffffff">TypeScript</text>
+<text x="1140" y="260" font-size="20" fill="#a5abb0" text-anchor="end">802 merges</text>
+<path shape-rendering="crispEdges" fill="#ffffff" d="M784 272h16v16h-16zM804 272h16v16h-16zM824 272h16v16h-16zM844 272h16v16h-16zM864 272h16v16h-16zM884 272h16v16h-16zM904 272h16v16h-16zM924 272h16v16h-16zM944 272h16v16h-16zM964 272h16v16h-16zM984 272h16v16h-16zM1004 272h16v16h-16zM1024 272h16v16h-16zM1044 272h16v16h-16zM1064 272h16v16h-16zM1084 272h16v16h-16zM1104 272h16v16h-16zM1124 272h16v16h-16z"/>
+<text x="784" y="328" font-size="22" font-weight="600" fill="#ffffff">Python</text>
+<text x="1140" y="328" font-size="20" fill="#a5abb0" text-anchor="end">311 merges</text>
+<path shape-rendering="crispEdges" fill="#ffffff" d="M784 340h16v16h-16zM804 340h16v16h-16zM824 340h16v16h-16zM844 340h16v16h-16zM864 340h16v16h-16zM884 340h16v16h-16zM904 340h16v16h-16z"/>
+<path shape-rendering="crispEdges" fill="#2b2f32" d="M924 340h16v16h-16zM944 340h16v16h-16zM964 340h16v16h-16zM984 340h16v16h-16zM1004 340h16v16h-16zM1024 340h16v16h-16zM1044 340h16v16h-16zM1064 340h16v16h-16zM1084 340h16v16h-16zM1104 340h16v16h-16zM1124 340h16v16h-16z"/>
+<text x="784" y="396" font-size="22" font-weight="600" fill="#ffffff">Go</text>
+<text x="1140" y="396" font-size="20" fill="#a5abb0" text-anchor="end">140 merges</text>
+<path shape-rendering="crispEdges" fill="#ffffff" d="M784 408h16v16h-16zM804 408h16v16h-16zM824 408h16v16h-16z"/>
+<path shape-rendering="crispEdges" fill="#2b2f32" d="M844 408h16v16h-16zM864 408h16v16h-16zM884 408h16v16h-16zM904 408h16v16h-16zM924 408h16v16h-16zM944 408h16v16h-16zM964 408h16v16h-16zM984 408h16v16h-16zM1004 408h16v16h-16zM1024 408h16v16h-16zM1044 408h16v16h-16zM1064 408h16v16h-16zM1084 408h16v16h-16zM1104 408h16v16h-16zM1124 408h16v16h-16z"/>
 </g>
 </svg>

@@ -333,11 +333,11 @@ fn caught_breaks_are_recorded_and_shown() {
     let text = stdout(&repo.yonk(&["stats"]));
     assert!(text.contains("breaks caught:      1"), "{text}");
     let card = stdout(&repo.yonk(&["stats", "--card"]));
-    // The third tile ("semantic breaks caught", label wrapped) shows 1.
-    assert!(card.contains("semantic breaks"), "{card}");
+    // The third number ("semantic breaks caught") is 1.
+    assert!(card.contains("semantic breaks caught"), "{card}");
     let tile = card
         .lines()
-        .find(|l| l.starts_with(r#"<text x="520" y="470""#))
+        .find(|l| l.starts_with(r#"<text x="802" y="538""#))
         .unwrap_or_default();
     assert!(tile.ends_with(">1</text>"), "{card}");
 }

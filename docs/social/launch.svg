@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1600" height="900" viewBox="0 0 1600 900">
+  <!--
+    Launch image, 1600x900, for posts and talks. The geese are the eight
+    branches of `yonk demo`, in order, and what became of each merge; the
+    numbers are its last lines. The goose is site/art/mark.txt. Render it
+    like social-preview.svg, with the fonts of site/src/fonts/ installed.
+  -->
+  <style>text { font-family: "Instrument Sans", "Helvetica Neue", Helvetica, Arial, "DejaVu Sans", sans-serif; fill: #fff; } .mono { font-family: "Commit Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 20px; } .soft { fill: #a5abb0; } .bad { fill: #ff7a3d; }</style>
+  <defs>
+    <g id="goose" shape-rendering="crispEdges"><path fill="#fff" d="M10 0h3v1h-3zM9 1h5v1h-5zM9 2h2v1h-2zM12 2h1v1h-1zM9 3h5v1h-5zM9 4h3v1h-3zM9 5h3v1h-3zM9 6h3v1h-3zM0 7h1v1h-1zM9 7h3v1h-3zM0 8h2v1h-2zM7 8h5v1h-5zM0 9h12v1h-12zM0 10h13v1h-13zM0 11h4v1h-4zM9 11h4v1h-4zM1 12h4v1h-4zM8 12h4v1h-4zM2 13h9v1h-9z"/><path fill="#ff7a3d" d="M13 2h2v1h-2zM14 3h2v1h-2zM5 14h1v1h-1zM8 14h1v1h-1zM5 15h2v1h-2zM8 15h2v1h-2z"/></g>
+    <g id="stopped" shape-rendering="crispEdges"><path fill="#ff7a3d" d="M10 0h3v1h-3zM9 1h5v1h-5zM9 2h2v1h-2zM12 2h1v1h-1zM9 3h5v1h-5zM9 4h3v1h-3zM9 5h3v1h-3zM9 6h3v1h-3zM0 7h1v1h-1zM9 7h3v1h-3zM0 8h2v1h-2zM7 8h5v1h-5zM0 9h12v1h-12zM0 10h13v1h-13zM0 11h4v1h-4zM9 11h4v1h-4zM1 12h4v1h-4zM8 12h4v1h-4zM2 13h9v1h-9z"/><path fill="#ff7a3d" d="M13 2h2v1h-2zM14 3h2v1h-2zM5 14h1v1h-1zM8 14h1v1h-1zM5 15h2v1h-2zM8 15h2v1h-2z"/></g>
+  </defs>
+  <rect width="1600" height="900" fill="#0f1112"/>
+  <text x="76" y="162" font-size="104" font-weight="500" letter-spacing="-4.7">Get your geese</text>
+  <text x="76" y="266" font-size="104" font-weight="500" letter-spacing="-4.7">in a row.</text>
+  <use xlink:href="#goose" transform="translate(1341 72) scale(4)"/>
+  <text x="1419" y="121" font-size="48" font-weight="600" letter-spacing="-2.2">yonk</text>
+  <text x="80" y="438" font-size="40" font-weight="600" letter-spacing="-1.2">Git</text>
+  <text class="soft" x="80" y="473" font-size="22">3 conflicts,</text>
+  <text class="soft" x="80" y="501" font-size="22">1 silent break</text>
+  <use xlink:href="#goose" transform="translate(326 368) scale(7)"/><text class="mono soft" x="326" y="510">clean</text>
+  <use xlink:href="#stopped" transform="translate(593 368) scale(-7 7)"/><text class="mono bad" x="481" y="510">conflict</text>
+  <use xlink:href="#goose" transform="translate(635 368) scale(7)"/><text class="mono soft" x="635" y="510">clean</text>
+  <use xlink:href="#stopped" transform="translate(902 368) scale(-7 7)"/><text class="mono bad" x="790" y="510">conflict</text>
+  <use xlink:href="#goose" transform="translate(944 368) scale(7)"/><text class="mono soft" x="944" y="510">clean</text>
+  <use xlink:href="#stopped" transform="translate(1211 368) scale(-7 7)"/><text class="mono bad" x="1099" y="510">conflict</text>
+  <use xlink:href="#goose" transform="translate(1253 368) scale(7)"/><text class="mono soft" x="1253" y="510">clean</text>
+  <use xlink:href="#goose" transform="translate(1408 368) scale(7)"/><text class="mono bad" x="1408" y="510">broken</text>
+  <text x="80" y="636" font-size="40" font-weight="600" letter-spacing="-1.2">Yonk</text>
+  <text class="soft" x="80" y="671" font-size="22">0 conflicts,</text>
+  <text class="soft" x="80" y="699" font-size="22">1 break flagged</text>
+  <use xlink:href="#goose" transform="translate(326 566) scale(7)"/><text class="mono soft" x="326" y="708">clean</text>
+  <use xlink:href="#goose" transform="translate(481 566) scale(7)"/><text class="mono soft" x="481" y="708">clean</text>
+  <use xlink:href="#goose" transform="translate(635 566) scale(7)"/><text class="mono soft" x="635" y="708">clean</text>
+  <use xlink:href="#goose" transform="translate(790 566) scale(7)"/><text class="mono soft" x="790" y="708">clean</text>
+  <use xlink:href="#goose" transform="translate(944 566) scale(7)"/><text class="mono soft" x="944" y="708">clean</text>
+  <use xlink:href="#goose" transform="translate(1099 566) scale(7)"/><text class="mono soft" x="1099" y="708">clean</text>
+  <use xlink:href="#goose" transform="translate(1253 566) scale(7)"/><text class="mono soft" x="1253" y="708">clean</text>
+  <use xlink:href="#goose" transform="translate(1408 566) scale(7)"/><text class="mono" x="1408" y="708">flagged</text>
+  <text class="soft" x="80" y="822" font-size="24">Eight agent branches, merged into main twice.</text>
+  <text class="mono soft" x="1520" y="821" text-anchor="end" style="font-size: 24px">npx yonk-cli demo</text>
+</svg>

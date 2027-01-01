@@ -24,7 +24,7 @@ name: Yonk check
 description: Semantic merge checks for pull requests (broken references, duplicate definitions, both-edited functions).
 branding:
   icon: git-merge
-  color: purple
+  color: orange
 
 inputs:
   base:

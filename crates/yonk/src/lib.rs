@@ -44,6 +44,7 @@ mod explain;
 mod extend;
 mod find;
 mod gitread;
+mod goose;
 mod headsup_cmd;
 mod init;
 mod jj;

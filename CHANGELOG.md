@@ -59,6 +59,9 @@ Everything on `main` ahead of the first release (the workspace is at
 
 #### CLI
 
+- The goose is on `yonk stats --card`, at the end of `yonk demo` in a colored
+  terminal, and on the comments Yonk's GitHub Actions leave on pull requests.
+  The card no longer shows an estimate of saved tokens.
 - `yonk setup`: register Yonk as a Git merge driver (git config and
   `.gitattributes`).
 - `yonk merge`: the merge driver entry point (`%O %A %B %P`, `--marker-size`,

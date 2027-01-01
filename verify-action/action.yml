@@ -19,7 +19,7 @@ name: Yonk verify
 description: Run every test and learn what could be skipped, or run only the tests a pull request affects.
 branding:
   icon: check-circle
-  color: purple
+  color: orange
 
 inputs:
   mode:

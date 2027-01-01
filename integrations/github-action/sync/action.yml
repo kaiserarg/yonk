@@ -32,7 +32,7 @@ name: Yonk sync
 description: Re-merge the base branch into labelled PRs with Yonk's function-level merge; push only clean, checked merges.
 branding:
   icon: git-merge
-  color: purple
+  color: orange
 
 inputs:
   label:
