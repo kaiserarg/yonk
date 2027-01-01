@@ -434,7 +434,8 @@ fn merge_code(
         .any(|s| s.len() > opts.max_file_bytes)
     {
         let r = line_report(base, ours, theirs, &opts.line, FallbackReason::TooLarge);
-        return Ok(refuse_misplaced(lang, src, &opts.line, r, trace));
+        let r = refuse_misplaced(lang, src, &opts.line, r, trace);
+        return Ok(refuse_revived_comment(lang, src, &opts.line, r));
     }
     // Parsing is most of a merge's cost: the three versions parse at once,
     // once each: the entities as the plain parse has them, the tree (both
@@ -447,7 +448,8 @@ fn merge_code(
         // when only that one is clean.
         let reason = parse_failure_reason(&parsed);
         let r = git_line_report(lang, base, ours, theirs, &opts.line, reason);
-        return Ok(refuse_misplaced(lang, src, &opts.line, r, trace));
+        let r = refuse_misplaced(lang, src, &opts.line, r, trace);
+        return Ok(refuse_revived_comment(lang, src, &opts.line, r));
     };
     let parses = [&pb, &po, &pt];
     // A type splits into its members only if they allow it in all three
@@ -480,9 +482,8 @@ fn merge_code(
     }
     let r = refuse_misplaced(lang, src, &opts.line, r, trace.as_deref_mut());
     let r = refuse_lost_using(lang, src, parses, &opts.line, r, trace.as_deref_mut());
-    Ok(refuse_renamed_member(
-        lang, src, parses, &opts.line, r, trace,
-    ))
+    let r = refuse_renamed_member(lang, src, parses, &opts.line, r, trace);
+    Ok(refuse_revived_comment(lang, src, &opts.line, r))
 }
 
 /// [`crate::parse::types_kept_whole`] of three TypeScript versions.
@@ -3277,6 +3278,42 @@ fn refuse_misplaced(
         return r;
     }
     refused(src, opts, r, trace)
+}
+
+/// `r`, with a conflict around each stand-alone comment that one side deleted
+/// and its text has all the same ([`revived_comment`]). Every path ends here,
+/// for the reason [`refuse_misplaced`] gives, and a text that conflicts
+/// elsewhere too: the comment is back outside its markers.
+fn refuse_revived_comment(
+    lang: Language,
+    src: Sources,
+    opts: &line::MergeOptions,
+    r: MergeReport,
+) -> MergeReport {
+    let Some(openers) = comments::openers(lang) else {
+        return r;
+    };
+    let Some((merged, found)) = revived_comment::check(src, r.outcome.text(), openers, opts) else {
+        return r;
+    };
+    let clean = matches!(r.outcome, MergeOutcome::Clean(_));
+    let line_conflicts = r
+        .line_conflicts
+        .unwrap_or_else(|| line_merge(src.base, src.ours, src.theirs, opts).conflicts);
+    MergeReport {
+        outcome: MergeOutcome::Conflict {
+            merged,
+            conflicts: r.outcome.conflicts() + found,
+        },
+        // Not git's text any more.
+        strategy: match r.strategy {
+            MergeStrategy::GitIdentical => MergeStrategy::Entity,
+            strategy => strategy,
+        },
+        line_conflicts: Some(line_conflicts),
+        refused_clean: r.refused_clean || clean && line_conflicts == 0 && r.breaks == 0,
+        ..r
+    }
 }
 
 /// `r`, or its clean text with a conflict where a C# `using` was that one
@@ -7147,6 +7184,7 @@ mod renamed_member;
 mod renamed_override;
 mod renamed_statement;
 mod returned;
+mod revived_comment;
 mod same_edit; // bead yonk-cw5k9.2
 mod same_statement; // bead yonk-ba6r
 mod shared_line;

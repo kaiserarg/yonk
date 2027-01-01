@@ -391,7 +391,7 @@ fn tokens<'a>(
 
 /// The blank-line separated paragraphs of `text`, each from its first
 /// non-blank line on. A `/* ... */` block is kept whole.
-fn host_paragraphs(text: &str) -> Vec<&str> {
+pub(super) fn host_paragraphs(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut at, mut start, mut in_block) = (0, None, false);
     for line in text.split_inclusive('\n') {
@@ -587,7 +587,7 @@ fn settled_opening(versions: [&str; 3], merged: &str, openers: &[&str]) -> Optio
 }
 
 /// Whether every line of the paragraph `text` is a comment.
-fn only_comments(text: &str, openers: &[&str]) -> bool {
+pub(super) fn only_comments(text: &str, openers: &[&str]) -> bool {
     if openers.contains(&"#") {
         return text.lines().all(|l| l.starts_with('#'));
     }
