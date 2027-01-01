@@ -95,7 +95,7 @@ pub use capabilities::{CommandSpec, DryRun, QUEUE_COMMANDS};
 pub use extend::{
     builtin_queue, builtin_verify, queue_command, verify_command, Call, Extension, Program,
 };
-pub use queue::blame_with;
+pub use queue::{blame_with, tell_with, Note, Told};
 pub use verify_cmd::{full_test_commands, Changed, Selection, TestCommand};
 // In the types above, so an extension must use these versions.
 pub use {anyhow, clap, yonk_core};

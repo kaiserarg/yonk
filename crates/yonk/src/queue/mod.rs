@@ -94,6 +94,7 @@ pub mod mine;
 mod outage;
 mod pause;
 pub mod send;
+pub use send::{Note, Told};
 pub mod stats;
 pub mod wait;
 pub mod watch;
@@ -404,6 +405,19 @@ pub fn blame_with(culprits: Culprits) {
     let _ = CULPRITS.set(culprits);
 }
 
+static TELL: OnceLock<send::Tell> = OnceLock::new();
+
+/// For a program with extensions: `yonk queue run` calls `tell` once for each
+/// full test run, of a batch or of main alone, and once for each step after its
+/// batch report ([`Told`]). With `--report-url`, and not `--watch-only`, a
+/// [`Note`] it returns is posted there; else nothing is posted. Neither the
+/// note nor an error changes what the queue does; an error is a warning. The
+/// call is awaited, so keep it short. Call this before
+/// [`start`](crate::start); the first call wins.
+pub fn tell_with(tell: send::Tell) {
+    let _ = TELL.set(tell);
+}
+
 pub fn run(args: QueueArgs) -> Result<ExitCode> {
     let repo = match &args.repo {
         Some(p) => p.clone(),
@@ -664,6 +678,14 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                 let slots = std::mem::take(&mut real.inner.slots);
                 real.inner.slots = slots.stop_after(Arc::clone(limit));
             }
+            // Before any test command starts: it takes the OIDC variables out
+            // of the environment they would inherit.
+            let url = report_url.as_deref().filter(|url| !url.is_empty());
+            let mut sender = send::Sender::new(url, watch_only, TELL.get().copied());
+            if let Some(observer) = sender.as_ref().and_then(send::Sender::observer) {
+                let slots = std::mem::take(&mut real.inner.slots);
+                real.inner.slots = slots.tell_with(observer);
+            }
             if let Some(culprits) = CULPRITS.get() {
                 let slots = std::mem::take(&mut real.inner.slots);
                 real.inner.slots = slots.blame_with(Box::new(culprits));
@@ -697,12 +719,6 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     Box::new(policed.note_rules(record.applied()))
                 }
             };
-            // Before any test command starts: it takes the OIDC variables out
-            // of the environment they would inherit.
-            let mut sender = report_url
-                .as_deref()
-                .filter(|url| !url.is_empty())
-                .and_then(|url| send::Sender::new(url, watch_only));
             if let Some(sender) = &sender {
                 backend = sender.watch(backend);
             }

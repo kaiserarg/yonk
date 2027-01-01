@@ -611,3 +611,231 @@ fn a_trial_that_is_over_is_one_plain_line() {
     ok(&out);
     assert_eq!(stderr(&out).matches("HTTP 409").count(), 2, "{out:?}");
 }
+
+/// Where [`a_program_that_is_told`] writes what it is told; also its switch.
+const TOLD: &str = "YONK_TEST_TOLD";
+/// The `queue run` arguments it runs, one to a line.
+const TOLD_ARGS: &str = "YONK_TEST_ARGS";
+
+/// Not a test of its own: [`Fixture::told`] runs it as a program that embeds
+/// the queue and gave a function to `tell_with`.
+#[test]
+fn a_program_that_is_told() {
+    if std::env::var_os(TOLD).is_none() {
+        return;
+    }
+    yonk::tell_with(note_of);
+    let args = std::env::var(TOLD_ARGS).unwrap();
+    let args = ["queue", "run", "--retries", "0"]
+        .into_iter()
+        .chain(args.lines());
+    let args = yonk::queue_command().get_matches_from(args);
+    let ran = yonk::builtin_queue(&yonk::Call {
+        args: &args,
+        dry_run: false,
+    });
+    std::process::exit(if ran.is_ok() { 0 } else { 2 });
+}
+
+/// Write down what is told, and answer as `YONK_TEST_ANSWER` says.
+fn note_of(told: &yonk::Told<'_>) -> yonk::anyhow::Result<Option<yonk::Note>> {
+    let line = match told {
+        yonk::Told::TestRun(run) => json!({
+            "base": run.base, "candidate": run.candidate, "prs": run.prs,
+            "end": format!("{:?}", run.end), "millis": run.took.as_millis() as u64,
+        }),
+        yonk::Told::Step {
+            result,
+            base,
+            candidate,
+            prs,
+        } => json!({"step": result, "base": base, "candidate": candidate, "prs": prs}),
+    };
+    let path = std::env::var_os(TOLD).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(file, "{line}")?;
+    let segment = match std::env::var("YONK_TEST_ANSWER").as_deref() {
+        Ok("fail") => yonk::anyhow::bail!("no note today"),
+        Ok("nothing") => return Ok(None),
+        Ok(segment) => segment.to_string(),
+        Err(_) => "notes".to_string(),
+    };
+    Ok(Some(yonk::Note {
+        segment,
+        body: line.to_string(),
+    }))
+}
+
+impl Fixture {
+    /// [`Fixture::run`] in a program that is told: its output, and what it was
+    /// told.
+    fn told(&self, server: &Server, answer: &str, args: &[&str]) -> (Output, Vec<Value>) {
+        let log = self.tmp.join(".git/told");
+        let _ = std::fs::remove_file(&log);
+        let token_url = format!("{}/token?api-version=2.0", server.base);
+        let this = std::env::current_exe().unwrap();
+        let name = concat!(module_path!(), "::a_program_that_is_told");
+        let name = name.split_once("::").unwrap().1;
+        let out = self
+            .command(this.to_str().unwrap())
+            .args([name, "--exact", "--nocapture"])
+            .env(TOLD, &log)
+            .env(TOLD_ARGS, args.join("\n"))
+            .env("YONK_TEST_ANSWER", answer)
+            .env("ACTIONS_ID_TOKEN_REQUEST_URL", token_url)
+            .env("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "request-token")
+            .output()
+            .unwrap();
+        let told = std::fs::read_to_string(log).unwrap_or_default();
+        let told = told.lines().map(|l| serde_json::from_str(l).unwrap());
+        (out, told.collect())
+    }
+}
+
+/// What was told, in short: a step's word or a run's end, and the PRs.
+fn gist(told: &[Value]) -> Vec<String> {
+    told.iter()
+        .map(|t| {
+            let what = t["step"].as_str().or(t["end"].as_str()).unwrap();
+            format!("{what} {}", t["prs"])
+        })
+        .collect()
+}
+
+#[test]
+fn a_program_is_told_of_each_test_run_and_step_and_its_notes_are_posted() {
+    let f = Fixture::new();
+    let server = Server::start(Answer::Status(200));
+    let base = f.main();
+    f.enqueue(1);
+    f.enqueue(2);
+    let url = format!("{}/api/batches", server.base);
+    let test = "test -z \"$ACTIONS_ID_TOKEN_REQUEST_TOKEN\"";
+    let args = ["--test-cmd", test, "--report-url", &url];
+    let (out, told) = f.told(&server, "runs", &args);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!stderr(&out).contains("warning"), "{out:?}");
+    assert_eq!(gist(&told), ["Passed [1,2]", "landed [1,2]"]);
+    for t in &told {
+        assert_eq!(t["base"], base.as_str());
+        assert_eq!(t["candidate"], f.main().as_str());
+    }
+
+    let requests = server.requests();
+    let posted: Vec<&str> = requests
+        .iter()
+        .filter(|r| r.line.starts_with("POST "))
+        .map(|r| r.line.as_str())
+        .collect();
+    assert_eq!(
+        posted,
+        [
+            "POST /api/runs HTTP/1.1",
+            "POST /api/batches HTTP/1.1",
+            "POST /api/runs HTTP/1.1",
+        ]
+    );
+    // Each token is asked for the report address.
+    let audience = url.replace(':', "%3A").replace('/', "%2F");
+    for get in requests.iter().filter(|r| r.line.starts_with("GET ")) {
+        assert!(get.line.contains(&format!("audience={audience} ")), "{get:?}");
+    }
+    assert_eq!(server.reports()[0], told[0]);
+}
+
+#[test]
+fn a_program_is_told_of_failed_runs_and_of_main_alone() {
+    for parallel in ["1", "3"] {
+        let f = Fixture::new();
+        let server = Server::start(Answer::Status(200));
+        let base = f.main();
+        f.enqueue(1);
+        let args = ["--parallel", parallel, "--max-batch", "1", "--test-cmd", "false"];
+        let (out, told) = f.told(&server, "nothing", &args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        // Main fails too, so the PR is held.
+        assert_eq!(
+            gist(&told),
+            ["Failed [1]", "Failed []", "held [1]"],
+            "{parallel}: {out:?}"
+        );
+        assert_eq!(told[1]["base"], base.as_str());
+        assert_eq!(told[1]["candidate"], Value::Null);
+        // No report address: nothing is posted.
+        assert!(server.requests().is_empty());
+    }
+}
+
+#[test]
+fn a_program_is_told_of_the_runs_of_a_train_that_are_cancelled() {
+    let f = Fixture::new();
+    let server = Server::start(Answer::Status(200));
+    f.enqueue(1);
+    f.enqueue(2);
+    // #1 fails at once, while #2 on top of it is still being tested.
+    let test = "if test -e 1.txt && test -e 2.txt; then sleep 30; else test ! -e 1.txt; fi";
+    let args = ["--parallel", "2", "--max-batch", "1", "--test-cmd", test];
+    let (out, told) = f.told(&server, "nothing", &args);
+    assert!(out.status.success(), "{out:?}");
+    let gist = gist(&told);
+    assert_eq!(gist[0], "Failed [1]", "{gist:?} {out:?}");
+    assert!(gist.contains(&"Cancelled [2]".to_string()), "{gist:?}");
+    assert!(gist.contains(&"ejected [1]".to_string()), "{gist:?}");
+    assert_eq!(gist.last().unwrap(), "landed [2]", "{gist:?}");
+}
+
+#[test]
+fn a_program_is_told_of_runs_that_could_not_test() {
+    for parallel in ["1", "2"] {
+        let f = Fixture::new();
+        let server = Server::start(Answer::Status(200));
+        f.enqueue(1);
+        // Set up wrong: nobody is sent back.
+        let args = ["--parallel", parallel, "--test-cmd", "exit 78"];
+        let (out, told) = f.told(&server, "nothing", &args);
+        assert!(!out.status.success(), "{out:?}");
+        assert_eq!(
+            gist(&told),
+            ["Untested [1]", "error [1]"],
+            "{parallel}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn a_program_that_fails_or_asks_for_a_bad_address_changes_nothing() {
+    for (answer, warning) in [
+        ("fail", "no note today"),
+        ("../x", "not delivered"),
+        ("nothing", ""),
+    ] {
+        let f = Fixture::new();
+        let server = Server::start(Answer::Status(200));
+        f.enqueue(1);
+        let url = server.url();
+        let args = ["--test-cmd", "true", "--report-url", &url];
+        let (out, told) = f.told(&server, answer, &args);
+        assert!(ok(&out).contains("landed #1"), "{out:?}");
+        assert_eq!(gist(&told), ["Passed [1]", "landed [1]"]);
+        let warned = stderr(&out).matches("yonk: warning").count();
+        assert_eq!(warned, if warning.is_empty() { 0 } else { 2 }, "{out:?}");
+        assert!(stderr(&out).contains(warning), "{out:?}");
+        assert_eq!(server.reports().len(), 1, "only the batch report");
+    }
+}
+
+#[test]
+fn a_trial_tells_the_program_and_posts_no_note() {
+    let f = Fixture::new();
+    let server = Server::start(Answer::Status(200));
+    f.enqueue(1);
+    let url = server.url();
+    let args = ["--watch-only", "--test-cmd", "true", "--report-url", &url];
+    let (out, told) = f.told(&server, "notes", &args);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(gist(&told), ["Passed [1]", "landed [1]"]);
+    assert_eq!(server.reports().len(), 1, "only the batch report");
+}

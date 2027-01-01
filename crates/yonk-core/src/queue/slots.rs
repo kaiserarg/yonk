@@ -21,6 +21,7 @@ use super::blame::Culprits;
 use super::engine::{Ended, Ticket, Verdict};
 use super::error::{bail, Context, Result};
 use super::git::{kill_group, log_report, outcome, TestLog, Worktree, LOG_ECHO};
+use super::runs::{Observer, RunEnd, TestRun};
 use super::time_limit::TimeLimit;
 use crate::failure::Report;
 
@@ -36,6 +37,7 @@ pub struct Slots {
     stop: Arc<AtomicBool>,
     culprits: Option<Culprits>,
     time_limit: Option<Arc<TimeLimit>>,
+    observer: Option<Observer>,
 }
 
 #[derive(Default)]
@@ -51,6 +53,31 @@ struct Pool {
     unshown: Vec<Unshown>,
     /// The failed batches that nobody was asked about yet, oldest first.
     failed: Vec<FailedRun>,
+    /// Whether [`Pool::over`] is to be filled: somebody is told.
+    observed: bool,
+    /// The runs that are over and were not told of yet.
+    over: Vec<Over>,
+}
+
+/// A run that is over, as [`TestRun`] tells it.
+struct Over {
+    base: String,
+    candidate: String,
+    prs: Vec<u64>,
+    took: Duration,
+    end: RunEnd,
+}
+
+impl Over {
+    fn of(run: &Run, end: RunEnd) -> Over {
+        Over {
+            base: run.base.clone(),
+            candidate: run.candidate.clone(),
+            prs: run.prs.clone(),
+            took: run.started.elapsed(),
+            end,
+        }
+    }
 }
 
 /// A batch whose full tests failed.
@@ -131,7 +158,52 @@ impl Slots {
             stop: Arc::default(),
             culprits: None,
             time_limit: None,
+            observer: None,
         }
+    }
+
+    /// Tell `observer` of each full test run once it is over.
+    pub fn tell_with(mut self, observer: Observer) -> Slots {
+        self.pool
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .observed = true;
+        self.observer = Some(observer);
+        self
+    }
+
+    /// Tell of one run. Call it without the pool's lock.
+    pub(super) fn tell(&self, run: &TestRun<'_>) {
+        if let Some(observer) = &self.observer {
+            observer(run);
+        }
+    }
+
+    /// Tell of the started runs that are over.
+    fn tell_over(&self) {
+        let over = std::mem::take(&mut self.pool().over);
+        for run in over {
+            self.tell(&TestRun {
+                base: &run.base,
+                candidate: Some(&run.candidate),
+                prs: &run.prs,
+                took: run.took,
+                end: run.end,
+            });
+        }
+    }
+
+    /// Kill every run.
+    fn stop_running(&self) {
+        let mut pool = self.pool();
+        let running = std::mem::take(&mut pool.running);
+        for run in &running {
+            pool.ended(run, RunEnd::Stopped);
+        }
+        drop(pool);
+        // Dropping a run kills its group and removes its worktree.
+        drop(running);
+        self.tell_over();
     }
 
     /// Once `flag` is set, kill every run, start none and fail every wait for
@@ -189,11 +261,15 @@ impl Slots {
         failed.find(|run| run.candidate == candidate)
     }
 
+    /// Whether the flag of [`Slots::stop_on`] is set.
+    pub(super) fn stopping(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
     /// Fails once the flag of [`Slots::stop_on`] is set.
     pub(super) fn check_stop(&self) -> Result<()> {
-        if self.stop.load(Ordering::SeqCst) {
-            // Dropping a run kills its group and removes its worktree.
-            self.pool().running.clear();
+        if self.stopping() {
+            self.stop_running();
             bail!("interrupted");
         }
         Ok(())
@@ -225,7 +301,9 @@ impl Slots {
     /// printing anything. Call it while something else blocks, so that a time
     /// limit is still enforced.
     pub(super) fn poll(&self) -> Result<()> {
-        self.pool().poll(self.limit(), self.time_limit())
+        let polled = self.pool().poll(self.limit(), self.time_limit());
+        self.tell_over();
+        polled
     }
 
     /// Take over a started run.
@@ -247,8 +325,8 @@ impl Slots {
             let mut pause = POLL;
             self.check_stop()?;
             {
+                self.poll()?;
                 let mut pool = self.pool();
-                pool.poll(self.limit(), self.time_limit())?;
                 pool.show();
                 // Before a result is returned, so that what the head printed
                 // until then comes before what the caller says about it.
@@ -285,10 +363,28 @@ impl Slots {
     /// Stop the run `ticket` and forget its result. Unknown tickets are fine.
     pub(super) fn cancel(&self, ticket: Ticket) {
         let mut pool = self.pool();
-        pool.running.retain(|r| r.ticket != ticket);
+        let end = match self.stopping() {
+            true => RunEnd::Stopped,
+            false => RunEnd::Cancelled,
+        };
+        let running = pool.running.iter().position(|r| r.ticket == ticket);
+        let running = running.map(|at| pool.running.remove(at));
+        if let Some(run) = &running {
+            pool.ended(run, end);
+        }
         pool.done.retain(|d| d.ticket != ticket);
         pool.took.retain(|(t, _)| *t != ticket);
         pool.unshown.retain(|u| u.ticket != ticket);
+        drop(pool);
+        drop(running);
+        self.tell_over();
+    }
+}
+
+/// What still runs is killed: a run that is given up on an error.
+impl Drop for Slots {
+    fn drop(&mut self) {
+        self.stop_running();
     }
 }
 
@@ -322,6 +418,7 @@ impl Pool {
                 None if time_limit.is_some_and(|l| l.stops(&mut run.late_decided)) => {
                     // Dropping it kills its group and removes its worktree.
                     let run = self.running.remove(at);
+                    self.ended(&run, RunEnd::Stopped);
                     self.done.push(Done {
                         ticket: run.ticket,
                         tested: Err(TimeLimit::error(&run.prs)),
@@ -331,6 +428,13 @@ impl Pool {
             }
         }
         Ok(())
+    }
+
+    /// Note that `run` is over, to be told of.
+    fn ended(&mut self, run: &Run, end: RunEnd) {
+        if self.observed {
+            self.over.push(Over::of(run, end));
+        }
     }
 
     /// Tell `time_limit` how long the run that just ended took, if it came to a
@@ -346,6 +450,7 @@ impl Pool {
     /// At most `limit` runs go on at once.
     fn end(&mut self, at: usize, status: Option<ExitStatus>, limit: usize) {
         let mut run = self.running.remove(at);
+        let mut over = self.observed.then(|| Over::of(&run, RunEnd::Untested));
         let ticket = run.ticket;
         self.took.push((ticket, run.started.elapsed()));
         let log = run.log.as_ref();
@@ -356,6 +461,14 @@ impl Pool {
             });
             (verdict, report)
         });
+        if let Some(mut over) = over.take() {
+            over.end = match &tested {
+                Ok((Verdict::Pass, _)) => RunEnd::Passed,
+                Ok((Verdict::Fail(_), _)) => RunEnd::Failed,
+                Err(_) => RunEnd::Untested,
+            };
+            self.over.push(over);
+        }
         if run.keep_log && matches!(tested, Ok((Verdict::Fail(_), _))) {
             let failed = FailedRun::new(
                 &run.candidate,

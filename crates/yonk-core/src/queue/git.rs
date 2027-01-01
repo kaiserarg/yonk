@@ -18,6 +18,7 @@ use super::engine::{
 use super::error::{bail, Context, Error, Result};
 use super::nothing_lost::{self, Merged};
 use super::pause;
+use super::runs::{RunEnd, TestRun};
 use super::slots::{FailedRun, Run, Slots};
 use super::state;
 use super::time_limit::TimeLimit;
@@ -766,9 +767,12 @@ impl GitBackend<'_> {
     /// comes only from how the command ended. Its output is shown on stderr,
     /// and searched for the report of a failure if `batch` is one PR. It is
     /// empty for main itself.
+    /// `main` is main's tip when main itself is tested, for
+    /// [`Slots::tell_with`], which is told of every run but a quick check.
     fn run_tests(
         &self,
         test: TestCommand,
+        main: Option<&str>,
         base: &str,
         candidate: &str,
         batch: &[&Entry],
@@ -776,6 +780,35 @@ impl GitBackend<'_> {
     ) -> Result<(Verdict, Option<Report>)> {
         // Other runs may be going on: see `Slots`.
         self.slots.check_stop()?;
+        let quick = test.quick;
+        let started = Instant::now();
+        let tested = self.run_command(test, base, candidate, batch, timeout);
+        if !quick {
+            let end = match &tested {
+                Ok((Verdict::Pass, _)) => RunEnd::Passed,
+                Ok((Verdict::Fail(_), _)) => RunEnd::Failed,
+                Err(e) if TimeLimit::stopped(e) || self.slots.stopping() => RunEnd::Stopped,
+                Err(_) => RunEnd::Untested,
+            };
+            self.slots.tell(&TestRun {
+                base: main.unwrap_or(base),
+                candidate: main.is_none().then_some(candidate),
+                prs: &numbers(batch),
+                took: started.elapsed(),
+                end,
+            });
+        }
+        tested
+    }
+
+    fn run_command(
+        &self,
+        test: TestCommand,
+        base: &str,
+        candidate: &str,
+        batch: &[&Entry],
+        timeout: Option<Duration>,
+    ) -> Result<(Verdict, Option<Report>)> {
         // With several at once, or a time limit for the run, Ctrl-C is the
         // caller's to handle: a command it killed by itself would look like
         // failed tests.
@@ -847,7 +880,7 @@ impl GitBackend<'_> {
         batch: &[&Entry],
         timeout: Option<Duration>,
     ) -> Result<(Verdict, Option<Report>)> {
-        self.run_tests(test, tip, candidate, batch, timeout)
+        self.run_tests(test, None, tip, candidate, batch, timeout)
     }
 
     /// Run `test` on a commit with main's exact tree whose merge base with
@@ -865,7 +898,9 @@ impl GitBackend<'_> {
         let tree = format!("{tip}^{{tree}}");
         let msg = "Test main (yonk queue)";
         let main = commit(&["commit-tree", &tree, "-p", tip, "-p", &empty, "-m", msg])?;
-        Ok(self.run_tests(test, &empty, &main, &[], timeout)?.0)
+        Ok(self
+            .run_tests(test, Some(tip), &empty, &main, &[], timeout)?
+            .0)
     }
 
     /// Merge `batch` onto `tip`: the result, how many PRs from the front of
@@ -1506,7 +1541,17 @@ impl Backend for GitBackend<'_> {
         let Some(slot) = self.slots.free() else {
             bail!("all {} test slots are busy", self.slots.limit());
         };
-        let worktree = Worktree::add(self.git, candidate)?;
+        // Nothing started, so the slots can't tell of it.
+        let untested = |_: &Error| {
+            self.slots.tell(&TestRun {
+                base,
+                candidate: Some(candidate),
+                prs: &numbers(batch),
+                took: Duration::ZERO,
+                end: RunEnd::Untested,
+            });
+        };
+        let worktree = Worktree::add(self.git, candidate).inspect_err(untested)?;
         let (mut cmd, log) = test_command(
             &self.test_cmd,
             &worktree.dir,
@@ -1518,7 +1563,10 @@ impl Backend for GitBackend<'_> {
         // Its own group, so that it can be stopped with all it started.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        let child = cmd.spawn().context("running the test command")?;
+        let child = cmd
+            .spawn()
+            .context("running the test command")
+            .inspect_err(untested)?;
         Ok(self.slots.add(Run {
             ticket: Ticket(0),
             slot,
@@ -1728,6 +1776,7 @@ mod tests {
         assert_eq!(sh_quote("a b"), "'a b'");
         assert_eq!(sh_quote("it's"), r"'it'\''s'");
     }
+    use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
 
     #[test]
@@ -1838,6 +1887,54 @@ mod tests {
     fn a_clashes_with_b(repo: &Path, base: &str, head: &str) -> Option<String> {
         let clash = |x, y| has(repo, x, "a") && has(repo, y, "b");
         (clash(base, head) || clash(head, base)).then(|| "a and b".to_string())
+    }
+
+    /// Runs that are killed or never start are told of too.
+    #[cfg(unix)]
+    #[test]
+    fn whoever_listens_is_told_how_each_run_ended() {
+        let repo = Repo::new("told");
+        let one = repo.pr(1, "a");
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let seen = told.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut backend = repo.backend(Box::new(|_, _, _| Ok(None)));
+        backend.slots = Slots::new(2)
+            .stop_on(stop.clone())
+            .tell_with(Box::new(move |run| {
+                let candidate = run.candidate.map(str::to_string);
+                let mut seen = seen.lock().unwrap();
+                seen.push((run.end, candidate, run.prs.to_vec()));
+            }));
+        let tip = backend.tip().unwrap();
+        let Build::Merged(built) = backend.build(&tip, &[&one]).unwrap() else {
+            panic!("no merge");
+        };
+        let start = |backend: &mut GitBackend, cmd: &str| {
+            backend.test_cmd = cmd.into();
+            backend.start_test(&tip, &built, &[&one], None)
+        };
+
+        let cancelled = start(&mut backend, "sleep 30").unwrap();
+        backend.cancel(cancelled).unwrap();
+        start(&mut backend, "exit 75").unwrap();
+        assert!(backend.next_result().unwrap().1.is_err());
+        start(&mut backend, "sleep 30").unwrap();
+        stop.store(true, Ordering::SeqCst);
+        assert!(backend.next_result().is_err());
+        stop.store(false, Ordering::SeqCst);
+        // Given up with the backend.
+        start(&mut backend, "sleep 30").unwrap();
+        drop(backend);
+
+        let ends = [
+            RunEnd::Cancelled,
+            RunEnd::Untested,
+            RunEnd::Stopped,
+            RunEnd::Stopped,
+        ];
+        let want = ends.map(|end| (end, Some(built.clone()), vec![1]));
+        assert_eq!(*told.lock().unwrap(), want);
     }
 
     #[test]

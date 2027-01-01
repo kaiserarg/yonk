@@ -26,6 +26,7 @@ pub mod pause;
 pub mod policy;
 pub mod record;
 pub mod reviews;
+pub mod runs;
 pub mod size;
 pub mod slots;
 pub mod state;

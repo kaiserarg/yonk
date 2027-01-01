@@ -9,6 +9,10 @@
 //! marked as such, and why a PR would be sent back: a word of three, and the
 //! numbers of the PRs it clashes with. Never the reason's text: it can quote
 //! code.
+//!
+//! A program that embeds the queue is told of the same steps, and of each test
+//! run ([`Told`]), with or without `--report-url`; see
+//! [`tell_with`](crate::tell_with).
 
 use std::cell::{Cell, RefCell};
 use std::io::Write;
@@ -21,6 +25,7 @@ use yonk_core::failure::{ReasonKind, Report, Stage};
 use yonk_core::queue::engine::{
     Backend, Blamed, Build, Ended, Entry, Step, Ticket, Verdict, Waiting,
 };
+use yonk_core::queue::runs::{Observer, TestRun};
 use yonk_core::queue::Result;
 
 /// The longest one report may take, the token included.
@@ -28,6 +33,36 @@ const LIMIT: Duration = Duration::from_secs(10);
 /// What GitHub Actions gives a job with `id-token: write`.
 const REQUEST_URL: &str = "ACTIONS_ID_TOKEN_REQUEST_URL";
 const REQUEST_TOKEN: &str = "ACTIONS_ID_TOKEN_REQUEST_TOKEN";
+
+/// What a program that gave a function to [`tell_with`](crate::tell_with) is
+/// told.
+#[derive(Debug, Clone, Copy)]
+pub enum Told<'a> {
+    /// A full test run is over.
+    TestRun(&'a TestRun<'a>),
+    /// A step of the queue, as a batch report of `--report-url` says it.
+    Step {
+        /// The word of the report, such as `landed` or `ejected`.
+        result: &'a str,
+        /// Empty if no batch was built.
+        base: &'a str,
+        candidate: Option<&'a str>,
+        prs: &'a [u64],
+    },
+}
+
+/// A note to post next to the `--report-url` address.
+#[derive(Debug, Clone)]
+pub struct Note {
+    /// Takes the place of the address's last path segment: letters, digits,
+    /// `-`, `_`, `.` and `~`.
+    pub segment: String,
+    /// The JSON to post.
+    pub body: String,
+}
+
+/// The function of a program that embeds the queue.
+pub type Tell = fn(&Told<'_>) -> anyhow::Result<Option<Note>>;
 
 /// A batch, as its build showed it.
 #[derive(Default)]
@@ -67,11 +102,115 @@ impl Built {
     }
 }
 
-/// Where reports go and how to sign them.
-pub struct Sender {
+/// Where to post and how to sign.
+struct Target {
     url: String,
     /// The request URL and token for an OIDC token.
     oidc: (String, String),
+}
+
+impl Target {
+    /// A target at `url`, or none, with a warning, if nothing can be sent
+    /// there. Removes the variables that make OIDC tokens from the
+    /// environment, so the test commands don't get them.
+    fn new(url: &str) -> Option<Target> {
+        let oidc = (std::env::var(REQUEST_URL), std::env::var(REQUEST_TOKEN));
+        std::env::remove_var(REQUEST_URL);
+        std::env::remove_var(REQUEST_TOKEN);
+        if !is_safe_url(url) {
+            warn("`--report-url` must be an https:// address: nothing is sent");
+            return None;
+        }
+        match oidc {
+            (Ok(from), Ok(token)) if is_safe_url(&from) && is_token(&token) => Some(Target {
+                url: url.to_string(),
+                oidc: (from, token),
+            }),
+            _ => {
+                warn(
+                    "no OIDC token to sign a report with (the job needs the permission \
+                     `id-token: write`): nothing is sent",
+                );
+                None
+            }
+        }
+    }
+
+    /// Get a token for the report address and post `body` to `to` with it,
+    /// within [`LIMIT`]; the status of the answer. The error names no address
+    /// and no token.
+    fn post(&self, to: &str, body: &str) -> std::result::Result<u16, String> {
+        let deadline = Instant::now() + LIMIT;
+        let (from, request) = &self.oidc;
+        let join = if from.contains('?') { '&' } else { '?' };
+        let from = format!("{from}{join}audience={}", encode(&self.url));
+        let (status, answer) = curl(deadline, &from, request, None)?;
+        let token = serde_json::from_str::<Value>(&answer)
+            .ok()
+            .and_then(|v| v["value"].as_str().map(str::to_string))
+            .filter(|t| status == 200 && is_token(t))
+            .ok_or_else(|| format!("GitHub gave no OIDC token (HTTP {status})"))?;
+        curl(deadline, to, &token, Some(body)).map(|(status, _)| status)
+    }
+}
+
+/// The program that is told, and where its notes go.
+#[derive(Clone)]
+struct Listener {
+    tell: Tell,
+    /// None in a trial, which posts no note.
+    target: Option<Rc<Target>>,
+}
+
+impl Listener {
+    fn tell(&self, told: &Told<'_>) {
+        let note = match (self.tell)(told) {
+            Ok(note) => note,
+            Err(e) => {
+                warn(&format!(
+                    "the program was told of the queue and failed: {e:#}"
+                ));
+                return;
+            }
+        };
+        let (Some(note), Some(target)) = (note, &self.target) else {
+            return;
+        };
+        let sent = match beside(&target.url, &note.segment) {
+            Some(url) => target.post(&url, &note.body),
+            None => Err("its path segment is not one".into()),
+        };
+        let why = match sent {
+            Ok(200..=299) => return,
+            Ok(status) => format!("the server answered HTTP {status}"),
+            Err(why) => why,
+        };
+        warn(&format!("a note of the queue run was not delivered: {why}"));
+    }
+}
+
+/// `url` with `segment` in place of the last segment of its path; `None` if
+/// `segment` is not one path segment.
+fn beside(url: &str, segment: &str) -> Option<String> {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.~".contains(&b);
+    if matches!(segment, "" | "." | "..") || !segment.bytes().all(plain) {
+        return None;
+    }
+    let (path, query) = url.split_at(url.find(['?', '#']).unwrap_or(url.len()));
+    let host = path.find("://")? + 3;
+    let path = path.trim_end_matches('/');
+    let end = match path.get(host..)?.rfind('/') {
+        Some(slash) => host + slash,
+        None => path.len(),
+    };
+    Some(format!("{}/{segment}{query}", &path[..end]))
+}
+
+/// Where reports go, and who is told of them.
+pub struct Sender {
+    /// None without `--report-url`: only a program is told.
+    target: Option<Rc<Target>>,
+    listener: Option<Listener>,
     built: Rc<RefCell<Built>>,
     /// Set by [`Sender::start`]; without it a report starts when its batch
     /// was built.
@@ -83,34 +222,31 @@ pub struct Sender {
 }
 
 impl Sender {
-    /// A sender for `url`, or none, with a warning, if nothing can be sent
-    /// there. Removes the variables that make OIDC tokens from the
-    /// environment, so the test commands don't get them.
-    pub fn new(url: &str, watch_only: bool) -> Option<Sender> {
-        let oidc = (std::env::var(REQUEST_URL), std::env::var(REQUEST_TOKEN));
-        std::env::remove_var(REQUEST_URL);
-        std::env::remove_var(REQUEST_TOKEN);
-        if !is_safe_url(url) {
-            warn("`--report-url` must be an https:// address: nothing is sent");
+    /// A sender to `url` that also tells `tell`, or none if there is neither
+    /// (see [`Target::new`] for a `url` that can't be used).
+    pub fn new(url: Option<&str>, watch_only: bool, tell: Option<Tell>) -> Option<Sender> {
+        let target = url.and_then(Target::new).map(Rc::new);
+        if target.is_none() && tell.is_none() {
             return None;
         }
-        match oidc {
-            (Ok(from), Ok(token)) if is_safe_url(&from) && is_token(&token) => Some(Sender {
-                url: url.to_string(),
-                oidc: (from, token),
-                built: Rc::default(),
-                started_at: None,
-                watch_only,
-                refused: Cell::new(false),
-            }),
-            _ => {
-                warn(
-                    "no OIDC token to sign a report with (the job needs the permission \
-                     `id-token: write`): nothing is sent",
-                );
-                None
-            }
-        }
+        let listener = tell.map(|tell| Listener {
+            tell,
+            target: target.clone().filter(|_| !watch_only),
+        });
+        Some(Sender {
+            target,
+            listener,
+            built: Rc::default(),
+            started_at: None,
+            watch_only,
+            refused: Cell::new(false),
+        })
+    }
+
+    /// What to give the test runner, so that the program is told of each run.
+    pub fn observer(&self) -> Option<Observer> {
+        let listener = self.listener.clone()?;
+        Some(Box::new(move |run| listener.tell(&Told::TestRun(run))))
     }
 
     /// `backend`, noting each batch it builds.
@@ -203,9 +339,30 @@ impl Sender {
         batch: Option<&Batch>,
         report: Option<&Report>,
     ) {
-        if self.refused.get() {
-            return;
+        self.post_report(result, base, candidate, prs, batch, report);
+        if let Some(listener) = &self.listener {
+            let prs: Vec<u64> = prs.iter().map(|(pr, _)| *pr).collect();
+            listener.tell(&Told::Step {
+                result,
+                base,
+                candidate,
+                prs: &prs,
+            });
         }
+    }
+
+    fn post_report(
+        &self,
+        result: &str,
+        base: &str,
+        candidate: Option<&str>,
+        prs: &[(u64, String)],
+        batch: Option<&Batch>,
+        report: Option<&Report>,
+    ) {
+        let Some(target) = self.target.as_ref().filter(|_| !self.refused.get()) else {
+            return;
+        };
         let built_at = batch.map(|b| b.built_at);
         let started_at = self.started_at.or(built_at).unwrap_or_else(now);
         let mut body = body(
@@ -219,7 +376,7 @@ impl Sender {
         if self.watch_only {
             mark_trial(&mut body, prs, report);
         }
-        match self.post(&body.to_string()) {
+        match target.post(&target.url, &body.to_string()) {
             Ok(200..=299) => {}
             // No failure: a trial there ends, or was never started.
             Ok(409) if self.watch_only => {
@@ -233,22 +390,6 @@ impl Sender {
             Ok(status) => undelivered(&format!("the server answered HTTP {status}")),
             Err(why) => undelivered(&why),
         }
-    }
-
-    /// Get a token for the address and post `body` with it, within [`LIMIT`];
-    /// the status of the answer. The error names no address and no token.
-    fn post(&self, body: &str) -> std::result::Result<u16, String> {
-        let deadline = Instant::now() + LIMIT;
-        let (from, request) = &self.oidc;
-        let join = if from.contains('?') { '&' } else { '?' };
-        let from = format!("{from}{join}audience={}", encode(&self.url));
-        let (status, answer) = curl(deadline, &from, request, None)?;
-        let token = serde_json::from_str::<Value>(&answer)
-            .ok()
-            .and_then(|v| v["value"].as_str().map(str::to_string))
-            .filter(|t| status == 200 && is_token(t))
-            .ok_or_else(|| format!("GitHub gave no OIDC token (HTTP {status})"))?;
-        curl(deadline, &self.url, &token, Some(body)).map(|(status, _)| status)
     }
 }
 
@@ -576,6 +717,23 @@ mod tests {
             "https://example.com/\nurl = x",
         ] {
             assert!(!is_safe_url(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_note_goes_beside_the_report_address() {
+        for (url, want) in [
+            ("https://a.b/api/v1/batches", "https://a.b/api/v1/runs"),
+            ("https://a.b/api/batches/", "https://a.b/api/runs"),
+            ("https://a.b/batches?k=/x", "https://a.b/runs?k=/x"),
+            ("http://127.0.0.1:9/x#y/z", "http://127.0.0.1:9/runs#y/z"),
+            ("https://a.b", "https://a.b/runs"),
+            ("https://a.b/", "https://a.b/runs"),
+        ] {
+            assert_eq!(beside(url, "runs").as_deref(), Some(want), "{url}");
+        }
+        for segment in ["", ".", "..", "a/b", "a?b", "a#b", "%2e%2e", "a b", "é"] {
+            assert_eq!(beside("https://a.b/c", segment), None, "{segment}");
         }
     }
 
