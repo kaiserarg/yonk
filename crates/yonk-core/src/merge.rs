@@ -5158,7 +5158,8 @@ fn merge_units(
     let order = if theirs_first {
         (0..changes.len()).collect()
     } else {
-        insertion_order(changes, nested)
+        let returned = returned::holders(changes, (base, src.base), (ours, src.ours));
+        insertion_order(changes, nested, &returned)
     };
     for &i in &order {
         let c = &changes[i];
@@ -6762,13 +6763,32 @@ fn slice<'a>(src: &'a str, units: &[Entity], idx: Option<usize>) -> Option<Optio
 /// of units ours lacks (theirs' additions) moves past the ours-only
 /// additions right after it, so at a shared anchor ours' additions come
 /// first and theirs' second. A unit never moves past one of another scope.
-fn insertion_order(changes: &[EntityChange], nested: bool) -> Vec<usize> {
+/// Code of base in a unit only ours has (`returned`, see [`returned::holders`])
+/// is no addition: it goes right after the deleted unit that held it.
+fn insertion_order(
+    changes: &[EntityChange],
+    nested: bool,
+    returned: &HashMap<usize, usize>,
+) -> Vec<usize> {
     let ours_only = |c: &EntityChange| c.base.is_none() && c.theirs.index.is_none();
     let mut order = Vec::with_capacity(changes.len());
     let mut pending: Vec<usize> = Vec::new();
     for (i, c) in changes.iter().enumerate() {
+        let held = returned
+            .get(&i)
+            .and_then(|h| pending.iter().position(|p| p == h))
+            .map(|at| at + 1)
+            // Never between a container and its members.
+            .filter(|&at| {
+                !pending
+                    .get(at)
+                    .is_some_and(|&p| changes[p].kind == EntityKind::Method)
+            });
         if c.ours.index.is_none() {
             pending.push(i);
+        } else if let Some(at) = held {
+            order.extend(pending.drain(..at));
+            order.push(i);
         } else if ours_only(c)
             && (pending
                 .iter()
@@ -7002,6 +7022,7 @@ mod renamed_beside; // bead yonk-cw5k9.43
 mod renamed_member;
 mod renamed_override;
 mod renamed_statement;
+mod returned;
 mod same_edit; // bead yonk-cw5k9.2
 mod same_statement; // bead yonk-ba6r
 mod shared_line;
@@ -9148,7 +9169,10 @@ def g(y):
             ec(None, Some(1), None),
             ec(Some(1), Some(2), Some(2)),
         ];
-        assert_eq!(insertion_order(&changes, true), vec![0, 2, 1, 3]);
+        assert_eq!(
+            insertion_order(&changes, true, &HashMap::new()),
+            vec![0, 2, 1, 3]
+        );
         // Class K0, theirs-added K0.no, K1 ours deleted, ours-added K0.nu
         // ->  K0, nu, no, K1: also past a unit ours deleted.
         let named = |kind, name: &str, c: EntityChange| EntityChange {
@@ -9163,7 +9187,10 @@ def g(y):
             named(class, "K1", ec(Some(1), None, Some(2))),
             named(method, "K0.nu", ec(None, Some(1), None)),
         ];
-        assert_eq!(insertion_order(&changes, true), vec![0, 3, 1, 2]);
+        assert_eq!(
+            insertion_order(&changes, true, &HashMap::new()),
+            vec![0, 3, 1, 2]
+        );
     }
 
     /// A move made only by theirs (`g` moved above `f`) while ours edits a
