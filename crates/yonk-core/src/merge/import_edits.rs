@@ -30,6 +30,9 @@
 //! blank lines only (bead yonk-k6kjg). Each side's code was written against
 //! exactly the statements of the result, so no code has to be looked at.
 //!
+//! The last, [`as_sets`], is two sides that each rewrote one block their own
+//! way: ours' block with theirs' names taken out and put in.
+//!
 //! This is also the only place that is handed the whole files for every kind
 //! of unit, so it passes the units that are no imports on to the rules that
 //! need them.
@@ -57,7 +60,10 @@ pub(super) fn merge(
             .or_else(|| beside_statement::jsx(texts, opts, lang, files));
     }
     if lang == Language::Python {
-        return python(texts, opts, files);
+        if files.iter().any(python_unsafe) {
+            return None;
+        }
+        return python(texts, opts, files).or_else(|| as_sets(lang, texts, opts, files));
     }
     if !matches!(
         lang,
@@ -73,6 +79,7 @@ pub(super) fn merge(
     moved(texts, opts, lang, files)
         .or_else(|| prefixed(lang, texts, files))
         .or_else(|| respaced(lang, texts))
+        .or_else(|| as_sets(lang, texts, opts, files))
 }
 
 /// Both sides have the same statements in the same order; the blank lines
@@ -572,23 +579,27 @@ fn both_edits<T: Copy + Eq + std::hash::Hash>([b, o, t]: [HashSet<T>; 3]) -> Has
 /// Comments (in lower case) that say something about an import's line or place.
 const PYTHON_DIRECTIVES: &[&str] = &["noqa", "fmt:", "ruff:", "type:", "pylint:", "\\"];
 
+/// Whether the imports of the Python file `f` cannot be read line by line: a
+/// star import can bind any name, and a `\` may hide one on the next line.
+fn python_unsafe(f: &&str) -> bool {
+    let star = |l: &str| {
+        let mut after = l.split("import").skip(1);
+        after.any(|r| r.trim_start().starts_with(['*', '\\']))
+    };
+    f.contains('\r') || f.contains("isort:") || f.lines().any(star)
+}
+
 /// The line merge of a Python import block with every conflict joined by
 /// [`python_region`], when it imports what the two sides' changes add up to,
 /// moves no import past another, and neither side's new code uses a name or a
 /// module that means something else in the result.
 fn python(texts: [&str; 3], opts: &line::MergeOptions, files: [&str; 3]) -> Option<String> {
     let lang = Language::Python;
-    // A star import can bind any name; a `\` may hide one on the next line.
-    let star = |l: &str| {
-        let mut after = l.split("import").skip(1);
-        after.any(|r| r.trim_start().starts_with(['*', '\\']))
-    };
-    let unsafe_file = |f: &&str| f.contains('\r') || f.contains("isort:") || f.lines().any(star);
     let directive = |t: &&str| {
         let t = t.to_lowercase();
         PYTHON_DIRECTIVES.iter().any(|d| t.contains(d))
     };
-    if files.iter().any(unsafe_file) || texts.iter().any(directive) {
+    if texts.iter().any(directive) {
         return None;
     }
     let [b, o, t] = texts;
@@ -1548,6 +1559,1015 @@ fn new_code_uses(lang: Language, base: &str, side: &str, changed: &Changed) -> O
         }
     }
     Some(false)
+}
+
+/// Two blocks that both sides rewrote, each in its own way, merged as sets of
+/// names: ours' block without the names theirs removed and with the names
+/// theirs added, each once. What a name stands for (module, name there,
+/// `type`, default, namespace, alias) is part of the name.
+///
+/// The order is ours'. A new statement goes where the fewest statements
+/// change places with it compared to theirs, so what theirs put first for its
+/// side effects (a mock) stays first. No statement crosses an import without
+/// names, and a Python side may only have reordered its imports by sorting.
+///
+/// `None` with a comment or an import without names in a conflict, for a name
+/// that moved to another module, and when a side's new code uses a name that
+/// the result binds to something else than that side did.
+fn as_sets(
+    lang: Language,
+    texts: [&str; 3],
+    opts: &line::MergeOptions,
+    files: [&str; 3],
+) -> Option<String> {
+    if !texts.iter().all(|t| t.ends_with('\n')) || !only_names_conflict(lang, texts, opts)? {
+        return None;
+    }
+    let python = lang == Language::Python;
+    let [b, o, t] = texts;
+    let base = Written::read(lang, b)?;
+    let ours = Written::read(lang, o)?;
+    let theirs = Written::read(lang, t)?;
+    let want = wanted(&base, &ours, &theirs)?;
+    if !same_shape(&base, &ours, &theirs)
+        || !same_frame([&base, &ours, &theirs])
+        || (python && !only_sorted([&base, &ours, &theirs]))
+    {
+        return None;
+    }
+    let result = join_names(lang, &ours, &theirs, &want, o)?;
+
+    // The text must say what was meant.
+    let read = Written::read(lang, &result)?;
+    if read.atoms() != want || read.walls != ours.walls || !same_frame([&base, &ours, &read]) {
+        return None;
+    }
+    // Python wants these first.
+    let futures = |p: &Piece| p.path != Some(FUTURE);
+    if python && !in_order(read.pieces().map(futures)) {
+        return None;
+    }
+    let merged: HashSet<Meaning> = want.iter().map(|(m, _)| *m).collect();
+    let [base, ours, theirs] = [&base, &ours, &theirs].map(|w| &w.block);
+    if base.futures() != ours.futures() || base.futures() != theirs.futures() {
+        return None;
+    }
+    let [fb, fo, ft] = files;
+    let code = [base.cut_from(fb)?, ours.cut_from(fo)?, theirs.cut_from(ft)?];
+    let [code_b, code_o, code_t] = &code;
+    if !same_outside(lang, [code_b, code_o, code_t])? {
+        return None;
+    }
+    let bound: HashSet<&str> = merged.iter().map(|m| m.local).collect();
+    for (side, side_code, other) in [(ours, code_o, theirs), (theirs, code_t, ours)] {
+        // A side may use a name it dropped. The result would then bind it
+        // less often than the other side did.
+        let has = side.meanings();
+        let gone = base.meanings();
+        let gone = gone.difference(&has).map(|m| m.local);
+        let gone: HashSet<&str> = gone.filter(|l| !bound.contains(l)).collect();
+        if !gone.is_empty() {
+            let names = match lang {
+                Language::Python => python_names(side_code)?,
+                _ => ecma_names(lang, side_code)?,
+            };
+            if names.iter().any(|(_, n)| gone.contains(n)) {
+                return None;
+            }
+            // JSX can use `React` without naming it. A side that has JSX and
+            // no `React` shows that it does not here.
+            let jsx = |code: &str| code.contains("/>") || code.contains("</");
+            if gone.contains("React") && !jsx(side_code) && (jsx(code_o) || jsx(code_t)) {
+                return None;
+            }
+        }
+        let fits = if lang == Language::Python {
+            python_side_fits(base, code_b, side, side_code, other, &merged)?
+        } else {
+            ecma_side_fits(lang, base, code_b, side, side_code, other, &merged)?
+        };
+        if !fits {
+            return None;
+        }
+    }
+    Some(result)
+}
+
+/// Whether the block conflicts, and no conflict has a comment on a line of its
+/// own or an import without names.
+fn only_names_conflict(
+    lang: Language,
+    texts: [&str; 3],
+    opts: &line::MergeOptions,
+) -> Option<bool> {
+    let python = lang == Language::Python;
+    let doubt = |l: &str| {
+        let l = l.trim_start();
+        let bare = |l: &str| {
+            l.strip_prefix("import")
+                .is_some_and(|r| r.trim_start().starts_with(['"', '\'']))
+        };
+        if python {
+            l.starts_with('#')
+        } else {
+            l.starts_with("//") || l.starts_with("/*") || l.starts_with("*/") || bare(l)
+        }
+    };
+    let found = beside_statement::regions(texts, opts)?;
+    Some(found.iter().all(|r| match r {
+        beside_statement::Region::Merged(_) => true,
+        beside_statement::Region::Conflict(parts) => !parts.iter().any(|p| p.lines().any(doubt)),
+    }))
+}
+
+/// A name with what it stands for, and whether Python exports it again.
+type Atom<'a> = (Meaning<'a>, bool);
+
+/// The names the result must import. `None` when they are a guess.
+fn wanted<'a>(
+    base: &Written<'a>,
+    ours: &Written<'a>,
+    theirs: &Written<'a>,
+) -> Option<HashSet<Atom<'a>>> {
+    let all = [base, ours, theirs].map(Written::atoms);
+    let [b, o, t] = &all;
+    // Both replaced an import, maybe each with its own idea of the new one.
+    let replaced = b.iter().any(|a| !o.contains(a) && !t.contains(a));
+    if replaced && !(o.is_subset(b) && t.is_subset(b)) {
+        return None;
+    }
+    // A name that now comes from elsewhere: the module may have moved.
+    let was: HashMap<&str, _> = b
+        .iter()
+        .map(|(m, _)| (m.local, (m.path, m.imported)))
+        .collect();
+    let moved = |(m, _): &Atom| was.get(m.local).is_some_and(|w| *w != (m.path, m.imported));
+    if o.iter().chain(t).any(moved) {
+        return None;
+    }
+    // One thing under two names, where no side has both.
+    let doubled = |atoms: &HashSet<Atom>| {
+        let things: HashSet<_> = atoms.iter().map(|(m, _)| (m.path, m.imported)).collect();
+        things.len() != atoms.len()
+    };
+    let sides_double = doubled(o) || doubled(t);
+    let want = both_edits(all);
+    let locals: HashSet<&str> = want.iter().map(|(m, _)| m.local).collect();
+    let once = locals.len() == want.len();
+    (once && !want.is_empty() && (sides_double || !doubled(&want))).then_some(want)
+}
+
+/// Whether the sides import a module that is new to both in one way: with the
+/// same default and namespace, and the same end of the statement.
+fn same_shape(base: &Written, ours: &Written, theirs: &Written) -> bool {
+    let shape = |p: &Piece| {
+        let outside = [&p.default, &p.namespace].map(|n| n.map(|n| n.text.to_owned()));
+        let tail = p.text.get(p.clause.end..).unwrap_or_default();
+        (outside, tail.trim_end().trim_end_matches(')').to_owned())
+    };
+    ours.pieces().filter(|p| p.path.is_some()).all(|p| {
+        let here = |w: &Written| w.pieces().any(|q| q.key() == p.key());
+        let mut other = theirs.pieces().filter(|q| q.key() == p.key());
+        here(base) || other.all(|q| shape(q) == shape(p))
+    })
+}
+
+/// Whether the versions agree on what the names stand between: the imports
+/// without names, which of those each module is between, and the comments on
+/// lines of their own, each with the module below it.
+fn same_frame(all: [&Written; 3]) -> bool {
+    let [first, rest @ ..] = all;
+    let above = |w: &Written| -> Vec<(String, String)> {
+        w.pieces()
+            .filter(|p| !p.above.trim().is_empty())
+            .map(|p| (p.above.trim().to_owned(), p.key().1.to_owned()))
+            .collect()
+    };
+    let mut place: HashMap<(bool, &str), usize> = HashMap::new();
+    rest.iter()
+        .all(|w| w.walls == first.walls && above(w) == above(first))
+        && all.iter().all(|w| {
+            w.parts.iter().enumerate().all(|(i, part)| {
+                part.iter()
+                    .flat_map(Piece::keys)
+                    .all(|k| *place.entry(k).or_insert(i) == i)
+            })
+        })
+}
+
+/// Whether the Python sides that put modules in another order than base, or
+/// than each other, did that by sorting. Any other new order may have a reason.
+fn only_sorted([base, ours, theirs]: [&Written; 3]) -> bool {
+    let order = |w: &Written| -> Vec<(bool, String)> {
+        let keys = w.pieces().flat_map(Piece::keys);
+        keys.map(|(from, path)| (from, path.to_owned())).collect()
+    };
+    let same = |one: &Written, two: &Written| {
+        let (one, two) = (order(one), order(two));
+        let a = one.iter().filter(|k| two.contains(k));
+        a.eq(two.iter().filter(|k| one.contains(k)))
+    };
+    let sorted = |w: &Written| {
+        let mut runs: Vec<Vec<(bool, String)>> = vec![Vec::new()];
+        for p in w.pieces() {
+            if !p.above.is_empty() {
+                runs.push(Vec::new());
+            }
+            if let Some(run) = runs.last_mut() {
+                run.extend(p.keys().map(|(from, path)| (from, path.to_lowercase())));
+            }
+        }
+        // `import a` above `from b import c`, or both in one list.
+        runs.iter().all(in_order) || runs.iter().all(|r| in_order(r.iter().map(|k| &k.1)))
+    };
+    let (o, t) = (same(base, ours), same(base, theirs));
+    (o || sorted(ours))
+        && (t || sorted(theirs))
+        && (!(o && t) || same(ours, theirs) || (sorted(ours) && sorted(theirs)))
+}
+
+/// Whether no item is greater than the next one.
+fn in_order<T: PartialOrd>(items: impl IntoIterator<Item = T>) -> bool {
+    let mut items = items.into_iter();
+    let Some(mut last) = items.next() else {
+        return true;
+    };
+    items.all(|next| {
+        let fits = last <= next;
+        last = next;
+        fits
+    })
+}
+
+/// Whether the imports outside the block are the same in every version. New
+/// Python code may import inside its own functions.
+fn same_outside(lang: Language, code: [&str; 3]) -> Option<bool> {
+    if lang != Language::Python {
+        let mut all = Vec::with_capacity(3);
+        for text in code {
+            let parsed = parse_with_tree(lang, text).ok()?;
+            if parsed.tree.root_node().has_error() {
+                return None;
+            }
+            let found: Option<Vec<&str>> = children(parsed.tree.root_node())
+                .filter(|n| n.kind() == "import_statement")
+                .map(|n| text.get(n.byte_range()))
+                .collect();
+            all.push(found?);
+        }
+        return Some(all.windows(2).all(|w| w.first() == w.last()));
+    }
+    let [b, o, t] = code;
+    let all = [other_imports(b)?, other_imports(o)?, other_imports(t)?];
+    let [(base_in, base_out), ours, theirs] = all.map(|found| -> (Vec<_>, Vec<_>) {
+        found
+            .into_iter()
+            .partition(|(around, _)| around.contains(&"function_definition"))
+    });
+    Some([ours, theirs].into_iter().all(|(inside, outside)| {
+        let mut inside = inside.into_iter();
+        outside == base_out && base_in.iter().all(|b| inside.any(|i| i == *b))
+    }))
+}
+
+/// Whether the code of `side` still means the same with the imports `merged`:
+/// what it changed uses no name that `merged` lacks, adds or binds to
+/// something else, and no module the other side left. `None` when a version
+/// does not parse.
+fn ecma_side_fits(
+    lang: Language,
+    base: &Block,
+    code: &str,
+    side: &Block,
+    side_code: &str,
+    other: &Block,
+    merged: &HashSet<Meaning>,
+) -> Option<bool> {
+    let (had, has) = (base.meanings(), side.meanings());
+    let left = Changed::between(base, other);
+    if has
+        .difference(&had)
+        .any(|m| left.left.contains(m.path) || left.left.iter().any(|l| is_below(m.path, l)))
+    {
+        return Some(false);
+    }
+    let quoted = Changed {
+        locals: HashSet::new(),
+        left: HashSet::new(),
+        quoted: left.quoted,
+    };
+    if new_code_uses(lang, code, side_code, &quoted)? {
+        return Some(false);
+    }
+    // A type is still there when the name is now imported whole.
+    let whole = |m: &&Meaning| {
+        !(m.typed
+            && merged.contains(&Meaning {
+                typed: false,
+                ..**m
+            }))
+    };
+    let lost: HashSet<&str> = has
+        .difference(merged)
+        .filter(whole)
+        .map(|m| m.local)
+        .collect();
+    let bound: HashSet<&str> = has.iter().map(|m| m.local).collect();
+    let changed: HashSet<&str> = merged
+        .difference(&has)
+        .map(|m| m.local)
+        .filter(|l| !bound.contains(l))
+        .chain(lost)
+        .collect();
+    if changed.is_empty() {
+        return Some(true);
+    }
+    let (Some(was), Some(now)) = (ecma_names(lang, code), ecma_names(lang, side_code)) else {
+        return None;
+    };
+    let hit = |names: &[(usize, &str)], at: &Range<usize>| {
+        names
+            .iter()
+            .any(|(i, n)| at.contains(i) && changed.contains(n))
+    };
+    // Lines that one version has and the other has not.
+    for (one, two, names) in [(code, side_code, &now), (side_code, code, &was)] {
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(two.match_indices('\n').map(|(i, _)| i + 1))
+            .chain([two.len()])
+            .collect();
+        for h in crate::line::inserted_hunks(one, two) {
+            let at = *starts.get(h.start)?..*starts.get(h.end)?;
+            if hit(names, &at) {
+                return Some(false);
+            }
+        }
+    }
+    // Definitions that are not the same in both, whole: a use that the other
+    // side removed or a binding of its own may be on a line beside the change.
+    let [old, new] = parse_entities_many(lang, [code, side_code]);
+    let versions = [(code, old.ok()?, was), (side_code, new.ok()?, now)];
+    let mut texts = [HashSet::new(), HashSet::new()];
+    for ((code, entities, _), texts) in versions.iter().zip(&mut texts) {
+        for e in entities {
+            texts.insert((e.kind, e.name.clone(), code.get(e.span.clone())?.trim()));
+        }
+    }
+    let [a, b] = &texts;
+    for (code, entities, names) in &versions {
+        for e in entities {
+            let key = (e.kind, e.name.clone(), code.get(e.span.clone())?.trim());
+            if !(a.contains(&key) && b.contains(&key)) && hit(names, &e.span) {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
+/// Every name that `code` reads or binds, members (`x.name`, `{ name: 1 }`)
+/// aside, with the byte it starts at. `None` when it does not parse.
+fn ecma_names(lang: Language, code: &str) -> Option<Vec<(usize, &str)>> {
+    let parsed = parse_with_tree(lang, code).ok()?;
+    if parsed.tree.root_node().has_error() {
+        return None;
+    }
+    let mut names = Vec::new();
+    let mut todo = vec![parsed.tree.root_node()];
+    while let Some(node) = todo.pop() {
+        match node.kind() {
+            "identifier"
+            | "type_identifier"
+            | "shorthand_property_identifier"
+            | "shorthand_property_identifier_pattern" => {
+                names.push((node.start_byte(), code.get(node.byte_range())?));
+            }
+            _ => todo.extend(children(node)),
+        }
+    }
+    Some(names)
+}
+
+/// One name as a statement writes it.
+#[derive(Clone, Copy)]
+struct Name<'a> {
+    atom: Atom<'a>,
+    text: &'a str,
+}
+
+/// One import statement, its lines and the names in it, which can be changed.
+#[derive(Clone)]
+struct Piece<'a> {
+    /// The blank lines and comments above it.
+    above: &'a str,
+    /// From its start to the end of its last line.
+    text: &'a str,
+    /// `None` for Python's `import a, b`, where each name is a module.
+    path: Option<&'a str>,
+    /// `import type`; in Python `from`.
+    typed: bool,
+    /// Where the names are in `text`, with their braces or parentheses.
+    clause: Range<usize>,
+    default: Option<Name<'a>>,
+    namespace: Option<Name<'a>>,
+    named: Vec<Name<'a>>,
+    /// The text in the braces or parentheses, when it has them.
+    inner: Option<&'a str>,
+    changed: bool,
+}
+
+/// What the braces of a statement that gets new names look like.
+struct Style<'a> {
+    python: bool,
+    eol: &'a str,
+    indent: &'a str,
+    width: usize,
+}
+
+impl<'a> Piece<'a> {
+    fn names(&self) -> impl Iterator<Item = &Name<'a>> {
+        self.default
+            .iter()
+            .chain(&self.namespace)
+            .chain(&self.named)
+    }
+
+    /// The modules it imports from, with the kind of import.
+    fn keys(&self) -> impl Iterator<Item = (bool, &'a str)> + '_ {
+        let many = if self.path.is_none() {
+            self.named.len()
+        } else {
+            0
+        };
+        let names = self.named.iter().take(many);
+        self.path
+            .iter()
+            .map(|p| (self.typed, *p))
+            .chain(names.map(|n| (self.typed, n.atom.0.path)))
+    }
+
+    fn key(&self) -> (bool, &'a str) {
+        self.keys().next().unwrap_or((self.typed, ""))
+    }
+
+    /// Keep the names that `keep` is true for.
+    fn retain(&mut self, keep: impl Fn(&Name<'a>) -> bool) {
+        let before = self.names().count();
+        self.default = self.default.filter(&keep);
+        self.namespace = self.namespace.filter(&keep);
+        self.named.retain(&keep);
+        self.changed |= self.names().count() != before;
+    }
+
+    /// Whether `name` can stand in this statement beside its names.
+    fn takes(&self, name: &Name, python: bool) -> bool {
+        if python {
+            return self.typed && self.path.is_some();
+        }
+        match name.atom.0.imported {
+            "*" => false,
+            // `import type A, { b }` is an error.
+            "default" if name.text == name.atom.0.local => {
+                !self.typed && self.default.is_none() && self.namespace.is_none()
+            }
+            _ => self.namespace.is_none() && !(self.typed && self.default.is_some()),
+        }
+    }
+
+    /// Put `name` in, where the order of the names in `like` has it.
+    fn add(&mut self, name: Name<'a>, python: bool, like: &[Name]) {
+        self.changed = true;
+        if !python && name.atom.0.imported == "default" && name.text == name.atom.0.local {
+            self.default = Some(name);
+            return;
+        }
+        let by = |order: &NameOrder, n: &Name| order(n.atom.0.imported);
+        let sorted =
+            |names: &[Name], order: &NameOrder| in_order(names.iter().map(|n| by(order, n)));
+        // Python's own order comes first there, the plain one elsewhere.
+        let mut orders: Vec<&NameOrder> = NAME_ORDERS.iter().collect();
+        if !python {
+            orders.reverse();
+        }
+        orders.retain(|order| sorted(&self.named, order));
+        let both = orders.iter().find(|order| sorted(like, order));
+        let order = both.or(orders.first());
+        let at = match order {
+            Some(order) => {
+                let new = by(order, &name);
+                self.named.partition_point(|n| by(order, n) <= new)
+            }
+            None => self.named.len(),
+        };
+        self.named.insert(at, name);
+    }
+
+    /// Whether no line of a list over several lines has two names.
+    fn one_per_line(&self) -> bool {
+        let count = |n: std::str::Split<char>| n.filter(|n| !n.trim().is_empty()).count();
+        self.inner.map_or(true, |i| {
+            !i.contains('\n') || count(i.split(',')) == count(i.split('\n'))
+        })
+    }
+
+    /// The statement with its names as they are now.
+    fn write(&self, style: &Style) -> Option<String> {
+        if !self.changed {
+            return Some(self.text.to_owned());
+        }
+        let head = self.text.get(..self.clause.start)?;
+        let tail = self.text.get(self.clause.end..)?;
+        let (open, close, pad) = match style.python {
+            true => ("(", ")", ""),
+            false => ("{", "}", " "),
+        };
+        let mut outside: Vec<&str> = Vec::new();
+        outside.extend(self.default.iter().map(|n| n.text));
+        outside.extend(self.namespace.iter().map(|n| n.text));
+        let before = match outside.is_empty() {
+            true => String::new(),
+            false => outside.join(", "),
+        };
+        if self.named.is_empty() {
+            return Some([head, &before, tail].concat());
+        }
+        let before = match outside.is_empty() {
+            true => before,
+            false => before + ", ",
+        };
+        let names: Vec<&str> = self.named.iter().map(|n| n.text).collect();
+        let lines = |indent: &str, last: &str, end: &str| {
+            let mut out = format!("{head}{before}{open}{}", style.eol);
+            for (i, name) in names.iter().enumerate() {
+                let comma = if i + 1 == names.len() { last } else { "," };
+                out.push_str(&[indent, name, comma, style.eol].concat());
+            }
+            out + end + close + tail
+        };
+        let inner = self.inner.unwrap_or(pad);
+        if let Some((first, rest)) = inner.split_once('\n') {
+            // Names beside the brace or each other have a layout of their own.
+            if !first.trim().is_empty() || !self.one_per_line() {
+                return None;
+            }
+            let indent = rest.get(..rest.len() - rest.trim_start().len())?;
+            let (_, end) = inner.rsplit_once('\n')?;
+            let last = if inner.trim_end().ends_with(',') {
+                ","
+            } else {
+                ""
+            };
+            if indent.contains('\n') || !end.trim().is_empty() {
+                return None;
+            }
+            return Some(lines(indent, last, end));
+        }
+        let (open_one, close_one) = match style.python && self.inner.is_none() {
+            true => ("", ""),
+            false => (open, close),
+        };
+        let pad = inner.get(..inner.len() - inner.trim_start().len())?;
+        let one = format!(
+            "{head}{before}{open_one}{pad}{}{pad}{close_one}{tail}",
+            names.join(", ")
+        );
+        if one.trim_end().chars().count() <= style.width {
+            return Some(one);
+        }
+        // `import a, b` has no parentheses.
+        if self.path.is_none() {
+            return Some(one);
+        }
+        Some(lines(style.indent, ",", ""))
+    }
+}
+
+/// One version of the block, as it is written.
+struct Written<'a> {
+    block: Block<'a>,
+    /// The statements with names, between the imports without.
+    parts: Vec<Vec<Piece<'a>>>,
+    /// Those, with the blank lines and comments above each.
+    walls: Vec<&'a str>,
+    /// The blank lines after the last statement.
+    rest: &'a str,
+}
+
+impl<'a> Written<'a> {
+    /// `None` for anything but import statements, each on lines of its own, and
+    /// comments above them that are no directives.
+    fn read(lang: Language, text: &'a str) -> Option<Self> {
+        let parsed = parse_with_tree(lang, text).ok()?;
+        let root = parsed.tree.root_node();
+        if root.has_error() {
+            return None;
+        }
+        let python = lang == Language::Python;
+        let (mut parts, mut walls) = (vec![Vec::new()], Vec::new());
+        let (mut stmts, mut done) = (Vec::new(), 0);
+        for node in children(root) {
+            if node.kind() == "comment" {
+                // It is read with what follows it.
+                continue;
+            }
+            let above = text.get(done..node.start_byte())?;
+            if !(above.is_empty() || above.ends_with('\n')) || directive(python, above) {
+                return None;
+            }
+            let end = node.end_byte() + text.get(node.end_byte()..)?.find('\n')? + 1;
+            // A comment behind an import ends the block, so there is none here.
+            if !text.get(node.end_byte()..end)?.trim().is_empty() {
+                return None;
+            }
+            done = end;
+            let whole = text.get(node.start_byte()..end)?;
+            let bare = |n: &Node| matches!(n.kind(), "import" | "string" | ";");
+            if !python && node.kind() == "import_statement" && children(node).all(|n| bare(&n)) {
+                walls.push(text.get(node.start_byte() - above.len()..end)?);
+                parts.push(Vec::new());
+                continue;
+            }
+            let piece = Piece {
+                above,
+                text: whole,
+                path: None,
+                typed: false,
+                clause: 0..0,
+                default: None,
+                namespace: None,
+                named: Vec::new(),
+                inner: None,
+                changed: false,
+            };
+            let piece = if python {
+                python_piece(node, text, piece, &mut stmts)?
+            } else {
+                stmts.push(Stmt::read(lang, node, text)?);
+                ecma_piece(node, text, piece)?
+            };
+            parts.last_mut()?.push(piece);
+        }
+        let rest = text.get(done..)?;
+        let written = Self {
+            block: Block { text, stmts },
+            parts,
+            walls,
+            rest,
+        };
+        let mut locals = HashSet::new();
+        let once = written
+            .pieces()
+            .flat_map(Piece::names)
+            .all(|n| locals.insert(n.atom.0.local));
+        (once && rest.trim().is_empty()).then_some(written)
+    }
+
+    fn pieces(&self) -> impl Iterator<Item = &Piece<'a>> {
+        self.parts.iter().flatten()
+    }
+
+    fn atoms(&self) -> HashSet<Atom<'a>> {
+        self.pieces()
+            .flat_map(Piece::names)
+            .map(|n| n.atom)
+            .collect()
+    }
+}
+
+/// Whether `comment` speaks to a tool about a place in the file.
+fn directive(python: bool, comment: &str) -> bool {
+    let text = comment.to_lowercase();
+    let list = if python {
+        PYTHON_DIRECTIVES
+    } else {
+        DIRECTIVES
+    };
+    list.iter().any(|d| text.contains(&d.to_lowercase()))
+}
+
+/// The names of the TS/JS import `node`, which [`Stmt::read`] accepts.
+fn ecma_piece<'a>(node: Node, src: &'a str, mut piece: Piece<'a>) -> Option<Piece<'a>> {
+    let start = node.start_byte();
+    let mut clause = None;
+    for child in children(node) {
+        match child.kind() {
+            "type" => piece.typed = true,
+            "string" => {
+                piece.path = src.get(child.start_byte() + 1..child.end_byte().checked_sub(1)?);
+            }
+            "import_clause" => clause = Some(child),
+            _ => {}
+        }
+    }
+    let (path, typed, clause) = (piece.path?, piece.typed, clause?);
+    piece.clause = clause.start_byte() - start..clause.end_byte() - start;
+    let name = |n: Node, b: Binding<'a>| {
+        let meaning = Meaning {
+            local: b.local,
+            path,
+            imported: b.imported,
+            typed: typed || b.typed,
+        };
+        let text = src.get(n.byte_range())?;
+        Some(Name {
+            atom: (meaning, false),
+            text,
+        })
+    };
+    for child in children(clause) {
+        let outside = |local, imported| Binding {
+            local,
+            imported,
+            typed: false,
+            reexport: false,
+        };
+        match child.kind() {
+            "identifier" => {
+                let local = src.get(child.byte_range())?;
+                piece.default = Some(name(child, outside(local, "default"))?);
+            }
+            "namespace_import" => {
+                let id = children(child).find(|n| n.kind() == "identifier")?;
+                let local = src.get(id.byte_range())?;
+                piece.namespace = Some(name(child, outside(local, "*"))?);
+            }
+            "named_imports" => {
+                piece.inner = src.get(child.start_byte() + 1..child.end_byte().checked_sub(1)?);
+                for n in children(child).filter(|n| n.kind() == "import_specifier") {
+                    piece.named.push(name(n, read_specifier(n, src)?)?);
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(piece)
+}
+
+/// The names of the Python import `node`. Each module of an `import a, b` is a
+/// statement of its own for the checks.
+fn python_piece<'a>(
+    node: Node,
+    src: &'a str,
+    mut piece: Piece<'a>,
+    stmts: &mut Vec<Stmt<'a>>,
+) -> Option<Piece<'a>> {
+    let start = node.start_byte();
+    let names = |n: &Node| matches!(n.kind(), "dotted_name" | "aliased_import");
+    if node.kind() == "import_statement" {
+        if src.get(node.byte_range())?.contains(['#', '\\', '\n']) {
+            return None;
+        }
+        let all: Vec<Node> = children(node).filter(names).collect();
+        let (first, last) = (all.first()?, all.last()?);
+        piece.clause = first.start_byte() - start..last.end_byte() - start;
+        for (i, n) in all.iter().enumerate() {
+            let text = src.get(n.byte_range())?;
+            let (path, alias) = match n.child_by_field_name("alias") {
+                Some(alias) => (n.child_by_field_name("name")?, src.get(alias.byte_range())),
+                None => (*n, None),
+            };
+            let path_at = path.byte_range();
+            let path = src.get(path_at.clone())?;
+            if path.contains(char::is_whitespace) {
+                return None;
+            }
+            let (local, imported) = match (alias, path.split_once('.')) {
+                (Some(alias), _) => (alias, "*"),
+                (None, Some((top, _))) => (top, ""),
+                (None, None) => (path, "*"),
+            };
+            let reexport = alias == Some(path);
+            let binding = Binding {
+                local,
+                imported,
+                typed: false,
+                reexport,
+            };
+            let meaning = Meaning {
+                local,
+                path,
+                imported,
+                typed: false,
+            };
+            piece.named.push(Name {
+                atom: (meaning, reexport),
+                text,
+            });
+            stmts.push(Stmt {
+                // The first stands for the whole statement.
+                range: if i == 0 {
+                    node.byte_range()
+                } else {
+                    node.end_byte()..node.end_byte()
+                },
+                path_at,
+                path,
+                typed: false,
+                bindings: vec![binding],
+            });
+        }
+        return Some(piece);
+    }
+    let stmt = Stmt::python(node, src)?;
+    piece.path = Some(stmt.path);
+    piece.typed = true;
+    let after = children(node).skip_while(|n| n.kind() != "import").skip(1);
+    let after: Vec<Node> = after.collect();
+    let (first, last) = (after.first()?, after.last()?);
+    piece.clause = first.start_byte() - start..last.end_byte() - start;
+    if first.kind() == "(" {
+        piece.inner = src.get(first.end_byte()..last.start_byte());
+    }
+    let listed: Vec<&Node> = after.iter().filter(|n| names(n)).collect();
+    if listed.len() != stmt.bindings.len() {
+        return None;
+    }
+    for (n, (b, m)) in listed.iter().zip(stmt.bindings.iter().zip(stmt.meanings())) {
+        piece.named.push(Name {
+            atom: (m, b.reexport),
+            text: src.get(n.byte_range())?,
+        });
+    }
+    stmts.push(stmt);
+    Some(piece)
+}
+
+/// `ours` with exactly the names `want`; those it lacks are in `theirs`.
+fn join_names<'a>(
+    lang: Language,
+    ours: &Written<'a>,
+    theirs: &Written<'a>,
+    want: &HashSet<Atom<'a>>,
+    text: &str,
+) -> Option<String> {
+    let python = lang == Language::Python;
+    let here = ours.atoms();
+    let indented = text.lines().find(|l| l.starts_with([' ', '\t']));
+    let longest = text.lines().filter(|l| l.contains("import"));
+    let style = Style {
+        python,
+        eol: if text.contains("\r\n") { "\r\n" } else { "\n" },
+        indent: match indented {
+            Some(l) => l.get(..l.len() - l.trim_start().len())?,
+            None if python => "    ",
+            None => "  ",
+        },
+        // The sides' formatter may allow longer lines than most do.
+        width: longest
+            .map(|l| l.chars().count())
+            .max()?
+            .max(if python { PYTHON_LINE } else { 80 }),
+    };
+    let mut out = String::with_capacity(text.len() + 256);
+    for (i, (mine, other)) in ours.parts.iter().zip(&theirs.parts).enumerate() {
+        if let Some(wall) = i.checked_sub(1).and_then(|i| ours.walls.get(i)) {
+            out.push_str(wall);
+        }
+        for piece in join_part(mine, other, want, &here, python)? {
+            out.push_str(piece.above);
+            out.push_str(&piece.write(&style)?);
+        }
+    }
+    out.push_str(ours.rest);
+    Some(out)
+}
+
+/// The statements between two imports without names.
+fn join_part<'a>(
+    mine: &[Piece<'a>],
+    other: &[Piece<'a>],
+    want: &HashSet<Atom<'a>>,
+    here: &HashSet<Atom<'a>>,
+    python: bool,
+) -> Option<Vec<Piece<'a>>> {
+    let mut out: Vec<Piece> = Vec::with_capacity(mine.len() + other.len());
+    let mut above = "";
+    for piece in mine {
+        let mut piece = piece.clone();
+        piece.retain(|n| want.contains(&n.atom));
+        if piece.above.is_empty() {
+            piece.above = above;
+        }
+        above = "";
+        if piece.names().next().is_some() {
+            out.push(piece);
+        } else if piece.above.trim().is_empty() {
+            above = piece.above;
+        } else {
+            // Its comment would be left over.
+            return None;
+        }
+    }
+    join_split(&mut out, other, python);
+
+    for (n, piece) in other.iter().enumerate() {
+        let mut new = piece.clone();
+        new.retain(|n| want.contains(&n.atom) && !here.contains(&n.atom));
+        let mut rest = Vec::new();
+        for name in new.names() {
+            let to = out
+                .iter_mut()
+                .filter(|p| p.key() == piece.key() && p.path.is_some())
+                .find(|p| p.takes(name, python));
+            match to {
+                // A list laid out by hand is not taken apart.
+                Some(_) if !piece.one_per_line() => return None,
+                Some(p) => p.add(*name, python, &piece.named),
+                None => rest.push(name.atom),
+            }
+        }
+        if rest.is_empty() {
+            continue;
+        }
+        new.retain(|n| rest.contains(&n.atom));
+        new.above = if piece.above.trim().is_empty() {
+            piece.above
+        } else {
+            ""
+        };
+        insert(&mut out, new, n, other);
+    }
+    if let (Some(first), Some(was)) = (out.first_mut(), mine.first()) {
+        first.above = was.above;
+    }
+    Some(out)
+}
+
+/// Theirs wrote one statement for a module that has several here: one is
+/// enough, when they only have names in braces.
+fn join_split<'a>(out: &mut Vec<Piece<'a>>, other: &[Piece<'a>], python: bool) {
+    let mut i = 0;
+    while let Some(piece) = out.get(i) {
+        let key = piece.key();
+        let plain = |p: &Piece| {
+            p.key() == key && p.path.is_some() && p.default.is_none() && p.namespace.is_none()
+        };
+        let one = other.iter().filter(|p| p.key() == key).count() == 1;
+        let next = out.iter().skip(i + 1).position(plain).map(|n| n + i + 1);
+        match next {
+            Some(n)
+                if one && plain(piece) && out.get(n).is_some_and(|p| p.above.trim().is_empty()) =>
+            {
+                let gone = out.remove(n);
+                if let Some(after) = out.get_mut(n).filter(|p| p.above.is_empty()) {
+                    after.above = gone.above;
+                }
+                if let Some(to) = out.get_mut(i) {
+                    for name in gone.named {
+                        to.add(name, python, &[]);
+                    }
+                }
+            }
+            _ => i += 1,
+        }
+    }
+}
+
+/// Put `new`, statement `n` of `other`, where the fewest statements that both
+/// have change places with it; among those places by name, else behind the one
+/// it follows there.
+fn insert<'a>(out: &mut Vec<Piece<'a>>, mut new: Piece<'a>, n: usize, other: &[Piece<'a>]) {
+    let shares = |a: &Piece, b: &Piece| a.keys().any(|k| b.keys().any(|l| l == k));
+    // Where each statement here is in `other`.
+    let there: Vec<Option<usize>> = out
+        .iter()
+        .map(|p| other.iter().position(|o| shares(p, o)))
+        .collect();
+    let swaps = |at: usize| {
+        let before = there.iter().take(at).flatten().filter(|t| **t > n).count();
+        before + there.iter().skip(at).flatten().filter(|t| **t < n).count()
+    };
+    let least = (0..=out.len()).map(swaps).min().unwrap_or(0);
+    let places: Vec<usize> = (0..=out.len()).filter(|at| swaps(*at) == least).collect();
+    let order = |p: &Piece| (p.key().1.to_lowercase(), p.typed);
+    let sorted = places.iter().copied().find(|&at| {
+        let (before, after) = (at.checked_sub(1).and_then(|i| out.get(i)), out.get(at));
+        before.is_some_and(|p| p.typed == new.typed && order(p) <= order(&new))
+            && after.is_some_and(|p| {
+                p.above.is_empty() && p.typed == new.typed && order(&new) <= order(p)
+            })
+    });
+    let follows = (0..n)
+        .rev()
+        .find_map(|t| there.iter().position(|p| *p == Some(t)))
+        .map(|i| i + 1);
+    let at = sorted
+        .or(follows.filter(|at| places.contains(at)))
+        .or(places.last().copied())
+        .unwrap_or(out.len());
+
+    // Blank lines: as in `other`, when it has the same neighbour there.
+    let next = there.get(at).copied().flatten() == Some(n + 1);
+    let joined = other.get(n + 1).is_some_and(|p| p.above.is_empty());
+    if follows != Some(at) || sorted.is_some() {
+        new.above = "";
+    }
+    if let Some(after) = out.get_mut(at).filter(|p| p.above.trim().is_empty()) {
+        if next && joined {
+            new.above = std::mem::take(&mut after.above);
+        }
+    }
+    out.insert(at, new);
 }
 
 #[cfg(test)]

@@ -301,6 +301,18 @@ port of Git's xdiff merge, with the histogram diff `git merge` uses, so its
 output matches Git's on the same inputs
 ([`line.rs`](../crates/yonk-core/src/line.rs)).
 
+When both sides rewrote one TypeScript, JavaScript or Python import block, each
+in its own way (one sorted it and the other added names), the block merges as a
+set of names: ours' block, without the names theirs removed and with the names
+theirs added, in the statement for their module. `type`, default, namespace and
+`as` are part of a name. It stays a conflict when a comment or an import
+without names (`import "./x"`) is in the conflicting lines, when a name would be
+bound to two things, when a name now comes from another module, and when one
+side removed a name that the other side's new code uses. A comment behind an
+import on the same line ends the block for Yonk, so such blocks usually stay
+conflicts too (`as_sets` in
+[`merge/import_edits.rs`](../crates/yonk-core/src/merge/import_edits.rs)).
+
 ### 7. Validate before writing
 
 A clean entity merge is not trusted until it passes three checks

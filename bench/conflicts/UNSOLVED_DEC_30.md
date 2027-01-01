@@ -65,6 +65,7 @@ Each holds only what its files need. Acceptance for each: replay the listed file
 - **Rule:** When the conflicting region holds only imports, take each side's added and removed names and write each name once, one statement per module.
 - **Must stay a conflict:** One name bound from two modules. A name one side removes and the other starts to use. A module imported for its side effects whose order a side changed. A region that holds anything but imports.
 - **Changes:** `crates/yonk-core/src/merge/import_edits.rs`
+- **Built on 2027-01-01** (`as_sets`). All three files merge clean in both side orders. Compared with what the two pull requests left on main: `SelectedCalendarRepository.test.ts` has the same lines and only the order of its imports differs; `test_redact_messages.py` imports the same names and has the same definitions, and the landed file is sorted and reformatted; `BookingRepository.ts` differs in one name, `Prisma`, which theirs imports as a value and the landed file as a type.
 
 <a id="bead-e1"></a>
 ### E1: merge a line added beside a line the other side removes or replaces
