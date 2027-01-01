@@ -2298,6 +2298,7 @@ fn a_lookup_in_a_file_with_an_import_type_as_an_argument_is_reported() {
         "const a = f<typeof import(\n  \"common\"\n)>();",
         "const é = [f<typeof import('a')>(), f<typeof import('é')>()];",
         "const a = f<typeof import('common').b>();",
+        "const a = f<import('common').T>();",
     ] {
         assert_lookup(line, &with(line), API_USER, "AnalyticsResponse", shown);
     }

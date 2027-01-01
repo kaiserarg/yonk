@@ -849,10 +849,14 @@ fn with_tree(lang: Language, grammar: Grammar, src: &str) -> Result<(Tree, Vec<I
         let input = masked.as_ref().map_or(src, |m| m.src.as_str());
         tree = jsx_text::reparse(lang, grammar, &tree, input)
             .filter(|tree| masked.as_ref().map_or(true, |m| m.fits(tree)))
-            .ok_or_else(|| ParseError::Syntax {
-                lang,
-                offset: first_error(tree.root_node()).unwrap_or(0),
+            .ok_or_else(|| {
+                let at = first_error(tree.root_node()).unwrap_or(0);
+                let offset = masked.as_ref().map_or(at, |m| m.original(at));
+                ParseError::Syntax { lang, offset }
             })?;
+    }
+    if let Some(masked) = &masked {
+        masked.restore(&mut tree);
     }
     let root = tree.root_node();
     let mut items = Vec::new();
