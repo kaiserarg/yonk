@@ -14,6 +14,7 @@
 //! it, the other rewords it and adds a definition right below, which takes the
 //! comment into its unit. [`reworded_above_added`] looks for that.
 
+use super::decorators::{starts_one, Scan};
 use crate::line::{diff_ranges, DiffAlgorithm, DEFAULT_MARKER_SIZE, MAX_MARKER_SIZE};
 use crate::matching::{EntityChange, Sources};
 use crate::{Entity, EntityKind, Language};
@@ -243,9 +244,11 @@ pub(super) fn reworded_above_added(
 }
 
 /// The trimmed lines of the comments that `unit` starts with, up to its first
-/// line of code. A line without a letter or digit is no code (the closer of
-/// the class before it, which its unit can start with), and no comment either
-/// (`/**`, `*/`).
+/// line of code other than decorators, annotations and attributes: a comment
+/// can stand below `#[test]` too. One inside such an attribute, or after the
+/// definition it shares its line with, doesn't count. A line without a letter
+/// or digit is no code (the closer of the class before it, which its unit can
+/// start with), and no comment either (`/**`, `*/`).
 fn lines_above(lang: Language, unit: &str) -> Vec<&str> {
     let above = comments_above(lang, unit);
     above.into_iter().map(|(_, line)| line).collect()
@@ -253,11 +256,29 @@ fn lines_above(lang: Language, unit: &str) -> Vec<&str> {
 
 /// [`lines_above`], each with its line number in `unit`.
 fn comments_above(lang: Language, unit: &str) -> Vec<(usize, &str)> {
-    lines(lang, unit)
-        .take_while(|(_, line, comment)| *comment || !has_word(line))
-        .filter(|(_, line, _)| has_word(line))
-        .map(|(n, line, _)| (n, line))
-        .collect()
+    let mut above = Vec::new();
+    // The attribute being read, and whether there was one.
+    let mut open: Option<Scan> = None;
+    let mut attribute = false;
+    for (n, line, comment) in lines(lang, unit) {
+        let starts = !comment && starts_one(line, lang);
+        if open.is_some() || starts {
+            attribute = true;
+            let mut scan = open
+                .take()
+                .unwrap_or_else(|| Scan::new(lang == Language::Python));
+            if scan.line(line).is_none() {
+                break;
+            }
+            open = (!scan.closed()).then_some(scan);
+        } else if comment {
+            above.extend(has_word(line).then_some((n, line)));
+        } else if has_word(line) || attribute && line.starts_with('{') {
+            // The body of `#[test] fn f()` can start on a line of its own.
+            break;
+        }
+    }
+    above
 }
 
 fn has_word(line: &str) -> bool {

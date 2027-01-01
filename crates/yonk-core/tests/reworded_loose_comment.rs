@@ -93,6 +93,113 @@ fn a_comment_one_side_deleted_does_not_come_back_reworded() {
     }
 }
 
+/// (path, code before, the comment, it reworded, the added definition, where
+/// the reworded comment stands: below an attribute, at `{}`).
+const BELOW_ATTRIBUTES: [(&str, &str, &str, &str, &str); 9] = [
+    (
+        "a.rs",
+        "const Z: i32 = 1;\n",
+        "// note\n",
+        "// note 2\n",
+        "#[test]\n{}fn f() {\n    g();\n}\n",
+    ),
+    // Between two attributes, and below one of several lines.
+    (
+        "a.rs",
+        "const Z: i32 = 1;\n",
+        "// note\n",
+        "// note 2\n",
+        "#[test]\n{}#[ignore]\nfn f() {\n    g();\n}\n",
+    ),
+    (
+        "a.rs",
+        "const Z: i32 = 1;\n",
+        "// note\n",
+        "// note 2\n",
+        "#[cfg(any(\n    unix,\n    windows\n))]\n{}fn f() {\n    g();\n}\n",
+    ),
+    (
+        "a.rs",
+        "const Z: i32 = 1;\n",
+        "/* note */\n",
+        "/* note 2 */\n",
+        "#[derive(Debug)]\n\n{}struct F {\n    a: i32,\n}\n",
+    ),
+    (
+        "a.py",
+        "z = 1\n",
+        "# note\n",
+        "# note 2\n",
+        "@d(\n    1,\n)\n{}def f():\n    g()\n",
+    ),
+    (
+        "a.ts",
+        "const z = 1;\n",
+        "// note\n",
+        "// note 2\n",
+        "@D({ a: 1 })\n{}class F {\n  m() {\n    g();\n  }\n}\n",
+    ),
+    (
+        "A.java",
+        "class H {\n  int a;\n}\n\n",
+        "// note\n",
+        "// note 2\n",
+        "@Deprecated\n{}class F {\n  int m() {\n    return 1;\n  }\n}\n",
+    ),
+    (
+        "A.cs",
+        "class H {\n  int a;\n}\n\n",
+        "// note\n",
+        "// note 2\n",
+        "[Serializable]\n{}class F {\n  int M() {\n    return 1;\n  }\n}\n",
+    ),
+    // The attribute has a comment of its own on top.
+    (
+        "a.rs",
+        "const Z: i32 = 1;\n",
+        "// note\n",
+        "// note 2\n",
+        "// doc\n#[test]\n{}fn f() {\n    g();\n}\n",
+    ),
+];
+
+#[test]
+fn a_comment_reworded_below_an_attribute_conflicts_too() {
+    for (path, before, note, reworded, def) in BELOW_ATTRIBUTES {
+        let base = format!("{before}{note}");
+        let theirs = format!("{before}{}", def.replace("{}", reworded));
+        let got = merge(path, [&base, before, &theirs]);
+        assert_eq!(got, [None, None], "{path} {theirs:?}");
+    }
+}
+
+/// The comment stood below an attribute of a definition both sides keep.
+#[test]
+fn a_comment_deleted_below_an_attribute_conflicts_too() {
+    let h = "fn h() {\n    k();\n}\n";
+    let base = format!("#[test]\n// note\n{h}");
+    let ours = format!("#[test]\n{h}");
+    let theirs = format!("#[test]\n// note 2\nfn f() {{\n    g();\n}}\n\n#[test]\n{h}");
+    assert_eq!(merge("a.rs", [&base, &ours, &theirs]), [None, None]);
+}
+
+/// A comment in the body of the added definition is not above it, also when
+/// the attribute is on the definition's own line.
+#[test]
+fn a_comment_in_the_body_below_an_attribute_stays_clean() {
+    let z = "const Z: i32 = 1;\n";
+    for def in [
+        "#[test]\nfn f() {\n    // doc\n    g();\n}\n",
+        "#[test] fn f() {\n    // doc\n    g();\n}\n",
+        "#[test] fn f()\n{\n    // doc\n    g();\n}\n",
+    ] {
+        let want = format!("{z}{def}");
+        for got in merge("a.rs", [&format!("{z}// note\n"), z, &want]) {
+            assert_eq!(got.as_ref(), Some(&want));
+        }
+    }
+}
+
 #[test]
 fn a_comment_both_sides_reworded_conflicts() {
     let z = "const z = 1;\n";

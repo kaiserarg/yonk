@@ -106,6 +106,19 @@ fn a_comment_the_other_side_deleted_or_reworded_stays_away() {
     }
 }
 
+/// The same for a comment between an attribute and its definition.
+#[test]
+fn a_comment_below_an_attribute_stays_away_too() {
+    let f0 = "fn f0() {\n    a();\n}\n\n";
+    let f1 = "fn f1() {\n    b();\n}\n";
+    let base = format!("{f0}#[test]\n// note 1\n{f1}");
+    let ours = format!("{f0}#[test]\n// note 1\nfn f2() {{\n    c();\n}}\n\n#[test]\n{f1}");
+    for (what, note) in [("deleted", ""), ("reworded", "// remark\n")] {
+        let theirs = format!("{f0}#[test]\n{note}{f1}");
+        assert_notes(what, merge("a.rs", &base, &ours, &theirs), 0);
+    }
+}
+
 #[test]
 fn a_comment_both_sides_cut_off_is_there_once() {
     for (path, before, note, def, added, other) in FILES {

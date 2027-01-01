@@ -232,16 +232,19 @@ fn taken_from_deleted<'a>(
     })
 }
 
+/// Whether the trimmed line `code`, above a definition, starts a decorator,
+/// annotation or attribute.
+pub(super) fn starts_one(code: &str, lang: Language) -> bool {
+    code.starts_with('@')
+        || (lang != Language::Python && code.starts_with("#["))
+        || (lang.name() == "csharp" && code.starts_with('['))
+}
+
 /// The decorators, annotations and attributes above the definition in
 /// `unit`, trimmed, comments between them left out. One that never closes
 /// ends the list.
 fn leading(unit: &str, lang: Language) -> Vec<&str> {
     let python = lang == Language::Python;
-    let marks = |code: &str| {
-        code.starts_with('@')
-            || (!python && code.starts_with("#["))
-            || (lang.name() == "csharp" && code.starts_with('['))
-    };
     let mut out = Vec::new();
     let mut open: Option<(usize, Scan)> = None;
     let mut at = 0;
@@ -251,7 +254,7 @@ fn leading(unit: &str, lang: Language) -> Vec<&str> {
         let code = l.trim();
         let (start, mut scan) = match open.take() {
             Some(open) => open,
-            None if marks(code) => (start, Scan::new(python)),
+            None if starts_one(code, lang) => (start, Scan::new(python)),
             None if code.is_empty() || is_comment(code) => continue,
             None => break,
         };
@@ -340,7 +343,7 @@ fn is_comment(code: &str) -> bool {
 /// string or block comment it is in, and whether its last line ends in a
 /// line continuation. Strings: `'`, `"` and their triple forms, and TS/JS
 /// template literals (whose `${..}` count as text: stricter, never looser).
-struct Scan {
+pub(super) struct Scan {
     python: bool,
     depth: usize,
     /// The quote of the string the scan is in (`"""` for a triple one).
@@ -350,7 +353,7 @@ struct Scan {
 }
 
 impl Scan {
-    fn new(python: bool) -> Self {
+    pub(super) fn new(python: bool) -> Self {
         Scan {
             python,
             depth: 0,
@@ -361,13 +364,13 @@ impl Scan {
     }
 
     /// Whether the decorator ends with the last line read.
-    fn closed(&self) -> bool {
+    pub(super) fn closed(&self) -> bool {
         self.depth == 0 && self.string.is_none() && !self.block_comment && !self.continued
     }
 
     /// Read one line; `None` when it closes a bracket that is not open, or
     /// a one-quote string runs past it.
-    fn line(&mut self, line: &str) -> Option<()> {
+    pub(super) fn line(&mut self, line: &str) -> Option<()> {
         const QUOTES: [&[u8]; 5] = [b"\"\"\"", b"'''", b"\"", b"'", b"`"];
         let b = line.as_bytes();
         let mut i = 0;
