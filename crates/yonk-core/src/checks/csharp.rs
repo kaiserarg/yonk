@@ -35,7 +35,8 @@
 //! # Switched off for C#
 //!
 //! - A removed type that is still used: `using`, `global using` in any file
-//!   and the SDK's implicit usings can all bring another type of the name.
+//!   and the SDK's implicit usings can all bring another type of the name. Only
+//!   a renamed one is reported, by [`super::renamed_type_csharp`].
 //! - A removed member used in any other way: a bare name that isn't called,
 //!   `nameof(F)`, `a?.F()`, `a.b.F()`, `F<T>()`, object initializers and
 //!   patterns, attributes, `base.F()`, an override of a removed method.
@@ -86,6 +87,42 @@ pub(super) struct File<'a> {
     using_static: bool,
     global_static: bool,
     uses: Vec<Use<'a>>,
+}
+
+/// A type that a file declares, as other checks see it.
+#[derive(Clone)]
+pub(super) struct TypeInfo<'f> {
+    pub(super) name: &'f str,
+    /// The namespace around it, `""` for the global one.
+    pub(super) namespace: &'f str,
+    pub(super) nested: bool,
+    pub(super) partial: bool,
+    pub(super) generic: bool,
+    /// The names of its members; an enum's are left out.
+    pub(super) members: Vec<&'f str>,
+    pub(super) range: Range<usize>,
+}
+
+impl<'a> File<'a> {
+    pub(super) fn types(&self) -> impl Iterator<Item = TypeInfo<'_>> {
+        self.types.iter().map(|t| TypeInfo {
+            name: t.name,
+            namespace: &t.namespace,
+            nested: t.outer.is_some(),
+            partial: t.partial,
+            generic: t.generic,
+            members: t.members.iter().map(|m| m.name).collect(),
+            range: t.range.clone(),
+        })
+    }
+
+    /// Whether the file gives `name` to a variable, a member, a type parameter
+    /// or an alias.
+    pub(super) fn has_other(&self, name: &str) -> bool {
+        self.bindings.contains_key(name)
+            || self.declared.contains(name)
+            || self.other_types.contains(name)
+    }
 }
 
 struct Type<'a> {

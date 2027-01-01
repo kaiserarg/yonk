@@ -74,7 +74,8 @@ to the old name in `app.js`. Git conflicts on `app.js`; the driver, seeing
 only `app.js`, merges it cleanly, which is right for that file. The
 `pre-merge-commit` hook then flags `app.js: setPrototyeOf` as a broken
 reference and stops the commit (`crates/yonk/tests/merge_check_hooks.rs`;
-JS, TS, Python and Go in `crates/yonk-core/tests/crossfile_rename.rs`).
+JS, TS, Python and Go in `crates/yonk-core/tests/crossfile_rename.rs`). For a C# type it takes proof that the name is
+gone, as names there come from files nobody imports (`checks/renamed_type_csharp.rs`).
 
 The limit: this protection lives in the hooks and in `yonk check`, not in
 the driver. A merge made without them is not checked before it lands:

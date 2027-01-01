@@ -256,6 +256,7 @@ mod receiver_go;
 mod record_ecma;
 mod record_java;
 mod reexport_dups_ecma;
+mod renamed_type_csharp;
 mod results_go;
 mod results_java;
 mod results_python;
@@ -587,10 +588,11 @@ pub fn submodule_hides(submodule: &str, dir: &str, deep: bool) -> bool {
 /// `package.json` in the directory; bead yonk-1lp83.65), and, when a side added
 /// a call with a string that the other removed from a TypeScript union, the
 /// files its function or class may be imported from, and those that would make
-/// an import on the way to the union ambiguous (bead yonk-1lp83.239). At most
-/// eleven calls to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
+/// an import on the way to the union ambiguous (bead yonk-1lp83.239), and, when
+/// a side renamed a C# type that the other uses in new code, the files named
+/// like the type. At most twelve calls to [`RepoFiles::read`] (one for Go, Python and npm-dependency context,
 /// two for such modules, one for workspace members after listing paths, one
-/// for the lockfile check, one for such Java files, and one each for the moved
+/// for the lockfile check, one each for such Java and C# files, and one each for the moved
 /// imports, the interface members and the CommonJS exports that rest on an
 /// index file, and two for such calls), and none when no such file is wanted.
 /// More only when a side added a lookup of a member that a type lost
@@ -1752,6 +1754,7 @@ fn run<'a>(files: &[FileAnalysis<'a>], opaque: &[&str], context: &Context<'a>) -
     receiver_go::run_in(files, opaque, &context.go_modules, context.repo, &mut out);
     record_java::run(files, opaque, &mut out);
     reexport_dups_ecma::run(files, opaque, context.repo, &mut out);
+    renamed_type_csharp::run(files, opaque, context.repo, &context.changed, &mut out);
     results_go::run(files, opaque, context.repo, &mut out);
     results_java::run(files, opaque, context.repo, &mut out);
     results_python::run(files, opaque, &mut out);
