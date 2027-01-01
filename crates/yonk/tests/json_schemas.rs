@@ -1309,6 +1309,7 @@ fn json_outputs_match_schemas() {
     assert_eq!(o.status.code(), Some(4), "{o:?}");
     run(&status);
     run(&case("queue-stats", &["queue", "stats", "--json"], &[0]));
+    run(&case("queue-recheck", &["queue", "recheck", "--json"], &[0]));
     run(&case(
         "queue-wait",
         &["queue", "wait", "--pr", "7", "--timeout", "1", "--json"],

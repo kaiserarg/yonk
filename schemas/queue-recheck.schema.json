@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "yonk queue recheck --json",
+  "description": "One line of JSON on stdout: the merge queue's past landings, merged again with this yonk. `cant_say` is never counted as `same`. Only the merged text is compared.",
+  "schema_version": 1,
+  "type": "object",
+  "required": ["schema", "schema_version", "differs", "same", "now_conflict", "other_text", "cant_say", "without_version", "history_cut", "landings"],
+  "properties": {
+    "schema": { "const": "yonk/queue-recheck" },
+    "schema_version": { "const": 1 },
+    "differs": { "type": "boolean" },
+    "same": { "type": "integer", "minimum": 0 },
+    "now_conflict": { "type": "integer", "minimum": 0 },
+    "other_text": { "type": "integer", "minimum": 0 },
+    "cant_say": { "type": "integer", "minimum": 0 },
+    "without_version": { "type": "integer", "minimum": 0 },
+    "history_cut": { "type": "boolean" },
+    "landings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["commit", "pr", "method", "version", "status", "reason", "files", "line_merge"],
+        "properties": {
+          "commit": { "type": "string" },
+          "pr": { "type": "integer", "minimum": 0 },
+          "method": { "enum": ["merge", "squash"] },
+          "version": { "type": ["string", "null"] },
+          "status": { "enum": ["same", "now_conflict", "other_text", "cant_say"] },
+          "reason": { "type": ["string", "null"] },
+          "files": { "type": "array", "items": { "$ref": "#/$defs/file" } },
+          "line_merge": { "type": "array", "items": { "$ref": "#/$defs/file" } }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "file": {
+      "type": "object",
+      "required": ["path", "entities", "command"],
+      "properties": {
+        "path": { "type": "string" },
+        "entities": { "type": "array", "items": { "type": "string" } },
+        "command": { "type": "string" }
+      }
+    }
+  }
+}

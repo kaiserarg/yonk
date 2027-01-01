@@ -268,7 +268,7 @@ fn guide_commands_exist() {
         assert!(flags.contains_key(sub.as_str()), "`yonk {sub}` is not shown");
     }
     // Flags the prose names on their own.
-    let queue: BTreeSet<String> = ["run", "wait", "status", "pause"]
+    let queue: BTreeSet<String> = ["run", "wait", "status", "pause", "recheck"]
         .iter()
         .flat_map(|c| defined_flags(&format!("queue {c}")))
         .collect();

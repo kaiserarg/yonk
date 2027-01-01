@@ -1258,6 +1258,46 @@ write` is a right of the whole job.
 or answers with an error, the run prints a warning and goes on: it never fails
 the run or changes what lands, and the report is not sent again.
 
+## Check past landings again
+
+After a fix for a wrong merge, ask whether main holds another one:
+
+```bash
+git fetch origin main
+yonk queue recheck --remote origin --since "3 months ago"
+```
+
+<!-- needs 0.0.1-beta.2 -->
+From version 0.0.1-beta.2.
+
+It walks the first parents of main and merges each of the queue's landings
+again with the yonk you run: the same two commits, compared with the tree that
+landed. It changes no ref, worktree or index. Without `--remote` it reads your
+local `main`.
+
+Each landing is one of:
+
+- the same;
+- now a conflict;
+- another clean text now;
+- can't say, with the reason: a squash landing whose head is gone, a shallow
+  clone, or several merge bases. This is never counted as the same.
+
+It also lists the files where Git's line merge is clean and what landed is
+another text. What differs comes first, with the pull request, the file, the
+function and the `git diff` command that shows it. A text that differs is not
+always wrong: a later yonk may merge better, or someone changed the merge by
+hand. Only the merged text is compared: the tests, the policy and the `strict`
+check are not run again.
+
+`--since` takes a commit or a date (`YYYY-MM-DD`, or such as `2 weeks ago`).
+`--only-version <text>` keeps the landings whose `Yonk-Version` line holds the
+text; those without the line are counted and left out. `--json` prints one
+line, [described here](../../schemas/queue-recheck.schema.json). The exit code
+is 0 if nothing differs, 1 if something does, and 2 on an error. Squash
+landings need their heads: `git fetch origin 'refs/pull/*/head'` may bring
+them.
+
 ## Keep a record of every landing
 
 The queue can write one entry to an audit log for each pull request that lands

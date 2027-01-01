@@ -530,6 +530,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         example: &["queue", "status"],
     },
     CommandSpec {
+        name: "queue recheck",
+        writes: "",
+        dry_run: DryRun::NoOp,
+        dry_run_note: NO_OP,
+        exit_codes: &[OK, (1, "a landing merges differently now"), ERR],
+        example: &["queue", "recheck"],
+    },
+    CommandSpec {
         name: "queue stats",
         writes: "",
         dry_run: DryRun::NoOp,
@@ -1260,9 +1268,10 @@ pub fn apply_dry_run(cmd: Cmd, dry_run: bool) -> Result<Cmd> {
                     init.dry_run = true;
                     Cmd::Queue(a)
                 }
-                QueueCmd::Status { .. } | QueueCmd::Stats(..) | QueueCmd::Wait(..) => {
-                    Cmd::Queue(a)
-                }
+                QueueCmd::Status { .. }
+                | QueueCmd::Stats(..)
+                | QueueCmd::Wait(..)
+                | QueueCmd::Recheck(..) => Cmd::Queue(a),
                 QueueCmd::Run { .. } => {
                     return Err(refuse(
                         "queue run",

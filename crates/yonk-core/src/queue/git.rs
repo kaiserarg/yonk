@@ -699,13 +699,47 @@ impl GitBackend<'_> {
         ours: &str,
         theirs: &str,
     ) -> Result<std::result::Result<String, Vec<String>>> {
-        let attrs = temp_path("attrs");
-        std::fs::write(&attrs, "* merge=yonk\n").context("writing a temp attributes file")?;
-        let driver = format!(
-            "merge.yonk.driver={} merge %O %A %B %P",
+        let (tree, conflicts) = self.merge_trees(&self.yonk_driver(), ours, theirs)?;
+        Ok(match conflicts {
+            None => Ok(tree),
+            Some(files) => Err(files),
+        })
+    }
+
+    /// The merge driver command that runs yonk.
+    fn yonk_driver(&self) -> String {
+        format!(
+            "{} merge %O %A %B %P",
             // Git expands `%A` and the like inside quotes too.
             sh_quote(&self.yonk.to_string_lossy()).replace('%', "%%")
-        );
+        )
+    }
+
+    /// The merge of `theirs` into `ours` as this queue builds it, to compare a
+    /// landing with: the tree, and the paths that conflict in it. Writes only
+    /// objects.
+    pub fn replay(&self, ours: &str, theirs: &str) -> Result<(String, Vec<String>)> {
+        let (tree, conflicts) = self.merge_trees(&self.yonk_driver(), ours, theirs)?;
+        Ok((tree, conflicts.unwrap_or_default()))
+    }
+
+    /// [`GitBackend::replay`] with Git's line merge for every file.
+    pub fn replay_lines(&self, ours: &str, theirs: &str) -> Result<(String, Vec<String>)> {
+        let (tree, conflicts) = self.merge_trees("git merge-file -q %A %O %B", ours, theirs)?;
+        Ok((tree, conflicts.unwrap_or_default()))
+    }
+
+    /// `git merge-tree` with `command` as the merge driver of every file: the
+    /// tree, and the conflicting paths if it conflicts.
+    fn merge_trees(
+        &self,
+        command: &str,
+        ours: &str,
+        theirs: &str,
+    ) -> Result<(String, Option<Vec<String>>)> {
+        let attrs = temp_path("attrs");
+        std::fs::write(&attrs, "* merge=yonk\n").context("writing a temp attributes file")?;
+        let driver = format!("merge.yonk.driver={command}");
         let attrs_cfg = format!("core.attributesFile={}", attrs.display());
         let mut cmd = self.git.command(&[
             "-c",
@@ -746,14 +780,14 @@ impl GitBackend<'_> {
         let mut lines = text.lines();
         let tree = lines.next().unwrap_or_default().trim().to_string();
         match out.status.code() {
-            Some(0) => Ok(Ok(tree)),
+            Some(0) => Ok((tree, None)),
             Some(1) => {
                 let mut files: Vec<String> = lines
                     .take_while(|l| !l.is_empty())
                     .map(str::to_string)
                     .collect();
                 files.dedup();
-                Ok(Err(files))
+                Ok((tree, Some(files)))
             }
             _ => bail!(
                 "git merge-tree failed: {}",
@@ -1072,7 +1106,7 @@ impl GitBackend<'_> {
     /// The heads of the PRs that main got as squash commits since `head`
     /// branched off, present in the repository. `Err` names a PR whose head
     /// can't be had: merging without it could undo what `head` did to it.
-    pub(super) fn squashed_heads(
+    pub fn squashed_heads(
         &self,
         tip: &str,
         head: &str,
@@ -1100,7 +1134,7 @@ impl GitBackend<'_> {
 
     /// `tip` as main would be had the squashed `heads` been merged instead: a
     /// commit with its tree that also has them as parents. Never lands.
-    pub(super) fn with_heads(&self, tip: &str, heads: &BTreeSet<String>) -> Result<String> {
+    pub fn with_heads(&self, tip: &str, heads: &BTreeSet<String>) -> Result<String> {
         if heads.is_empty() {
             return Ok(tip.to_string());
         }
@@ -1395,6 +1429,26 @@ fn squashed(message: &str) -> Option<(u64, &str)> {
     let pr: u64 = pr.parse().ok()?;
     // A copy of the trailer in another commit, such as a revert, doesn't count.
     (is_commit_id(head) && subject.ends_with(&format!("(#{pr})"))).then_some((pr, head))
+}
+
+/// A commit of main that the queue made, as its message says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Landing {
+    /// [`Method::Merge`]: the head is the second parent.
+    Merge { pr: u64 },
+    /// [`Method::Squash`]: `head` is what it was made from.
+    Squash { pr: u64, head: String },
+}
+
+/// The [`Landing`] that `message` is of, if the queue made the commit.
+pub fn landing(message: &str) -> Option<Landing> {
+    match message.lines().next().and_then(queue_merge_pr) {
+        Some(pr) => Some(Landing::Merge { pr }),
+        None => squashed(message).map(|(pr, head)| Landing::Squash {
+            pr,
+            head: head.to_string(),
+        }),
+    }
 }
 
 /// The PR a commit of main was made from, by either [`Method`].

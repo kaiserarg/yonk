@@ -125,6 +125,7 @@ Options:
 - [`yonk queue resume`](#yonk-queue-resume): Let a paused queue land again. Start `yonk queue run` then: this doesn't
 - [`yonk queue status`](#yonk-queue-status): Show the queue, the next batch and recent events
 - [`yonk queue stats`](#yonk-queue-stats): Show what the queue did over a period: the PRs that landed and in how many batches, those sent back and why, retries, how long main was held as broken, and the time from queued to landed
+- [`yonk queue recheck`](#yonk-queue-recheck): Merge past landings of main again with this yonk and list those that come out differently. Changes no ref, worktree or index. Exit 1 if one differs
 - [`yonk queue wait`](#yonk-queue-wait): Wait until a PR has landed, or print why it was ejected. Exits 0 when it landed, 1 when it left the queue without landing, 2 on an error (such as a PR that was never queued) and 3 on `--timeout`
 - [`yonk queue run`](#yonk-queue-run): Build, test and land batches until the queue is empty. Exits 0 when done or when the queue is paused, 2 on an error, 3 when PRs are held because main fails its own tests and 4 when the tests could not run (see `--test-cmd`)
 - [`yonk sync`](#yonk-sync): Catch up with main: fetch, merge (or `--rebase`) with the yonk driver, re-run the semantic checks. Exits 1 on conflicts or breaks
@@ -1438,6 +1439,7 @@ Commands:
   resume   Let a paused queue land again. Start `yonk queue run` then: this doesn't
   status   Show the queue, the next batch and recent events
   stats    Show what the queue did over a period: the PRs that landed and in how many batches, those sent back and why, retries, how long main was held as broken, and the time from queued to landed
+  recheck  Merge past landings of main again with this yonk and list those that come out differently. Changes no ref, worktree or index. Exit 1 if one differs
   wait     Wait until a PR has landed, or print why it was ejected. Exits 0 when it landed, 1 when it left the queue without landing, 2 on an error (such as a PR that was never queued) and 3 on `--timeout`
   run      Build, test and land batches until the queue is empty. Exits 0 when done or when the queue is paused, 2 on an error, 3 when PRs are held because main fails its own tests and 4 when the tests could not run (see `--test-cmd`)
   help     Print this message or the help of the given subcommand(s)
@@ -1649,6 +1651,33 @@ Example:
 yonk queue stats --help
 ```
 
+## `yonk queue recheck`
+
+Merge past landings of main again with this yonk and list those that come out differently. Changes no ref, worktree or index. Exit 1 if one differs
+
+```text
+Usage: yonk queue recheck [OPTIONS]
+
+Options:
+      --dry-run                    Change nothing: preview what the command would write (read-only commands run as usual). See `yonk capabilities`
+      --since <DATE|COMMIT>        Only the landings after this commit, or since this date (YYYY-MM-DD, or such as `2 weeks ago`)
+      --only-version <TEXT>        Only the landings whose `Yonk-Version` line holds this text. Landings without the line are left out, and counted
+      --json                       One line of JSON
+  -C, --repo <REPO>                The repository (default: the current directory)
+      --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
+      --main <MAIN>                The branch PRs land on [default: main]
+      --output-mode <OUTPUT_MODE>  Output for a person or an agent. `auto` picks agent output when stdout is not a terminal and an agent harness is detected (CLAUDECODE, CODEX_*, CURSOR_AGENT, GEMINI_CLI, AIDER_*), or YONK_AGENT=1; YONK_AGENT=0 forces human output [default: auto] [possible values: auto, human, agent]
+      --budget <TOKENS>            Cap stdout at about this many tokens (1 token ~ 4 bytes), cut at a line; a final `... truncated, N more; next: --cursor <c>` line says how to get the rest
+      --cursor <CURSOR>            Resume output cut by `--budget`: pass the cursor its last line printed, with the same command and arguments
+  -h, --help                       Print help
+```
+
+Example:
+
+```bash
+yonk queue recheck --help
+```
+
 ## `yonk queue wait`
 
 Wait until a PR has landed, or print why it was ejected. Exits 0 when it landed, 1 when it left the queue without landing, 2 on an error (such as a PR that was never queued) and 3 on `--timeout`
@@ -1695,11 +1724,11 @@ Options:
       --stop-after <SECS>          Start no new batch once this many seconds have passed, such as when the key to push with lasts only an hour. The batch being tested goes on if the last full test fits in what is left: a fifth of SECS more, so 10 minutes after 3000. With no earlier test it goes on too. Else its tests are stopped, nobody is sent back and every PR keeps its place. The run says how many wait and exits 0. Ctrl-C then stops the test commands too [default: no limit]
       --parallel <N>               Test up to N batches at once, each built on the one before it, so that it lands with no rebuild if that one passes; if it fails, the later runs are thrown away. The test commands run side by side on this machine, each with `YONK_QUEUE_SLOT` (0 to N-1): give them their own ports, databases and build directories. Suggested: at most 4. `--once` and `--watch-only` test one batch at a time [default: 1]
       --adaptive-batch             Make batches, and with `--parallel` the number tested at once, smaller while pull requests often fail their tests: from the last 20 that landed or failed them. `--max-batch` and `--parallel` stay the ceilings
-  -C, --repo <REPO>                The repository (default: the current directory)
       --once                       Run one step only
+  -C, --repo <REPO>                The repository (default: the current directory)
       --method <METHOD>            How PRs land: `merge` keeps their commits under one merge commit each; `squash` puts one commit per PR on main, with its title, number and `Co-authored-by` lines. The tests run on those commits [default: merge] [possible values: merge, squash]
-      --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
       --ci-changes <CI_CHANGES>    What to do with a PR that changes files in `.github/workflows/` or `.github/actions/`, so that a workflow testing it would run in the PR's own version. `allow` lands it like any other and says so; `send-back` ejects it before any test, for a person to land by hand, also when the files can't be compared with main's [default: allow] [possible values: allow, send-back]
+      --remote <REMOTE>            Fetch and push the queue, main and PR heads through this remote (default: work on local refs only)
       --main <MAIN>                The branch PRs land on [default: main]
       --reviews <FILE>             What GitHub answered about the reviews of the queued PRs, one JSON object per line: the GitHub Action writes this file. A PR that a `review` rule of `.yonk/policy.json` matches then waits in its place until a person has approved its head, also when the file says nothing about it [default: such a PR is ejected]
       --verify-cmd <CMD>           Shell command that confirms the queued PRs, such as one that asks GitHub: whoever can push can write the queue, so an entry alone proves nothing. It runs when a batch is built, before any code of the PRs, and again right before the push, with `{"target":"main","entries":[{"pr":7,"head":"<commit>"}]}` on stdin. It answers with the entries to eject: `{"drop":[{"pr":7,"head":"<commit>","reason":"..."}]}`; an empty list confirms them all. Exit code 75 means that it could not find out: nothing lands, nobody is ejected, and the batch is tried again as for `--test-cmd`. Any other failure or answer stops the run with an error. `YONK_QUEUE_VERIFY_TOKEN` is passed on to this command only [default: the queue is trusted]

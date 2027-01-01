@@ -1222,6 +1222,33 @@
       "writes": null
     },
     {
+      "about": "Merge past landings of main again with this yonk and list those that come out differently. Changes no ref, worktree or index. Exit 1 if one differs",
+      "changes_files": false,
+      "dry_run": "no-op",
+      "dry_run_note": "read-only: runs as usual and changes nothing",
+      "exit_codes": {
+        "0": "success",
+        "1": "a landing merges differently now",
+        "2": "error (a `yonk/error` document with --json)"
+      },
+      "flags": [
+        "--since <DATE|COMMIT>",
+        "--only-version <TEXT>",
+        "--json",
+        "--repo <REPO>",
+        "--remote <REMOTE>",
+        "--main <MAIN>",
+        "--dry-run",
+        "--output-mode <OUTPUT_MODE>",
+        "--budget <TOKENS>",
+        "--cursor <CURSOR>"
+      ],
+      "json": true,
+      "name": "queue recheck",
+      "usage": "yonk queue recheck [OPTIONS]",
+      "writes": null
+    },
+    {
       "about": "Wait until a PR has landed, or print why it was ejected. Exits 0 when it landed, 1 when it left the queue without landing, 2 on an error (such as a PR that was never queued) and 3 on `--timeout`",
       "changes_files": false,
       "dry_run": "no-op",

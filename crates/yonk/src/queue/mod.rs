@@ -94,6 +94,7 @@ pub mod init;
 pub mod mine;
 mod outage;
 mod pause;
+mod recheck;
 pub mod send;
 pub use send::{Note, Told};
 pub mod stats;
@@ -242,6 +243,10 @@ pub enum QueueCmd {
     /// batches, those sent back and why, retries, how long main was held as
     /// broken, and the time from queued to landed.
     Stats(stats::StatsArgs),
+    /// Merge past landings of main again with this yonk and list those that
+    /// come out differently. Changes no ref, worktree or index. Exit 1 if one
+    /// differs.
+    Recheck(recheck::RecheckArgs),
     /// Wait until a PR has landed, or print why it was ejected. Exits 0 when it
     /// landed, 1 when it left the queue without landing, 2 on an error (such as
     /// a PR that was never queued) and 3 on `--timeout`.
@@ -593,6 +598,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        QueueCmd::Recheck(ref args) => recheck::run(&git, remote, main, args),
         QueueCmd::Stats(ref args) => stats::run(&git, remote, args, || {
             Ok(engine::Backend::tip(&mut backend(None, false)?)?)
         }),
