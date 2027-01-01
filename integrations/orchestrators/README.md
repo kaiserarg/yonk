@@ -13,6 +13,23 @@ on: a script to run when a worktree is created.
 | `yonk-worktree.ps1` | PowerShell twin for Windows |
 | `yonk-post-checkout.sh` | Git `post-checkout` hook that runs the script when a worktree is created (Claude Squad) |
 
+## Which merges use Yonk
+
+A git merge driver is a command the git program runs. A tool that merges some
+other way may read `.gitattributes` and still never run it, without saying so.
+This is how each tool brings a branch back, as of January 1, 2027. "Tried"
+means we set a driver that writes a file when it is called and looked for the
+file.
+
+| Tool | How a branch comes back | Does the driver run? | How we know |
+| --- | --- | --- | --- |
+| Conductor | A pull request, merged on GitHub ([review and merge](https://www.conductor.build/docs/guides/review-and-merge)) | No for the merge on GitHub. Git commands an agent runs in the workspace: not checked | Docs only. Not tried: closed-source Mac app |
+| OpenHands | Its git buttons are prompts to the agent ([source](https://github.com/OpenHands/OpenHands/blob/c9efdf1a65/src/utils/utils.ts#L435-L480)), which runs git in its sandbox; a pull request is merged on the git host | Yes for git commands in a sandbox where `yonk setup` ran; no for the merge on GitHub | Source only, not tried |
+| Claude Squad | No merge of its own: it commits and pushes with git and `gh` ([source](https://github.com/smtg-ai/claude-squad/blob/c8164c6117/session/git/worktree_git.go)) | Yes if you merge with git; no if you merge on GitHub | Source only, not tried |
+| GitButler | Its own rebase (`but pull`) and merge (`but merge`) through gitoxide ([source](https://github.com/gitbutlerapp/gitbutler/tree/b055964c8b/crates/but-api/src/land)), which runs merge drivers; or a pull request | Yes, if `.gitattributes` is committed or staged, or set up with `--global`: **not** from an uncommitted `.gitattributes`. No for the merge on GitHub | Tried `but pull` and `but merge`, built from `b055964`; not the desktop app |
+| Jujutsu | Its own merge code; it does not read `.gitattributes` ([source](https://github.com/jj-vcs/jj/blob/38f6f3d08b/docs/git-compatibility.md)) | **No.** Use `yonk setup --jj`, then `jj resolve --tool yonk` ([guide](../../docs/jj.md)) | Tried `jj new` (a merge) and `jj rebase`, jj 0.48.0 |
+| Vibe Kanban | Squash merge with `git merge --squash` when the base branch is checked out, else with libgit2; rebase with git ([source](https://github.com/BloopAI/vibe-kanban/blob/09576b3e65/crates/git/src/lib.rs#L575-L660)) | Yes with git; **no** with libgit2 | Source; tried the two kinds of merge with git and libgit2 1.9.8, not the app |
+
 ## What the script does
 
 ```bash
@@ -82,24 +99,6 @@ script runs in the new workspace's directory, which is what
 Confidence: the `conductor.json` `scripts.setup` key and the settings-page
 setup script are from Conductor's docs as we know them; check the current
 docs if the key is rejected.
-
-## Vibe Kanban
-
-Vibe Kanban runs each task attempt in its own git worktree. Each project has
-a **Setup Script** field in its project settings (next to the dev server and
-cleanup scripts); it runs in the attempt's worktree before the coding agent
-starts. Put this in it:
-
-```bash
-sh /absolute/path/to/yonk-worktree.sh
-```
-
-Use `sh scripts/yonk-worktree.sh` instead if you committed the script to the
-repository. On Windows, use
-`pwsh -File C:\path\to\yonk-worktree.ps1`.
-
-Confidence: the setup script is a field in the project settings UI; we know
-of no config file for it, so there is nothing to commit here.
 
 ## OpenHands
 
@@ -182,6 +181,32 @@ fires; the test `claude_squad_post_checkout_hook_sets_up_new_worktrees`
 replays that command). If Claude Squad adds a setup hook, run
 `yonk-worktree.sh` from it.
 
+## Vibe Kanban
+
+Vibe Kanban's company shut down on April 10, 2026
+([announcement](https://www.vibekanban.com/blog/shutdown)): its README says it
+is sunsetting, and the project goes on under community maintenance.
+
+Vibe Kanban runs each task attempt in its own git worktree. Each project has
+a **Setup Script** field in its project settings (next to the dev server and
+cleanup scripts); it runs in the attempt's worktree before the coding agent
+starts. Put this in it:
+
+```bash
+sh /absolute/path/to/yonk-worktree.sh
+```
+
+Use `sh scripts/yonk-worktree.sh` instead if you committed the script to the
+repository. On Windows, use
+`pwsh -File C:\path\to\yonk-worktree.ps1`.
+
+When the base branch isn't checked out anywhere, Vibe Kanban squash-merges
+with libgit2, which doesn't run the driver: keep the base branch checked out
+(see [the table](#which-merges-use-yonk)).
+
+Confidence: the setup script is a field in the project settings UI; we know
+of no config file for it, so there is nothing to commit here.
+
 ## Checking it worked
 
 In any worktree:
@@ -190,6 +215,10 @@ In any worktree:
 git config --get merge.yonk.driver        # yonk merge --marker-size %L %O %A %B %P --theirs-label=%Y
 git check-attr merge -- src/index.ts      # src/index.ts: merge: yonk
 ```
+
+Both only show that the driver is set up. To see that a merge used it, run
+`yonk stats` before and after: see
+[the guide](../../docs/EMBEDDING.md#check-that-a-merge-used-yonk).
 
 The test `crates/yonk/tests/orchestrator_kit.rs` runs the script twice in a
 temporary repository and checks that git config and `.gitattributes` each

@@ -476,7 +476,7 @@ Gemini CLI from their config files and installs everything for each in one comma
 | Grok Build | Pre-edit hook |
 | Gemini CLI | `GEMINI.md` snippet, radar pre-edit hook, MCP server, session-start brief (opt-in: `--orient-hook`) |
 | Any agent that reads `AGENTS.md` | Generic snippet |
-| Conductor, Vibe Kanban, OpenHands, Claude Squad | Worktree setup hook |
+| Conductor, OpenHands, Claude Squad, Vibe Kanban | Worktree setup hook |
 
 Details, and how to install each by hand:
 [`integrations/README.md`](integrations/README.md). There is also a

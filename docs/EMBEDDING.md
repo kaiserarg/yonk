@@ -1,7 +1,7 @@
 # Embedding Yonk in an agent harness
 
 This guide is for tools that run many coding agents in parallel (Orca,
-Conductor, Vibe Kanban, OpenHands and similar fleet managers). It covers the
+Conductor, OpenHands, Claude Squad and similar fleet managers). It covers the
 four things a harness usually wants:
 
 1. **Fewer false conflicts** when it merges agent branches: register Yonk as
@@ -24,12 +24,37 @@ cd /path/to/repo && yonk setup     # git config + .gitattributes block
 ```
 
 `yonk setup --global` registers it for every repository of the user instead.
-After that, every `git merge`, `git rebase`, `git cherry-pick` and
-`git worktree`-based flow uses Yonk for TypeScript/JavaScript, Python and Go
-files; other files merge line by line exactly as git would. Nothing else in
-the harness has to change.
+After that, the merges the **git program** makes (`git merge`, `git rebase`,
+`git cherry-pick`, also in a `git worktree`) use Yonk for the files `yonk setup`
+lists in `.gitattributes`. A merge driver is a git feature that not every merge
+runs. libgit2 (and so pygit2 and the other bindings built on it) reads
+`.gitattributes` but never runs `merge.yonk.driver`, Jujutsu has its own merge
+code (see [`docs/jj.md`](jj.md)), and the merge button on GitHub merges on
+GitHub's servers, which don't get your git config. GitButler, which merges with
+gitoxide, does run the driver, but not from an uncommitted `.gitattributes`, so
+commit it. A tool whose merges skip the driver can call
+`yonk merge BASE OURS THEIRS PATH -o OUT` itself ([section 3](#3-calling-the-merge-directly)),
+or merge in-process with the
+[Node](../crates/yonk-node/README.md) or [Rust](../crates/yonk-core/README.md)
+package, or the [Python bindings](../crates/yonk-py/README.md). Which
+orchestrators do what:
+[the table](../integrations/orchestrators/README.md#which-merges-use-yonk).
 
-For Jujutsu, see [`docs/jj.md`](jj.md).
+### Check that a merge used Yonk
+
+A repository can have `merge.yonk.driver` set and still merge without Yonk, with
+no message. `yonk stats` counts the merges the driver ran, so look before and
+after a merge in which both sides changed a file Yonk handles (git takes a file
+only one side changed as it is, without calling any driver):
+
+```bash
+yonk stats          # merges:             0
+git merge agent-7   # or your tool's merge
+yonk stats          # merges:             1
+```
+
+If the count did not grow, Yonk was not used. `yonk stats --json` has the same
+number in `merges`. Nothing is counted while `YONK_STATS=0` is set.
 
 ### Per-agent worktrees
 

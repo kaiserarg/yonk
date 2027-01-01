@@ -14,7 +14,7 @@ repository.
 | `opencode/` | OpenCode | Instructions file and `opencode.json` |
 | [`grok-build/`](grok-build/README.md) | Grok Build | Pre-edit hook (`hooks/`), provisional |
 | `agents-md/` | Any agent that reads `AGENTS.md` | Generic snippet |
-| [`orchestrators/`](orchestrators/README.md) | Conductor, Vibe Kanban, OpenHands, Claude Squad | Worktree setup hook (`yonk-worktree.sh`, `.ps1`) |
+| [`orchestrators/`](orchestrators/README.md) | Conductor, OpenHands, Claude Squad, Vibe Kanban | Worktree setup hook (`yonk-worktree.sh`, `.ps1`) |
 
 To start each session with a brief of the checkout, see
 [Session-start hook: `yonk orient`](#session-start-hook-yonk-orient).
@@ -315,11 +315,12 @@ itself.
 
 ## Agent orchestrators
 
-Running several agents in parallel through Conductor, Vibe Kanban, OpenHands
-or Claude Squad? Each agent gets its own worktree, and the merge driver has to
+Running several agents in parallel through Conductor, OpenHands, Claude Squad
+or Vibe Kanban? Each agent gets its own worktree, and the merge driver has to
 be on in every one of them. [`orchestrators/README.md`](orchestrators/README.md)
 has a script to run when a worktree is created (`yonk-worktree.sh`, with a
-PowerShell twin) and the setup hook config for each of those tools.
+PowerShell twin), the setup hook config for each of those tools, and which of
+their merges run the driver at all.
 
 ## Pre-edit hook: `yonk radar` before every edit
 

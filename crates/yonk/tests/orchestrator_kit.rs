@@ -352,10 +352,24 @@ fn orchestrator_readme_covers_four_tools() {
         .filter_map(|l| l.strip_prefix("## "))
         .map(str::trim)
         .collect();
-    for tool in ["Conductor", "Vibe Kanban", "OpenHands", "Claude Squad"] {
+    // Vibe Kanban, whose company shut down, comes after the others.
+    let tools = ["Conductor", "OpenHands", "Claude Squad", "Vibe Kanban"];
+    let sections: Vec<&str> = headings
+        .iter()
+        .copied()
+        .filter(|h| tools.contains(h))
+        .collect();
+    assert_eq!(sections, tools, "README tool sections in {headings:?}");
+    // The table says for each tool whether its merges run the driver.
+    let table = readme
+        .split("\n## Which merges use Yonk\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .expect("README has a `## Which merges use Yonk` table");
+    for tool in tools.into_iter().chain(["GitButler", "Jujutsu"]) {
         assert!(
-            headings.contains(&tool),
-            "README needs a `## {tool}` section; found {headings:?}"
+            table.contains(&format!("\n| {tool} |")),
+            "no row for {tool}"
         );
     }
     // The scripts the README names exist.

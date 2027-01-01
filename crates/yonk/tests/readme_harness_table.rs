@@ -31,7 +31,7 @@ const NOT_INSTALLED: [(&str, &str, &str, &str); 2] = [
         "not one harness `yonk init` could detect: the reader appends the snippet by hand",
     ),
     (
-        "Conductor, Vibe Kanban, OpenHands, Claude Squad",
+        "Conductor, OpenHands, Claude Squad, Vibe Kanban",
         "Worktree setup hook",
         "integrations/orchestrators/yonk-worktree.sh",
         "these create worktrees and run other agents; their hook goes in each tool's own setup",
@@ -409,7 +409,7 @@ fn a_wrong_table_fails_and_names_the_row() {
 | Grok Build | Pre-edit hook |
 | Gemini CLI | `GEMINI.md` snippet, radar pre-edit hook, MCP server, session-start brief (opt-in: `--orient-hook`) |
 | Any agent that reads `AGENTS.md` | Generic snippet |
-| Conductor, Vibe Kanban, OpenHands, Claude Squad | Worktree setup hook |
+| Conductor, OpenHands, Claude Squad, Vibe Kanban | Worktree setup hook |
 
 ## Next
 ";
