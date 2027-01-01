@@ -12,8 +12,12 @@
 //!
 //! A definition that one side renamed or edited has a new line too, but it is
 //! no addition: it stands where the other side has the old one, which may
-//! have moved.
+//! have moved. It is kept code as well. With `K = f()` renamed to `J = f()` by
+//! the side that also adds code below it, the units say that `J` is new and
+//! `K` is deleted, and what the other side adds above `K` has nothing else to
+//! stand before.
 
+use super::{replace_word, short_name};
 use crate::matching::{EntityChange, Sources};
 use crate::parse::Parsed;
 use crate::{Entity, EntityKind};
@@ -58,45 +62,121 @@ fn telling(line: &str) -> bool {
             .any(|word| !word.is_empty() && !COMMON.contains(&word))
 }
 
-/// Where the code of every definition (or constant, or statement with a unit
-/// of its own) that all three versions hold is on ours and theirs, in order:
-/// from the start of its first line, without the loose code in its unit. A new
-/// line there is an edit or a rename.
-fn paired(
-    src: Sources,
-    changes: &[EntityChange],
-    units: [&[Entity]; 3],
-    cores: &[Vec<Range<usize>>; 3],
-) -> [Vec<Range<usize>>; 2] {
-    type Index = fn(&EntityChange) -> Option<usize>;
-    let sides: [(usize, &str, Index); 2] = [
-        (1, src.ours, |c| c.ours.index),
-        (2, src.theirs, |c| c.theirs.index),
-    ];
-    sides.map(|(v, text, index)| {
-        let code = |i: usize| {
-            let unit = units[v].get(i)?;
-            let first = cores[v].partition_point(|r| r.start < unit.span.start);
-            let core = cores[v].get(first)?;
-            let own = unit.kind != EntityKind::Interstitial && core.start < unit.span.end;
-            let start = text.get(..core.start)?.rfind('\n').map_or(0, |n| n + 1);
-            own.then(|| start..core.end.min(unit.span.end))
+/// The units of the three versions and how they pair up.
+struct Units<'a> {
+    texts: [&'a str; 3],
+    changes: &'a [EntityChange],
+    units: [&'a [Entity]; 3],
+    cores: &'a [Vec<Range<usize>>; 3],
+}
+
+impl<'a> Units<'a> {
+    /// The unit that `c` has in version `v`.
+    fn index(c: &EntityChange, v: usize) -> Option<usize> {
+        [c.base, c.ours.index, c.theirs.index][v]
+    }
+
+    /// Where the code of a definition (or constant, or statement with a unit
+    /// of its own) is: from the start of its first line, without the loose
+    /// code in its unit.
+    fn code(&self, v: usize, i: usize) -> Option<Range<usize>> {
+        let unit = self.units[v].get(i)?;
+        let first = self.cores[v].partition_point(|r| r.start < unit.span.start);
+        let core = self.cores[v].get(first)?;
+        let own = unit.kind != EntityKind::Interstitial && core.start < unit.span.end;
+        let before = self.texts[v].get(..core.start)?;
+        let start = before.rfind('\n').map_or(0, |n| n + 1);
+        own.then(|| start..core.end.min(unit.span.end))
+    }
+
+    /// The code of every definition that all three versions hold on ours and
+    /// theirs, in order. A new line there is an edit or a rename.
+    fn paired(&self) -> [Vec<Range<usize>>; 2] {
+        [1, 2].map(|v| {
+            let all = |c: &&EntityChange| (0..3).all(|v| Self::index(c, v).is_some());
+            let mut codes: Vec<_> = self
+                .changes
+                .iter()
+                .filter(all)
+                .filter_map(|c| self.code(v, Self::index(c, v)?))
+                .collect();
+            codes.sort_unstable_by_key(|r| r.start);
+            codes
+        })
+    }
+
+    /// The line of a definition that has its name.
+    fn head(&self, v: usize, i: usize) -> Option<&'a str> {
+        let name = short_name(&self.units[v].get(i)?.name);
+        let mut lines = self.texts[v].get(self.code(v, i)?)?.lines();
+        lines
+            .find(|l| replace_word(l, name) != **l)
+            .map(str::trim_end)
+    }
+
+    /// The definitions of base that `side` renamed and didn't edit otherwise,
+    /// where the matcher didn't pair the two, each with its unit on `side`. Of
+    /// definitions that differ only in their names, no telling which became
+    /// which: left out.
+    fn renamed(&self, side: usize) -> HashMap<usize, usize> {
+        let only_in = |v: usize, other: usize| {
+            let mut found: HashMap<(EntityKind, String), Option<usize>> = HashMap::new();
+            for c in self.changes {
+                let (Some(i), None) = (Self::index(c, v), Self::index(c, other)) else {
+                    continue;
+                };
+                let Some(code) = self.code(v, i).and_then(|r| self.texts[v].get(r)) else {
+                    continue;
+                };
+                let unit = &self.units[v][i];
+                if unit.kind == EntityKind::Import {
+                    continue;
+                }
+                found
+                    .entry((
+                        unit.kind,
+                        replace_word(code.trim_end(), short_name(&unit.name)),
+                    ))
+                    .and_modify(|twice| *twice = None)
+                    .or_insert(Some(i));
+            }
+            found
         };
-        let mut codes: Vec<_> = changes
-            .iter()
-            .filter(|c| c.base.is_some() && c.ours.index.is_some() && c.theirs.index.is_some())
-            .filter_map(|c| code(index(c)?))
-            .collect();
-        codes.sort_unstable_by_key(|r| r.start);
-        codes
-    })
+        let old = only_in(0, side);
+        if old.is_empty() {
+            return HashMap::new();
+        }
+        let new = only_in(side, 0);
+        old.iter()
+            .filter_map(|(code, old)| Some(((*old)?, (*new.get(code)?)?)))
+            .collect()
+    }
+
+    /// The lines with the names of the definitions whose line a side changed,
+    /// in base, ours, theirs and, as they have to be, the merge.
+    fn changed_heads(&self) -> Vec<[&'a str; 4]> {
+        let renamed = [1, 2].map(|side| self.renamed(side));
+        let heads = self.changes.iter().filter_map(|c| {
+            let i = c.base?;
+            let on = |v: usize| {
+                let paired = Self::index(c, v);
+                self.head(v, paired.or_else(|| renamed[v - 1].get(&i).copied())?)
+            };
+            let (base, ours, theirs) = (self.head(0, i)?, on(1)?, on(2)?);
+            let merged = if ours == base { theirs } else { ours };
+            let one = theirs == base || theirs == merged;
+            (one && merged != base).then_some([base, ours, theirs, merged])
+        });
+        heads.collect()
+    }
 }
 
 /// Whether a top-level line that one side added stands in `merged` between
 /// other kept lines than on that side. A kept line is one that all four texts
-/// hold once and that neither side moved past another such line. Import lines
-/// are left out, as imports merge as a set, and so are the changed lines of
-/// definitions that all three versions hold (see [`paired`]). `cores` are the
+/// hold once, or the line of a definition that a side renamed or edited, and
+/// that neither side moved past another such line. Import lines are left out,
+/// as imports merge as a set, and the changed lines of definitions that all
+/// three versions hold are no additions (see [`Units::paired`]). `cores` are the
 /// spans of the code in `units`, without what is folded into them.
 pub(super) fn changed_places(
     src: Sources,
@@ -133,7 +213,13 @@ pub(super) fn changed_places(
             };
         }
     }
-    let paired = paired(src, changes, units, cores);
+    let units = Units {
+        texts: [src.base, src.ours, src.theirs],
+        changes,
+        units,
+        cores,
+    };
+    let paired = units.paired();
     let added = |p: &Places, side: usize| {
         let new = p[0] == Place::Nowhere && p[3 - side] == Place::Nowhere;
         new && p[side].line().is_some_and(|at| {
@@ -152,10 +238,22 @@ pub(super) fn changed_places(
             Some([b?, o?, t?, m?])
         })
         .collect();
-    kept.sort_unstable();
-    for side in [1, 2] {
-        drop_moved(&mut kept, side);
+    // A changed line counts when no side moved it past any other line. It must
+    // not take an unchanged one out of the count, so those are asked alone too.
+    let mut all = kept.clone();
+    all.extend(units.changed_heads().into_iter().filter_map(|heads| {
+        let at = |v: usize| lines.get(heads[v])?[v].line();
+        Some([at(0)?, at(1)?, at(2)?, at(3)?])
+    }));
+    for kept in [&mut kept, &mut all] {
+        kept.sort_unstable();
+        for side in [1, 2] {
+            drop_moved(kept, side);
+        }
     }
+    kept.extend(all);
+    kept.sort_unstable();
+    kept.dedup();
     // The kept lines' places in each text, in order: how many are before a
     // line is then a binary search away.
     let order = [1, 2, 3].map(|v| {

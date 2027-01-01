@@ -22,6 +22,11 @@ fn file(path: &str, blocks: &str) -> String {
             ("fn", false) => format!("function f{n}() {{\n  q{n}();\n}}"),
             ("const", false) => format!("const k{n} = {n};"),
             ("call", false) => format!("call{n}();"),
+            // A constant under its first and its second name.
+            ("old", false) => format!("const old{n} = make{n}();"),
+            ("new", false) => format!("const new{n} = make{n}();"),
+            ("old", true) => format!("OLD{n} = make{n}()"),
+            ("new", true) => format!("NEW{n} = make{n}()"),
             ("if", true) => format!("if x{n}:\n    y{n}()\nelse:\n    z{n}()"),
             ("fn", true) => format!("def f{n}():\n    q{n}()"),
             ("const", true) => format!("K{n} = {n}"),
@@ -37,14 +42,16 @@ fn file(path: &str, blocks: &str) -> String {
     blocks.join("\n\n") + "\n"
 }
 
-/// Whether `text` has the blocks of `side` that it holds in `side`'s order.
+/// Whether `text` has the blocks of `side` that it holds in `side`'s order. A
+/// constant counts under either of its names: the other side may have renamed it.
 fn in_order(path: &str, text: &str, side: &str) -> bool {
-    let heads = side.split(' ').map(|b| {
-        let block = file(path, b);
-        block.lines().next().unwrap_or_default().to_owned()
-    });
-    let places: Vec<_> = heads
-        .filter_map(|head| text.lines().position(|l| l == head))
+    let place = |block: &str| {
+        let block = file(path, block);
+        text.lines().position(|l| Some(l) == block.lines().next())
+    };
+    let places: Vec<_> = side
+        .split(' ')
+        .filter_map(|b| place(b).or_else(|| place(&b.replace("old", "new"))))
         .collect();
     places.windows(2).all(|w| w[0] <= w[1])
 }
@@ -131,6 +138,11 @@ fn a_merge_out_of_order_is_never_clean() {
             "call1 fn201",
         ],
         ["fn1 if2", "fn1 class101 if2 class102", "fn1 if2 class201"],
+        // Both rename the constant.
+        ["old1", "new1 call2", "call3 new1"],
+        // Found by random merges.
+        ["old1", "new1 if100", "call200 new1 fn201"],
+        ["if1 old2", "if1 const100 old2", "fn200 if1 new2 call201"],
     ] {
         for path in ["a.ts", "a.py"] {
             never_out_of_order(path, blocks);
@@ -164,6 +176,29 @@ fn code_that_a_side_moved_is_no_measure() {
         .map(|v| file(path, v));
         assert_eq!(merge(path, [&b, &o, &t]), Some(want), "{path}");
     }
+}
+
+#[test]
+fn an_addition_stays_on_its_side_of_a_constant_the_other_side_renames() {
+    // The ticket.
+    clean(["old1", "new1 call2", "call3 old1"], "call3 new1 call2");
+    clean(["old1", "call2 new1", "old1 call3"], "call2 new1 call3");
+    clean(
+        ["fn1 old1", "fn1 new1 call2", "fn1 call3 old1"],
+        "fn1 call3 new1 call2",
+    );
+}
+
+#[test]
+fn a_renamed_constant_beside_additions_on_one_side_of_it_is_clean() {
+    clean(
+        [
+            "old1 call2 call3",
+            "new1 call2 call3 call4",
+            "old1 call5 call2 call3",
+        ],
+        "new1 call5 call2 call3 call4",
+    );
 }
 
 #[test]
@@ -298,4 +333,39 @@ fn an_addition_beside_a_renamed_definition_is_still_checked() {
             }
         }
     }
+}
+
+#[test]
+fn an_addition_above_a_renamed_function_is_never_below_it() {
+    for [base, x, y] in [
+        ["f3", "f3=g3 if101", "f201 f3 f200"],
+        ["f3", "f3=g3 if101", "call201 f3 f200"],
+        [
+            "const1 if2 f3",
+            "const1 call100 if2 f3=g3 if101",
+            "const1 if2 f201 f3 f200",
+        ],
+    ] {
+        for path in ["a.ts", "a.py"] {
+            let [b, x, y] = [base, x, y].map(|v| functions(path, v));
+            for sides in [[&b, &x, &y], [&b, &y, &x]] {
+                if let Some(text) = merge(path, sides.map(|v| v.as_str())) {
+                    let at = |head: &str| text.lines().position(|l| l.contains(head));
+                    let above = at("f201(").or_else(|| at("call201(")).expect("added");
+                    let renamed = at("g3(").expect("renamed");
+                    assert!(above < renamed, "{path}: {sides:?}\n{text}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_renamed_constant_that_moved_past_moved_code_is_no_measure() {
+    becomes([
+        "if1 call2 old3",
+        "call100 call2 new3 if1",
+        "if1 call2 const200 old3",
+        "call100 call2 new3 if1 const200",
+    ]);
 }
