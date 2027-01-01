@@ -8,6 +8,12 @@
 //! reading, an insertion the other side made at the same place looks apart,
 //! and the line merge takes both in an order nobody chose. [`clashes`] slides
 //! both sides' insertions back before comparing where they are.
+//!
+//! A paragraph that slides only over the blank line beside it stays where it
+//! is: the other side's line at the end of the paragraph above is as far from
+//! it as from code inserted without a blank line of its own, which no reading
+//! moves. That holds only for statements whose order can't matter as far as
+//! the text shows ([`independent`]).
 
 use super::code_line;
 use crate::line;
@@ -46,15 +52,20 @@ pub(super) fn clashes(
     let theirs = Insertions::new(&b, &t, opts);
     ours.found.iter().any(|x| {
         theirs.found.iter().any(|y| {
-            x.readings.iter().any(|&(at, i)| {
+            x.readings.iter().any(|&(at, i, slid)| {
                 y.readings
                     .iter()
-                    .filter(|&&(other, _)| other == at)
-                    .any(|&(_, j)| {
+                    .filter(|&&(there, ..)| there == at)
+                    .any(|&(_, j, other)| {
                         let new = ours.lines.get(i..i + x.len).unwrap_or_default();
                         let rival = theirs.lines.get(j..j + y.len).unwrap_or_default();
                         // `whole` parses, so it comes last.
-                        new != rival && whole(lang, new) && whole(lang, rival)
+                        new != rival
+                            && !(slid != other
+                                && ![slid, other].contains(&Slid::OverCode)
+                                && independent(lang, new, rival))
+                            && whole(lang, new)
+                            && whole(lang, rival)
                     })
             })
         })
@@ -70,12 +81,20 @@ fn closed(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// How a reading of an insertion differs from the diff's.
+#[derive(Clone, Copy, PartialEq)]
+enum Slid {
+    No,
+    OverBlank,
+    OverCode,
+}
+
 /// One pure insertion of `len` lines.
 struct Insertion {
     len: usize,
-    /// Every way to read it: the base line it goes before, and its first
-    /// line in the side.
-    readings: Vec<(usize, usize)>,
+    /// Every way to read it: the base line it goes before, its first line in
+    /// the side, and how it got there from where the diff has it.
+    readings: Vec<(usize, usize, Slid)>,
 }
 
 /// A side's lines and its pure insertions.
@@ -103,21 +122,28 @@ impl<'a> Insertions<'a> {
                 .map_or(0, |(_, prev)| prev.end);
             let ceiling = hunks.get(n + 1).map_or(lines.len(), |(_, next)| next.start);
             let len = new.len();
-            let mut readings = vec![(at.start, new.start)];
+            let over = |passed: std::ops::Range<usize>| {
+                let passed = lines.get(passed).unwrap_or_default();
+                match passed.iter().all(|l| l.trim().is_empty()) {
+                    true => Slid::OverBlank,
+                    false => Slid::OverCode,
+                }
+            };
+            let mut readings = vec![(at.start, new.start, Slid::No)];
             readings.extend(
                 (1..len)
                     .map_while(|k| {
                         let start = new.start.checked_sub(k).filter(|s| *s >= floor)?;
-                        Some((at.start.checked_sub(k)?, start))
+                        Some((at.start.checked_sub(k)?, start, over(start..new.start)))
                     })
-                    .take_while(|&(_, start)| same(start, start + len)),
+                    .take_while(|&(_, start, _)| same(start, start + len)),
             );
             readings.extend(
                 (1..len)
                     .take_while(|k| {
                         new.end + k <= ceiling && same(new.start + k - 1, new.end + k - 1)
                     })
-                    .map(|k| (at.start + k, new.start + k)),
+                    .map(|k| (at.start + k, new.start + k, over(new.end..new.end + k))),
             );
             found.push(Insertion { len, readings });
         }
@@ -153,6 +179,75 @@ fn code_lines<'a>(lang: Language, lines: &[&'a str]) -> Vec<&'a str> {
             !rest.starts_with("//") && code_line(rest).is_some()
         })
         .collect()
+}
+
+/// Whether the statements `a` and `b` mean the same in either order, as far as
+/// their words tell: neither may leave the function or delete something, and
+/// neither sets a name that the other one mentions. A name counts as set when
+/// it stands before the last `=` of its statements, beside a `++` or behind a
+/// Go `&`, and every name does in statements that may set one without a `=`.
+fn independent(lang: Language, a: &[&str], b: &[&str]) -> bool {
+    const LEAVES: [&str; 15] = [
+        "return",
+        "break",
+        "continue",
+        "goto",
+        "fallthrough",
+        "throw",
+        "raise",
+        "yield",
+        "panic",
+        "exit",
+        "Exit",
+        "Fatal",
+        "Fatalf",
+        "del",
+        "delete",
+    ];
+    const BINDS: [&str; 10] = [
+        "for", "as", "import", "def", "class", "function", "match", "global", "nonlocal", "except",
+    ];
+    fn words(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            .filter(|w| !w.is_empty())
+    }
+    // Everything up to the last assignment: `=`, `:=`, `+=`, `++` or `--`, but
+    // no comparison or arrow.
+    fn set(text: &str) -> &str {
+        if words(text).any(|w| BINDS.contains(&w)) {
+            return text;
+        }
+        let bytes = text.as_bytes();
+        let near = |i: usize| bytes.get(i).copied().unwrap_or(b' ');
+        let last = (0..bytes.len()).rev().find(|&i| match bytes[i] {
+            b'=' => {
+                let before = near(i.wrapping_sub(1));
+                let shift = matches!(before, b'<' | b'>') && near(i.wrapping_sub(2)) == before;
+                (shift || !b"=!<>".contains(&before)) && !b"=>".contains(&near(i + 1))
+            }
+            c @ (b'+' | b'-') => near(i + 1) == c,
+            _ => false,
+        });
+        // `++` may stand before its name: take the whole line.
+        let end = last.map_or(0, |i| {
+            text[i..].find('\n').map_or(text.len(), |n| match bytes[i] {
+                b'=' => i,
+                _ => i + n,
+            })
+        });
+        &text[..end]
+    }
+    let [a, b] = [a, b].map(|lines| code_lines(lang, lines).concat());
+    let leaves = |text: &str| words(text).any(|w| LEAVES.contains(&w));
+    let sets_for = |x: &str, y: &str| {
+        let seen: std::collections::HashSet<&str> = words(y).collect();
+        let held = x.split('&').skip(1).flat_map(|rest| {
+            let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'));
+            words(&rest[..end.unwrap_or(rest.len())])
+        });
+        words(set(x)).chain(held).any(|w| seen.contains(w))
+    };
+    !leaves(&a) && !leaves(&b) && !sets_for(&a, &b) && !sets_for(&b, &a)
 }
 
 /// Whether `lines` are one or more complete statements: they hold code, and
@@ -326,6 +421,64 @@ mod tests {
                     assert_eq!(got, MergeOutcome::Clean(want.clone()), "{ext}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_paragraph_under_the_other_sides_new_line_merges_clean() {
+        for (ext, end) in [("ts", ";"), ("js", ";"), ("py", ""), ("go", "")] {
+            let [first, last] = ["a", "z"].map(|n| format!("reg(\"{n}\"){end}\n"));
+            let line = format!("reg(\"b\", x0){end}\n");
+            let note = if ext == "py" { "#" } else { "//" };
+            let more = format!("{note} more\nreg(\"c\", x2){end}\n");
+            let texts = |line: &str, more: &str| {
+                [
+                    format!("{first}\n{last}"),
+                    format!("{first}\n{more}\n{last}"),
+                    format!("{first}{line}\n{last}"),
+                ]
+                .map(|b| func(ext, &b))
+            };
+            let [b, o, t] = texts(&line, &more);
+            let want = func(ext, &format!("{first}{line}\n{more}\n{last}"));
+            for (o, t) in [(&o, &t), (&t, &o)] {
+                let got = merge(ext, [&b, o, t]);
+                assert_eq!(got, MergeOutcome::Clean(want.clone()), "{ext}");
+            }
+            // One side sets what the other reads, or leaves the function.
+            assert_conflicts(ext, &texts(assign(ext), &more.replace("x2", "x0")));
+            assert_conflicts(ext, &texts(&line, &format!("x0 = reg(x2){end}\n")));
+            assert_conflicts(ext, &texts(&format!("return{end}\n"), &more));
+        }
+    }
+
+    #[test]
+    fn independent_statements_share_no_name_that_one_sets() {
+        let go = Language::Go;
+        let (js, py) = (Language::JavaScript, Language::Python);
+        for (lang, a, b, want) in [
+            (go, "f(a, x)\n", "f(b, x)\n", true),
+            (go, "x := 1\n", "f(y)\n", true),
+            (go, "x := 1\n", "f(x)\n", false),
+            (go, "x += 1\n", "f(x)\n", false),
+            (go, "x <<= 1\n", "f(x)\n", false),
+            (go, "x++\n", "f(x)\n", false),
+            (js, "++x;\n", "f(x);\n", false),
+            (go, "if x == 1 {\n\tf()\n}\n", "g(x)\n", true),
+            (go, "if x <= 1 {\n\tf()\n}\n", "g(x)\n", true),
+            (js, "g(() => x);\n", "f(x);\n", true),
+            (go, "read(&c.x)\n", "f(c)\n", false),
+            (go, "if p && x {\n\tf()\n}\n", "g(x)\n", true),
+            (js, "const {\n  x,\n  y,\n} = g();\n", "f(x);\n", false),
+            (py, "for x in y:\n    f()\n", "g(x)\n", false),
+            (py, "import x\n", "x.g()\n", false),
+            (js, "function x() {}\n", "x();\n", false),
+            (go, "panic(1)\n", "f()\n", false),
+            (js, "delete a.b;\n", "f(c);\n", false),
+        ] {
+            let [a, b] = [a, b].map(|t| t.split_inclusive('\n').collect::<Vec<_>>());
+            assert_eq!(independent(lang, &a, &b), want, "{a:?} {b:?}");
+            assert_eq!(independent(lang, &b, &a), want, "{b:?} {a:?}");
         }
     }
 

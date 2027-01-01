@@ -2525,11 +2525,11 @@ fn caught_reading(
                 // side added holds the body under the same header with a new
                 // name: a rename, which the matcher may not pair when the
                 // statements folded into the unit changed too.
-                let mut renamed_copy = false;
-                for (e, t) in changes
+                let mut copies = Vec::new();
+                for (a, (e, t)) in changes
                     .iter()
                     .filter(|a| a.base.is_none() || std::ptr::eq(*a, c))
-                    .filter_map(|a| text_of(other, (other.3)(a)?))
+                    .filter_map(|a| Some((a, text_of(other, (other.3)(a)?)?)))
                 {
                     let to = short_name(&e.name);
                     // Whole words only: `def` holds an `f`.
@@ -2543,14 +2543,39 @@ fn caught_reading(
                         if t.contains(body) {
                             return false;
                         }
-                        renamed_copy = true;
+                        copies.push((a, e));
                     }
                 }
                 // Or the other side moved the code elsewhere (into a method,
                 // say) and git's merge took this side's edit along (see
                 // `moved`). A renamed, edited copy is not a move: whether it
-                // is a rename is the matcher's call (its rename threshold).
-                renamed_copy
+                // is a rename is the matcher's call (its rename threshold),
+                // unless the edit is plainly in it (see `renamed_edit`).
+                if let [(a, e)] = copies[..] {
+                    let (Some(copy), Some(edited)) = (core_of(other, e), kept_code) else {
+                        return true;
+                    };
+                    let d = renamed_edit::Renamed {
+                        kind: unit.kind,
+                        base: core,
+                        copy,
+                        edited,
+                        names: [name, short_name(&e.name)],
+                    };
+                    let others = changes.iter().filter(|x| !std::ptr::eq(*x, c));
+                    let others = others.filter_map(|x| Some(text_of(base, x.base?)?.1));
+                    let units: Vec<(&str, &str)> = changes
+                        .iter()
+                        .filter(|x| !std::ptr::eq(*x, a))
+                        .filter_map(|x| {
+                            let now = text_of(other, (other.3)(x)?)?.1;
+                            let was = x.base.and_then(|b| text_of(base, b)).map_or("", |u| u.1);
+                            (was != now).then_some((was, now))
+                        })
+                        .collect();
+                    return !renamed_edit::landed(lang, &d, others, &units, opts, merged);
+                }
+                !copies.is_empty()
                     || !moved::moved_edit(core, "", kept_core, src.base, other.1, keeper.1, merged)
             })
     })
@@ -7027,6 +7052,7 @@ mod realigned_literal; // bead yonk-cw5k9.2
 mod reflowed; // bead yonk-cw5k9.2
 mod reindent;
 mod renamed_beside; // bead yonk-cw5k9.43
+mod renamed_edit;
 mod renamed_member;
 mod renamed_override;
 mod renamed_statement;

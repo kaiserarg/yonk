@@ -187,6 +187,10 @@ fn copied(touched: &[&str], core: &str, mover_core: &str, base: &str, mover: &st
 /// the new helper, and a new unit that has at least two of its lines is what is
 /// left of it.
 ///
+/// When only comments moved, the other lines of that unit were written anew, and
+/// one of them is a copy only beside a line it stood beside in the definition:
+/// a helper often repeats a call every function makes.
+///
 /// Gains count for each unit alone: the mover may cut the same line elsewhere.
 pub(super) fn copy_left_alone(
     core: &str,
@@ -205,11 +209,12 @@ pub(super) fn copy_left_alone(
     if !renamed && had.iter().all(|(l, n)| held(l) >= *n) {
         return false;
     }
-    let mut touched = touched_lines(core, other_core, alg);
+    let mut touched = touched_lines(core, mover_core, other_core, alg);
     touched.retain(|l| kept.contains_key(l));
     if touched.is_empty() {
         return false;
     }
+    let beside = std::cell::OnceCell::new();
     let mut gained: HashMap<&str, usize> = HashMap::new();
     for (was, now) in units {
         let before = counts(was);
@@ -219,6 +224,14 @@ pub(super) fn copy_left_alone(
             *n > 0 && had.contains_key(l)
         });
         let moved = gains.keys().any(|l| held(l) < had[l]);
+        if moved && gains.keys().all(|l| is_comment(l) || held(l) >= had[l]) {
+            let beside = beside.get_or_init(|| pairs(core));
+            let now = pairs(now);
+            gains.retain(|l, _| {
+                let mut both = now.keys().filter(|p| beside.contains_key(*p));
+                both.any(|(a, b)| a == l || b == l)
+            });
+        }
         if moved || (renamed && was.is_empty() && gains.len() >= 2) {
             for (l, n) in gains {
                 *gained.entry(l).or_insert(0) += n;
@@ -231,23 +244,38 @@ pub(super) fn copy_left_alone(
     })
 }
 
+/// Whether the code line `l` is only a comment: `//`, or `#` and a space.
+fn is_comment(l: &str) -> bool {
+    l.starts_with("//") || l.starts_with("# ")
+}
+
 /// The code lines of `core` that the edit to `other_core` replaces or deletes,
 /// and those on either side of code it inserts. Lines that only stand between
-/// two edits are not touched. The raw lines are compared: in Python a new
-/// indentation is an edit.
+/// two edits are not touched, nor are those of an edit that `mover_core` has
+/// too, at the same place: the mover made it itself, whatever it copied. The raw
+/// lines are compared: in Python a new indentation is an edit.
 fn touched_lines<'a>(
     core: &'a str,
+    mover_core: &str,
     other_core: &str,
     alg: line::DiffAlgorithm,
 ) -> HashSet<&'a str> {
     let old: Vec<&str> = core.split_inclusive('\n').collect();
     let new: Vec<&str> = other_core.split_inclusive('\n').collect();
     let blank = |lines: &[&str]| lines.iter().all(|l| l.trim().is_empty());
+    let mover: Vec<&str> = mover_core.split_inclusive('\n').collect();
+    let movers = line::diff_ranges(core, mover_core, alg);
     let mut touched = HashSet::new();
     for (was, now) in line::diff_ranges(core, other_core, alg) {
         let (Some(cut), Some(put)) = (old.get(was.clone()), new.get(now)) else {
             continue;
         };
+        if movers
+            .iter()
+            .any(|(at, to)| *at == was && mover.get(to.clone()) == Some(put))
+        {
+            continue;
+        }
         let mut code = cut.iter().filter_map(|l| super::code_line(l)).peekable();
         if code.peek().is_some() {
             touched.extend(code);
@@ -4351,6 +4379,43 @@ func Lint(x int) {
             for alg in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
                 let got = copy_left_alone(&f(core), &f(kept), &f(edited), false, &units, alg);
                 assert_eq!(got, *want, "{name}, {alg:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn copy_left_ignores_an_edit_both_sides_made() {
+        let core = "f {\n\ta()\n\tb()\n\tc()\n\te()\n\tb()\n\td()\n}\n";
+        // Both moved the first `b` and the `c`; the other also edits `d`.
+        let mover = "f {\n\ta()\n\th()\n\te()\n\tb()\n\td()\n}\n";
+        let helper = [("", "h {\n\tb()\n\tc()\n\tb()\n}\n")];
+        for (edit, want) in [("\td()", "\tn()"), ("\tb()", "\tn()")].map(|(a, b)| {
+            let other = mover.replace(a, b);
+            (other, a == "\tb()")
+        }) {
+            for alg in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
+                let got = copy_left_alone(core, mover, &edit, false, &helper, alg);
+                assert_eq!(got, want, "{edit}, {alg:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn copy_left_by_a_unit_that_only_took_comments() {
+        let core = "f {\n\t// why\n\twait()\n\ta()\n\tb()\n}\n";
+        let mover = "f {\n\th()\n\ta()\n\tb()\n}\n";
+        let other = core.replace("\tb()", "\tn()\n\tb()");
+        for (helper, want) in [
+            // A call it makes too, among others.
+            ("// why\nh {\n\tx()\n\tb()\n\ty()\n}\n", false),
+            // Beside a line it stood beside before.
+            ("// why\nh {\n\ta()\n\tb()\n\ty()\n}\n", true),
+            // Code moved too.
+            ("// why\nh {\n\twait()\n\tx()\n\tb()\n}\n", true),
+        ] {
+            for alg in [DiffAlgorithm::Myers, DiffAlgorithm::Histogram] {
+                let got = copy_left_alone(core, mover, &other, false, &[("", helper)], alg);
+                assert_eq!(got, want, "{helper}, {alg:?}");
             }
         }
     }
