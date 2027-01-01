@@ -542,3 +542,29 @@ fn a_member_with_a_dot_in_its_name() {
         assert!(!String::from_utf8_lossy(&out.stderr).contains("%2E"));
     }
 }
+
+/// `['constructor']` is a member like any other in an interface, an object type
+/// and an enum. In a class it is a method, and never means the constructor.
+#[test]
+fn a_member_named_constructor_in_brackets() {
+    let dir = Temp::new("constructor-members");
+    let src = "interface I {\n  [\"constructor\"]: 1;\n}\n\nenum F {\n  [\"constructor\"] = 1,\n}\n\ntype T = {\n  [\"constructor\"]: 1;\n  b: 2;\n};\n\nclass C {\n  constructor() {}\n  [\"constructor\"]() {}\n}\n\nclass D {\n  constructor() {}\n}\n\nclass M {\n  constructor() {}\n}\n\ninterface M {\n  [\"constructor\"]: 1;\n}\n";
+    dir.write("a.ts", src);
+    for (owner, line) in [("I", 2), ("F", 6), ("T", 10), ("C", 16), ("M", 28)] {
+        for spelling in ["['constructor']", "[\"constructor\"]", ".['constructor']"] {
+            let target = format!("a.ts::{owner}{spelling}");
+            for command in ["show", "context"] {
+                let out = stdout_ok(&yonk(&dir.0, &[command, &target]));
+                let head = format!("# a.ts:{line}-{line} ");
+                assert!(out.starts_with(&head), "{command} {target}: {out}");
+            }
+        }
+    }
+    // The constructor has one name only.
+    let out = stdout_ok(&yonk(&dir.0, &["show", "a.ts::D.constructor"]));
+    assert!(out.starts_with("# a.ts:20-20 "), "{out}");
+    for spelling in ["['constructor']", ".[\"constructor\"]"] {
+        let out = yonk(&dir.0, &["show", &format!("a.ts::D{spelling}")]);
+        assert!(!out.status.success(), "D{spelling}");
+    }
+}

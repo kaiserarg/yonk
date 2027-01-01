@@ -79,6 +79,25 @@ pub fn member_keys(lang: Language, name: &str) -> Vec<String> {
     key.into_iter().chain(dotted).collect()
 }
 
+/// What an interface, an object type or an enum calls the member that `name`
+/// spells `['constructor']`: `I.constructor`. A class keeps the spelling in the
+/// key, because there `C.constructor` is the constructor: never take this key
+/// for a class member.
+pub fn type_constructor_key(lang: Language, name: &str) -> Option<String> {
+    if !is_ecma(lang) {
+        return None;
+    }
+    let key = member_key(lang, name).unwrap_or_else(|| name.to_owned());
+    let last = split_member(&key).map_or(key.as_str(), |(_, last)| last);
+    let (last, number) = last.split_at(without_number(last).len());
+    let bare = without_accessor(last);
+    if bare != "['constructor']" {
+        return None;
+    }
+    let head = &key[..key.len() - number.len() - bare.len()];
+    Some(format!("{head}constructor{number}"))
+}
+
 /// `key` with the dots in its last part's own name written `%2E`.
 fn dotted_key(key: &str) -> Option<String> {
     let last = split_member(key).map_or(key, |(_, last)| last);
@@ -374,6 +393,27 @@ mod tests {
             assert_eq!(member_key(Language::Python, name), None, "{name}");
             // What it gives is a key: nothing more to do.
             assert_eq!(member_key(Language::TypeScript, key), None, "{key}");
+        }
+    }
+
+    #[test]
+    fn the_constructor_key_of_a_type() {
+        for (name, key) in [
+            ("I.['constructor']", Some("I.constructor")),
+            ("I[\"constructor\"]", Some("I.constructor")),
+            ("I.[ `constructor` ]", Some("I.constructor")),
+            ("I['constructor']#2", Some("I.constructor#2")),
+            ("I.get ['constructor']", Some("I.get constructor")),
+            ("['constructor']", Some("constructor")),
+            ("I.constructor", None),
+            ("I.'constructor'", None),
+            ("I.[constructor]", None),
+            ("I['k']", None),
+            ("['constructor'].k", None),
+        ] {
+            let got = type_constructor_key(Language::TypeScript, name);
+            assert_eq!(got.as_deref(), key, "{name}");
+            assert_eq!(type_constructor_key(Language::Python, name), None);
         }
     }
 

@@ -90,7 +90,7 @@ pub(crate) use import_type::is_import;
 pub(crate) use member_spelling::written_key;
 pub use member_spelling::{
     canonical, is_ecma, last_part, member_key, member_keys, member_patterns, names_key, same_name,
-    shown_member, shown_name, split_member,
+    shown_member, shown_name, split_member, type_constructor_key,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};

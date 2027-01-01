@@ -23,7 +23,7 @@ use clap::Args;
 use serde_json::json;
 use yonk_core::checks::identifier_offsets;
 pub(crate) use yonk_core::parse::last_part;
-use yonk_core::parse::member_keys;
+use yonk_core::parse::{member_keys, type_constructor_key};
 use yonk_core::{EntityKind, Language};
 
 use crate::capabilities::ErrorCode;
@@ -211,7 +211,9 @@ pub(crate) enum Lookup<'a> {
 /// `f` never silently means the first of an overload set (bead yonk-0qlup);
 /// `C.f`, a full name, still does. A number in the query is never dropped.
 /// When nothing matches, a TS/JS member still answers to the other spellings
-/// of its name: `C."k"`, `['k']` and `'k'` find `C.k` ([`member_keys`]).
+/// of its name: `C."k"`, `['k']` and `'k'` find `C.k` ([`member_keys`]), and
+/// `I['constructor']` finds the member `I.constructor` of an interface, an
+/// object type or an enum, but never the constructor of a class.
 pub(crate) fn lookup<'a>(lang: Option<Language>, all: &[&'a Item], name: &str) -> Lookup<'a> {
     let found = lookup_key(all, name);
     if !matches!(found, Lookup::Missing) {
@@ -225,9 +227,25 @@ pub(crate) fn lookup<'a>(lang: Option<Language>, all: &[&'a Item], name: &str) -
         .filter(|i| i.kind == EntityKind::Method)
         .collect();
     let mut found = keys.iter().map(|key| lookup_key(&members, key));
-    found
-        .find(|f| !matches!(f, Lookup::Missing))
-        .unwrap_or(Lookup::Missing)
+    if let Some(found) = found.find(|f| !matches!(f, Lookup::Missing)) {
+        return found;
+    }
+    let Some(key) = lang.and_then(|l| type_constructor_key(l, name)) else {
+        return Lookup::Missing;
+    };
+    let members: Vec<&Item> = all
+        .iter()
+        .filter(|i| i.label != "class")
+        .flat_map(|i| &i.members)
+        .collect();
+    match lookup_key(&members, &key) {
+        // Numbered after the constructor of a class with the type's name.
+        Lookup::Missing => members
+            .into_iter()
+            .find(|i| base(&i.name) == key)
+            .map_or(Lookup::Missing, Lookup::Found),
+        found => found,
+    }
 }
 
 fn lookup_key<'a>(all: &[&'a Item], name: &str) -> Lookup<'a> {
