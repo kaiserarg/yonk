@@ -46,7 +46,9 @@ path=${url#https://api.github.com/repos/o/r/actions/}
 echo "$method $path" >> "$d/calls"
 case "$path" in
   workflows/*/dispatches)
-    ref=$(jq -r .ref)
+    body=$(cat)
+    echo "$body" > "$d/body"
+    ref=$(jq -r .ref <<<"$body")
     echo "dispatched $(git --git-dir="$d/../origin.git" rev-parse "refs/heads/$ref")" >> "$d/calls"
     name=dispatch ;;
   runs/*/cancel) name=cancel ;;
@@ -316,6 +318,8 @@ fn failure_shows_the_failed_jobs_and_the_end_of_their_logs() {
         "::error::from the pull request",
         "\u{a0} ::add-mask::a",
         "\r::warning::b",
+        ":\0:error::c",
+        "#\0#[error]d",
         "x ####[[add-path]/tmp",
         "\u{1b}[31mFAILED\u{1b}[0m tests/test_a.py::test_b",
         &format!("a token {TOKEN} and https://user:pw@example.com/x"),
@@ -342,6 +346,117 @@ fn failure_shows_the_failed_jobs_and_the_end_of_their_logs() {
     let calls = f.calls();
     assert!(!has(&calls, "GET jobs/1/logs") && !has(&calls, "GET jobs/3/logs"));
     assert!(!has(&calls, "POST runs/101/cancel"), "it had ended");
+}
+
+/// With `YONK_QUEUE_WHOLE_LOGS=1`, whatever is missing is said.
+#[test]
+fn whole_logs_are_printed_from_their_start_or_called_incomplete() {
+    let Some(f) = Fixture::new("own-ci-whole") else {
+        return;
+    };
+    f.run(101, "completed", Some("failure"));
+    let whole = [("YONK_QUEUE_WHOLE_LOGS", "1")];
+    let jobs = |conclusion: &str| {
+        let job = json!({"id": 2, "conclusion": conclusion, "name": "unit"});
+        f.answer("jobs", &json!({ "jobs": [job] }).to_string());
+    };
+    let stamp = "2026-01-01T00:00:00.1234567Z ";
+    let log: String = (0..500).map(|i| format!("{stamp}line {i}.\n")).collect();
+    f.answer("log-2", &(log + stamp + "a token " + TOKEN + "\n"));
+    jobs("failure");
+    let (code, out) = f.ends(&whole);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("\nline 0.\n") && out.contains("\nline 499.\n"), "{out}");
+    assert!(!out.contains("own-ci: incomplete"), "{out}");
+    // By default only the end, and not a word about the rest.
+    let (_, out) = f.ends(&[]);
+    assert!(!out.contains("line 300.") && !out.contains("incomplete"), "{out}");
+
+    for conclusion in ["cancelled", "timed_out"] {
+        jobs(conclusion);
+        let (_, out) = f.ends(&whole);
+        let want = format!("\nown-ci: incomplete: unit did not run to its end ({conclusion})\n");
+        assert!(out.contains(&want), "{out}");
+    }
+    jobs("failure");
+    f.answer("log-2", "");
+    let (_, out) = f.ends(&whole);
+    assert!(out.contains("incomplete: the log of unit is empty"), "{out}");
+    f.answer("log-2.err", "gh: Gone (HTTP 410)");
+    let (_, out) = f.ends(&whole);
+    assert!(out.contains("incomplete: the log of unit could not be read"), "{out}");
+    f.answer("jobs.err", "gh: Server Error (HTTP 502)");
+    let (_, out) = f.ends(&whole);
+    assert!(out.contains("incomplete: the jobs are not known"), "{out}");
+
+    // A run that failed without a failed job.
+    std::fs::remove_file(f.dir.join("bin/jobs.err")).unwrap();
+    f.answer("jobs", r#"{"jobs": []}"#);
+    let (_, out) = f.ends(&whole);
+    assert!(out.contains("incomplete: no failed job was found"), "{out}");
+
+    // 50 logs are read.
+    let many = |n: u32| {
+        let job = |i| json!({"id": i, "conclusion": "failure", "name": format!("job-{i}")});
+        let jobs: Vec<Value> = (1..=n).map(job).collect();
+        f.answer("jobs", &json!({ "jobs": jobs }).to_string());
+        (1..=n).for_each(|i| f.answer(&format!("log-{i}"), "x\n"));
+    };
+    std::fs::remove_file(f.dir.join("bin/log-2.err")).unwrap();
+    many(50);
+    assert!(!f.ends(&whole).1.contains("incomplete"));
+    many(51);
+    let (_, out) = f.ends(&whole);
+    assert!(out.contains("incomplete: the log of job-51 was not read"), "{out}");
+
+    // Too much for the queue to read: the end of the long one, all of the next,
+    // and what is missing after both.
+    many(2);
+    let long = format!("first\n{}last\n", ("x".repeat(99_999) + "\n").repeat(301));
+    f.answer("log-1", &long);
+    let (_, out) = f.ends(&whole);
+    assert!(!out.contains("\nfirst\n") && out.contains("\nlast\n"));
+    let (_, rest) = out.split_once("own-ci: job job-2 (failure), its log:\nx\n").unwrap();
+    assert!(rest.contains("incomplete: the log of job-1 is too long"), "{rest}");
+}
+
+#[test]
+fn the_inputs_reach_the_workflow_as_they_are() {
+    let Some(f) = Fixture::new("own-ci-inputs") else {
+        return;
+    };
+    f.run(101, "completed", Some("success"));
+    let body = || -> Value {
+        let body = std::fs::read_to_string(f.dir.join("bin/body")).unwrap();
+        serde_json::from_str(&body).expect("one JSON object")
+    };
+    assert!(f.test(&[]).0);
+    assert!(body().get("inputs").is_none(), "{}", body());
+
+    let inputs = json!({"list": "a \"b\" $(touch x) `c` \\ é\nsecond"});
+    let file = f.dir.join("inputs.json");
+    std::fs::write(&file, inputs.to_string()).unwrap();
+    let env = [("YONK_QUEUE_INPUTS", file.to_str().unwrap())];
+    assert!(f.test(&env).0);
+    assert_eq!(body()["inputs"], inputs);
+    assert_eq!(body()["ref"], format!("yonk-queue/{}", f.candidate));
+    f.calls();
+
+    // They can't name another branch.
+    std::fs::write(&file, r#"{}, "ref": "main", "x": {}"#).unwrap();
+    assert!(f.test(&env).0);
+    assert_eq!(body()["ref"], format!("yonk-queue/{}", f.candidate));
+    f.calls();
+
+    for content in [Some(""), Some("[]"), Some("null"), None] {
+        match content {
+            Some(content) => std::fs::write(&file, content).unwrap(),
+            None => std::fs::remove_file(&file).unwrap(),
+        }
+        let (code, log) = f.ends(&env);
+        assert_eq!(code, BAD_SETUP, "{content:?}: {log}");
+        assert!(f.calls().is_empty(), "{content:?}: nothing was started");
+    }
 }
 
 #[test]

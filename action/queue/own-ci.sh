@@ -27,6 +27,11 @@
 #                         `workflow_dispatch` trigger, on the default branch too
 #   YONK_QUEUE_REMOTE     the remote to push the branch to (default `origin`)
 #   YONK_QUEUE_POLL       seconds between two looks at the run (default 15)
+#   YONK_QUEUE_INPUTS     a file with the workflow's inputs, as one JSON object
+#                         (default: none)
+#   YONK_QUEUE_WHOLE_LOGS `1` prints the failed jobs' logs from their start. What
+#                         is missing is named in lines `own-ci: incomplete: ...` after
+#                         them
 #   GH_TOKEN              token with `actions: write` (or GITHUB_TOKEN), and in a private
 #                         repository `checks: read`: see `over_time`
 #   GITHUB_REPOSITORY     owner/name    (set by GitHub Actions)
@@ -54,6 +59,8 @@ poll="${YONK_QUEUE_POLL:-15}"
 commit="${YONK_QUEUE_CANDIDATE:-}"
 workflow="${YONK_QUEUE_WORKFLOW:-}"
 workflow="${workflow#.github/workflows/}"
+whole="${YONK_QUEUE_WHOLE_LOGS:-}"
+inputs=''
 branch="yonk-queue/$commit"
 readonly failed=1 no_ci=75 bad_setup=78
 
@@ -61,7 +68,8 @@ readonly failed=1 no_ci=75 bad_setup=78
 # the runner would take for a workflow command (`::name::` or `##[name]`).
 clean() {
   local line
-  sed -E \
+  # NUL first: `read` drops it, which would join what it kept apart (`:\0:error::`).
+  tr -d '\000' | sed -E \
     -e $'s/\x1b\\[[0-9;:]*[mK]//g' \
     -e $'s/[\x01-\x08\x0b-\x1f\x7f]//g' \
     -e 's,(://)[^/@ ]*@,\1***@,g' \
@@ -184,7 +192,7 @@ dispatch() {
     pause 0.01 || { stopped; return 1; }
     if answer="$(github --method POST "$api/workflows/$workflow/dispatches" --input - \
       --jq '.workflow_run_id // empty' \
-      <<<"{\"ref\":\"$branch\",\"return_run_details\":true}")"; then
+      <<<"{${inputs:+\"inputs\":$inputs,}\"ref\":\"$branch\",\"return_run_details\":true}")"; then
       if [[ "$answer" =~ ^[1-9][0-9]*$ ]]; then
         run="$answer"
         return 0
@@ -249,29 +257,57 @@ watch() {
   done
 }
 
-# The jobs that didn't succeed, with the end of their logs.
+# The jobs that didn't succeed, with the end of their logs, or all of them. What
+# is missing then comes last: the queue reads only the last 64 MiB of a long log,
+# so `room` keeps whole logs below that.
 explain() {
-  local id result name shown=0 names=''
-  if ! github --paginate "$api/runs/$run/jobs?per_page=100" --jq '.jobs[]
+  local id result name size shown=0 names='' most=10 room=0 missing=() line
+  if [ "$whole" = 1 ]; then most=50 room=30000000; fi
+  if github --paginate "$api/runs/$run/jobs?per_page=100" --jq '.jobs[]
       | select(.conclusion != "success" and .conclusion != "skipped")
       | [.id, (.conclusion // "none"), .name] | @tsv' >"$tmp/jobs"; then
+    while IFS=$'\t' read -r id result name; do
+      names+="${names:+, }$name ($result)"
+      shown=$((shown + 1))
+      # Cancelled, or out of time: it stopped before the last test.
+      [ "$result" = failure ] || missing+=("$name did not run to its end ($result)")
+      # Each log is a download: the first ones are enough.
+      if [ "$shown" -gt "$most" ] || ! [[ "$id" =~ ^[0-9]+$ ]]; then
+        missing+=("the log of $name was not read")
+        continue
+      fi
+      show_log
+    done <"$tmp/jobs"
+    [ -n "$names" ] || missing+=('no failed job was found')
+  else
     say "could not list the jobs of run $run: $(why)"
+    missing+=('the jobs are not known')
+  fi
+  [ -z "$names" ] || say "failed jobs: $names"
+  [ "$whole" = 1 ] || return 0
+  for line in ${missing[@]+"${missing[@]}"}; do say "incomplete: $line"; done
+}
+
+# The log of one job, for `explain`, whose variables it uses.
+show_log() {
+  local part='the end of its log' lines=(tail -n 100)
+  if ! github "$api/jobs/$id/logs" </dev/null >"$tmp/log"; then
+    say "job $name ($result), no log: $(why)"
+    missing+=("the log of $name could not be read")
     return
   fi
-  while IFS=$'\t' read -r id result name; do
-    names+="${names:+, }$name ($result)"
-    shown=$((shown + 1))
-    # Each log is a download: the first ones are enough.
-    if [ "$shown" -gt 10 ] || ! [[ "$id" =~ ^[0-9]+$ ]]; then continue; fi
-    say "job $name ($result), the end of its log:"
-    if github "$api/jobs/$id/logs" </dev/null >"$tmp/log"; then
-      # Without GitHub's time stamps, so that the queue recognizes failed tests.
-      tail -n 100 "$tmp/log" | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //' | clean
-    else
-      say "no log: $(why)"
-    fi
-  done <"$tmp/jobs"
-  [ -z "$names" ] || say "failed jobs: $names"
+  size="$(wc -c <"$tmp/log")"
+  if [ "$size" -eq 0 ]; then
+    missing+=("the log of $name is empty")
+  elif [ "$size" -le "$room" ]; then
+    room=$((room - size)) part='its log' lines=(cat)
+  else
+    missing+=("the log of $name is too long, and only its end is shown")
+  fi
+  say "job $name ($result), $part:"
+  # Without GitHub's time stamps, so that the queue recognizes failed tests.
+  "${lines[@]}" "$tmp/log" | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //' | clean ||
+    missing+=("the log of $name could not be shown")
 }
 
 # Whether GitHub cancelled the run because a job passed its `timeout-minutes`:
@@ -343,6 +379,11 @@ die() {
 [[ "$poll" =~ ^[0-9]+(\.[0-9]+)?$ && "$poll" =~ [1-9] ]] ||
   die "YONK_QUEUE_POLL is not a number of seconds: '$poll'"
 [ -n "$token" ] || die 'no token: set GH_TOKEN'
+if [ -n "${YONK_QUEUE_INPUTS:-}" ]; then
+  inputs="$(cat <"$YONK_QUEUE_INPUTS")" || die "can't read YONK_QUEUE_INPUTS"
+  # An empty file must not start the workflow as if there were no inputs.
+  [[ "$inputs" =~ ^\{.*\}$ ]] || die 'YONK_QUEUE_INPUTS is not a file with one JSON object'
+fi
 command -v gh >/dev/null || die 'gh is not installed'
 
 tmp="$(mktemp -d)" || die 'no temporary directory' "$no_ci"

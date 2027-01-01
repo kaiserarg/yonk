@@ -197,6 +197,10 @@ inputs:
     description: "File name of a workflow of this repository, such as `ci.yml`, that tests a candidate merge instead of `test-command` (`run`). It needs a `workflow_dispatch` trigger, and `token` the permission `actions: write`. Can't be combined with `test-command` or `quick-command`."
     required: false
     default: ""
+  extra-workflow:
+    description: "File name of another workflow of this repository with a `workflow_dispatch` trigger (`run`, with `test-workflow`). It is for a program given as `yonk-path` that starts a workflow of its own: it gets the name in `YONK_QUEUE_EXTRA_WORKFLOW`, and the logs of a failed `test-workflow` whole. The released `yonk` never starts it."
+    required: false
+    default: ""
   quick-command:
     description: Shell command for a quick check (e.g. `npm run typecheck`), run on each PR alone before it joins a batch and on the batch before its tests; a PR that fails it costs no full test run. Default is no quick check.
     required: false
@@ -477,6 +481,7 @@ runs:
         STRICT: ${{ inputs.strict-check }}
         CI_CHANGES: ${{ inputs.ci-changes }}
         TEST_WORKFLOW: ${{ inputs.test-workflow }}
+        EXTRA_WORKFLOW: ${{ inputs.extra-workflow }}
         OWN_CI_SH: ${{ github.action_path }}/own-ci.sh
         REPORT_URL: ${{ inputs.report-url }}
         REVIEWS: ${{ steps.reviews.outputs.file }}
@@ -575,6 +580,17 @@ runs:
                 echo "::error title=yonk::\`verify-entries\` and \`forks\` must be \`true\` or \`false\`. Nothing was tried or landed"
                 exit 1 ;;
             esac
+            if [ -n "$EXTRA_WORKFLOW" ]; then
+              if [ -z "$TEST_WORKFLOW" ]; then
+                echo "::error title=yonk::\`extra-workflow\` needs \`test-workflow\`"
+                exit 1
+              fi
+              if ! [[ "$EXTRA_WORKFLOW" =~ ^(\.github/workflows/)?[A-Za-z0-9_.-]+\.ya?ml$ ]]; then
+                echo "::error title=yonk::\`extra-workflow\` is not the file name of a workflow, such as extra.yml"
+                exit 1
+              fi
+              export YONK_QUEUE_EXTRA_WORKFLOW="${EXTRA_WORKFLOW#.github/workflows/}" YONK_QUEUE_WHOLE_LOGS=1
+            fi
             # Before anything can run with the token.
             if [ -n "$TEST_WORKFLOW" ]; then
               for other in "test-command:$TEST_COMMAND" "quick-command:$QUICK_COMMAND" "fix-command:$FIX_COMMAND"; do

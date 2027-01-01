@@ -1929,6 +1929,38 @@ fn test_workflow_that_fails_sends_it_back_with_the_failed_job() {
     assert_eq!(tree(&runs[1]), tree("origin/main"));
 }
 
+/// `extra-workflow` only sets two variables for the program at `yonk-path`.
+#[test]
+fn an_extra_workflow_is_for_another_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut f = Fixture::new();
+    f.enqueue_file("1", "bad.txt");
+    let extra = ("extra-workflow", ".github/workflows/extra.yml");
+    // yonk starts only the test workflow: two runs, as without it.
+    ok(&f.run_with_fake_gh(&[("test-workflow", "ci.yml"), ("retries", "0"), extra]));
+    assert_eq!(f.dispatched().len(), 2);
+    assert!(f.queued().is_empty());
+
+    let program = f.tmp.join("other");
+    let print = "#!/bin/sh\n[ \"$6\" = run ] || exit 0\n\
+                 echo \"got ${YONK_QUEUE_EXTRA_WORKFLOW-none} ${YONK_QUEUE_WHOLE_LOGS-none}\"\n";
+    std::fs::write(&program, print).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let inputs = [
+        ("command", "run"),
+        ("pr", ""),
+        ("head", ""),
+        ("test-workflow", "ci.yml"),
+        ("verify-entries", "false"),
+        extra,
+    ];
+    let env = [("YONK", program.to_str().unwrap())];
+    let said = ok(&f.step(QUEUE, &inputs, "", &env));
+    assert!(said.contains("got extra.yml 1\n"), "{said}");
+    let said = ok(&f.step(QUEUE, &inputs[..5], "", &env));
+    assert!(said.contains("got none none\n"), "{said}");
+}
+
 #[test]
 fn test_workflow_that_fails_on_main_holds_the_queue() {
     let mut f = Fixture::new();
@@ -1977,6 +2009,17 @@ fn test_workflow_is_refused_before_the_queue_starts() {
         (
             vec![("test-workflow", "CI")],
             "is not the file name of a workflow",
+        ),
+        (
+            vec![("extra-workflow", "extra.yml")],
+            "`extra-workflow` needs `test-workflow`",
+        ),
+        (
+            vec![
+                ("test-workflow", "ci.yml"),
+                ("extra-workflow", hostile.as_str()),
+            ],
+            "`extra-workflow` is not the file name of a workflow",
         ),
     ] {
         let out = f.run_with_fake_gh(&inputs);
