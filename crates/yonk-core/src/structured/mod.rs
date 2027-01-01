@@ -154,6 +154,9 @@
 //!   ([`json::merge_lock`]): only the project's own version (top-level
 //!   `version` and `packages[""].version`), the higher of two different
 //!   valid semvers. Dependency entries changed on both sides still conflict.
+//!   So does a dependency whose line one side kept while it changed the header
+//!   above, so that it is now in another section or of another old package,
+//!   and that the other side deleted.
 //! - **`Cargo.lock`, `uv.lock` and `poetry.lock`** ([`toml_lock::merge`]):
 //!   a registry package bumped on both sides takes the whole block of the
 //!   side [`bump::pick_higher`] names (semver for `Cargo.lock`, PEP 440 for
@@ -564,6 +567,13 @@ pub fn merge_with(
         }
     {
         return Structured::Unsupported;
+    }
+    // A conflict, not git's line merge, which is no judge of a lockfile.
+    if format == Format::NpmLock
+        && matches!(result, Structured::Clean(_))
+        && jsonc::lock_kept_and_deleted(base, ours, theirs, diff_algorithm)
+    {
+        return Structured::unnamed_conflict();
     }
     result
 }

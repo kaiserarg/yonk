@@ -213,7 +213,67 @@ pub(super) fn moved_and_deleted(
             }
         }
     }
-    kept_under_another_key([base, ours, theirs], [&b, &o, &t], &gone, diff_algorithm)
+    let anywhere = |_: &[&str], _: &str| true;
+    kept_under_another_key(
+        [base, ours, theirs],
+        [&b, &o, &t],
+        &gone,
+        diff_algorithm,
+        &anywhere,
+    )
+}
+
+/// [`moved_and_deleted`] for an npm lockfile: only the lines a side left where
+/// they were count, and only as dependencies of a package that base has too.
+///
+/// A lockfile's entries hold the same few lines (`"dev": true`,
+/// `"license": "MIT"`), so a member with the same value somewhere else is no
+/// sign of a move. Those lines also line up by chance: a new package with the
+/// deleted one it stands in for, or the `license` a newer npm adds to every
+/// entry with that of a deleted package. Nor is a package that one side hoisted
+/// (`node_modules/a/node_modules/b` to `node_modules/b`) a member of another
+/// entry: the key merge keeps it.
+pub(super) fn lock_kept_and_deleted(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    diff_algorithm: DiffAlgorithm,
+) -> bool {
+    let (Some(b), Some(o), Some(t)) = (parse(base), parse(ours), parse(theirs)) else {
+        return false;
+    };
+    let mut gone = Vec::new();
+    find_gone([&b, &o, &t], &mut Vec::new(), &mut gone);
+    let in_old_package = |path: &[&str], key: &str| {
+        let package = lock_package(path);
+        path[package..]
+            .last()
+            .is_some_and(|k| k.contains("ependencies") || *k == "requires")
+            && at(&b, &path[..package]).is_some()
+            && lock_package(&[path, &[key]].concat()) == package
+    };
+    kept_under_another_key(
+        [base, ours, theirs],
+        [&b, &o, &t],
+        &gone,
+        diff_algorithm,
+        &in_old_package,
+    )
+}
+
+/// How many keys of `path`, in an npm lockfile, lead to the package's entry it
+/// is in: `packages`, `node_modules/a` in lockfile v2 and v3, and
+/// `dependencies`, `a`, `dependencies`, `b` in v1. 0 outside of any.
+fn lock_package(path: &[&str]) -> usize {
+    match path {
+        ["packages", _, ..] => 2,
+        _ => {
+            path.chunks_exact(2)
+                .take_while(|pair| pair[0] == "dependencies")
+                .count()
+                * 2
+        }
+    }
 }
 
 /// Whether a side left the line of a member where it was but changed the
@@ -225,12 +285,14 @@ pub(super) fn moved_and_deleted(
 /// touched them, and ours' deletion would be lost.
 ///
 /// Lines are matched by the line diff from base, without their indentation
-/// and last comma, which change with the place.
+/// and last comma, which change with the place. `counts` tells whether a member
+/// that is now in the object at a path, under a key, is to be looked at.
 fn kept_under_another_key(
     texts: [&str; 3],
     roots: [&Obj<'_>; 3],
     gone: &[Gone<'_, '_>],
     diff_algorithm: DiffAlgorithm,
+    counts: &dyn Fn(&[&str], &str) -> bool,
 ) -> bool {
     /// Every member with the offset of its key, those of objects included.
     fn starts<'a>(members: &[Member<'a>], out: &mut Vec<(usize, &'a str)>) {
@@ -283,6 +345,7 @@ fn kept_under_another_key(
         let only_here = |path: &[&str], obj: &Obj<'_>| {
             obj.members.iter().any(|m| {
                 kept.contains(&(line_of(side, m.start), m.key))
+                    && counts(path, m.key)
                     && !at(roots[other], path)
                         .is_some_and(|x| x.members.iter().any(|n| n.key == m.key))
             })
