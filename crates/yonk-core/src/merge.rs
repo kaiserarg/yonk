@@ -483,6 +483,7 @@ fn merge_code(
         r = git_line_report(lang, base, ours, theirs, &opts.line, reason);
     }
     let r = refuse_misplaced(lang, src, &opts.line, r, trace.as_deref_mut());
+    let r = refuse_between_copies(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_lost_using(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_renamed_member(lang, src, parses, &opts.line, r, trace);
     Ok(refuse_revived_comment(lang, src, &opts.line, r))
@@ -1346,6 +1347,7 @@ fn entity_merge(
                     || only_code::reordered(parses, src, &result, &m.text)
                     || passed_over::swapped(parses, src, &result, &m.text)
                     || changed_places::changed_places(src, parses, &changes, units, &cores, &m.text)
+                    || repeated_places::misplaced(lang, src, parses, &m.text)
                 {
                     return Err(Rejection::MisplacedCode);
                 }
@@ -1458,6 +1460,7 @@ fn entity_merge(
         !mixed.is_empty()
             || delete_against_move(&changes, &b, src, text)
             || doubles(text)
+            || repeated_places::misplaced(lang, src, parses, text)
             || unit_doubles(&changes)
             || misplaced_edit(&changes, text)
             || entity_caught(
@@ -3342,6 +3345,26 @@ fn refuse_misplaced(
         return r;
     }
     refused(src, opts, r, trace)
+}
+
+/// `r`, or a whole-file conflict when its clean text has one side's new code on
+/// the wrong side of a statement that the file repeats ([`repeated_places`]).
+/// Every path that parsed the versions ends here, for the reason
+/// [`refuse_misplaced`] gives.
+fn refuse_between_copies(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    match &r.outcome {
+        MergeOutcome::Clean(text) if repeated_places::misplaced(lang, src, parses, text) => {
+            refused(src, opts, r, trace)
+        }
+        _ => r,
+    }
 }
 
 /// `r`, with a conflict around each stand-alone comment that one side deleted
@@ -7409,6 +7432,7 @@ mod renamed_edit;
 mod renamed_member;
 mod renamed_override;
 mod renamed_statement;
+mod repeated_places;
 mod returned;
 mod revived_comment;
 mod same_edit; // bead yonk-cw5k9.2
