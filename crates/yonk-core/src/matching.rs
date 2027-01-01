@@ -223,6 +223,13 @@ pub(crate) fn match_entities_unless(
         SideSel::Theirs,
     );
 
+    unpair_lookalike_classes(
+        &mut groups,
+        src,
+        [base, ours, theirs],
+        &mut ours_group,
+        &mut theirs_group,
+    );
     // A member renamed out of a container its side deleted, while the
     // other side changed that container.
     unpair_out_of_deleted(
@@ -466,6 +473,185 @@ fn unpair_out_of_deleted(
             g.clear_side(sel);
         }
     }
+}
+
+/// Undo each rename of a top-level class that also moved it across an entity
+/// its side kept, when the other side changed the class and nothing but its
+/// shape says that it is the same one ([`keeps_own_line`]). Otherwise a class
+/// deleted here and an unrelated one added elsewhere (`class Meta: pass` in
+/// both) pass for a move, and the other side's change to the old class lands
+/// in the new one. Apart, that change conflicts with the deletion.
+///
+/// Not when the other side renamed the class too: two names for it conflict
+/// as they are, and with one pair undone that could come out clean.
+///
+/// Before [`unpair_out_of_deleted`], which then takes the members apart.
+fn unpair_lookalike_classes(
+    groups: &mut [Group],
+    src: Sources,
+    [base, ours, theirs]: [&[Entity]; 3],
+    ours_group: &mut [Option<usize>],
+    theirs_group: &mut [Option<usize>],
+) {
+    for sel in [SideSel::Ours, SideSel::Theirs] {
+        let (side, side_src, other, other_src, other_group, other_sel) = match sel {
+            SideSel::Ours => (
+                ours,
+                src.ours,
+                theirs,
+                src.theirs,
+                &*theirs_group,
+                SideSel::Theirs,
+            ),
+            SideSel::Theirs => (
+                theirs,
+                src.theirs,
+                ours,
+                src.ours,
+                &*ours_group,
+                SideSel::Ours,
+            ),
+        };
+        let side_group = match sel {
+            SideSel::Ours => &*ours_group,
+            SideSel::Theirs => &*theirs_group,
+        };
+        // Another new class where the old one was is more likely the renamed
+        // one: then the pair is a wrong guess, but the class isn't deleted.
+        let replaced_in_place = |b: usize| {
+            side.iter().zip(side_group).enumerate().any(|(i, (e, g))| {
+                g.is_none()
+                    && e.kind == EntityKind::Class
+                    && !crosses_kept(groups, [b, i], [base, side], sel)
+            })
+        };
+        let plan: Vec<(usize, usize)> = (0..groups.len())
+            .filter_map(|g| {
+                let (b, s) = (groups[g].base?, groups[g].side(sel)?);
+                let o = groups[g].side(other_sel)?;
+                // Cheap tests first: few classes are renamed and moved.
+                (base[b].kind == EntityKind::Class
+                    && !groups[g].renamed(other_sel)
+                    && crossed_rename(groups, g, base, side, sel)
+                    && crosses_kept(groups, [b, s], [base, side], sel)
+                    && class_changed(
+                        groups,
+                        [b, o],
+                        [base, other],
+                        [src.base, other_src],
+                        other_group,
+                        other_sel,
+                    )
+                    && !replaced_in_place(b)
+                    && !keeps_own_line([base, side], [b, s], [src.base, side_src]))
+                .then_some((g, s))
+            })
+            .collect();
+        let side_group = match sel {
+            SideSel::Ours => &mut *ours_group,
+            SideSel::Theirs => &mut *theirs_group,
+        };
+        for (g, s) in plan {
+            groups[g].clear_side(sel);
+            side_group[s] = None;
+        }
+    }
+}
+
+/// Whether `base[b]` and `side[s]` stand on different sides of an entity that
+/// kept its name. A renamed one may be a wrong guess itself.
+fn crosses_kept(
+    groups: &[Group],
+    [b, s]: [usize; 2],
+    [base, side]: [&[Entity]; 2],
+    sel: SideSel,
+) -> bool {
+    groups.iter().any(|g| {
+        let (Some(b2), Some(s2)) = (g.base, g.side(sel)) else {
+            return false;
+        };
+        !g.renamed(sel) && is_named(&base[b2]) && is_named(&side[s2]) && (b2 < b) != (s2 < s)
+    })
+}
+
+/// Whether a side edited the class `base[b]`, its `side[s]`, or a member of
+/// it, or added a member to it. Only deleting members doesn't count: nothing
+/// of that is lost when the class goes.
+fn class_changed(
+    groups: &[Group],
+    [b, s]: [usize; 2],
+    [base, side]: [&[Entity]; 2],
+    [base_src, side_src]: [&str; 2],
+    side_group: &[Option<usize>],
+    sel: SideSel,
+) -> bool {
+    // Deleting a member can leave a blank line less at the next one.
+    fn code<'a>(src: &'a str, e: &Entity) -> impl Iterator<Item = &'a str> {
+        text(src, e).lines().filter(|l| !l.trim().is_empty())
+    }
+    let edited = groups.iter().any(|g| {
+        let (Some(was), Some(is)) = (g.base, g.side(sel)) else {
+            return false;
+        };
+        is_named(&base[was])
+            && in_class(&base[was], &base[b])
+            && !code(base_src, &base[was]).eq(code(side_src, &side[is]))
+    });
+    edited
+        || side
+            .iter()
+            .zip(side_group)
+            .any(|(e, g)| g.is_none() && is_named(e) && in_class(e, &side[s]))
+}
+
+/// Whether `e` is the class itself or one of its members, at any depth.
+fn in_class(e: &Entity, class: &Entity) -> bool {
+    e.name
+        .strip_prefix(class.name.as_str())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// Whether the class `side[s]` has a line of code of `base[b]` that stands
+/// nowhere else in base. The header of the class or of a member is none, as
+/// any two can share one, and neither is an empty body.
+fn keeps_own_line(
+    [base, side]: [&[Entity]; 2],
+    [b, s]: [usize; 2],
+    [base_src, side_src]: [&str; 2],
+) -> bool {
+    fn lines<'a>(src: &'a str, e: &Entity) -> impl Iterator<Item = &'a str> {
+        text(src, e).lines().map(str::trim)
+    }
+    // The code lines of a class, each member's header left out.
+    let own = |units: &[Entity], class: &Entity, src| {
+        let mut out = HashSet::new();
+        for e in units.iter().filter(|e| is_named(e) && in_class(e, class)) {
+            let name = identifier(&e.name);
+            let body = text(src, e).trim().contains('\n');
+            let header = lines(src, e)
+                .position(|l| l.contains(name))
+                .filter(|_| body || e.name == class.name);
+            let code = lines(src, e)
+                .enumerate()
+                .filter(|&(i, _)| Some(i) != header);
+            out.extend(code.map(|(_, l)| l).filter(|l| {
+                l.contains(|c: char| c.is_alphanumeric()) && !matches!(*l, "pass" | "pass;")
+            }));
+        }
+        out
+    };
+    let mut kept = own(base, &base[b], base_src);
+    let now = own(side, &side[s], side_src);
+    kept.retain(|l| now.contains(l));
+    for e in base.iter().filter(|e| !in_class(e, &base[b])) {
+        if kept.is_empty() {
+            break;
+        }
+        for l in lines(base_src, e) {
+            kept.remove(l);
+        }
+    }
+    !kept.is_empty()
 }
 
 /// Undo each rename of a top-level class that also moved it across an entity
