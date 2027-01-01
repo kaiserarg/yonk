@@ -1,0 +1,58 @@
+# The repositories replay.py reads. Each head is a commit of the default branch,
+# pinned on 2027-01-01, before any of them was replayed. Never swap a repository
+# after seeing its result.
+
+[rules]
+cap = 300          # the newest merges that have a file both sides changed, per repository
+sample = 60        # judge every refused file, or this many of them, drawn with `seed`
+seed = "refused-clean"
+
+[[repo]]
+name = "nestjs/nest"
+lang = "TypeScript"
+head = "916bf6b4071fd869977e566ea4a78a8410bdd0d8"
+
+[[repo]]
+name = "typeorm/typeorm"
+lang = "TypeScript"
+head = "965f18cc5f2ba32d470857fbe398e3272d782178"
+
+[[repo]]
+name = "pallets/werkzeug"
+lang = "Python"
+head = "8c997aa1b7b7ebdf837be46896f26e1ac5d57ef9"
+
+[[repo]]
+name = "pallets/flask"
+lang = "Python"
+head = "49943b5a94413a530761350f04e896f76e8d620e"
+
+[[repo]]
+name = "prometheus/prometheus"
+lang = "Go"
+head = "62fc2b1837608d83053f563e3159e87fc01ddba9"
+
+[[repo]]
+name = "etcd-io/etcd"
+lang = "Go"
+head = "ebc79446e22b1771bc940bc5833cb7f5ecf01383"
+
+[[repo]]
+name = "rust-lang/cargo"
+lang = "Rust"
+head = "f4ff71ccbdaaa1ab8c5f1c317ef29b2d4ce8a96b"
+
+[[repo]]
+name = "tokio-rs/tokio"
+lang = "Rust"
+head = "a5f315c9d0f1b2ab1e382e5db2bcfbf680f964b7"
+
+[[repo]]
+name = "junit-team/junit-framework"
+lang = "Java"
+head = "1f89cc3c71ac1210980585e37573517d7a930fd4"
+
+[[repo]]
+name = "mockito/mockito"
+lang = "Java"
+head = "660f57630fd3e2e8c11115e97832bf6d4cd1f7ba"

@@ -1,0 +1,260 @@
+# One entry for each file that git merged clean and yonk left in conflict (see README.md).
+# kind: git_broke, yonk_wrong or unsure. repair: the commit that holds the repair; where it is
+# the merge itself, whoever merged repaired git's text before committing it.
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "5d1b19bca65c7b25dd5dc27c0a6384b8015ee43d"
+file = "packages/core/test/interceptors/interceptors-consumer.spec.ts"
+kind = "git_broke"
+repair = "5d1b19bca65c7b25dd5dc27c0a6384b8015ee43d"
+why = "git dropped the imports of `chai` and `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "5d1b19bca65c7b25dd5dc27c0a6384b8015ee43d"
+file = "packages/core/test/nest-application.spec.ts"
+kind = "git_broke"
+repair = "5d1b19bca65c7b25dd5dc27c0a6384b8015ee43d"
+why = "git dropped the imports of `chai` and `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "5d1b19bca65c7b25dd5dc27c0a6384b8015ee43d"
+file = "packages/microservices/test/server/server-grpc.spec.ts"
+kind = "git_broke"
+repair = "5d1b19bca65c7b25dd5dc27c0a6384b8015ee43d"
+why = "git dropped the imports of `chai` and `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "c470ddf882ab650d3dcf1f4e92ea2f6f1311d41d"
+file = "packages/core/test/nest-application.spec.ts"
+kind = "git_broke"
+repair = "c470ddf882ab650d3dcf1f4e92ea2f6f1311d41d"
+why = "git dropped the imports of `chai` and `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "f0c95c8d8a8c1db2486cc60aa6c8617dbde0c238"
+file = "packages/core/test/router/router-execution-context.spec.ts"
+kind = "git_broke"
+repair = "f0c95c8d8a8c1db2486cc60aa6c8617dbde0c238"
+why = "git dropped the imports of `chai` and `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "f0c95c8d8a8c1db2486cc60aa6c8617dbde0c238"
+file = "packages/microservices/test/client/client-kafka.spec.ts"
+kind = "git_broke"
+repair = "f0c95c8d8a8c1db2486cc60aa6c8617dbde0c238"
+why = "git dropped the imports of `chai` and `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "f0c95c8d8a8c1db2486cc60aa6c8617dbde0c238"
+file = "packages/microservices/test/client/client-redis.spec.ts"
+kind = "git_broke"
+repair = "f0c95c8d8a8c1db2486cc60aa6c8617dbde0c238"
+why = "git dropped the imports of `chai` and `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "f0c95c8d8a8c1db2486cc60aa6c8617dbde0c238"
+file = "packages/microservices/test/serializers/nats-record.serializer.spec.ts"
+kind = "git_broke"
+repair = "f0c95c8d8a8c1db2486cc60aa6c8617dbde0c238"
+why = "git dropped the `jsonCodec` constant that one side removed, and kept the other side's test that uses it."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "65615baafbadd8e978111ede6630bae0582471bc"
+file = "integration/hooks/e2e/before-app-shutdown.spec.ts"
+kind = "git_broke"
+repair = "9cf86998920a50f0fe4616b97db5c81d3f053432"
+why = "git dropped the imports of `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "65615baafbadd8e978111ede6630bae0582471bc"
+file = "integration/hooks/e2e/on-app-boostrap.spec.ts"
+kind = "git_broke"
+repair = "9cf86998920a50f0fe4616b97db5c81d3f053432"
+why = "git dropped the imports of `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "65615baafbadd8e978111ede6630bae0582471bc"
+file = "integration/hooks/e2e/on-app-shutdown.spec.ts"
+kind = "git_broke"
+repair = "9cf86998920a50f0fe4616b97db5c81d3f053432"
+why = "git dropped the imports of `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "65615baafbadd8e978111ede6630bae0582471bc"
+file = "integration/hooks/e2e/on-module-destroy.spec.ts"
+kind = "git_broke"
+repair = "9cf86998920a50f0fe4616b97db5c81d3f053432"
+why = "git dropped the imports of `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "nestjs/nest"
+merge = "65615baafbadd8e978111ede6630bae0582471bc"
+file = "integration/hooks/e2e/on-module-init.spec.ts"
+kind = "git_broke"
+repair = "9cf86998920a50f0fe4616b97db5c81d3f053432"
+why = "git dropped the imports of `sinon` that one side removed, and kept the other side's code that uses them."
+
+[[verdict]]
+repo = "typeorm/typeorm"
+merge = "fa7f735a2ea9795ffc3871206f67b4ffee5a49d6"
+file = "test/functional/repository/find-methods/repostiory-find-methods.ts"
+kind = "git_broke"
+repair = "fa7f735a2ea9795ffc3871206f67b4ffee5a49d6"
+why = "git kept uses of the type `FindOptions` and dropped its import, which one side had replaced."
+
+[[verdict]]
+repo = "pallets/werkzeug"
+merge = "decab7ed68c5d6a096b110b63716a097d98ef2c9"
+file = "uv.lock"
+kind = "yonk_wrong"
+why = "The committed lockfile is git's text, and `uv lock --check` at the merge accepts it unchanged."
+
+[[verdict]]
+repo = "pallets/werkzeug"
+merge = "bb45f5d049078d9ee97de3a2d7f7a28b74ece7cf"
+file = "uv.lock"
+kind = "yonk_wrong"
+why = "The committed lockfile is git's text, and `uv lock --check` at the merge accepts it unchanged."
+
+[[verdict]]
+repo = "pallets/werkzeug"
+merge = "cae6bfa13ed478a40894c25ea2b8bcea41261925"
+file = "uv.lock"
+kind = "yonk_wrong"
+why = "The committed lockfile is git's text, and `uv lock --check` at the merge accepts it unchanged."
+
+[[verdict]]
+repo = "pallets/werkzeug"
+merge = "1906efbd45f53641199960137c63b71d37fff21d"
+file = "tests/test_serving.py"
+kind = "git_broke"
+repair = "537ad8cdc68c09818eb20ac0bc2ea5b7b2ae03f2"
+why = "git dropped `import sys`, which one side removed as the other began to use it."
+
+[[verdict]]
+repo = "prometheus/prometheus"
+merge = "a660c3db4a6926400669d63c4dc70102ae5e3120"
+file = "tsdb/db_test.go"
+kind = "git_broke"
+repair = "4a672b60367169a15c6ecfa305e0fe14ee0ede83"
+why = "git declared two tests twice, which Go does not compile."
+
+[[verdict]]
+repo = "rust-lang/cargo"
+merge = "382ecb8707b82592bb7176ba62b07590c29dee35"
+file = "src/compiler/fingerprint/mod.rs"
+kind = "yonk_wrong"
+why = "The committed file is git's text, it passed the project's merge queue and no later commit repairs it."
+
+[[verdict]]
+repo = "rust-lang/cargo"
+merge = "2710fadf20ab9173adb2f79f860143ad8a58b618"
+file = "src/compiler/fingerprint/mod.rs"
+kind = "yonk_wrong"
+why = "The committed file is git's text, it passed the project's merge queue and no later commit repairs it."
+
+[[verdict]]
+repo = "rust-lang/cargo"
+merge = "4f9b52075316e9ced380c8fa492858048d5758b6"
+file = "Cargo.lock"
+kind = "yonk_wrong"
+why = "The committed lockfile is git's text, and `cargo update --workspace --locked` at the merge accepts it unchanged."
+
+[[verdict]]
+repo = "rust-lang/cargo"
+merge = "a0d98898d76f8094fd370b67b9e85d88aec6d257"
+file = "Cargo.lock"
+kind = "yonk_wrong"
+why = "The committed lockfile is git's text, and `cargo update --workspace --locked` at the merge accepts it unchanged."
+
+[[verdict]]
+repo = "rust-lang/cargo"
+merge = "2d662d919ed8bfca29ac6dd5d6eec3332cf7ec49"
+file = "Cargo.lock"
+kind = "yonk_wrong"
+why = "The committed lockfile is git's text, and `cargo update --workspace --locked` at the merge accepts it unchanged."
+
+[[verdict]]
+repo = "rust-lang/cargo"
+merge = "69eeb6ad94c643b6f60cc00ff9a2cc99f27442e2"
+file = "Cargo.lock"
+kind = "yonk_wrong"
+why = "The committed lockfile is git's text, and `cargo update --workspace --locked` at the merge accepts it unchanged."
+
+[[verdict]]
+repo = "rust-lang/cargo"
+merge = "d25c2691af266e6dfb1fe80c4188566e0d1ad925"
+file = "Cargo.lock"
+kind = "yonk_wrong"
+why = "The committed lockfile is git's text, and `cargo update --workspace --locked` at the merge accepts it unchanged."
+
+[[verdict]]
+repo = "rust-lang/cargo"
+merge = "a5b31ebafa7ef8c99845d148733594af3324d265"
+file = "Cargo.lock"
+kind = "yonk_wrong"
+why = "The committed lockfile is git's text, and `cargo update --workspace --locked` at the merge accepts it unchanged."
+
+[[verdict]]
+repo = "rust-lang/cargo"
+merge = "e08a81333c510255606e58062a154d7bb29d5288"
+file = "src/cargo/sources/registry/mod.rs"
+kind = "yonk_wrong"
+why = "One side renamed `config` to `gctx`, the other changed other lines, and git's text passed the project's merge queue."
+
+[[verdict]]
+repo = "tokio-rs/tokio"
+merge = "b2b67cceb10e8e762795d98e0a178361883ec140"
+file = "tokio/tests/fs_uring_cancel_open.rs"
+kind = "git_broke"
+repair = "b2b67cceb10e8e762795d98e0a178361883ec140"
+why = "git kept a second `mod support` and its `use`, and a module declared twice does not compile."
+
+[[verdict]]
+repo = "tokio-rs/tokio"
+merge = "b2b67cceb10e8e762795d98e0a178361883ec140"
+file = "tokio/tests/fs_uring_completed_then_dropped_before_repoll.rs"
+kind = "git_broke"
+repair = "b2b67cceb10e8e762795d98e0a178361883ec140"
+why = "git kept a second `mod support` and its `use`, and a module declared twice does not compile."
+
+[[verdict]]
+repo = "tokio-rs/tokio"
+merge = "264e703296bccd6783a438815d91055d4517099b"
+file = "tokio/tests/sync_broadcast.rs"
+kind = "git_broke"
+repair = "264e703296bccd6783a438815d91055d4517099b"
+why = "git took one side's shorter import list, which lacks `assert_ready`, while the other side added tests that use it."
+
+[[verdict]]
+repo = "tokio-rs/tokio"
+merge = "0de05422ce17e124937bf806111fbed7e68439d5"
+file = "tokio/src/runtime/tests/mod.rs"
+kind = "yonk_wrong"
+why = "Only one side changed the helper module yonk marks; git's text takes that change, as the committed file does, with no later repair of it."
+
+[[verdict]]
+repo = "tokio-rs/tokio"
+merge = "2348f678e6b2a5e37b596c514b4b1a6ccb090d79"
+file = "tokio/src/sync/mod.rs"
+kind = "yonk_wrong"
+why = "Only one side changed the doc comment lines yonk marks, and git's text keeps them."
+
+[[verdict]]
+repo = "junit-team/junit-framework"
+merge = "522a472725952c2147525920205c579138b86d99"
+file = "sample-project/src/test/java/com/example/JUnit4SamplesSuite.java"
+kind = "yonk_wrong"
+why = "git's text combines one side's new list entry with the other's commented-out annotations, was committed, and no later commit repairs it."

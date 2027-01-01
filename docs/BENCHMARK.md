@@ -121,6 +121,36 @@ Generated from run `20261221T201354Z`, Yonk `c0f86749`, `yonk bench --limit 300`
 | **Total** | **5,989** | **849** | **284** | **97** | **0** | **0** | **4** | **1** |
 <!-- /bench-table -->
 
+## 2027-01-01: merges git called clean and yonk refused, ten projects
+
+Replay of the newest merges (up to 300 per project) of ten TypeScript, Python,
+Go, Rust and Java projects: [bench/refused-clean](../bench/refused-clean/README.md),
+yonk `02d68ef7ee26`, git 2.43.0.
+
+**Of 6,479 files both sides changed, yonk refused 34 that git merged clean:
+git's clean text was broken in 19 (7 committed that way and repaired later,
+12 repaired in the merge commit), yonk was wrong in 15, unsure 0.** 13 of
+the 19 come from one change of test library in nestjs/nest. The projects were
+picked for their merge commits, not at random: this is a count, not a rate for
+other code.
+
+| Repo | Merges | Files | Refused | git broke it | yonk is wrong | Unsure |
+|---|--:|--:|--:|--:|--:|--:|
+| nestjs/nest | 300 | 1228 | 13 | 13 | 0 | 0 |
+| typeorm/typeorm | 164 | 616 | 1 | 1 | 0 | 0 |
+| pallets/werkzeug | 300 | 742 | 4 | 1 | 3 | 0 |
+| pallets/flask | 300 | 779 | 0 | 0 | 0 | 0 |
+| prometheus/prometheus | 300 | 698 | 1 | 1 | 0 | 0 |
+| etcd-io/etcd | 300 | 742 | 0 | 0 | 0 | 0 |
+| rust-lang/cargo | 300 | 522 | 9 | 0 | 9 | 0 |
+| tokio-rs/tokio | 99 | 538 | 5 | 3 | 2 | 0 |
+| junit-team/junit-framework | 36 | 189 | 1 | 0 | 1 | 0 |
+| mockito/mockito | 64 | 425 | 0 | 0 | 0 | 0 |
+| **All** | 2163 | 6479 | 34 | 19 | 15 | 0 |
+
+Both merged clean: 4,785. Both left a conflict: 1,219. Only yonk merged clean:
+441, of which 292 equal the committed file; the rest were not read.
+
 ## 2026-12-30: git, Yonk, weave and Mergiraf on all 19 agent-PR repos, conflicted files again, on main 21c0a1b3
 
 The per-file replay of the [2026-12-25 run](#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn), made again on Yonk main
