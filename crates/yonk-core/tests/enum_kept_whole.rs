@@ -348,6 +348,118 @@ fn a_new_start_that_nothing_cuts_off_merges_clean() {
     }
 }
 
+/// Both sides make an old member without a value count from another place: the
+/// merge has the value of one side, and the other's is gone.
+#[test]
+fn two_new_starts_for_an_old_member_conflict() {
+    let note = ["// One.", "// Two.", "// Three."];
+    let of = |head: &[&'static str], tail: &[&'static str]| [head, &note, tail].concat();
+    for (base, one, other) in [
+        // The later start is that of `other`, next to `b` or further back.
+        (
+            of(&["a = 1,"], &["b,"]),
+            of(&["a = 1,", "n = 5,"], &["b,"]),
+            of(&["a = 1,"], &["w = 50,", "b,"]),
+        ),
+        (
+            of(&["a = 1,"], &["c,", "b,"]),
+            of(&["a = 1,", "n = 5,"], &["c,", "b,"]),
+            of(&["a = 1,"], &["c,", "w = 50,", "b,"]),
+        ),
+        // The count began at the top.
+        (
+            of(&["a,"], &["b,"]),
+            of(&["n = 5,", "a,"], &["b,"]),
+            of(&["a,"], &["w = 50,", "b,"]),
+        ),
+        // Old members get the values.
+        (
+            of(&["a = 1,", "c,"], &["d,", "b,"]),
+            of(&["a = 1,", "c = 5,"], &["d,", "b,"]),
+            of(&["a = 1,", "c,"], &["d = 50,", "b,"]),
+        ),
+        // One value, but not as far from `b`.
+        (
+            of(&["a = 1,"], &["c,", "b,"]),
+            of(&["a = 1,", "n = 5,"], &["c,", "b,"]),
+            of(&["a = 1,"], &["c,", "w = 5,", "b,"]),
+        ),
+        // Both sides take the value of `b` away.
+        (
+            of(&["a = 1,"], &["// Four.", "b = 2,"]),
+            of(&["a = 1,", "n = 5,"], &["// Four.", "b,"]),
+            of(&["a = 1,", "w = 50,"], &["// Four.", "b,"]),
+        ),
+    ] {
+        assert_conflict_inside(HEADS[0], &base, &one, &other);
+    }
+}
+
+/// Two declarations of one enum: each counts on its own.
+#[test]
+fn two_new_starts_in_one_of_two_declarations_conflict() {
+    let plain = "enum A {\n  z = 1,\n  b,\n}\n";
+    let text = |head: &str, tail: &str| {
+        let note = "  // One.\n  // Two.\n  // Three.\n";
+        let changed = format!("enum A {{\n  a = 1,\n{head}{note}{tail}  b,\n}}\n");
+        [format!("{plain}{changed}"), format!("{changed}{plain}")]
+    };
+    let (base, one) = (text("", ""), text("  n = 5,\n", ""));
+    let other = text("", "  w = 50,\n");
+    for i in 0..2 {
+        for (o, t) in [(&one, &other), (&other, &one)] {
+            let r = merge_as(ConflictStyle::Merge, &base[i], &o[i], &t[i]);
+            assert!(matches!(r, MergeOutcome::Conflict { .. }), "{r:?}");
+        }
+    }
+}
+
+/// No rival values: one side leaves the value alone, or both give the same.
+#[test]
+fn starts_that_agree_merge_clean() {
+    let note = ["// One.", "// Two.", "// Three."];
+    let of = |head: &[&'static str], tail: &[&'static str]| [head, &note, tail].concat();
+    for (base, one, other, want) in [
+        // The member that it counted from changes: the new start cuts `b` off.
+        (
+            of(&["a = 1,"], &["b,"]),
+            of(&["a = 50,"], &["b,"]),
+            of(&["a = 1,"], &["w = 70,", "b,"]),
+            of(&["a = 50,"], &["w = 70,", "b,"]),
+        ),
+        // A new name for the member that it counts from.
+        (
+            of(&["a = 1,"], &["b,"]),
+            of(&["z = 1,"], &["b,"]),
+            of(&["a = 1,"], &["w = 50,", "b,"]),
+            of(&["z = 1,"], &["w = 50,", "b,"]),
+        ),
+        // The top of the enum, written out.
+        (
+            of(&["a,"], &["b,"]),
+            of(&["a = 0,"], &["b,"]),
+            of(&["a,"], &["w = 50,", "b,"]),
+            of(&["a = 0,"], &["w = 50,", "b,"]),
+        ),
+        // Two names, one value.
+        (
+            of(&["a = 1,"], &["b,"]),
+            of(&["a = 1,", "n = 5,"], &["b,"]),
+            of(&["a = 1,"], &["w = 5,", "b,"]),
+            of(&["a = 1,", "n = 5,"], &["w = 5,", "b,"]),
+        ),
+        // `b` has a value of its own in between.
+        (
+            of(&["a = 1,"], &["b = 3,", "c,"]),
+            of(&["a = 1,", "n = 5,"], &["b = 3,", "c,"]),
+            of(&["a = 1,"], &["b = 3,", "w = 50,", "c,"]),
+            of(&["a = 1,", "n = 5,"], &["b = 3,", "w = 50,", "c,"]),
+        ),
+    ] {
+        assert_clean(HEADS[0], &base, &one, &other, &want);
+    }
+}
+
 #[test]
 fn an_empty_enum_conflicts_between_the_braces() {
     assert_conflict_inside(HEADS[0], &[], &["a = 1,"], &["b = 2,"]);

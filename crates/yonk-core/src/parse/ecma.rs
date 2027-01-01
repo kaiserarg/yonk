@@ -778,6 +778,29 @@ struct Declared {
     rows: Vec<usize>,
     /// The enum members without an initializer.
     implicit: HashSet<String>,
+    /// Where the value of each enum member counts from, in each declaration.
+    starts: HashMap<String, Vec<Start>>,
+}
+
+/// Where the value of an enum member counts from.
+#[derive(Clone)]
+struct Start {
+    /// The nearest member with an initializer, from the member itself back;
+    /// `None` if the count starts at the top of the enum.
+    key: Option<String>,
+    /// That initializer, `0` at the top.
+    value: String,
+    /// How many members further the member stands.
+    offset: usize,
+}
+
+impl Start {
+    /// Whether two versions count a member from one place, or give it one
+    /// value. A member without an initializer more or less in between is no
+    /// other place: two adds to a plain enum must not conflict.
+    fn same(&self, other: &Start) -> bool {
+        self.key == other.key || (&self.value, self.offset) == (&other.value, other.offset)
+    }
 }
 
 fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
@@ -804,6 +827,11 @@ fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
         let in_enum = node.kind() == "enum_declaration";
         entry.unclear |= members.is_empty() || kept;
         entry.indivisible |= kept;
+        let mut start = Start {
+            key: None,
+            value: "0".to_string(),
+            offset: 0,
+        };
         for m in members {
             let dotted = dotted_name(m, src);
             entry.dotted |= dotted.is_some();
@@ -825,6 +853,18 @@ fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
             }
             if implicit {
                 entry.implicit.insert(key.clone());
+            }
+            if in_enum {
+                if !implicit {
+                    start = Start {
+                        key: Some(key.clone()),
+                        value: field_text(m, "value", src).unwrap_or_default().to_string(),
+                        offset: 0,
+                    };
+                }
+                let starts = entry.starts.entry(key.clone()).or_default();
+                starts.push(start.clone());
+                start.offset += 1;
             }
             entry.members.push((key, written));
             entry.rows.push(m.start_position().row);
@@ -871,7 +911,8 @@ pub(crate) fn types_kept_whole(
 /// The types with a member that can keep them whole
 /// ([`Declared::indivisible`], or a dotted name) in which the two sides change one member in ways
 /// that git's line merge of the whole type can miss, so they must conflict:
-/// see [`rival_edits`], [`rival_dotted_adds`] and [`shifted_value`].
+/// see [`rival_edits`], [`rival_dotted_adds`], [`shifted_value`] and
+/// [`rival_starts`].
 pub(crate) fn rival_types(versions: [(Node, &str); 3]) -> HashSet<String> {
     let [base, ours, theirs] = versions.map(|(root, src)| declared(root, src));
     let mut out = HashSet::new();
@@ -887,7 +928,8 @@ pub(crate) fn rival_types(versions: [(Node, &str); 3]) -> HashSet<String> {
                 || rival_dotted_adds(&b, o, t)
                 || rival_dotted_adds(&b, t, o)
                 || shifted_value(&b, o, t)
-                || shifted_value(&b, t, o))
+                || shifted_value(&b, t, o)
+                || rival_starts(&b, o, t))
         {
             out.insert(name);
         }
@@ -1032,6 +1074,22 @@ fn counts_from(base: &Declared, one: &Declared, other: &Declared, key: &str) -> 
     let is = source(other);
     // The same change on both sides is no clash.
     is != source(base) && is != source(one)
+}
+
+/// Whether both sides make an old enum member without an initializer count from
+/// another place than in base, and not from the same one: the merge can only
+/// keep the value of one side. An edit of the member that it counted from is no
+/// other place: a new start of the other side cuts the count off from it.
+fn rival_starts(base: &Declared, ours: &Declared, theirs: &Declared) -> bool {
+    base.starts.iter().any(|(key, was)| {
+        let (Some(o), Some(t)) = (ours.starts.get(key), theirs.starts.get(key)) else {
+            return false;
+        };
+        let counts = |s: &Start| s.key.as_ref() != Some(key);
+        was.iter().zip(o).zip(t).any(|((was, o), t)| {
+            counts(o) && counts(t) && !o.same(was) && !t.same(was) && !o.same(t)
+        })
+    })
 }
 
 /// Whether `one` adds a property named by a dotted string and `other` a member
