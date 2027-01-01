@@ -187,6 +187,15 @@ pub(crate) trait LanguagePack: Sync {
         false
     }
 
+    /// Whether a clean merge of `versions` (base, ours, theirs and the merged
+    /// result, each with its text) holds code twice, or lost it, that a side
+    /// carried from one entity into another (C#: between a type and the
+    /// top-level statements). The merge falls back to lines then.
+    fn carried_wrongly(&self, versions: [(&[Entity], &str); 4]) -> bool {
+        let _ = versions;
+        false
+    }
+
     /// Whether a container takes another form in one of the inputs
     /// `versions` (base, ours, theirs) than in another, so their units
     /// can't pair: a TS/JS test suite split into its cases in one version

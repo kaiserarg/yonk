@@ -39,6 +39,9 @@
 //! - [`Csharp::container_changed`] compares the merged file with its inputs:
 //!   a definition that changed sides with a directive, or a directive, using
 //!   or namespace that came or went on its own, sends the merge to lines.
+//! - So does code that a side carried between a type and the top-level
+//!   statements (it deleted or added the line `class A` alone), if the merged
+//!   file has it twice or lost it ([`carried_wrongly`]).
 //! - A file whose directives don't pair up is one entity ([`WHOLE_FILE`]),
 //!   so a merge that breaks the pairs goes to lines too.
 
@@ -93,6 +96,9 @@ impl LanguagePack for Csharp {
             || sides_swapped([base, ours, theirs], merged)
             || stranded([base, ours, theirs], merged)
             || out_of_order(merged)
+    }
+    fn carried_wrongly(&self, versions: [(&[Entity], &str); 4]) -> bool {
+        carried_wrongly(versions)
     }
     fn display_name(&self, _label: &str, name: &str) -> Option<String> {
         name.contains('%').then(|| unescape_key(name))
@@ -879,6 +885,75 @@ fn out_of_order(merged: &[Entity]) -> bool {
         let back = rank < *reached;
         *reached = rank.max(*reached);
         back
+    })
+}
+
+/// Whether a side made a type's code part of the top-level statements, or the
+/// other way round, and the merged file has some of that code more or less
+/// often than both sides' edits give. Its members are units in one version
+/// and text of the statements in another, so one that the other side moved or
+/// deleted looks gone from both, and the text still holds it.
+fn carried_wrongly([base, ours, theirs, merged]: [(&[Entity], &str); 4]) -> bool {
+    type Version<'a> = (&'a [Entity], &'a str);
+    fn is_type(e: &Entity) -> bool {
+        matches!(e.kind, EntityKind::Class | EntityKind::Type)
+    }
+    fn count(text: &str) -> HashMap<&str, usize> {
+        let mut counts = HashMap::new();
+        for word in text.split(|c: char| !c.is_alphanumeric() && c != '_') {
+            *counts.entry(word).or_default() += 1;
+        }
+        counts.remove("");
+        counts
+    }
+    fn times(counts: &HashMap<&str, usize>, word: &str) -> usize {
+        counts.get(word).copied().unwrap_or(0)
+    }
+    fn statements<'a>((entities, src): Version<'a>) -> &'a str {
+        let found = entities.iter().find(|e| e.name == STATEMENTS);
+        found.and_then(|e| src.get(e.span.clone())).unwrap_or("")
+    }
+    /// The code of the types of `a` that `b` lacks, members included.
+    fn gone<'a>(a: Version<'a>, b: Version) -> Vec<&'a str> {
+        let has: HashSet<&str> = b.0.iter().filter(|e| is_type(e)).map(|e| &*e.name).collect();
+        let types = a.0.iter().filter(|e| is_type(e) && !has.contains(&*e.name));
+        let names: HashSet<&str> = types.map(|e| &*e.name).collect();
+        let within = |e: &Entity| match e.kind {
+            EntityKind::Method => {
+                let owners = e.name.match_indices('.').map(|(at, _)| &e.name[..at]);
+                owners.into_iter().any(|owner| names.contains(owner))
+            }
+            _ => is_type(e) && names.contains(&*e.name),
+        };
+        let parts = a.0.iter().filter(|e| within(e));
+        parts.filter_map(|e| a.1.get(e.span.clone())).collect()
+    }
+
+    // The words of code that left a type for the statements, or came from them.
+    let mut carried: HashSet<&str> = HashSet::new();
+    for side in [ours, theirs] {
+        let (before, after) = (statements(base), statements(side));
+        if before == after {
+            continue;
+        }
+        let (lost, gained) = (gone(base, side), gone(side, base));
+        if lost.is_empty() && gained.is_empty() {
+            continue;
+        }
+        let (before, after) = (count(before), count(after));
+        for (code, from, to) in [(lost, &before, &after), (gained, &after, &before)] {
+            let words = code.into_iter().flat_map(|part| count(part).into_keys());
+            carried.extend(words.filter(|w| times(to, w) > times(from, w)));
+        }
+    }
+    if carried.is_empty() {
+        return false;
+    }
+    let counts = [base, ours, theirs, merged].map(|(_, src)| count(src));
+    carried.into_iter().any(|word| {
+        let [b, o, t, m] = counts.each_ref().map(|c| times(c, word));
+        // Both sides may have made the same edit.
+        m + b != o + t && !(o == t && m == o)
     })
 }
 

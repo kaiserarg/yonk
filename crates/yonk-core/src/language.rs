@@ -110,6 +110,12 @@ impl Language {
         self.pack().is_some_and(|p| p.container_changed(versions))
     }
 
+    /// Whether the merged text holds code twice, or lost it, that a side
+    /// carried between entities (see [`LanguagePack::carried_wrongly`]).
+    pub(crate) fn carried_wrongly(self, versions: [(&[Entity], &str); 4]) -> bool {
+        self.pack().is_some_and(|p| p.carried_wrongly(versions))
+    }
+
     /// Whether a container takes another form in one input than in
     /// another (see [`LanguagePack::form_changed`]).
     pub(crate) fn form_changed(self, versions: &[&[Entity]]) -> bool {

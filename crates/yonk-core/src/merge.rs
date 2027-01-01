@@ -1357,7 +1357,15 @@ fn entity_merge(
         // A spec that changed its flat container (a Go `const (` group):
         // the merge can't tell whether it still means the same thing.
         if let Ok(result) = &valid {
-            if lang.container_changed(&[&pb.entities, &po.entities, &pt.entities, result]) {
+            let versions = [&pb.entities, &po.entities, &pt.entities, result];
+            if lang.container_changed(&versions.map(|v| v.as_slice()))
+                || lang.carried_wrongly([
+                    (&pb.entities, base),
+                    (&po.entities, ours),
+                    (&pt.entities, theirs),
+                    (result, &merged.text),
+                ])
+            {
                 if kept {
                     return retry!();
                 }
