@@ -568,6 +568,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             OK,
             ERR,
             (3, "PRs are held because main fails its own tests"),
+            (4, "the tests could not run, such as when CI is down"),
         ],
         example: &["queue", "run"],
     },
@@ -1519,6 +1520,49 @@ mod tests {
         for spec in COMMANDS {
             assert!(names.iter().any(|n| n == spec.name), "stale: {}", spec.name);
         }
+    }
+
+    /// The exit codes a help text names: the numbers in a sentence, from the
+    /// word "exit" or "exits" on ("Exits 0 when done, 2 on an error").
+    fn codes_in(help: &str) -> Vec<u8> {
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        help.split(". ")
+            .flat_map(|sentence| {
+                sentence
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .skip_while(|w| !["exit", "exits"].contains(&w.to_ascii_lowercase().as_str()))
+                    .filter_map(|w| w.parse().ok())
+            })
+            .collect()
+    }
+
+    /// An agent reads the exit codes here and a person in `--help`.
+    #[test]
+    fn exit_codes_named_in_the_help_are_listed() {
+        let cli = built_cli(&Program::YONK);
+        let (mut named, mut missing) = (Vec::new(), Vec::new());
+        for (name, cmd) in leaves(&cli) {
+            let help = cmd.get_long_about().or(cmd.get_about());
+            let codes = codes_in(&help.map(ToString::to_string).unwrap_or_default());
+            // `yonk audit` also tells what `yonk audit verify` exits with.
+            let sub = format!("{name} ");
+            let listed: Vec<u8> = COMMANDS
+                .iter()
+                .filter(|s| s.name == name || s.name.starts_with(&sub))
+                .flat_map(|s| s.exit_codes.iter().map(|(c, _)| *c))
+                .collect();
+            for code in &codes {
+                if !listed.contains(code) {
+                    missing.push(format!("yonk {name}: {code}"));
+                }
+            }
+            named.push((name, codes));
+        }
+        assert_eq!(missing, [""; 0], "in --help, but not in the entry");
+        // The help is really read.
+        let of = |name: &str| named.iter().find(|(n, _)| n == name).unwrap().1.clone();
+        assert_eq!(of("queue run"), [0, 2, 3, 4]);
+        assert_eq!(of("queue wait"), [0, 1, 2, 3]);
     }
 
     /// Whether the routed command will preview instead of writing.

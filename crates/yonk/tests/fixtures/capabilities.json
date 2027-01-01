@@ -1285,7 +1285,8 @@
       "exit_codes": {
         "0": "success",
         "2": "error (a `yonk/error` document with --json)",
-        "3": "PRs are held because main fails its own tests"
+        "3": "PRs are held because main fails its own tests",
+        "4": "the tests could not run, such as when CI is down"
       },
       "flags": [
         "--test-cmd <TEST_CMD>",
