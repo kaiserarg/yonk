@@ -1342,6 +1342,7 @@ fn entity_merge(
                         units,
                         src,
                     )
+                    || kept_order::broken(src, parses, &m.text)
                     || only_code::reordered(parses, src, &result, &m.text)
                     || passed_over::swapped(parses, src, &result, &m.text)
                     || changed_places::changed_places(src, parses, &changes, units, &cores, &m.text)
@@ -7373,6 +7374,7 @@ mod go_wire_set; // bead yonk-cw5k9.66
 mod groups;
 mod hidden_members_csharp;
 mod import_edits; // bead yonk-cw5k9.2
+mod kept_order;
 mod keyed_list_items; // bead yonk-cw5k9.39
 mod keyword_args_python; // bead yonk-cw5k9.42
 mod left_behind;
