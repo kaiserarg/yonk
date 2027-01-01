@@ -176,6 +176,52 @@ fn one_key_that_is_an_expression_conflicts() {
     }
 }
 
+/// A type assertion or parentheses around a pair do nothing when the code runs.
+#[test]
+fn a_wrapped_pair_is_still_a_pair() {
+    for shell in [TOP, FUNCTION] {
+        let base = fill(shell, "", "");
+        for (paths, first, last) in [
+            (TS, "['n', 1] as const", "['n', 9] as const"),
+            (TS, "['n', 1]", "[\"n\", 9] as const"),
+            (TS, "['n', 1] as [string, number]", "['n', 9] satisfies P"),
+            (TS, "['n', 1]!", "(['n', 9] as const)"),
+            (&["a.ts"], "<const>['n', 1]", "<P>['n', 9]"),
+            (TS, "[A.b, 1] as const", "[A['b'], 9] as const"),
+            (BOTH, "(['n', 1])", "(/* c */ ['n', 9])"),
+        ] {
+            let ours = fill(shell, first, "");
+            let theirs = fill(shell, "", last);
+            assert_conflict(first, paths, [&base, &ours, &theirs], &[first, last]);
+        }
+        for (first, last) in [
+            ("['n', 1] as const", "['p', 9] as const"),
+            ("[1, 1] as const", "['1', 9] as const"),
+            ("[{}, 1] as const", "[{}, 9] as const"),
+            ("n as P", "n as P"),
+            ("...(['n', 1] as const)", "...(['n', 9] as const)"),
+        ] {
+            let ours = fill(shell, first, "");
+            let theirs = fill(shell, "", last);
+            let want = fill(shell, first, last);
+            assert_clean(first, TS, [&base, &ours, &theirs], &want);
+        }
+    }
+}
+
+#[test]
+fn a_wrapped_pair_that_an_input_repeats_is_left_alone() {
+    for shell in [TOP, FUNCTION] {
+        let once = fill(shell, "", "");
+        let twice = fill(shell, "['n', 1] as const", "['n', 9] as const");
+        let edit = |text: &str| text.replace("['c', 3]", "['c', 4]");
+        assert_clean("one side", TS, [&once, &twice, &edit(&once)], &edit(&twice));
+        let same = fill(shell, "['n', 1] as const", "");
+        let more = same.replace("['e', 5]", "['e', 6]");
+        assert_clean("one pair by both", TS, [&once, &same, &more], &more);
+    }
+}
+
 #[test]
 fn other_keys_are_not_one_key() {
     for shell in [TOP, FUNCTION] {

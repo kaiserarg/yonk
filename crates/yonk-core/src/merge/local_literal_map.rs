@@ -8,11 +8,12 @@
 //! `'1'` are two keys, and `''` and `'__proto__'` are ordinary ones. Any other
 //! key, such as `KEY` or `A.b`, is one with the other spellings of that code
 //! ([`expression_key`]), as `[KEY]` is in an object: `k()` twice counts too,
-//! though it may give two keys, but `{}` twice is surely two. A pair that isn't
-//! a bare array, such as `['n', 1] as const`, is not read.
+//! though it may give two keys, but `{}` twice is surely two. A pair may stand
+//! in parentheses or in a type assertion, such as `['n', 1] as const`: neither
+//! does anything when the code runs ([`bare`]).
 
 use super::{Entry, EntryKey, Role};
-use crate::parse::{expression_key, literal_key, named_children};
+use crate::parse::{bare, expression_key, literal_key, named_children};
 use tree_sitter::Node;
 
 /// The entries of `node` whose key can be compared, or `None` if it is no
@@ -30,6 +31,7 @@ pub(super) fn entries<'a>(node: Node, src: &'a str) -> Option<Vec<Entry<'a>>> {
     let pairs = named_children(list).into_iter();
     Some(
         pairs
+            .map(bare)
             .filter(|n| n.kind() == "array")
             .filter_map(|pair| Some((key(first(pair)?, src)?, Role::Value)))
             .collect(),

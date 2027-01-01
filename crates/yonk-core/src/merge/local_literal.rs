@@ -447,6 +447,9 @@ mod tests {
             ("[, 'n'], [, 'n']", false),
             ("[], []", false),
             ("...['n', 1], ...['n', 2]", false),
+            ("(['n', 1]), ((['n', 2]))", true),
+            ("(['n', 1]), ['p', 2]", false),
+            ("(x, ['n', 1]), (x, ['n', 2])", false),
         ];
         for lang in ECMA {
             for (entries, want) in cases {
