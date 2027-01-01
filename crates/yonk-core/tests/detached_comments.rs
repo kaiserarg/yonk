@@ -154,3 +154,93 @@ fn a_comment_deleted_above_two_definitions_stays_away() {
         }
     }
 }
+
+/// How often "note 1" can be in the file once every conflict of `text` is
+/// settled by picking a side: the fewest and the most.
+fn notes_left(text: &str) -> [usize; 2] {
+    let (mut outside, mut low, mut high) = (0, 0, 0);
+    let mut picks = [0; 2];
+    let mut side = None;
+    for line in text.lines() {
+        match line.get(..7) {
+            Some("<<<<<<<") => (side, picks) = (Some(0), [0; 2]),
+            Some("|||||||") => side = Some(2),
+            Some("=======") => side = Some(1),
+            Some(">>>>>>>") => {
+                side = None;
+                low += picks[0].min(picks[1]);
+                high += picks[0].max(picks[1]);
+            }
+            _ if !line.contains("note 1") => {}
+            _ => match side {
+                None => outside += 1,
+                Some(pick) => picks.iter_mut().skip(pick).take(1).for_each(|n| *n += 1),
+            },
+        }
+    }
+    [outside + low, outside + high]
+}
+
+/// A function that both sides change, so that the file conflicts.
+fn rival(path: &str, n: usize) -> String {
+    match path.rsplit('.').next().unwrap() {
+        "ts" => format!("export function g() {{\n  return {n};\n}}\n"),
+        "py" => format!("def g():\n    return {n}\n"),
+        "go" => format!("func G() int {{\n\treturn {n}\n}}\n"),
+        "rs" => format!("fn g() -> i32 {{\n    {n}\n}}\n"),
+        _ => format!("class G {{\n  int m() {{\n    return {n};\n  }}\n}}\n"),
+    }
+}
+
+/// A conflict elsewhere in the file leaves the comment right, or in a
+/// conflict of its own.
+#[test]
+fn a_conflict_elsewhere_hides_no_comment() {
+    let mut wrong = Vec::new();
+    for (path, before, note, def, added, other) in FILES {
+        let reworded = note.replace("note 1", "remark");
+        for first in [false, true] {
+            let file = |n: usize, rest: String| {
+                let (head, body) = match rest.strip_prefix("package p\n\n") {
+                    Some(body) => ("package p\n\n", body.to_owned()),
+                    None => ("", rest),
+                };
+                let g = rival(path, n);
+                match first {
+                    true => format!("{head}{g}\n\n{body}"),
+                    false => format!("{head}{body}\n\n{g}"),
+                }
+            };
+            let base = file(901, format!("{before}{note}{def}"));
+            for gap in ["", "\n"] {
+                let ours = file(902, format!("{before}{note}{gap}{added}{def}"));
+                for (what, theirs, want) in [
+                    ("deleted", format!("{before}{def}"), 0),
+                    ("replaced", format!("{before}{other}{def}"), 0),
+                    ("reworded", format!("{before}{reworded}{def}"), 0),
+                    ("replaced, reworded", format!("{before}{other}{reworded}{def}"), 0),
+                    ("cut off", format!("{before}{note}{other}{def}"), 1),
+                    ("cut off, gap", format!("{before}{note}\n{other}{def}"), 1),
+                    ("kept", format!("{before}{note}{def}"), 1),
+                ] {
+                    let theirs = file(903, theirs);
+                    for (a, b) in [(&ours, &theirs), (&theirs, &ours)] {
+                        let opts = MergeOptions::default();
+                        let out = merge_files(Path::new(path), &base, a, b, &opts).unwrap();
+                        let MergeOutcome::Conflict { merged, .. } = out else {
+                            panic!("{path} {what} {gap:?}: clean");
+                        };
+                        let [low, high] = notes_left(&merged);
+                        if !(low..=high).contains(&want) {
+                            let order = a == &theirs;
+                            wrong.push(format!(
+                                "{path} {what} {gap:?} first {first} swapped {order}: {low} to {high}, not {want}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}

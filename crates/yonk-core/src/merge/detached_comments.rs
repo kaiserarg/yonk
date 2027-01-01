@@ -7,16 +7,17 @@
 //! deleted or reworded the very same comment, or cut it off as well: the
 //! comment then comes back, or is there twice. The lines between definitions
 //! can't show it either, as base has no such line there. [`miscounted`] counts
-//! the comment's lines in the whole files instead.
+//! the comment's lines in the whole files instead, and [`miscounted_conflict`]
+//! does when something else in the file conflicts.
 //!
 //! A comment between definitions can get lost the same way: one side deletes
 //! it, the other rewords it and adds a definition right below, which takes the
 //! comment into its unit. [`reworded_above_added`] looks for that.
 
-use crate::line::{diff_ranges, DiffAlgorithm};
+use crate::line::{diff_ranges, DiffAlgorithm, DEFAULT_MARKER_SIZE, MAX_MARKER_SIZE};
 use crate::matching::{EntityChange, Sources};
 use crate::{Entity, EntityKind, Language};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Whether `merged`, a clean unit merge, has a line of such a comment more or
 /// less often than the two sides allow: a side that has it as often as base
@@ -29,6 +30,55 @@ pub(super) fn miscounted(
     src: Sources,
     merged: &str,
 ) -> bool {
+    let times = |line: &str| [merged.lines().filter(|l| l.trim() == line).count(); 2];
+    !wrong_lines(lang, changes, units, src, times, true).is_empty()
+}
+
+/// [`miscounted`] for a merge with conflicts, whose markers are `size` long:
+/// whether no way to pick a side of each conflict has such a line as often as
+/// it must be there, so that it is wrong outside the markers. Gives the
+/// changes that hold the comment on a side that cut it off, for the merge to
+/// conflict (none when no unit took it over), or `None` when all is well.
+pub(super) fn miscounted_conflict(
+    lang: Language,
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources,
+    merged: &str,
+    size: usize,
+) -> Option<HashSet<usize>> {
+    let times = |line: &str| times_left(merged, line, size);
+    let wrong = wrong_lines(lang, changes, units, src, times, false);
+    if wrong.is_empty() {
+        return None;
+    }
+    let files = [src.base, src.ours, src.theirs];
+    let holders = changes.iter().enumerate().filter(|(_, c)| {
+        let count = |version: usize, i: Option<usize>, line: &str| {
+            let unit = i.and_then(|i| files[version].get(units[version].get(i)?.span.clone()));
+            unit.map_or(0, |text| text.lines().filter(|l| l.trim() == line).count())
+        };
+        wrong.iter().any(|(line, cut)| {
+            let was = count(0, c.base, line);
+            cut[0] && count(1, c.ours.index, line) > was
+                || cut[1] && count(2, c.theirs.index, line) > was
+        })
+    });
+    Some(holders.map(|(i, _)| i).collect())
+}
+
+/// The lines of comments cut off from their definition that the merge has too
+/// often or not often enough, each with the sides that cut it off. `times`
+/// gives the fewest and the most times the merge can have a line. With
+/// `first`, it stops at the first one.
+fn wrong_lines<'a>(
+    lang: Language,
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    src: Sources<'a>,
+    times: impl Fn(&str) -> [usize; 2],
+    first: bool,
+) -> Vec<(&'a str, [bool; 2])> {
     let files = [src.base, src.ours, src.theirs];
     let unit = |version: usize, i: Option<usize>| {
         let span = units[version].get(i?)?.span.clone();
@@ -36,33 +86,79 @@ pub(super) fn miscounted(
     };
     // Lines already counted: the same one can stand above many definitions.
     let mut counted = HashMap::new();
-    changes.iter().any(|c| {
+    let mut wrong = Vec::new();
+    for c in changes {
         let Some(was) = unit(0, c.base) else {
-            return false;
+            continue;
         };
         let now = [unit(1, c.ours.index), unit(2, c.theirs.index)].map(|t| t.unwrap_or(""));
         if now == [was; 2] {
-            return false;
+            continue;
         }
         let above = lines_above(lang, was);
         if above.is_empty() {
-            return false;
+            continue;
         }
         let now = now.map(|t| lines_above(lang, t));
-        above.iter().any(|line| {
-            let times = |v: &[&str]| v.iter().filter(|l| *l == line).count();
-            let gone = now.each_ref().map(|v| times(v) < times(&above));
+        for line in &above {
+            let in_unit = |v: &[&str]| v.iter().filter(|l| *l == line).count();
+            let gone = now.each_ref().map(|v| in_unit(v) < in_unit(&above));
             if gone == [false; 2] {
-                return false;
+                continue;
             }
             let count = |text: &str| text.lines().filter(|l| l.trim() == *line).count();
-            let [b, o, t, n] = *counted
+            let ([b, o, t], [low, high]) = *counted
                 .entry(*line)
-                .or_insert_with(|| [src.base, src.ours, src.theirs, merged].map(count));
+                .or_insert_with(|| (files.map(count), times(line)));
             // Gone from above the definition, but not from the file.
-            (gone[0] && o >= b || gone[1] && t >= b) && (o == b && n != t || t == b && n != o)
-        })
-    })
+            let cut = [gone[0] && o >= b, gone[1] && t >= b];
+            let off = |want: usize| want < low || want > high;
+            if cut != [false; 2] && (o == b && off(t) || t == b && off(o)) {
+                wrong.push((*line, cut));
+                if first {
+                    return wrong;
+                }
+            }
+        }
+    }
+    wrong
+}
+
+/// The fewest and the most times `line` is in `merged` once each of its
+/// conflicts is settled by picking a side.
+fn times_left(merged: &str, line: &str, size: usize) -> [usize; 2] {
+    let width = match size {
+        0 => DEFAULT_MARKER_SIZE,
+        n => n.min(MAX_MARKER_SIZE),
+    };
+    // Outside conflicts, in ours', in base's and in theirs' part of one.
+    let (mut outside, mut picks) = (0, [0; 2]);
+    let (mut low, mut high) = (0, 0);
+    let mut state = 0;
+    for row in merged.lines() {
+        let marker =
+            row.as_bytes().first().copied().filter(|m| {
+                b"<|=>".contains(m) && row.bytes().take_while(|b| b == m).count() == width
+            });
+        match (state, marker) {
+            (0, Some(b'<')) => (state, picks) = (1, [0; 2]),
+            (1, Some(b'|')) => state = 2,
+            (1 | 2, Some(b'=')) => state = 3,
+            (3, Some(b'>')) => {
+                state = 0;
+                low += picks[0].min(picks[1]);
+                high += picks[0].max(picks[1]);
+            }
+            _ if row.trim() != line => {}
+            _ => match state {
+                0 => outside += 1,
+                1 => picks[0] += 1,
+                3 => picks[1] += 1,
+                _ => {}
+            },
+        }
+    }
+    [outside + low, outside + high]
 }
 
 /// Whether both sides removed a comment between base's definitions (or above

@@ -1767,6 +1767,38 @@ fn entity_merge(
             });
         counts.conflicted = merged.conflicted;
     }
+    // A comment one side cut off from its definition, and what the other side
+    // did to it, wrong outside the markers: the units that took it over
+    // conflict too. If that doesn't settle it, git's line merge may.
+    let units: [&[Entity]; 3] = [&b, &o, &t];
+    let size = opts.line.marker_size;
+    let detached =
+        |text: &str| detached_comments::miscounted_conflict(lang, &changes, units, src, text, size);
+    if let Some(holders) = detached(&merged.text).filter(|_| !whole_file) {
+        let forced = (!holders.is_empty())
+            .then(|| merge(&(&split_version | &holders), false))
+            .flatten()
+            .filter(|m| {
+                m.conflicts > 0
+                    && !m.misplaced
+                    && !m.passed
+                    && !renamed_doubles(&m.text)
+                    && detached(&m.text).is_none()
+            });
+        merged = match forced {
+            Some(m) => m,
+            None => {
+                let r = checked(git_fallback(FallbackReason::Ambiguous), &changes)?;
+                if matches!(&r.outcome, MergeOutcome::Conflict { merged, .. } if detached(merged).is_none())
+                {
+                    return Ok(r);
+                }
+                whole_file = true;
+                whole_file_conflict(base, ours, theirs, &opts.line)
+            }
+        };
+        counts.conflicted = merged.conflicted;
+    }
     // The whole file conflicts: no per-entity provenance.
     if let Some(tr) = trace.filter(|_| !whole_file) {
         tr.record(lang, &changes, [&b, &o, &t], src, &merged.conflicted_at);
