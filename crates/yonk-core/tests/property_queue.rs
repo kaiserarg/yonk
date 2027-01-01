@@ -565,6 +565,7 @@ fn run_case(case: &Case, reloading: bool) -> Trace {
                     prs: prs.iter().map(|p| p.0).collect(),
                     commit: commit.clone(),
                     base: base.clone(),
+                    yonk_version: Some(yonk_core::queue::VERSION.to_string()),
                 });
                 seen[BIG_LANDING] += u32::from(prs.len() >= 2);
                 seen[LANDED_UPDATED] += u32::from(hit(&run));
@@ -707,7 +708,7 @@ fn wild_state() -> impl Strategy<Value = State> {
         .prop_map(|(pr, head, touches)| Entry { pr, head, touches });
     let event = prop_oneof![
         (prop::collection::vec(pr(), 0..3), text(), text())
-            .prop_map(|(prs, commit, base)| Event::Landed { prs, commit, base }),
+            .prop_map(|(prs, commit, base)| Event::Landed { prs, commit, base, yonk_version: None }),
         (pr(), text()).prop_map(|(pr, reason)| Event::Ejected { pr, reason }),
     ];
     (

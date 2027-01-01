@@ -167,9 +167,40 @@ pub enum Event {
         prs: Vec<u64>,
         commit: String,
         base: String,
+        /// The [`VERSION`](super::VERSION) of the Yonk that built it. `None`
+        /// if that one didn't say, or if an older one, which drops it, saved
+        /// the queue since.
+        yonk_version: Option<String>,
     },
     /// The PR left the queue without landing.
     Ejected { pr: u64, reason: String },
+}
+
+impl Event {
+    /// Whether two saves of the queue mean the same event. An older Yonk drops
+    /// the version of a landing when it saves the queue, so `==` would take an
+    /// old landing for a new one.
+    pub fn is_same(&self, other: &Event) -> bool {
+        match (self, other) {
+            (
+                Event::Landed {
+                    prs, commit, base, ..
+                },
+                Event::Landed {
+                    prs: other_prs,
+                    commit: other_commit,
+                    base: other_base,
+                    ..
+                },
+            ) => (prs, commit, base) == (other_prs, other_commit, other_base),
+            _ => self == other,
+        }
+    }
+
+    /// Whether two logs hold the same events ([`Event::is_same`]).
+    pub fn same_log(a: &[Event], b: &[Event]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.is_same(b))
+    }
 }
 
 /// The whole queue, as stored in the queue ref.
@@ -1366,6 +1397,7 @@ pub fn apply(state: &mut State, outcome: &Step) {
                 prs: prs.iter().map(|(pr, _)| *pr).collect(),
                 commit: commit.clone(),
                 base: base.clone(),
+                yonk_version: Some(super::VERSION.to_string()),
             });
         }
         Step::Ejected { pr, head, reason } => {

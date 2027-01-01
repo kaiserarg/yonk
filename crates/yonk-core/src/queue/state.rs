@@ -755,6 +755,9 @@ fn file_text(state: &State, pause: Option<&Pause>) -> Result<String> {
             prs: &'a [u64],
             commit: &'a str,
             base: &'a str,
+            // Older versions of yonk skip it.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            yonk_version: Option<&'a str>,
         },
         Ejected {
             pr: u64,
@@ -775,7 +778,17 @@ fn file_text(state: &State, pause: Option<&Pause>) -> Result<String> {
             .collect(),
     });
     let log = state.log.iter().map(|ev| match ev {
-        Event::Landed { prs, commit, base } => FileEvent::Landed { prs, commit, base },
+        Event::Landed {
+            prs,
+            commit,
+            base,
+            yonk_version,
+        } => FileEvent::Landed {
+            prs,
+            commit,
+            base,
+            yonk_version: yonk_version.as_deref(),
+        },
         Event::Ejected { pr, reason } => FileEvent::Ejected { pr: *pr, reason },
     });
     let file = File {
@@ -821,8 +834,18 @@ pub fn to_json(state: &State) -> Value {
         .log
         .iter()
         .map(|ev| match ev {
-            Event::Landed { prs, commit, base } => {
-                json!({"event": "landed", "prs": prs, "commit": commit, "base": base})
+            Event::Landed {
+                prs,
+                commit,
+                base,
+                yonk_version,
+            } => {
+                let mut event =
+                    json!({"event": "landed", "prs": prs, "commit": commit, "base": base});
+                if let Some(version) = yonk_version {
+                    event["yonk_version"] = json!(version);
+                }
+                event
             }
             Event::Ejected { pr, reason } => {
                 json!({"event": "ejected", "pr": pr, "reason": reason})
@@ -929,6 +952,11 @@ fn parse(text: &str) -> Result<(State, Option<Pause>)> {
                         .collect::<Result<_>>()?,
                     commit: string(ev, "commit")?,
                     base: string(ev, "base")?,
+                    // Only a note: a missing or odd one must not stop the queue.
+                    yonk_version: ev
+                        .get("yonk_version")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
                 },
                 Some("ejected") => Event::Ejected {
                     pr: number(ev, "pr")?,
@@ -1213,6 +1241,7 @@ mod tests {
                     prs: vec![1, 2],
                     commit: "c".into(),
                     base: "b".into(),
+                    yonk_version: Some("0.0.1 (abc1234)".into()),
                 },
                 Event::Ejected {
                     pr: 3,
@@ -1222,6 +1251,51 @@ mod tests {
         };
         let text = serde_json::to_string(&to_json(&state)).unwrap();
         assert_eq!(from_json(&text).unwrap(), state);
+    }
+
+    #[test]
+    fn the_version_of_a_landing_is_an_optional_note() {
+        let landing = |version: &str| {
+            let text = r#"{"event": "landed", "prs": [1], "commit": "c", "base": "b"VERSION}"#;
+            let event = text.replace("VERSION", version);
+            format!(r#"{{"version": 1, "entries": [], "splits": [], "log": [{event}]}}"#)
+        };
+        let read = |text: &str| from_json(text).unwrap().log.remove(0);
+        let old = read(&landing(""));
+        for (version, want) in [
+            ("", None),
+            (r#", "yonk_version": "0.0.2""#, Some("0.0.2")),
+            (r#", "yonk_version": null"#, None),
+            (r#", "yonk_version": 2"#, None),
+            // What a later yonk may add is skipped, as an older one skips this.
+            (r#", "later": {"x": [1]}"#, None),
+        ] {
+            let event = read(&landing(version));
+            let Event::Landed { yonk_version, .. } = &event else {
+                panic!("{event:?}");
+            };
+            assert_eq!(yonk_version.as_deref(), want, "{version}");
+            assert!(event.is_same(&old) && old.is_same(&event), "{version}");
+
+            // The version of the file stays: an older yonk must still read it.
+            let state = State {
+                log: vec![event],
+                ..State::default()
+            };
+            let text = to_text(&state).unwrap();
+            assert!(text.contains("\"version\": 1,"), "{text}");
+            assert_eq!(text.contains("yonk_version"), want.is_some(), "{text}");
+            assert_eq!(from_json(&text).unwrap(), state);
+        }
+        let other = read(&landing("").replace("[1]", "[2]"));
+        assert!(!other.is_same(&old));
+        let gone = Event::Ejected {
+            pr: 1,
+            reason: "r".into(),
+        };
+        assert!(!gone.is_same(&old) && gone.is_same(&gone));
+        let one = [gone.clone()];
+        assert!(!Event::same_log(&one, &[gone, old]));
     }
 
     #[test]

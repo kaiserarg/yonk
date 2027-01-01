@@ -153,6 +153,9 @@ pub struct Entry {
     /// Free text.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// The version of the Yonk whose queue landed it or sent it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yonk_version: Option<String>,
 }
 
 impl Entry {
@@ -173,6 +176,7 @@ impl Entry {
             other_agent: String::new(),
             outcome: String::new(),
             note: String::new(),
+            yonk_version: None,
         }
     }
 

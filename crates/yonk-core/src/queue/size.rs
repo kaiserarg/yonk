@@ -84,6 +84,7 @@ mod tests {
             prs: (1..=prs as u64).collect(),
             commit: "c".into(),
             base: "b".into(),
+            yonk_version: None,
         }
     }
 

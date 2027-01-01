@@ -515,7 +515,11 @@ fn all_steps(run: impl Fn(u64, Driver) -> Ran) -> [u64; 3] {
             let ran = run(seed, driver);
             let fake = &ran.fake.inner;
             let runs = (fake.tests_run, fake.main_tests, fake.commits.len());
-            fnv(hash, &format!("{:?} {:?} {runs:?}", ran.steps, ran.state))
+            // Without the version, which the numbers are older than.
+            let version = Some(crate::queue::VERSION.to_string());
+            let version = format!(", yonk_version: {version:?}");
+            let state = format!("{:?}", ran.state).replace(&version, "");
+            fnv(hash, &format!("{:?} {state} {runs:?}", ran.steps))
         })
     })
 }

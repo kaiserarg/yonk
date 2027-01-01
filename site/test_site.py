@@ -523,7 +523,12 @@ class SiteTest(unittest.TestCase):
 
         def timeless(value) -> str:
             # A slow machine may print "1m ago" or "119m".
-            return re.sub(r"\d+m (ago|\))|in \d+m", "TIME", json.dumps(value, indent=1))
+            text = re.sub(r"\d+m (ago|\))|in \d+m", "TIME", json.dumps(value, indent=1))
+            # The queue names its version in what it lands, so these commits
+            # change with each release. The others have to stay the same.
+            for number, commit in re.findall(r"landed #(\d+) as ([0-9a-f]{10})", text):
+                text = re.sub(commit + "[0-9a-f]*", f"LANDING-{number}", text)
+            return text
 
         self.assertEqual(timeless(now), timeless(saved), "run python3 site/data/sessions.py")
         # The Checks page says plain git merged each pair (sessions.py fails if

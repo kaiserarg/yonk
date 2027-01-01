@@ -169,7 +169,8 @@ fn outcomes(git: &Git, remote: Option<&str>, prs: &[u64]) -> Result<HashMap<u64,
         let text = git.run(&["cat-file", "blob", &format!("{commit}:queue.json")])?;
         let older = state::from_json(&text)?;
         // Whole logs, not lengths: a full log drops its oldest event.
-        let event = newer.log.last().filter(|_| newer.log != older.log);
+        let changed = !Event::same_log(&newer.log, &older.log);
+        let event = newer.log.last().filter(|_| changed);
         open.retain(|&pr| {
             let outcome = match event.and_then(|ev| outcome_of(git, newer_at, ev, pr)) {
                 Some(outcome) => outcome,

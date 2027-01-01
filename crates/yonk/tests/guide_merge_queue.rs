@@ -515,6 +515,7 @@ fn guide_adaptive_batch_table_is_what_the_queue_does() {
                         prs: vec![pr as u64],
                         commit: String::new(),
                         base: String::new(),
+                        yonk_version: None,
                     },
                 })
                 .collect();

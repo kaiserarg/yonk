@@ -304,6 +304,21 @@ fn a_dequeue_is_not_reported_as_an_older_outcome() {
     let (code, out) = wait_now(&dir, &["--json"]);
     assert_eq!(code, Some(1), "{out}");
     assert_eq!(doc(&out)["outcome"], "dequeued");
+
+    // Nor if an older yonk takes it out, which drops the landing's version.
+    enqueue(&dir);
+    let text = git(&dir, &["show", &format!("{QUEUE_REF}:queue.json")]);
+    let mut state: Value = serde_json::from_str(&text).unwrap();
+    let before = state["log"].clone();
+    state["entries"] = json!([]);
+    for event in state["log"].as_array_mut().unwrap() {
+        event.as_object_mut().unwrap().remove("yonk_version");
+    }
+    assert_ne!(state["log"], before);
+    save_state(&dir, &state.to_string());
+    let (code, out) = wait_now(&dir, &["--json"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(doc(&out)["outcome"], "dequeued");
 }
 
 #[test]

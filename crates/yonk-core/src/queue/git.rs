@@ -612,6 +612,12 @@ pub enum Method {
 /// How the trailer of a squash commit starts: `#<pr> <head>`.
 const SQUASHED: &str = "Yonk-Queue: ";
 
+/// How the trailer that says which Yonk built a landing starts, in the commits
+/// of both [`Method`]s. In a squash commit it is never the last line: every
+/// version finds the head there (`Yonk-Queue: `), and one that doesn't would merge
+/// a pull request that builds on it wrongly.
+pub const VERSION_TRAILER: &str = "Yonk-Version: ";
+
 /// The message of a [`GitBackend::with_heads`] commit.
 const HISTORY: &str = "history (yonk queue)";
 
@@ -992,10 +998,12 @@ impl GitBackend<'_> {
                     break;
                 }
             }
-            let msg = queue_merge_subject(e.pr);
+            let subject = queue_merge_subject(e.pr);
+            let parents = ["commit-tree", &tree, "-p", &cur, "-p", &e.head];
+            let message = ["-m", &subject, "-m", &version_trailer()];
             let merge = self
                 .git
-                .run(&["commit-tree", &tree, "-p", &cur, "-p", &e.head, "-m", &msg])?
+                .run(&[&parents[..], &message].concat())?
                 .trim()
                 .to_string();
             candidate = match method {
@@ -1166,7 +1174,9 @@ impl GitBackend<'_> {
                 }
             }
         }
-        trailers.push_str(&format!("{SQUASHED}#{} {}", entry.pr, entry.head));
+        trailers.push_str(&version_trailer());
+        // Always the last line: see `VERSION_TRAILER`.
+        trailers.push_str(&format!("\n{SQUASHED}#{} {}", entry.pr, entry.head));
 
         let mut cmd = self.git.command(&[
             "commit-tree",
@@ -1415,6 +1425,11 @@ fn clash_reason_pr(reason: &str) -> Option<u64> {
         .strip_suffix(')')?
         .rsplit_once(" (clashes with PR #")?;
     pr.parse().ok()
+}
+
+/// The line that says which Yonk built a commit.
+fn version_trailer() -> String {
+    format!("{VERSION_TRAILER}{}", super::VERSION)
 }
 
 /// The subject of the commit that merges PR `pr` into a candidate.
@@ -2165,6 +2180,11 @@ mod squash_tests {
         assert_eq!(squashed(&squash), Some((7, head.as_str())));
         assert_eq!(queued_pr(&squash), Some(7));
         assert_eq!(queued_pr("Merge PR #3 (yonk queue)\n"), Some(3));
+        let version = version_trailer();
+        let merge = format!("Merge PR #3 (yonk queue)\n\n{version}\n");
+        assert_eq!(queued_pr(&merge), Some(3));
+        let squash = format!("Fix it (#7)\n\n{version}\n{trailer}\n");
+        assert_eq!(squashed(&squash), Some((7, head.as_str())));
         for message in [
             format!("Revert \"Fix it (#7)\"\n\n{trailer}"),
             format!("Fix it (#7)\n\n{trailer}\n\nReverted."),

@@ -80,11 +80,14 @@ fn state() -> impl Strategy<Value = State> {
         touches,
     });
     let event = prop_oneof![
-        (vec(pr(), 0..4), text(), text()).prop_map(|(prs, commit, base)| Event::Landed {
-            prs,
-            commit,
-            base
-        }),
+        (vec(pr(), 0..4), text(), text(), prop::option::of(text())).prop_map(
+            |(prs, commit, base, yonk_version)| Event::Landed {
+                prs,
+                commit,
+                base,
+                yonk_version,
+            }
+        ),
         (pr(), text()).prop_map(|(pr, reason)| Event::Ejected { pr, reason }),
     ];
     (
@@ -202,6 +205,17 @@ fn exact_or_refused(text: &str) -> Result<bool, TestCaseError> {
     Ok(true)
 }
 
+/// The version of a landing is an optional note, which reads as unknown if it
+/// is damaged (see the tests of `queue/state.rs`). Every other field is exact.
+fn without_versions(mut state: State) -> State {
+    for event in &mut state.log {
+        if let Event::Landed { yonk_version, .. } = event {
+            *yonk_version = None;
+        }
+    }
+    state
+}
+
 #[test]
 fn damaged_text_is_refused_or_read_exactly() {
     let counts = Counts::new([
@@ -237,7 +251,7 @@ fn damaged_text_is_refused_or_read_exactly() {
         json!({}),
     ]);
     let strategy = (
-        state(),
+        state().prop_map(without_versions),
         any::<[Index; 3]>(),
         vec(splice, 4),
         garbage,

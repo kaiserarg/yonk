@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::{json, Value};
+use yonk_core::queue::{engine::Event, git::Git, state};
 
 const YONK: &str = env!("CARGO_BIN_EXE_yonk");
 
@@ -235,6 +236,27 @@ fn a_dequeued_pr_is_not_reported_with_an_older_outcome() {
     let want = "#1 was taken out of the queue without landing\n";
     assert_eq!(mine(&s.dev), want);
     assert_eq!(mine(&s.dev), "", "reported before");
+
+    // PR 2 landed. An older yonk, which drops the version of a landing, takes
+    // it out after it was queued again.
+    s.enqueue(&s.dev, 2);
+    git(&s.dev, &["config", "user.name", "t"]);
+    git(&s.dev, &["config", "user.email", "t@example.com"]);
+    let repo = Git {
+        repo: s.dev.clone(),
+    };
+    let stored = state::load(&repo, Some("origin")).unwrap();
+    let (mut old, at) = (stored.state, stored.commit);
+    old.remove(2);
+    let mut dropped = 0;
+    for event in &mut old.log {
+        if let Event::Landed { yonk_version, .. } = event {
+            dropped += u32::from(yonk_version.take().is_some());
+        }
+    }
+    assert_eq!(dropped, 1);
+    state::save(&repo, Some("origin"), at.as_deref(), &old, "dequeue #2").unwrap();
+    assert_eq!(mine(&s.dev), want.replace("#1", "#2"));
 }
 
 #[test]

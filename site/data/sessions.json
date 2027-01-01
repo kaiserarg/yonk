@@ -227,7 +227,7 @@
     "at": "app",
     "cmd": "yonk queue run --remote origin --test-cmd \"python3 test.py\"",
     "exit": 0,
-    "out": "batch failed (tests failed (exit status: 1)); bisecting [11] | [12, 13]\nlanded #11 as 022fec075d\nbatch failed (tests failed (exit status: 1)); bisecting [12] | [13]\nejected #12: tests failed (exit status: 1)\nlanded #13 as d161567ea6\nqueue empty"
+    "out": "batch failed (tests failed (exit status: 1)); bisecting [11] | [12, 13]\nlanded #11 as 904c8dae74\nbatch failed (tests failed (exit status: 1)); bisecting [12] | [13]\nejected #12: tests failed (exit status: 1)\nlanded #13 as 0a8f048e70\nqueue empty"
    }
   ],
   "wait": [
@@ -235,7 +235,7 @@
     "at": "app",
     "cmd": "yonk queue status --remote origin --pr 12",
     "exit": 0,
-    "out": "ejected #12: tests failed (exit status: 1)\n\n**Tests failed after merging main**\n\n```text\nreceipt: expected 1200 cents, got 12.0 cents\n```\n\nmain `022fec075d3f5ae91c9df3644710147cbeb3f07d`, PR head `ea1d07bfe1813a19d03aae2d7b9ed6c36df0bfab`"
+    "out": "ejected #12: tests failed (exit status: 1)\n\n**Tests failed after merging main**\n\n```text\nreceipt: expected 1200 cents, got 12.0 cents\n```\n\nmain `904c8dae74d725388d6893feefd4c8047ad212df`, PR head `ea1d07bfe1813a19d03aae2d7b9ed6c36df0bfab`"
    }
   ],
   "policy": [

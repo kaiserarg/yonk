@@ -316,6 +316,9 @@ that one had landed with a merge commit, so what it changes or undoes there is
 kept. For that, the last line of each commit names the head it was made from
 (`Yonk-Queue: #12 ` and the commit). Keep it if you rewrite main.
 
+With either method, each commit also says which version of Yonk built it, so
+`git log --grep 'Yonk-Version: 0.0.1'` lists what that version landed.
+
 Git doesn't know this when you update such a branch yourself: `git merge main`
 there can bring back a line that a later pull request undid, as with any squash
 merge. Read the pull request's diff after you update it, or rebase its own
@@ -1252,6 +1255,7 @@ An entry holds:
   batch, the tests ran on all its pull requests together.
 - the rules of `.yonk/policy.json` that applied to it, `allow` rules included.
 - `landed`, or `rejected` with the reason.
+- the version of Yonk that ran the queue.
 - who approved it, once the queue can take approvals. Until then this is left
   out.
 

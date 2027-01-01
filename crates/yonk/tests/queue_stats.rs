@@ -589,6 +589,55 @@ fn a_flaky_landing_saved_without_names_or_time_is_unknown() {
     let _ = std::fs::remove_dir_all(&r.dir);
 }
 
+fn landed_by(pr: u64, version: &str) -> Value {
+    let mut event = landed(pr);
+    event["yonk_version"] = json!(version);
+    event
+}
+
+#[test]
+fn the_versions_of_a_period_show_when_there_are_several() {
+    let r = Repo::new(scratch("versions"));
+    let built_by = |args: &[&str]| {
+        let text = ok(queue(&r.dir, &[&["stats"], args].concat())
+            .output()
+            .unwrap());
+        let line = text.lines().find_map(|l| l.strip_prefix("built by yonk: "));
+        (stats(&r.dir, args)["versions"].clone(), line.map(str::to_string))
+    };
+    // Before the period, so it must not show.
+    let mut log = vec![landed_by(1, "0.0.1")];
+    r.save(now() - 30 * DAY, &state(&[], &[]));
+    r.save(now() - 20 * DAY, &state(&[], &log));
+    for (minute, pr) in [(0, 2), (1, 3)] {
+        log.push(landed_by(pr, "0.0.2"));
+        r.save(r.start + minute * 60, &state(&[], &log));
+    }
+    assert_eq!(built_by(&[]), (Value::Null, None), "one version");
+
+    // An older yonk lands, and drops the versions of what landed before.
+    log = vec![landed(1), landed(2), landed(3), landed(4)];
+    r.save(r.start + 120, &state(&[], &log));
+    log.push(landed_by(5, "0.0.3\u{1b}"));
+    r.save(r.start + 180, &state(&[], &log));
+    let (json, text) = built_by(&[]);
+    let want = json!([
+        {"version": "0.0.3\u{1b}", "batches": 1},
+        {"version": null, "batches": 1},
+        {"version": "0.0.2", "batches": 2},
+    ]);
+    assert_eq!(json, want);
+    let want = "0.0.3? (1 batch), not stored (1 batch), 0.0.2 (2 batches)";
+    assert_eq!(text.as_deref(), Some(want));
+    let got = stats(&r.dir, &[]);
+    assert_eq!(got["landed"]["batches"], 4, "{got}");
+    assert!(!has_note(&got, "can't be compared"), "{got}");
+
+    let (json, _) = built_by(&["--since", "30d"]);
+    assert_eq!(json[3], json!({"version": "0.0.1", "batches": 1}), "{json}");
+    let _ = std::fs::remove_dir_all(&r.dir);
+}
+
 #[test]
 fn a_bad_period_is_an_error() {
     let r = Repo::new(scratch("since"));

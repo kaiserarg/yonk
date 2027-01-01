@@ -1334,6 +1334,24 @@ fn json_outputs_match_schemas() {
     let flaky = flaky.replace(".git/ran", &repo.0.join(".git/ran").display().to_string());
     let o = repo.yonk(&["queue", "run", "--test-cmd", &flaky]);
     assert!(o.status.success(), "{o:?}");
+    run(&status);
+    // And one of an older version: `versions` lists both.
+    {
+        use yonk_core::queue::{engine::Event, git::Git, state};
+        let git = Git {
+            repo: repo.0.to_path_buf(),
+        };
+        repo.git(&["config", "user.name", "Test"]);
+        repo.git(&["config", "user.email", "test@example.com"]);
+        let mut stored = state::load(&git, None).unwrap();
+        stored.state.log.push(Event::Landed {
+            prs: vec![8],
+            commit: "c8".into(),
+            base: "b8".into(),
+            yonk_version: None,
+        });
+        state::save(&git, None, stored.commit.as_deref(), &stored.state, "run").unwrap();
+    }
     run(&case("queue-stats", &["queue", "stats", "--json"], &[0]));
     // Conflict packets (bead yonk-dff.3.2): the driver leaves `total` in
     // conflict for m/conf.py, whose work-tree copy keeps the markers.
@@ -1394,6 +1412,7 @@ fn json_outputs_match_schemas() {
     }];
     landing.policies = vec!["require-green".into()];
     landing.pr = Some(7);
+    landing.yonk_version = Some("0.0.1".into());
     landing.approved_by = vec!["carol".into()];
     log.append(landing.clone()).unwrap();
     // The same in a ref of a remote, here the repository itself.

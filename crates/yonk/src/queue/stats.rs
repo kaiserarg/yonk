@@ -261,7 +261,9 @@ fn new_events<'e>(newer: &'e [Event], older: &[Event]) -> Option<&'e [Event]> {
         let fits = newer.len() == (older.len() + added).min(LOG_LIMIT);
         // With nothing in common, any number of events may be missing.
         let linked = !kept.is_empty() || older.is_empty();
-        (fits && linked && older.ends_with(kept)).then_some(new)
+        let same = |older: &[Event]| Event::same_log(older, kept);
+        let ends = older.len().checked_sub(kept.len());
+        (fits && linked && ends.is_some_and(|at| same(&older[at..]))).then_some(new)
     })
 }
 
@@ -389,6 +391,9 @@ struct Landing {
 #[derive(Default)]
 struct Tally {
     batches: u64,
+    /// The batches that each version of Yonk built, the latest version first;
+    /// `None` if the one that did doesn't say.
+    versions: Vec<(Option<String>, u64)>,
     /// By the commit that became main.
     landings: BTreeMap<String, Landing>,
     sent_back: BTreeMap<Cause, u64>,
@@ -416,13 +421,22 @@ impl Tally {
         let mut landed_now = BTreeSet::new();
         for event in events.iter().rev() {
             match event {
-                Event::Landed { prs, commit, base } => {
+                Event::Landed {
+                    prs,
+                    commit,
+                    base,
+                    yonk_version,
+                } => {
                     // What landed later was queued again since, unseen.
                     self.give_up(|(pr, _)| prs.contains(pr));
                     if !in_period {
                         continue;
                     }
                     self.batches += 1;
+                    match self.versions.iter_mut().find(|(v, _)| v == yonk_version) {
+                        Some((_, n)) => *n += 1,
+                        None => self.versions.push((yonk_version.clone(), 1)),
+                    }
                     self.marks.push((save.time, Mark::Landed(base.clone())));
                     let keys: Vec<Key> = prs.iter().map(|&pr| key(pr, commit)).collect();
                     for key in &keys {
@@ -846,6 +860,7 @@ fn collect(
         history: Some(history),
         landed: prs.len() as u64,
         batches: tally.batches,
+        versions: tally.versions,
         after_retry,
         flaky,
         to,
@@ -877,6 +892,8 @@ struct Report {
     history: Option<History>,
     landed: u64,
     batches: u64,
+    /// See [`Tally::versions`].
+    versions: Vec<(Option<String>, u64)>,
     /// `None` if nothing landed, like the two times.
     after_retry: Option<u64>,
     median: Option<i64>,
@@ -908,7 +925,7 @@ impl Report {
                 "shallow": h.shallow,
             })
         });
-        json!({
+        let mut doc = json!({
             "since": since,
             "from": from,
             "to": to,
@@ -931,7 +948,14 @@ impl Report {
                 "unknown": self.unknown_waits,
             },
             "notes": self.notes,
-        })
+        });
+        if self.versions.len() > 1 {
+            let versions = self.versions.iter();
+            doc["versions"] = versions
+                .map(|(version, n)| json!({"version": version, "batches": n}))
+                .collect();
+        }
+        doc
     }
 
     fn to_text(&self, since: &str) -> String {
@@ -972,6 +996,15 @@ impl Report {
         let mut out = format!("merge queue, last {since}\n");
         for (name, value) in rows {
             out.push_str(&format!("  {name:<27}{value}\n"));
+        }
+        if self.versions.len() > 1 {
+            let built = |(version, n): &(Option<String>, u64)| {
+                let version = version.as_deref().unwrap_or("not stored");
+                let version = version.replace(char::is_control, "?");
+                format!("{version} ({})", count(*n, "batch", "batches"))
+            };
+            let versions: Vec<String> = self.versions.iter().map(built).collect();
+            out.push_str(&format!("built by yonk: {}\n", versions.join(", ")));
         }
         out.push_str(&self.flaky.to_text(self.to));
         for note in &self.notes {

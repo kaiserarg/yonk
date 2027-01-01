@@ -206,6 +206,7 @@ impl Record {
             policies: self.applied.of(entry.pr),
             outcome: "rejected".into(),
             note: reason.replace(char::is_control, " "),
+            yonk_version: Some(super::VERSION.to_string()),
             ..Entry::new(
                 EventKind::Landing,
                 &self.queued_by(backend.git, entry.pr)?,
@@ -386,6 +387,7 @@ impl<B: GitQueue> RecordBackend<B> {
                 files: changed_files(backend.git, previous, commit)?,
                 checks,
                 policies: self.record.applied.of(q.pr),
+                yonk_version: Some(super::VERSION.to_string()),
                 ..Entry::landing(&q.by, &branch, &backend.main, commit, now())
             });
             previous = commit;

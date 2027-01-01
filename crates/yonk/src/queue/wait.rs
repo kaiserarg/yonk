@@ -248,7 +248,7 @@ fn how_it_left(git: &Git, at: &str, mut newer: State, pr: u64) -> Result<Outcome
         let text = git.run(&["cat-file", "blob", &format!("{commit}:queue.json")])?;
         let older = state::from_json(&text)?;
         // Whole logs, not lengths: a full log drops its oldest event.
-        if newer.log != older.log {
+        if !Event::same_log(&newer.log, &older.log) {
             if let Some(outcome) = newer.log.last().and_then(|ev| outcome_of(ev, pr)) {
                 return Ok(outcome);
             }

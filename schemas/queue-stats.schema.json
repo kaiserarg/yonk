@@ -302,6 +302,31 @@
         }
       }
     },
+    "versions": {
+      "type": "array",
+      "description": "The versions of Yonk that built what landed, the latest first. Absent unless there is more than one.",
+      "items": {
+        "type": "object",
+        "required": [
+          "version",
+          "batches"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "As `yonk --version` prints it; null for batches whose version isn't stored, such as those of an older Yonk."
+          },
+          "batches": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
     "notes": {
       "type": "array",
       "items": {

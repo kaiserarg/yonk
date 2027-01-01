@@ -42,3 +42,8 @@ mod sim_blame;
 mod sim_train;
 
 pub use error::{Error, Result};
+
+/// The version of this Yonk, as `yonk --version` prints it after the name. Each
+/// landing says it, so that a team can find what a version built: in the
+/// commits ([`git::VERSION_TRAILER`]), in the state and in the audit log.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

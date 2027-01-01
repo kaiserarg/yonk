@@ -235,6 +235,7 @@ fn a_batch_of_three_gives_three_entries() {
             assert_eq!(r["target"], "main");
             assert_eq!(r["commit"], commits[i]);
             assert_eq!(r["outcome"], "landed");
+            assert_eq!(r["yonk_version"], env!("CARGO_PKG_VERSION"));
             assert_eq!(names(r), [("tests", "pass")]);
             assert!(r["checks"][0]["duration_ms"].is_u64(), "{r}");
         }
@@ -279,6 +280,7 @@ fn what_is_sent_back_is_recorded_with_its_reason() {
     let r = of(2);
     assert_eq!(r["outcome"], "rejected");
     assert_eq!(r["agent"], "bob");
+    assert_eq!(r["yonk_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(r["commit"], bad);
     assert_eq!(r["branch"], "topic-2");
     assert_eq!(r["files"], json!(["BROKEN"]));

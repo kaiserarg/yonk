@@ -125,7 +125,14 @@ fn lands_a_two_branch_batch() {
     let after = state::load(&git_, None).unwrap().state;
     assert!(after.entries.is_empty() && after.splits.is_empty());
     let prs = vec![1, 2];
-    assert_eq!(after.log, [Event::Landed { prs, commit, base }]);
+    let yonk_version = Some(yonk_core::queue::VERSION.to_string());
+    let landed = Event::Landed {
+        prs,
+        commit,
+        base,
+        yonk_version,
+    };
+    assert_eq!(after.log, [landed]);
 }
 
 #[test]
@@ -162,6 +169,7 @@ fn state_v1_is_byte_identical() {
                 prs: vec![1],
                 commit: "399ad07a2be256f105d333f963426912ba28a329".into(),
                 base: "807cacc1a21730345e0bb1445c56eb709f4ca98b".into(),
+                yonk_version: None,
             },
             Event::Ejected {
                 pr: 2,

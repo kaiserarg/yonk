@@ -11,6 +11,7 @@ mod test_support;
 use test_support::TempDir;
 
 const YONK: &str = env!("CARGO_BIN_EXE_yonk");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const BASE: &str = "def one():\n    return 1\n\n\ndef two():\n    return 2\n\n\n\
                     def three():\n    return 3\n";
@@ -199,7 +200,8 @@ fn a_batch_of_three_keeps_all_changes_and_lands_the_tested_tree() {
         format!(
             "Ann <ann@example.com>\nChange one (#1)\n\n\
              Co-authored-by: Bob <bob@example.com>\n\
-             Co-authored-by: Cy <cy@example.com>\nYonk-Queue: #1 {one}"
+             Co-authored-by: Cy <cy@example.com>\n\
+             Yonk-Version: {VERSION}\nYonk-Queue: #1 {one}"
         )
     );
 
@@ -216,6 +218,48 @@ fn a_batch_of_three_keeps_all_changes_and_lands_the_tested_tree() {
     r.enqueue(1, &one, "Change one");
     let out = r.run("squash", "true");
     assert!(out.contains("ejected #1: already on main"), "{out}");
+}
+
+/// Both methods say which Yonk built each commit, in a trailer that Git reads,
+/// and the state says the same. Nothing in a pull request can add another.
+#[test]
+fn each_landing_says_which_yonk_built_it() {
+    let out = Command::new(YONK).arg("--version").output().unwrap();
+    assert_eq!(out.stdout, format!("yonk {VERSION}\n").into_bytes());
+    for method in ["merge", "squash"] {
+        let r = Repo::new();
+        let fake = "Yonk-Version: 9.9.9\n\nYonk-Version: 9.9.9";
+        let one = r.branch("main", &[("return 1", "return 10")], fake);
+        let two = r.branch("main", &[("return 2", "return 20")], "two");
+        r.enqueue(1, &one, "Add it\n\nYonk-Version: 9.9.9\nYonk-Queue: #8 x");
+        r.enqueue(2, &two, "Yonk-Version: 9.9.9");
+        r.run(method, "true");
+        for (commit, pr, head) in [("main~1", 1, &one), ("main", 2, &two)] {
+            let message = r.tmp.join("message");
+            std::fs::write(&message, r.git(&["log", "-1", "--format=%B", commit])).unwrap();
+            let file = message.to_str().unwrap();
+            let trailers = r.git(&["interpret-trailers", "--parse", file]);
+            let mut want = format!("Yonk-Version: {VERSION}");
+            if method == "squash" {
+                want.push_str(&format!("\nYonk-Queue: #{pr} {head}"));
+            }
+            assert_eq!(trailers, want, "{method} {commit}");
+        }
+        // The command of the guide.
+        let grep = format!("Yonk-Version: {VERSION}");
+        let found = r.git(&["log", "--first-parent", "--grep", &grep, "--format=%H", "main"]);
+        assert_eq!(found, r.git(&["rev-list", "--first-parent", "-2", "main"]));
+
+        let state = r.git(&["show", "refs/yonk/queue:queue.json"]);
+        let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+        assert_eq!(state["version"], 1);
+        assert_eq!(state["log"][0]["yonk_version"], VERSION);
+        let status: serde_json::Value =
+            serde_json::from_str(&r.ok(&["status", "--json"])).unwrap();
+        assert_eq!(status["log"], state["log"]);
+        // One version: nothing to tell apart.
+        assert!(!r.ok(&["stats"]).contains("built by"));
+    }
 }
 
 #[test]

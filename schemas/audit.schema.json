@@ -33,7 +33,8 @@
         "approved_by": { "type": "array", "items": { "type": "string" }, "description": "Who approved the change, where someone had to." },
         "other_agent": { "type": "string" },
         "outcome": { "type": "string" },
-        "note": { "type": "string" }
+        "note": { "type": "string" },
+        "yonk_version": { "type": "string", "description": "The version of Yonk whose queue landed it or sent it back (`yonk queue run --record`)." }
       }
     },
     "check": {

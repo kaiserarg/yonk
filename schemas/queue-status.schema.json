@@ -165,7 +165,8 @@
         "event": { "const": "landed" },
         "prs": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
         "commit": { "type": "string" },
-        "base": { "type": "string" }
+        "base": { "type": "string" },
+        "yonk_version": { "type": "string", "description": "The version of Yonk that built it; absent if that isn't stored." }
       }
     },
     "ejected": {
