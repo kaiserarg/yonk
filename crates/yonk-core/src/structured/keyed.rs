@@ -21,7 +21,8 @@
 //! not, the order follows theirs, as git's line merge would (yonk-mgsu).
 //! Either way the merged entries are the same; only their order differs. A
 //! key only the other side added goes right after the key that precedes it
-//! there, past any keys the leading side added at the same place, so keys
+//! there, past any keys the leading side added at the same place (but before
+//! one it added further down: see `places`), so keys
 //! both sides appended at the end of a map come out ours first, then theirs
 //! (when ours leads).
 
@@ -243,7 +244,10 @@ fn merge_members<'e, 'a>(
     // Each goes right after the key that precedes it there, past any keys
     // the lead added at the same place.
     let mut prev: Option<&str> = None;
-    for e in other {
+    // The places of the lead's entries by key, and of the other side's, when
+    // first asked for.
+    let mut all_places: Option<(HashMap<&str, Place>, Vec<Place>)> = None;
+    for (i, e) in other.iter().enumerate() {
         let k = e.key.as_str();
         if lead_i.contains_key(k) {
             prev = Some(k);
@@ -257,12 +261,63 @@ fn merge_members<'e, 'a>(
             None => 0,
         };
         while at < out.len() && !other_i.contains_key(out[at].0) && !bi.contains_key(out[at].0) {
+            let (lead_places, other_places) = all_places.get_or_insert_with(|| {
+                let keys = |m: &'e [Entry<'a>]| m.iter().map(|e| e.key.as_str());
+                let base_at: HashMap<&str, usize> = keys(b).zip(0..).collect();
+                let of = |m| places(keys(m).map(|k| base_at.get(k).copied()), b.len());
+                (keys(lead).zip(of(lead)).collect(), of(other))
+            });
+            let lead_place = lead_places.get(out[at].0);
+            if lead_place.is_some_and(|&p| other_places[i].before(p)) {
+                break;
+            }
             at += 1;
         }
         out.insert(at, (k, v));
         prev = Some(k);
     }
     Ok(out)
+}
+
+/// The base members a side's member stands in for, `start..end`: those between
+/// its nearest neighbours that base has. Empty for a plain addition, the old
+/// member for a renamed one.
+#[derive(Clone, Copy)]
+pub(super) struct Place {
+    start: usize,
+    end: usize,
+}
+
+impl Place {
+    /// Whether this place is further up than `other`. False when they start
+    /// together (what both sides put at one place comes out ours first), one
+    /// is inside the other, or a neighbour was moved.
+    pub(super) fn before(self, other: Self) -> bool {
+        let in_order = self.start <= self.end && other.start <= other.end;
+        in_order && self.start < other.start && self.end <= other.end
+    }
+}
+
+/// The place of each member of a side, given the index in base of each
+/// (`None` for one that base lacks) and the number of base's members.
+pub(super) fn places(in_base: impl Iterator<Item = Option<usize>>, base_len: usize) -> Vec<Place> {
+    let mut start = 0;
+    let mut out: Vec<Place> = Vec::new();
+    // The members since the last one that base has: their `end` isn't known.
+    let mut open = 0;
+    for at in in_base {
+        out.push(Place {
+            start: at.unwrap_or(start),
+            end: at.map_or(base_len, |i| i + 1),
+        });
+        if let Some(i) = at {
+            let last = out.len() - 1;
+            out[open..last].iter_mut().for_each(|p| p.end = i);
+            open = out.len();
+            start = i + 1;
+        }
+    }
+    out
 }
 
 /// Whether `side` (indexed `si`) orders the keys it shares with `base`
@@ -302,6 +357,99 @@ pub(super) fn lines(text: &str) -> Vec<(usize, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::line::{merge_lines, Labels};
+    use crate::structured::{jsonc, toml, yaml, Structured};
+
+    /// A file with each of `keys` on top, holding two keys of its own, so that
+    /// edits of two neighbours are apart for git too. `deps` holds `own` as
+    /// well, where both sides may add a line: a conflict only git has.
+    fn blocks(ext: &str, keys: &[String], own: &[&str]) -> String {
+        let mut out = String::new();
+        for k in keys {
+            let old = k.trim_end_matches(['O', 'T']);
+            let mut inner = vec![format!("{old}1"), format!("{old}2")];
+            if k == "deps" {
+                inner.splice(1..1, own.iter().map(|o| o.to_string()));
+            }
+            let (head, tail) = match ext {
+                "jsonc" => (format!("  \"{k}\": {{\n"), "  },\n"),
+                "yaml" => (format!("{k}:\n"), ""),
+                _ => (format!("[{k}]\n"), "\n"),
+            };
+            out += &head;
+            for i in inner {
+                out += &match ext {
+                    "jsonc" => format!("    \"{i}\": 1,\n"),
+                    "yaml" => format!("  {i}: 1\n"),
+                    _ => format!("{i} = 1\n"),
+                };
+            }
+            out += tail;
+        }
+        match ext {
+            "jsonc" => format!("{{\n{out}}}\n"),
+            _ => out,
+        }
+    }
+
+    /// `bug-clean-merge-moves-a-json-key-when`: every pair of one-key edits
+    /// (rename, add, delete). Where git's line merge is clean, the keys stand
+    /// in git's order; and so they do when both sides add a line elsewhere.
+    #[test]
+    fn keys_stand_where_git_puts_them() {
+        type Merge = fn(&str, &str, &str) -> Structured;
+        let formats: [(&str, Merge); 3] = [
+            ("jsonc", jsonc::merge),
+            ("yaml", yaml::merge),
+            ("toml", toml::merge),
+        ];
+        let base = ["m", "deps", "z", "c", "q", "a"].map(String::from).to_vec();
+        let edits = |mark: char| {
+            let mut all = Vec::new();
+            for i in 0..=base.len() {
+                let mut add = base.clone();
+                add.insert(i, format!("new{mark}"));
+                all.push(add);
+                if i < base.len() && base[i] != "deps" {
+                    let (mut rename, mut delete) = (base.clone(), base.clone());
+                    rename[i].push(mark);
+                    delete.remove(i);
+                    all.extend([rename, delete]);
+                }
+            }
+            all
+        };
+        for (ext, merge) in formats {
+            let b = blocks(ext, &base, &[]);
+            let mut compared = 0;
+            for o in edits('O') {
+                for t in edits('T') {
+                    let text = |keys: &[String], own: &[&str]| blocks(ext, keys, own);
+                    let (ours, theirs) = (text(&o, &[]), text(&t, &[]));
+                    let git = merge_lines(&b, &ours, &theirs, &Labels::default());
+                    if !git.is_clean() {
+                        continue;
+                    }
+                    let Structured::Clean(got) = merge(&b, &ours, &theirs) else {
+                        continue;
+                    };
+                    assert_eq!(got, git.text, "{ext}, ours:\n{ours}theirs:\n{theirs}");
+                    let (ours, theirs) = (text(&o, &["x"]), text(&t, &["y"]));
+                    let Structured::Clean(both) = merge(&b, &ours, &theirs) else {
+                        panic!("{ext}, ours:\n{ours}theirs:\n{theirs}");
+                    };
+                    let added = |l: &&str| {
+                        !["\"x\": 1,", "x: 1", "x = 1", "\"y\": 1,", "y: 1", "y = 1"]
+                            .contains(&l.trim())
+                    };
+                    let both: Vec<&str> = both.lines().filter(added).collect();
+                    assert_eq!(both, got.lines().collect::<Vec<_>>(), "{ext}");
+                    compared += 1;
+                }
+            }
+            assert!(compared > 120, "{ext}: {compared}");
+        }
+    }
 
     fn leaf<'a>(key: &str, text: &'a str) -> Entry<'a> {
         Entry {

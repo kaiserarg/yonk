@@ -62,7 +62,8 @@
 //! `merge_by_metadata_name`.
 //!
 //! Key order follows ours. A key only theirs added goes right after the key
-//! that precedes it in theirs (after any keys ours added at the same place).
+//! that precedes it in theirs (after any keys ours added at the same place, but
+//! before one ours added further down: see `keyed::places`).
 //! When every version of an object has its keys in sorted (byte) order, as
 //! npm keeps `dependencies`, the merged keys are sorted too.
 //!
@@ -2821,8 +2822,8 @@ fn merge_members<'a>(
 
     // Each merged member under its key and copy number.
     let mut out: Vec<((&'a str, usize), Value<'a>)> = Vec::with_capacity(o.len().max(t.len()));
-    for ((k, ov), n) in o.iter().zip(on) {
-        let id = (*k, n);
+    for ((k, ov), n) in o.iter().zip(&on) {
+        let id = (*k, *n);
         let (bv, tv) = (get(b, &bi, &id), get(t, &ti, &id));
         let merged =
             merge_value(bv.as_ref(), Some(ov), tv.as_ref(), depth, lines).map_err(|mut c| {
@@ -2838,7 +2839,9 @@ fn merge_members<'a>(
 
     // Members only theirs has: added by theirs, or removed by ours.
     let mut prev: Option<(&'a str, usize)> = None;
-    for ((k, tv), n) in t.iter().zip(tn) {
+    // The places of ours' and theirs' members, when first asked for.
+    let mut all_places: Option<[Vec<super::keyed::Place>; 2]> = None;
+    for (i, ((k, tv), &n)) in t.iter().zip(&tn).enumerate() {
         let id = (*k, n);
         if oi.contains_key(&id) {
             prev = Some(id);
@@ -2856,10 +2859,23 @@ fn merge_members<'a>(
             out.push((id, v));
         } else {
             // After the member before it in theirs, then past members only
-            // ours added there.
+            // ours added there, up to one that ours added further down.
             let anchor = prev.and_then(|p| out.iter().position(|(id, _)| *id == p));
             let mut at = anchor.map_or(0, |i| i + 1);
             while at < out.len() && !ti.contains_key(&out[at].0) && !bi.contains_key(&out[at].0) {
+                let [op, tp] = all_places.get_or_insert_with(|| {
+                    let base_at = |m: &Members<'a>, copy: &[usize]| {
+                        let ids = m.iter().zip(copy);
+                        super::keyed::places(
+                            ids.map(|((k, _), n)| bi.get(&(*k, *n)).copied()),
+                            b.len(),
+                        )
+                    };
+                    [base_at(o, &on), base_at(t, &tn)]
+                });
+                if oi.get(&out[at].0).is_some_and(|&j| tp[i].before(op[j])) {
+                    break;
+                }
                 at += 1;
             }
             out.insert(at, (id, v));
@@ -3279,6 +3295,103 @@ mod tests {
         let theirs = "{\n  \"dependencies\": {\n    \"b\": \"1\",\n    \"c\": \"1\",\n    \"d\": \"1\",\n    \"e\": \"1\"\n  }\n}\n";
         let want = "{\n  \"dependencies\": {\n    \"a\": \"1\",\n    \"b\": \"1\",\n    \"c\": \"1\",\n    \"d\": \"2\",\n    \"e\": \"1\"\n  }\n}\n";
         assert_eq!(clean(base, ours, theirs), want);
+    }
+
+    /// An object with each of `keys` holding an object of its own, so that
+    /// edits of two neighbours are apart for git too. `deps` holds `own` as
+    /// well, where both sides may add a line: a conflict only git has.
+    fn blocks(keys: &[&str], own: &str) -> String {
+        let block = |k: &&str| {
+            let own = if *k == "deps" { own } else { "" };
+            let old = k.trim_end_matches(['O', 'T']);
+            format!("  \"{k}\": {{\n    \"{old}1\": 1,\n{own}    \"{old}2\": 2\n  }}")
+        };
+        let all: Vec<String> = keys.iter().map(block).collect();
+        format!("{{\n{}\n}}\n", all.join(",\n"))
+    }
+
+    /// `bug-clean-merge-moves-a-json-key-when`: a key only ours has, further
+    /// down than theirs' new key, was passed when theirs' was put in.
+    #[test]
+    fn a_renamed_key_keeps_its_place() {
+        let base = ["name", "deps", "dev", "mid", "eng", "files"];
+        let cases: [[&[&str]; 3]; 4] = [
+            // Each side renames a key.
+            [
+                &["name", "deps", "dev", "mid", "engO", "files"],
+                &["name", "deps", "devT", "mid", "eng", "files"],
+                &["name", "deps", "devT", "mid", "engO", "files"],
+            ],
+            // Neighbours, and the first and last key.
+            [
+                &["name", "deps", "dev", "mid", "eng", "filesO"],
+                &["nameT", "deps", "dev", "mid", "engT", "files"],
+                &["nameT", "deps", "dev", "mid", "engT", "filesO"],
+            ],
+            // Both delete the key between the two.
+            [
+                &["name", "deps", "dev", "engO", "files"],
+                &["name", "deps", "devT", "eng", "files"],
+                &["name", "deps", "devT", "engO", "files"],
+            ],
+            // One renames a key, the other adds one after it.
+            [
+                &["name", "deps", "dev", "newO", "mid", "eng", "files"],
+                &["name", "deps", "devT", "mid", "eng", "files"],
+                &["name", "deps", "devT", "newO", "mid", "eng", "files"],
+            ],
+        ];
+        let (x, y) = ("    \"x\": 1,\n", "    \"y\": 1,\n");
+        for [ours, theirs, want] in cases {
+            let b = blocks(&base, "");
+            let (o, t) = (blocks(ours, x), blocks(theirs, y));
+            assert_eq!(clean(&b, &o, &t), blocks(want, &format!("{x}{y}")));
+            assert_eq!(clean(&b, &t, &o), blocks(want, &format!("{y}{x}")));
+        }
+    }
+
+    /// Every pair of one-key edits (rename, add, delete): where git's line
+    /// merge is clean, the keys stand in git's order.
+    #[test]
+    fn keys_stand_where_git_puts_them() {
+        let base = ["m", "deps", "z", "c", "q", "a"];
+        let edits = |mark: char| -> Vec<Vec<String>> {
+            let old: Vec<String> = base.iter().map(|k| k.to_string()).collect();
+            let mut all = Vec::new();
+            for i in 0..=old.len() {
+                let mut add = old.clone();
+                add.insert(i, format!("new{mark}"));
+                all.push(add);
+                if i < old.len() {
+                    let (mut rename, mut delete) = (old.clone(), old.clone());
+                    rename[i].push(mark);
+                    delete.remove(i);
+                    all.extend([rename, delete]);
+                }
+            }
+            all
+        };
+        let text = |keys: &[String]| {
+            let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+            blocks(&keys, "")
+        };
+        let b = blocks(&base, "");
+        let mut compared = 0;
+        for o in edits('O') {
+            for t in edits('T') {
+                let (o, t) = (text(&o), text(&t));
+                let git = crate::line::merge_lines(&b, &o, &t, &crate::line::Labels::default());
+                let Structured::Clean(got) = merge(&b, &o, &t) else {
+                    continue;
+                };
+                // A line merge may leave the comma of a deleted last key.
+                if git.is_clean() && parse_doc(&git.text).is_some() {
+                    assert_eq!(got, git.text, "ours:\n{o}theirs:\n{t}");
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared > 150, "{compared}");
     }
 
     #[test]
