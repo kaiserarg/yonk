@@ -3416,6 +3416,8 @@ fn delete_against_move(
 /// The line merge, git's or a fallback's, can't be trusted here either. Nor can
 /// any path when the sides renamed two definitions to one name
 /// ([`doubled_definitions::renamed_together`]), which needs the same matching.
+/// A statement outside every definition has no entity to match:
+/// [`deleted_statement`] looks for it.
 fn refuse_by_changes(
     lang: Language,
     src: Sources,
@@ -3427,6 +3429,9 @@ fn refuse_by_changes(
     let MergeOutcome::Clean(text) = &r.outcome else {
         return r;
     };
+    if deleted_statement::came_back(lang, src, parses, text) {
+        return refused(src, opts, r, trace);
+    }
     let [b, o, t] = parses.map(|p| p.entities.as_slice());
     // Most merges delete and rename nothing: skip matching when both sides kept every name.
     fn names(v: &[Entity]) -> HashSet<&str> {
@@ -7090,6 +7095,7 @@ mod comments;
 pub(crate) use comments::COMMENT;
 mod decorators;
 mod deleted_parent; // bead yonk-89pk
+mod deleted_statement;
 mod detached_comments;
 mod doubled_bindings_ecma; // bead yonk-t1d6n
 mod doubled_decls_go; // bead yonk-t1d6n
