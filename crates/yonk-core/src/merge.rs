@@ -578,8 +578,13 @@ fn merge_with_empty_ends(
     let splits = |empties| split_end::splits_more([(pb, base), (po, ours), (pt, theirs)], empties);
     // Every class that `Added` or `BesideRenamed` splits, these two split too,
     // but neither covers the other: `WithMembers` alone splits added classes
-    // with members, `Unpaired` alone an empty one after a class of base.
-    if !splits(Empties::WithMembers) && !splits(Empties::Unpaired) {
+    // with members, `Unpaired` alone an empty one after a class of base. A
+    // class on one line (`class E {}`) has no closer to split, but it can
+    // still be taken for a deleted one, renamed and moved.
+    if !splits(Empties::WithMembers)
+        && !splits(Empties::Unpaired)
+        && !split_end::replaces_class([pb, po, pt])
+    {
         return entity_merge(
             lang,
             src,

@@ -651,7 +651,7 @@ fn same_container(
 }
 
 /// Whether other entities are members of `entities[i]` (a nested suite).
-fn has_members(entities: &[Entity], i: usize) -> bool {
+pub(crate) fn has_members(entities: &[Entity], i: usize) -> bool {
     let name = entities[i].name.as_str();
     entities.iter().any(|e| {
         e.name

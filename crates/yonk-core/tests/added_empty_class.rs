@@ -419,6 +419,46 @@ fn a_function_stays_above_the_one_it_was_added_above() {
     }
 }
 
+/// One side deletes an empty class and adds another further down, which can
+/// pass for the old one, renamed and moved. What the other side added after
+/// the old class must not go along with it.
+#[test]
+fn a_statement_stays_above_the_empty_class_it_was_added_above() {
+    let block = "if (x1) {\n  y1();\n}\n";
+    for (braces, gap) in [(" {}", "\n"), (" {}", ""), (" {\n}", "\n"), (" {\n}", "")] {
+        let class = |n: u8| format!("class E{n}{braces}\n");
+        let (e2, e3) = (class(2), class(3));
+        let base = [block, &e2, &e3].join(gap);
+        let a = [block, &e2, "call101();\n", &class(102)].join(gap);
+        let b = [&e3[..], &class(201)].join(gap);
+        for (i, got) in merge_as_git("a.ts", &base, &a, &b).into_iter().enumerate() {
+            // A conflict is right too: git has one here.
+            let Some(got) = got else { continue };
+            let at = |code: &str| got.find(code).unwrap_or_else(|| panic!("no {code}\n{got}"));
+            let (call, e102) = (at("call101();"), at("class E102"));
+            let (e3, e201) = (got.find("class E3"), at("class E201"));
+            assert!(call < e102, "order {i}, {braces:?}, {gap:?}\n{got}");
+            assert!(e3.map_or(true, |e3| e3 < e201), "order {i}\n{got}");
+        }
+    }
+}
+
+/// A line that stands in several classes says nothing about their order: the
+/// one `pass` on its own line that is left is not the one theirs has.
+#[test]
+fn a_line_that_classes_share_makes_no_conflict() {
+    let base = "class E1:\n    pass\n\nclass E2: pass\n\nclass E3: pass\n\nclass E4:\n    pass\n";
+    let a = "class E102: pass\n\nclass E1:\n    pass\n\nclass E101:\n    pass\n\n\
+             class E2: pass\n\nclass E3: pass\n";
+    let b = "class E2: pass\n\nclass E201: pass\n\nclass E3: pass\n\n\
+             if x202:\n    y202()\n\nclass E4:\n    pass\n";
+    let want = "class E102: pass\n\nclass E101:\n    pass\n\nclass E2: pass\n\n\
+                class E201: pass\n\nclass E3: pass\n\nif x202:\n    y202()\n";
+    for got in merge_as_git("a.py", base, a, b) {
+        assert_eq!(got.as_deref(), Some(want));
+    }
+}
+
 /// Each side adds a class at the top, and one of them also deletes another
 /// class: both added classes stay as written, with the blank line after the
 /// first one between them and not before the second one's closing brace.

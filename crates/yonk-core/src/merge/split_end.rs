@@ -3,6 +3,7 @@ use super::{
     HashSet, Sources,
 };
 use crate::{
+    matching::has_members,
     parse::parse_entities,
     validate::{loose_edits_kept, loose_line_rewritten, loose_lines},
     Language,
@@ -145,6 +146,23 @@ pub(super) fn splits_more(versions: [(&[Entity], &str); 3], empties: Empties) ->
     ends(versions, empties).1
 }
 
+/// Whether a side has a new class without members and lacks a class of base:
+/// the one can pass for the other, renamed.
+pub(super) fn replaces_class([base, ours, theirs]: [&[Entity]; 3]) -> bool {
+    fn classes(version: &[Entity]) -> impl Iterator<Item = (usize, &str)> {
+        let class = |(_, e): &(usize, &Entity)| e.kind == EntityKind::Class;
+        let named = version.iter().enumerate().filter(class);
+        named.map(|(i, e)| (i, family(&e.name)))
+    }
+    let was: HashSet<&str> = classes(base).map(|(_, name)| name).collect();
+    !was.is_empty()
+        && [ours, theirs].into_iter().any(|side| {
+            let is: HashSet<&str> = classes(side).map(|(_, name)| name).collect();
+            !was.is_subset(&is)
+                && classes(side).any(|(i, name)| !was.contains(name) && !has_members(side, i))
+        })
+}
+
 /// How far to trust a merge with an added empty class, the best one first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Doubt {
@@ -189,11 +207,18 @@ pub(super) fn doubt(lang: Language, src: Sources, entities: [&[Entity]; 3], merg
 
 /// Whether `merged` has code in another order than a side has it, though
 /// neither side moved any: base and both sides agree on the order of the lines
-/// they share. Lines of brackets alone don't count: one that is there once in
-/// two versions can close different code in each.
+/// they share. Lines of brackets alone don't count, nor those that some version
+/// has twice: one that is there once in two others can be part of different
+/// code in each.
 pub(super) fn misordered(src: Sources, merged: &str) -> bool {
     let Sources { base, ours, theirs } = src;
-    let kept = |a, b| order_kept(a, b, |line| line.contains(char::is_alphanumeric));
+    let mut repeated = HashSet::new();
+    for text in [base, ours, theirs] {
+        let mut seen = HashSet::new();
+        repeated.extend(text.lines().filter(|line| !seen.insert(*line)));
+    }
+    let counts = |line: &str| line.contains(char::is_alphanumeric) && !repeated.contains(line);
+    let kept = |a, b| order_kept(a, b, counts);
     (!kept(ours, merged) || !kept(theirs, merged))
         && kept(base, ours)
         && kept(base, theirs)
@@ -203,7 +228,7 @@ pub(super) fn misordered(src: Sources, merged: &str) -> bool {
 /// Whether the lines that `side` and `merged` both have once, and that
 /// `counts` allows, are in the same order in both. Not so when the other side
 /// moved code, either.
-fn order_kept(side: &str, merged: &str, counts: fn(&str) -> bool) -> bool {
+fn order_kept(side: &str, merged: &str, counts: impl Fn(&str) -> bool) -> bool {
     // Where each line is, or `None` if it repeats.
     let mut at: HashMap<&str, Option<usize>> = HashMap::new();
     for (i, line) in merged.lines().enumerate() {
