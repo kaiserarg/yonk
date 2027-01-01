@@ -48,6 +48,12 @@
 //! An added override has a name of its own, so [`super::renamed_override`] looks
 //! at the words in it. The last part of the rule holds for it too.
 //!
+//! # Arguments
+//!
+//! A side can also replace a string that it gives to a function of the file, and
+//! the other side add a call with the old one: [`super::outdated_argument`]. Git
+//! has to conflict there as well.
+//!
 //! # What it doesn't see
 //!
 //! The same mistake where git is clean, a file that conflicts elsewhere (it
@@ -55,6 +61,7 @@
 //! most places, a column without quotes (`r.related`) whose name the side still
 //! has behind a dot in code, other words in strings, and comments.
 
+use super::outdated_argument;
 use super::renamed_override::{outdated, Inherited};
 use super::whole_conflict;
 use crate::line::{self, diff_ranges, token_hunks};
@@ -89,7 +96,10 @@ pub(super) fn check(
     let [had, has] = [base, merged].map(Words::of);
     let gone = [ours, theirs].map(|side| had.lost(&Words::of(side), &has));
     let overrides = outdated_overrides(lang, texts, parses);
-    if gone.iter().all(Words::is_empty) && overrides.iter().all(Vec::is_empty) {
+    let roots = parses.map(|p| p.tree.root_node());
+    let arguments = outdated_argument::outdated(roots, texts);
+    let others = overrides.iter().any(|v| !v.is_empty()) || arguments.iter().any(|v| !v.is_empty());
+    if gone.iter().all(Words::is_empty) && !others {
         return None;
     }
     let before = match gone.iter().all(Words::is_empty) {
@@ -103,15 +113,22 @@ pub(super) fn check(
             renamed(&before, &after, &gone[side])
         }
     });
-    if names.iter().all(HashSet::is_empty) && overrides.iter().all(Vec::is_empty) {
+    if names.iter().all(HashSet::is_empty) && !others {
         return None;
     }
     let git = git()?;
     let tree = parse_with_tree(lang, merged).ok()?;
     let after = leaves(tree.tree.root_node(), merged);
-    let places = overrides.map(|names| match names.is_empty() {
-        true => Vec::new(),
-        false => Inherited::of(tree.tree.root_node(), merged).places(&names),
+    let root = tree.tree.root_node();
+    let places = [0, 1].map(|side| {
+        let mut places = match overrides[side].is_empty() {
+            true => Vec::new(),
+            false => Inherited::of(root, merged).places(&overrides[side]),
+        };
+        if !arguments[side].is_empty() {
+            places.extend(outdated_argument::places(root, merged, &arguments[side]));
+        }
+        places
     });
     let rows: Vec<&str> = merged.split_inclusive('\n').collect();
     // Git settled a line that both resolutions of its conflicts have.

@@ -7252,6 +7252,7 @@ mod name_list_items; // bead yonk-cw5k9.41
 mod narrow; // bead yonk-h5zr
 mod object_keys; // bead yonk-slg.23
 mod only_code;
+mod outdated_argument;
 mod passed_over;
 mod realigned_literal; // bead yonk-cw5k9.2
 mod reflowed; // bead yonk-cw5k9.2
