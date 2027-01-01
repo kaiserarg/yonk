@@ -247,6 +247,77 @@ fn nothing_runs_for_an_empty_list_a_bad_line_or_a_dry_run() {
     assert_eq!(out.status.code(), Some(2));
 }
 
+/// pytest's starts are counted by a shim in front of the real one.
+#[cfg(unix)]
+#[test]
+fn missing_tests_do_not_add_pytest_starts() {
+    if !installed("pytest", "--version") {
+        return;
+    }
+    let repo = Repo::new("starts");
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("pytest"))
+        .find(|p| p.is_file())
+        .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shim = repo.bin.join("pytest");
+        std::fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\necho start >> '{}'\nexec '{}' \"$@\"\n",
+                repo.base.join("runner.log").display(),
+                real.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let test = "tests/test_a.py";
+    for missing in [1, 20] {
+        // Parameters of one test, some of which are here.
+        let mut list: String = (0..missing)
+            .map(|n| format!("{test}::test_param[gone::{n}]\n"))
+            .collect();
+        list += &format!("{test}::test_param[a b]\n{test}::test_param[[x]]\n");
+        // The second deselects every test: what is here is still found.
+        for (addopts, ran) in [("", "2 passed"), ("-k nothing", "2 deselected")] {
+            let out = repo.only(&list, &[("PYTEST_ADDOPTS", addopts)], &[]);
+            let (err, shown) = (stderr(&out), String::from_utf8_lossy(&out.stdout));
+            assert_eq!(out.status.code(), Some(0), "{err}");
+            assert!(shown.contains(ran), "{shown}{err}");
+            assert_eq!(err.matches(": pytest finds no such test").count(), missing);
+            assert!(!err.contains("left out tests/test_a.py::test_param[a b]"));
+            assert!(!err.contains("left out tests/test_a.py::test_param[[x]]"));
+            assert_eq!(repo.ran().len(), 3, "{err}");
+        }
+        // Tests of their own: pytest names each, so no collection is needed.
+        let mut list: String = (0..missing)
+            .map(|n| format!("{test}::test_gone{n}\n"))
+            .collect();
+        list += &format!("{test}::test_bad\n");
+        let out = repo.only(&list, &[], &[]);
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert_eq!(repo.ran().len(), 2, "{}", stderr(&out));
+        // Nothing of them is here: a run and a collection, and nothing to run.
+        let list: String = (0..missing)
+            .flat_map(|n| {
+                [
+                    format!("{test}::test_gone[{n}]\n"),
+                    format!("{test}::TestNo::test_x{n}\n"),
+                    format!("{test}::TestNo::test_x{n}[a]\n"),
+                ]
+            })
+            .chain([format!("{test}::test_gone\n")])
+            .collect();
+        let out = repo.only(&list, &[], &[]);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        let left = stderr(&out).matches(": pytest finds no such test").count();
+        assert_eq!(left, 3 * missing + 1, "{}", stderr(&out));
+        assert!(repo.ran().len() <= 2, "{}", stderr(&out));
+    }
+}
+
 fn installed(program: &str, arg: &str) -> bool {
     Command::new(program)
         .arg(arg)

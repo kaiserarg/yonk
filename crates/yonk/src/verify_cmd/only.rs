@@ -485,20 +485,70 @@ fn not_found(root: &Path, stderr: &str) -> Vec<String> {
 
 /// The ids among `ids` that pytest's `reported` may stand for.
 fn meant<'a>(ids: &'a BTreeSet<String>, reported: &str) -> Vec<&'a String> {
-    if let Some(id) = ids.get(reported) {
-        return vec![id];
-    }
     ids.iter()
         .filter(|id| {
-            id.strip_prefix(reported)
-                .is_some_and(|rest| rest.starts_with('[') || rest.starts_with("::"))
+            id.strip_prefix(reported).is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with('[') || rest.starts_with("::")
+            })
         })
         .collect()
 }
 
+/// A test no file has, asked for after each id of [`absent`].
+const NO_TEST: &str = "::yonk_no_such_test_";
+
+/// Which of `ids` pytest can't find, with one collection however many they are.
+/// Its report names a test without its parameter but follows the order of the
+/// arguments, so a missing test of its own after each id says whose a line is.
+fn absent<'a>(root: &Path, ids: &BTreeSet<&'a String>) -> Result<Vec<&'a String>> {
+    // `--keepduplicates`: else pytest drops an id another one covers.
+    let mut args: Vec<String> = ["--collect-only", "-q", "--keepduplicates"]
+        .map(String::from)
+        .to_vec();
+    for (n, id) in ids.iter().enumerate() {
+        let file = id.split("::").next().unwrap_or(id);
+        args.push((*id).clone());
+        args.push(format!("{file}{NO_TEST}{n}"));
+    }
+    eprintln!(
+        "yonk verify: asking pytest which of {} tests are here",
+        ids.len()
+    );
+    let output = Command::new("pytest")
+        .args(&args)
+        .current_dir(root)
+        .output()
+        .map_err(|e| not_started("pytest", e))?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut reports = stderr.lines().filter_map(|l| {
+        l.strip_prefix("ERROR: not found: ")
+            .or_else(|| l.strip_prefix("ERROR: found no collectors for "))
+    });
+    let mut gone = Vec::new();
+    for (n, id) in ids.iter().enumerate() {
+        let end = format!("{NO_TEST}{n}");
+        let mut missing = false;
+        loop {
+            let Some(report) = reports.next() else {
+                let _ = io::stderr().write_all(&output.stderr);
+                bail!("pytest did not say which of the listed tests are here");
+            };
+            if report.trim_end().ends_with(&end) {
+                break;
+            }
+            missing = true;
+        }
+        if missing {
+            gone.push(*id);
+        }
+    }
+    Ok(gone)
+}
+
 /// Run the ids; those pytest can't find are left out and the rest run again.
 /// Returns whether all that ran passed, and the command that ran (`None`: no
-/// id is left).
+/// id is left). pytest starts at most three times: a run, one collection for
+/// what its report can't tell apart, and a run.
 fn run_ids(root: &Path, mut ids: BTreeSet<String>) -> Result<(bool, Option<RunCmd>)> {
     while !ids.is_empty() {
         let listed: Vec<String> = ids.iter().cloned().collect();
@@ -517,26 +567,18 @@ fn run_ids(root: &Path, mut ids: BTreeSet<String>) -> Result<(bool, Option<RunCm
             return Ok((false, Some(cmd)));
         }
         let mut gone = BTreeSet::new();
+        // Tests a report may stand for, asked about together.
+        let mut unsure = BTreeSet::new();
         for reported in not_found(root, &stderr) {
             match meant(&ids, &reported).as_slice() {
                 [one] => {
                     gone.insert((*one).clone());
                 }
-                // Parameters of one test: ask for each alone.
-                several => {
-                    for id in several {
-                        let probe = pytest_cmd(
-                            vec!["--collect-only".into(), "-q".into(), (*id).clone()],
-                            Vec::new(),
-                            true,
-                        );
-                        let (status, _) = run_keeping_stderr(root, &probe)?;
-                        if status.code() == Some(4) {
-                            gone.insert((*id).clone());
-                        }
-                    }
-                }
+                several => unsure.extend(several.iter().copied()),
             }
+        }
+        if !unsure.is_empty() {
+            gone.extend(absent(root, &unsure)?.into_iter().cloned());
         }
         if gone.is_empty() {
             bail!("pytest could not run the listed tests (exit code 4)");
