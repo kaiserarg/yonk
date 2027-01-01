@@ -847,6 +847,28 @@ fn test_workflow_writes_a_run_job_that_runs_no_pull_request_code() {
 }
 
 #[test]
+fn the_fork_note_names_where_pull_request_code_runs() {
+    let dir = repo(&[(CI, READY)]);
+    let token = "the `run` job executes its code with a write token.";
+    let trial = "the `run` job executes its code.";
+    let secrets = "no job of this workflow runs its code, but your own workflow does, with your secrets.";
+    for (extra, why) in [
+        (&["--test-cmd", "true"][..], token),
+        (&["--test-cmd", "true", "--watch-only"], trial),
+        (&["--test-workflow", "ci.yml"], secrets),
+        (&["--test-workflow", "ci.yml", "--watch-only"], secrets),
+        (APP, secrets),
+    ] {
+        let out = init(&dir, &[extra, &["--dry-run"]].concat());
+        assert!(out.status.success(), "{extra:?}: {}", text(&out));
+        let said = String::from_utf8(out.stderr).unwrap();
+        let notes: Vec<&str> = said.lines().filter(|l| l.contains("from a fork")).collect();
+        let want = format!("Never queue a pull request from a fork: {why}");
+        assert_eq!(notes, [want], "{extra:?}");
+    }
+}
+
+#[test]
 fn test_workflow_dry_run_prints_what_a_real_run_writes() {
     let dir = repo(&[(CI, READY)]);
     let before = tree(&dir);

@@ -495,10 +495,9 @@ fn notes(main: &str, cmds: &[RunCmd], args: &InitArgs) {
         true => "Not needed for the trial, only to land: ",
         false => "",
     };
-    let (key, fork) = if app {
-        (
-            format!(
-                "Let the App push to {main:?}. This is in GitHub's public preview, and only for
+    let key = if app {
+        format!(
+            "Let the App push to {main:?}. This is in GitHub's public preview, and only for
      organizations:
      a. In the organization's settings, make a GitHub App that can be installed only on this
         account, with the repository permission Contents: Read and write. If pull requests may
@@ -513,21 +512,20 @@ fn notes(main: &str, cmds: &[RunCmd], args: &InitArgs) {
         that the App doesn't bypass.
      The App's token lasts one hour. The queue starts no new batch after 50 minutes, and starts
      its workflow again for the pull requests that are left."
-            ),
-            "your workflow runs its code with your secrets.",
         )
     } else {
-        (
-            format!(
-                "{when}If {main:?} is protected, the workflow's own token can't push to it. Store the token of
+        format!(
+            "{when}If {main:?} is protected, the workflow's own token can't push to it. Store the token of
      a GitHub App or a person allowed to bypass the protection as a secret, and pass it as
      `token` to `actions/checkout` in the `run` job."
-            ),
-            match args.watch_only && args.test_workflow.is_none() {
-                true => "the `run` job executes its code.",
-                false => "the `run` job executes its code with a write token.",
-            },
         )
+    };
+    let fork = match (&args.test_workflow, args.watch_only) {
+        (Some(_), _) => {
+            "no job of this workflow runs its code, but your own workflow does, with your secrets."
+        }
+        (None, true) => "the `run` job executes its code.",
+        (None, false) => "the `run` job executes its code with a write token.",
     };
     let (result, landing) = if args.watch_only {
         // With its own workflow the job already has the rights to land.
