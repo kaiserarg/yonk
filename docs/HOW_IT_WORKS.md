@@ -313,6 +313,10 @@ import on the same line ends the block for Yonk, so such blocks usually stay
 conflicts too (`as_sets` in
 [`merge/import_edits.rs`](../crates/yonk-core/src/merge/import_edits.rs)).
 
+Where Git conflicts in an import block of these languages or Go, Yonk keeps the
+conflict too when one side changed what an imported name stands for and the
+other side's new code uses that name.
+
 ### 7. Validate before writing
 
 A clean entity merge is not trusted until it passes three checks

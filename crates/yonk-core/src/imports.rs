@@ -46,8 +46,9 @@
 //! result that bind the same name where neither side had that, or a name
 //! that one side still uses but the result no longer binds (one side removed
 //! `import * as sinon` while the other added a test calling `sinon.spy()`;
-//! see `still_used`). A false clean merge is the worst bug, so every doubt
-//! falls back.
+//! see `still_used`), or that the result binds to something else than the side
+//! whose new code uses it (see `Block::rebound`). A false clean merge is the
+//! worst bug, so every doubt falls back.
 
 use crate::line::{merge_lines_with_options, DiffAlgorithm, Labels, MergeOptions};
 use crate::parse::parse_entities_many;
@@ -135,11 +136,7 @@ pub fn merge_imports(
                 return None;
             }
             let names = NameMerge::new(syn, bs, os, ts)?;
-            let code = code.get_or_insert_with(|| {
-                let base = code_lines(files[0], &b);
-                [(&o, files[1]), (&t, files[2])]
-                    .map(|(side, file)| SideCode::new((lang, syn), side, [files[0], file], &base))
-            });
+            let code = code.get_or_insert_with(|| side_codes((lang, syn), [&b, &o, &t], files));
             if !names.fits(code) {
                 return None;
             }
@@ -316,6 +313,11 @@ pub fn merge_imports(
             return None;
         }
     }
+    // Nor may new code use a name that stays bound, but to something else than
+    // its side imports. No later check can notice that.
+    if new_code_rebound((lang, syn), &result, [&b, &o, &t], files) {
+        return None;
+    }
     // Every check has passed: only the layout can still change.
     let layout = match syn {
         Syntax::Go => git_layout(&result, base, ours, theirs)
@@ -323,6 +325,45 @@ pub fn merge_imports(
         Syntax::Ecma | Syntax::Python => None,
     };
     Some(layout.unwrap_or(out))
+}
+
+/// Whether `result`, another merge of the import blocks `texts` (base, ours,
+/// theirs), binds a name that one side's new code uses to something else than
+/// that side does. A block that does not split into statements has no answer:
+/// `false`.
+pub(crate) fn rebinds(
+    lang: Language,
+    [base, ours, theirs]: [&str; 3],
+    result: &str,
+    files: [&str; 3],
+) -> bool {
+    let Some(syn) = Syntax::of(lang) else {
+        return false;
+    };
+    let [b, o, t, r] = [base, ours, theirs, result].map(|text| Block::split(syn, text));
+    let (Some(b), Some(o), Some(t), Some(r)) = (b, o, t, r) else {
+        return false;
+    };
+    new_code_rebound((lang, syn), &r, [&b, &o, &t], files)
+}
+
+/// [`rebinds`] for blocks that are split already.
+fn new_code_rebound(
+    syntax: (Language, Syntax),
+    result: &Block,
+    blocks: [&Block; 3],
+    files: [&str; 3],
+) -> bool {
+    let [_, ours, theirs] = blocks;
+    let rebound = [ours, theirs].map(|side| result.rebound(side));
+    if rebound.iter().all(HashSet::is_empty) {
+        return false;
+    }
+    let code = side_codes(syntax, blocks, files);
+    rebound
+        .iter()
+        .zip(&code)
+        .any(|(names, code)| names.iter().any(|name| code.new_use(name, false)))
 }
 
 /// The text `git merge` gives a Go block with blank lines between its
@@ -565,6 +606,17 @@ struct SideCode<'a> {
     files: [&'a str; 2],
     /// See [`SideCode::changed`]; parsed at most once, and only when needed.
     changed: OnceCell<Option<Vec<Changed<'a>>>>,
+}
+
+/// The code of ours and theirs; `blocks` and `files` are base's, ours' and
+/// theirs'.
+fn side_codes<'a>(
+    syntax: (Language, Syntax),
+    [b, o, t]: [&'a Block<'a>; 3],
+    [base, ours, theirs]: [&'a str; 3],
+) -> [SideCode<'a>; 2] {
+    let lines = code_lines(base, b);
+    [(o, ours), (t, theirs)].map(|(side, file)| SideCode::new(syntax, side, [base, file], &lines))
 }
 
 /// An entity of one side's file that base does not have with the same text.
@@ -1227,10 +1279,25 @@ struct Stmt<'a> {
     /// binds `a`). Kept apart from `names` because several statements may
     /// bind one package to the same object.
     packages: Vec<String>,
+    /// What each of `names`, then each of `packages`, stands for: the module
+    /// and the name there, however the statement is written. After `type ` in
+    /// TS when it is only a type.
+    means: Vec<String>,
 }
 
-/// What [`identity`] reads from a statement: its key, names and packages.
-type Identity = (String, Vec<String>, Vec<String>);
+impl Stmt<'_> {
+    /// Each name the statement binds with what it stands for.
+    fn meanings(&self) -> impl Iterator<Item = (&str, &str)> {
+        let names = self.names.iter().chain(&self.packages);
+        names
+            .map(String::as_str)
+            .zip(self.means.iter().map(String::as_str))
+    }
+}
+
+/// What [`identity`] reads from a statement: its key, names, packages and what
+/// they stand for (see [`Stmt::means`]).
+type Identity = (String, Vec<String>, Vec<String>, Vec<String>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item<'a> {
@@ -1341,13 +1408,14 @@ impl<'a> Block<'a> {
         for &(s, e, is_stmt) in &pieces[first..=last] {
             let text = &src[s..e];
             if is_stmt {
-                let (key, names, packages) = identity(syn, text)?;
+                let (key, names, packages, means) = identity(syn, text)?;
                 items.push(Item::Stmt(stmts.len()));
                 stmts.push(Stmt {
                     text,
                     key,
                     names,
                     packages,
+                    means,
                 });
             } else {
                 let tr = text.trim();
@@ -1408,6 +1476,32 @@ impl<'a> Block<'a> {
             }
         }
         m
+    }
+
+    /// Names that both this block and `side` bind, where `side` has one stand
+    /// for something that it does not stand for here. A type that is imported
+    /// whole here still stands for the same.
+    fn rebound<'s>(&self, side: &'s Block) -> HashSet<&'s str> {
+        let texts: HashSet<&str> = self.stmts.iter().map(|s| s.text).collect();
+        let mut changed = side
+            .stmts
+            .iter()
+            .filter(|s| !texts.contains(s.text))
+            .peekable();
+        if changed.peek().is_none() {
+            return HashSet::new();
+        }
+        let here: HashSet<(&str, &str)> = self.stmts.iter().flat_map(Stmt::meanings).collect();
+        let bound: HashSet<&str> = here.iter().map(|&(name, _)| name).collect();
+        let same = |name, means: &str| {
+            let whole = means.strip_prefix("type ");
+            here.contains(&(name, means)) || whole.is_some_and(|w| here.contains(&(name, w)))
+        };
+        changed
+            .flat_map(Stmt::meanings)
+            .filter(|&(name, means)| bound.contains(name) && !same(name, means))
+            .map(|(name, _)| name)
+            .collect()
     }
 
     /// Go: whether two statements may bind one name and neither side has that
@@ -1683,6 +1777,13 @@ fn bound(item: &str) -> Option<String> {
     is_ident(name).then(|| name.to_owned())
 }
 
+/// `name` or `name as alias`: the name in the module.
+fn imported(item: &str) -> &str {
+    item.split_once(" as ")
+        .map_or(item, |(name, _)| name)
+        .trim()
+}
+
 /// A Python `from X import a, b as c` statement: the module and its import
 /// items (`a`, `b as c`), each with its whitespace collapsed.
 fn python_from(s: &str) -> Option<(&str, Vec<String>)> {
@@ -1860,18 +1961,20 @@ fn python_identity(s: &str) -> Option<Identity> {
     let s = s.trim_end_matches(';').trim();
     if s.starts_with("from ") {
         let (module, items) = python_from(s)?;
-        let mut bound_names = Vec::new();
+        let (mut bound_names, mut means) = (Vec::new(), Vec::new());
         for item in items {
             if item == "*" {
                 continue;
             }
             bound_names.push(bound(&item)?);
+            means.push(format!("from {module} import {}", imported(&item)));
         }
-        return Some((format!("from {module}"), bound_names, Vec::new()));
+        return Some((format!("from {module}"), bound_names, Vec::new(), means));
     }
     let rest = s.strip_prefix("import ")?.replace('\\', " ");
     let mut first = None;
     let (mut names, mut packages) = (Vec::new(), Vec::new());
+    let (mut means, mut package_means) = (Vec::new(), Vec::new());
     for item in rest.split(',').map(str::trim) {
         let (module, alias) = match item.split_once(" as ") {
             Some((m, a)) => (m.trim(), Some(a.trim())),
@@ -1886,7 +1989,9 @@ fn python_identity(s: &str) -> Option<Identity> {
             // `import a.b` and `import a.c` both bind `a` to the same
             // package: harmless, so not counted among the names.
             None if module.contains('.') => {
-                packages.extend(module.split('.').next().map(str::to_owned));
+                let package = module.split('.').next()?;
+                packages.push(package.to_owned());
+                package_means.push(format!("import {package}"));
                 continue;
             }
             None => module,
@@ -1895,8 +2000,10 @@ fn python_identity(s: &str) -> Option<Identity> {
             return None;
         }
         names.push(name.to_owned());
+        means.push(format!("import {module}"));
     }
-    Some((format!("import {}", first?), names, packages))
+    means.append(&mut package_means);
+    Some((format!("import {}", first?), names, packages, means))
 }
 
 /// The string literal `s` starts with, quotes included, and what follows.
@@ -1914,7 +2021,7 @@ fn ecma_identity(s: &str) -> Option<Identity> {
         return tail
             .trim()
             .is_empty()
-            .then(|| (format!("side {lit}"), Vec::new(), Vec::new()));
+            .then(|| (format!("side {lit}"), Vec::new(), Vec::new(), Vec::new()));
     }
     let at = rest.rfind("from")?;
     let (clause, src) = (rest[..at].trim(), rest[at + 4..].trim());
@@ -1937,10 +2044,20 @@ fn ecma_identity(s: &str) -> Option<Identity> {
         }
         None => (clause, None),
     };
-    let mut names = Vec::new();
+    // In one kind of quotes: a formatter may change them.
+    let path = lit.get(1..lit.len() - 1)?;
+    let meaning = |typed: bool, name: &str| {
+        let typed = if typed { "type " } else { "" };
+        format!("{typed}\"{path}\" {name}")
+    };
+    let (mut names, mut means) = (Vec::new(), Vec::new());
     for item in default.split(',').map(str::trim).filter(|i| !i.is_empty()) {
-        let item = item.strip_prefix("* as ").unwrap_or(item);
+        let (item, name) = match item.strip_prefix("* as ") {
+            Some(item) => (item, "*"),
+            None => (item, "default"),
+        };
         names.push(bound(item)?);
+        means.push(meaning(typed, name));
     }
     for item in braces
         .unwrap_or("")
@@ -1948,8 +2065,12 @@ fn ecma_identity(s: &str) -> Option<Identity> {
         .map(str::trim)
         .filter(|i| !i.is_empty())
     {
-        let item = item.strip_prefix("type ").unwrap_or(item);
+        let (item, only_type) = match item.strip_prefix("type ") {
+            Some(item) => (item, true),
+            None => (item, typed),
+        };
         names.push(bound(item)?);
+        means.push(meaning(only_type, imported(item)));
     }
     if names.is_empty() && braces.is_none() {
         return None;
@@ -1959,7 +2080,7 @@ fn ecma_identity(s: &str) -> Option<Identity> {
     } else {
         lit.to_owned()
     };
-    Some((key, names, Vec::new()))
+    Some((key, names, Vec::new(), means))
 }
 
 fn go_identity(s: &str) -> Option<Identity> {
@@ -1979,7 +2100,8 @@ fn go_identity(s: &str) -> Option<Identity> {
         Some(_) => return None,
         None => go_packages(body),
     };
-    Some((path.to_owned(), names, Vec::new()))
+    let means = vec![path.to_owned(); names.len()];
+    Some((path.to_owned(), names, Vec::new(), means))
 }
 
 /// The names an unaliased Go import of `path` may bind: its last segment

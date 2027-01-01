@@ -165,3 +165,233 @@ fn without_a_new_use_the_imports_merge() {
         check(r.name, r.paths, [&base, &ours, &theirs], Some(&want));
     }
 }
+
+/// Import lines in base, ours and theirs. Ours adds, moves or changes an import
+/// beside it, so git conflicts; theirs changes what `a` stands for.
+struct Beside {
+    name: &'static str,
+    path: &'static str,
+    imports: [&'static str; 3],
+}
+
+const BESIDE: &[Beside] = &[
+    Beside {
+        name: "the next import changed",
+        path: "x.py",
+        imports: [
+            "from mc import a, b\nfrom me import c\n",
+            "from mc import a, b\nfrom mx import c\n",
+            "from my import a, b\nfrom me import c\n",
+        ],
+    },
+    Beside {
+        name: "the next import changed",
+        path: "x.ts",
+        imports: [
+            "import { a, b } from \"./mc\";\nimport { c } from \"./me\";\n",
+            "import { a, b } from \"./mc\";\nimport { c } from \"./mx\";\n",
+            "import { z as a, b } from \"./mc\";\nimport { c } from \"./me\";\n",
+        ],
+    },
+    Beside {
+        name: "imports swapped",
+        path: "x.py",
+        imports: [
+            "from mc import a, b\nfrom me import c\n",
+            "from me import c\nfrom mc import a, b\n",
+            "from mc import z as a\nfrom me import c\n",
+        ],
+    },
+    Beside {
+        name: "import added above",
+        path: "x.py",
+        imports: [
+            "from mc import a, b\nfrom me import c\n",
+            "from mb import g\nfrom mc import a, b\nfrom me import c\n",
+            "from mc import z as a\nfrom me import c\n",
+        ],
+    },
+    Beside {
+        name: "from another module",
+        path: "x.py",
+        imports: [
+            "from mc import a, b\nfrom me import c\n",
+            "from mb import g\nfrom mc import a, b\nfrom me import c\n",
+            "from mx import a\nfrom me import c\n",
+        ],
+    },
+    Beside {
+        name: "a module under another name",
+        path: "x.py",
+        imports: [
+            "import a\nfrom me import c\n",
+            "from me import c\nimport a\n",
+            "import z as a\nfrom me import c\n",
+        ],
+    },
+    Beside {
+        name: "a package",
+        path: "x.py",
+        imports: [
+            "import a.b\nfrom me import c\n",
+            "from me import c\nimport a.b\n",
+            "from mx import a\nfrom me import c\n",
+        ],
+    },
+    Beside {
+        name: "imports swapped",
+        path: "x.ts",
+        imports: [
+            "import { a, b } from \"./mc\";\nimport { c } from \"./me\";\n",
+            "import { c } from \"./me\";\nimport { a, b } from \"./mc\";\n",
+            "import { z as a } from \"./mc\";\nimport { c } from \"./me\";\n",
+        ],
+    },
+    Beside {
+        name: "a default for a name",
+        path: "x.js",
+        imports: [
+            "import { a } from \"./mc\";\nimport { c } from \"./me\";\n",
+            "import { g } from \"./mb\";\nimport { a } from \"./mc\";\nimport { c } from \"./me\";\n",
+            "import a from \"./mc\";\nimport { c } from \"./me\";\n",
+        ],
+    },
+    Beside {
+        name: "from another module",
+        path: "x.tsx",
+        imports: [
+            "import { a, b } from \"./mc\";\nimport { c } from \"./me\";\n",
+            "import { c } from \"./me\";\nimport { a, b } from \"./mc\";\n",
+            "import { a } from \"./mx\";\nimport { c } from \"./me\";\n",
+        ],
+    },
+    Beside {
+        name: "a type only",
+        path: "x.ts",
+        imports: [
+            "import { a } from \"./mc\";\nimport { c } from \"./me\";\n",
+            "import { c } from \"./me\";\nimport { a } from \"./mc\";\n",
+            "import type { a } from \"./mc\";\nimport { c } from \"./me\";\n",
+        ],
+    },
+    Beside {
+        name: "another package",
+        path: "x.go",
+        imports: [
+            "import (\n\t\"m/a\"\n\t\"m/c\"\n)\n",
+            "import (\n\t\"m/a\"\n\t\"m/b\"\n\t\"m/c\"\n)\n",
+            "import (\n\ta \"m/z\"\n\t\"m/c\"\n)\n",
+        ],
+    },
+];
+
+/// A file with `imports`, a function for each of `bodies`, and its name.
+fn file(path: &str, imports: &str, bodies: &[(&str, &str)]) -> String {
+    let (head, gap) = match path.rsplit_once('.') {
+        Some((_, "go")) => ("package p\n\n", "\n"),
+        Some((_, "py")) => ("", "\n\n"),
+        _ => ("", "\n"),
+    };
+    let mut out = format!("{head}{imports}");
+    for (name, body) in bodies {
+        out += gap;
+        out += &match path.rsplit_once('.') {
+            Some((_, "go")) => format!("func {name}() {{\n\tuse({body})\n}}\n"),
+            Some((_, "py")) => format!("def {name}():\n    use({body})\n"),
+            _ => format!("function {name}() {{\n  use({body});\n}}\n"),
+        };
+    }
+    out
+}
+
+#[test]
+fn a_rebound_import_beside_an_added_or_moved_one_conflicts() {
+    let uses: [[&[(&str, &str)]; 2]; 3] = [
+        // A new function, a new use in an old one, and a new function with a
+        // line that base has elsewhere.
+        [&[("old", "c.x")], &[("top", "a.x"), ("old", "c.x")]],
+        [&[("old", "c.x")], &[("old", "a.x")]],
+        [&[("old", "a.x")], &[("top", "a.x"), ("old", "c.x")]],
+    ];
+    for b in BESIDE {
+        for [before, after] in uses {
+            let [base, ours, theirs] = b.imports;
+            let base = file(b.path, base, before);
+            let ours = file(b.path, ours, after);
+            let theirs = file(b.path, theirs, before);
+            check(b.name, &[b.path], [&base, &ours, &theirs], None);
+        }
+    }
+}
+
+/// Old uses of the name are theirs' to change, and ours' other code does not
+/// care.
+#[test]
+fn a_rebound_import_without_a_new_use_merges() {
+    for b in BESIDE {
+        let [base, ours, theirs] = b.imports;
+        let old = ("old", "a.x");
+        let base = file(b.path, base, &[old]);
+        let ours = file(b.path, ours, &[("top", "c.x"), old]);
+        let theirs = file(b.path, theirs, &[old]);
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let merged = merge(b.path, &base, o, t);
+            assert!(merged.is_some(), "{}: {}", b.name, b.path);
+        }
+    }
+}
+
+/// The name stands for the same, in other words.
+#[test]
+fn a_respelled_import_beside_an_added_one_merges() {
+    for (path, [base, ours, theirs]) in [
+        (
+            "x.ts",
+            [
+                "import { a } from \"./mc\";\nimport { c } from \"./me\";\n",
+                "import { c } from \"./me\";\nimport { a } from \"./mc\";\n",
+                "import { a } from './mc';\nimport { c } from \"./me\";\n",
+            ],
+        ),
+        (
+            "x.ts",
+            [
+                "import type { a } from \"./mc\";\nimport { c } from \"./me\";\n",
+                "import { c } from \"./me\";\nimport type { a } from \"./mc\";\n",
+                "import { a } from \"./mc\";\nimport { c } from \"./me\";\n",
+            ],
+        ),
+        (
+            "x.py",
+            [
+                "import a.b\nfrom me import c\n",
+                "from me import c\nimport a.b\n",
+                "import a\nfrom me import c\n",
+            ],
+        ),
+    ] {
+        let base = file(path, base, &[("old", "c.x")]);
+        let ours = file(path, ours, &[("top", "a.x"), ("old", "c.x")]);
+        let theirs = file(path, theirs, &[("old", "c.x")]);
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            assert!(merge(path, &base, o, t).is_some(), "{path}: {theirs}");
+        }
+    }
+}
+
+/// Git merges these clean, and so does Yonk: no import is beside the change.
+#[test]
+fn a_rebound_import_that_git_merges_stays_clean() {
+    let base = "from mc import a, b\nfrom me import c\n";
+    let theirs = "from mc import z as a\nfrom me import c\n";
+    let base_file = file("x.py", base, &[("old", "c")]);
+    let ours = file("x.py", base, &[("top", "a"), ("old", "c")]);
+    let theirs_file = file("x.py", theirs, &[("old", "c")]);
+    let want = file("x.py", theirs, &[("top", "a"), ("old", "c")]);
+    check(
+        "git's own",
+        &["x.py"],
+        [&base_file, &ours, &theirs_file],
+        Some(&want),
+    );
+}

@@ -5904,6 +5904,19 @@ fn unit_merge(
 ) -> (line::LineMerge, Option<usize>) {
     let files = [src.base, src.ours, src.theirs];
     let (mut m, mut side) = unit_merge_unchecked(texts, names, kind, opts, lang, plain_ts, files);
+    // `import_set` refuses a result that binds a name in a side's new code to
+    // something else; a merge made here must not bring it back (`header` takes
+    // the first import for a signature). Git's own clean merge stands.
+    if kind == EntityKind::Import
+        && m.is_clean()
+        && crate::imports::rebinds(lang, texts, &m.text, files)
+    {
+        let [b, o, t] = texts;
+        let lines = line_merge(b, o, t, opts);
+        if !lines.is_clean() {
+            (m, side) = (lines, None);
+        }
+    }
     if !m.is_clean() {
         if let Some(text) = unit_rules(texts, kind, opts, lang, plain_ts, src) {
             (m, side) = (line::LineMerge { text, conflicts: 0 }, None);
