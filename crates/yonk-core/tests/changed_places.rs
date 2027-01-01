@@ -27,6 +27,8 @@ fn file(path: &str, blocks: &str) -> String {
             ("const", true) => format!("K{n} = {n}"),
             ("class", false) => format!("class C{n} {{\n  m{n}() {{\n    return {n};\n  }}\n}}"),
             ("class", true) => format!("class C{n}:\n    def m{n}(self):\n        return {n}"),
+            ("empty", false) => format!("class E{n} {{}}"),
+            ("empty", true) => format!("class E{n}:\n    pass"),
             ("call", true) => format!("call{n}()"),
             _ => panic!("no such block: {b}"),
         }
@@ -62,6 +64,18 @@ fn clean(blocks: [&str; 3], want: &str) {
                 lines
             };
             assert_eq!(lines(&text), lines(&file(path, want)), "{path}: {sides:?}");
+            let ordered = in_order(path, &text, x) && in_order(path, &text, y);
+            assert!(ordered, "{path}: {sides:?}\n{text}");
+        }
+    }
+}
+
+/// Merge base and the two sides, given as blocks, both ways: a clean result
+/// has each side's order.
+fn never_out_of_order(path: &str, [base, x, y]: [&str; 3]) {
+    for sides in [[base, x, y], [base, y, x]] {
+        let [b, o, t] = sides.map(|v| file(path, v));
+        if let Some(text) = merge(path, [&b, &o, &t]) {
             let ordered = in_order(path, &text, x) && in_order(path, &text, y);
             assert!(ordered, "{path}: {sides:?}\n{text}");
         }
@@ -118,15 +132,8 @@ fn a_merge_out_of_order_is_never_clean() {
         ],
         ["fn1 if2", "fn1 class101 if2 class102", "fn1 if2 class201"],
     ] {
-        let [base, x, y] = blocks;
         for path in ["a.ts", "a.py"] {
-            for sides in [[base, x, y], [base, y, x]] {
-                let [b, o, t] = sides.map(|v| file(path, v));
-                if let Some(text) = merge(path, [&b, &o, &t]) {
-                    let ordered = in_order(path, &text, x) && in_order(path, &text, y);
-                    assert!(ordered, "{path}: {sides:?}\n{text}");
-                }
-            }
+            never_out_of_order(path, blocks);
         }
     }
 }
@@ -156,5 +163,110 @@ fn code_that_a_side_moved_is_no_measure() {
         ]
         .map(|v| file(path, v));
         assert_eq!(merge(path, [&b, &o, &t]), Some(want), "{path}");
+    }
+}
+
+#[test]
+fn one_sides_additions_keep_their_place_beside_what_the_other_deletes() {
+    for blocks in [
+        // The ticket: the constant came out above call1.
+        ["call1 class2", "call1 const100 class2", "call1"],
+        // And below the code that it stands above.
+        ["if1 fn2 call3", "if1 const100 fn2 call3", "call3"],
+        ["fn1 fn2 call3", "fn1 const100 fn2 call3", "fn1 call3"],
+        ["fn1 class2 call3", "fn1 empty100 class2 call3", "fn1 call3"],
+    ] {
+        for path in ["a.ts", "a.py"] {
+            never_out_of_order(path, blocks);
+        }
+    }
+}
+
+#[test]
+fn one_sides_additions_stay_clean_away_from_what_the_other_deletes() {
+    clean(
+        [
+            "call1 class2 fn3 call4",
+            "call1 class2 fn3 const100 call4 fn101",
+            "call1 fn3 call4",
+        ],
+        "call1 fn3 const100 call4 fn101",
+    );
+}
+
+/// Merge base and the two sides, as blocks, both ways: clean, as `want`, in
+/// TypeScript and Python (see [`functions`]).
+fn becomes([base, x, y, want]: [&str; 4]) {
+    for path in ["a.ts", "a.py"] {
+        let [b, x, y, want] = [base, x, y, want].map(|v| functions(path, v));
+        for sides in [[&b, &x, &y], [&b, &y, &x]] {
+            let text = merge(path, sides.map(|v| v.as_str()));
+            assert_eq!(text.as_ref(), Some(&want), "{path}: {sides:?}");
+        }
+    }
+}
+
+/// A file of blocks such as `f1 f2=g2 f3(a) const4`: a function may have
+/// another name than its number says (after `=`) and a parameter.
+fn functions(path: &str, blocks: &str) -> String {
+    let blocks = blocks.split(' ').map(|b| {
+        let Some(rest) = b.strip_prefix('f').filter(|r| !r.starts_with('n')) else {
+            return file(path, b);
+        };
+        let (rest, params) = rest.split_once('(').unwrap_or((rest, ")"));
+        let named = format!("f{rest}");
+        let (n, name) = rest.split_once('=').unwrap_or((rest, &named));
+        if path.ends_with(".py") {
+            format!("def {name}({params}:\n    a = q{n}()\n    b = r{n}()\n    return a + b\n")
+        } else {
+            format!("function {name}({params} {{\n  const a = q{n}();\n  const b = r{n}();\n  return a + b;\n}}\n")
+        }
+    });
+    blocks.collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn a_renamed_or_edited_definition_goes_where_the_other_side_moved_it() {
+    for changed in ["f2=g2", "f2(a)"] {
+        for [base, x, y, want] in [
+            ["f1 f2", "f1 F", "f2 f1", "F f1"],
+            ["f1 f2", "F f1", "f2 f1", "F f1"],
+            ["f1 f2 f3", "f1 F f3", "f2 f1 f3", "F f1 f3"],
+            ["f1 f2 f3", "f1 F f3", "f1 f3 f2", "f1 f3 F"],
+            // With an unrelated addition on one side, and on each.
+            ["f1 f2 f3", "f1 F f3 const100", "f2 f1 f3", "F f1 f3 const100"],
+            [
+                "f1 f2 f3 f4 f5",
+                "f1 F f3 f4 f100 f5",
+                "f2 f1 f3 f200 f4 f5",
+                "F f1 f3 f200 f4 f100 f5",
+            ],
+            // Each changed definition is the other's neighbour.
+            ["f1 f2", "f1 F", "f2 f1(b)", "F f1(b)"],
+        ] {
+            becomes([base, x, y, want].map(|v| v.replace('F', changed)).each_ref().map(String::as_str));
+        }
+    }
+}
+
+#[test]
+fn an_addition_beside_a_renamed_definition_is_still_checked() {
+    // The other side moved the code that the additions stand beside: call100
+    // came out below if101, which the same side added after it.
+    for x in [
+        "f1=g1 call100 f2 if101",
+        "f1(a) call100 f2 if101",
+        "f1 call100 f2=g2 if101",
+        "f1 call100 f2(a) if101",
+    ] {
+        for path in ["a.ts", "a.py"] {
+            let [b, x, y] = ["f1 f2", x, "f2 f1"].map(|v| functions(path, v));
+            for sides in [[&b, &x, &y], [&b, &y, &x]] {
+                if let Some(text) = merge(path, sides.map(|v| v.as_str())) {
+                    let ordered = in_order(path, &text, "call100 if101");
+                    assert!(ordered, "{path}: {sides:?}\n{text}");
+                }
+            }
+        }
     }
 }

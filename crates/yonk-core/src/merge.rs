@@ -1333,7 +1333,7 @@ fn entity_merge(
                     )
                     || only_code::reordered(parses, src, &result, &m.text)
                     || passed_over::swapped(parses, src, &result, &m.text)
-                    || changed_places::changed_places(src, parses, &m.text)
+                    || changed_places::changed_places(src, parses, &changes, units, &cores, &m.text)
                 {
                     return Err(Rejection::MisplacedCode);
                 }

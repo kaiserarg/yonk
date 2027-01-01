@@ -6,15 +6,22 @@
 //! takes the loose code into its own unit, so the units say that the loose
 //! code left the old definition and is new after the added one. What the
 //! other side adds after that loose code stands, by the units, right after
-//! the old definition: before the loose code if it is written first. Every
-//! line is there once, so nothing that counts lines can tell.
+//! the old definition: before the loose code if it is written first. The same
+//! happens where the other side only deletes the definition beside the added
+//! code. Every line is there once, so nothing that counts lines can tell.
+//!
+//! A definition that one side renamed or edited has a new line too, but it is
+//! no addition: it stands where the other side has the old one, which may
+//! have moved.
 
-use crate::matching::Sources;
+use crate::matching::{EntityChange, Sources};
 use crate::parse::Parsed;
-use crate::EntityKind;
+use crate::{Entity, EntityKind};
 use std::collections::HashMap;
+use std::ops::Range;
 
-/// Where a line stands in base, ours, theirs and the merge, by line number.
+/// Where a line stands in base, ours, theirs and the merge: the byte it
+/// starts at.
 type Places = [Place; 4];
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -51,11 +58,54 @@ fn telling(line: &str) -> bool {
             .any(|word| !word.is_empty() && !COMMON.contains(&word))
 }
 
+/// Where the code of every definition (or constant, or statement with a unit
+/// of its own) that all three versions hold is on ours and theirs, in order:
+/// from the start of its first line, without the loose code in its unit. A new
+/// line there is an edit or a rename.
+fn paired(
+    src: Sources,
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    cores: &[Vec<Range<usize>>; 3],
+) -> [Vec<Range<usize>>; 2] {
+    type Index = fn(&EntityChange) -> Option<usize>;
+    let sides: [(usize, &str, Index); 2] = [
+        (1, src.ours, |c| c.ours.index),
+        (2, src.theirs, |c| c.theirs.index),
+    ];
+    sides.map(|(v, text, index)| {
+        let code = |i: usize| {
+            let unit = units[v].get(i)?;
+            let first = cores[v].partition_point(|r| r.start < unit.span.start);
+            let core = cores[v].get(first)?;
+            let own = unit.kind != EntityKind::Interstitial && core.start < unit.span.end;
+            let start = text.get(..core.start)?.rfind('\n').map_or(0, |n| n + 1);
+            own.then(|| start..core.end.min(unit.span.end))
+        };
+        let mut codes: Vec<_> = changes
+            .iter()
+            .filter(|c| c.base.is_some() && c.ours.index.is_some() && c.theirs.index.is_some())
+            .filter_map(|c| code(index(c)?))
+            .collect();
+        codes.sort_unstable_by_key(|r| r.start);
+        codes
+    })
+}
+
 /// Whether a top-level line that one side added stands in `merged` between
 /// other kept lines than on that side. A kept line is one that all four texts
 /// hold once and that neither side moved past another such line. Import lines
-/// are left out, as imports merge as a set.
-pub(super) fn changed_places(src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
+/// are left out, as imports merge as a set, and so are the changed lines of
+/// definitions that all three versions hold (see [`paired`]). `cores` are the
+/// spans of the code in `units`, without what is folded into them.
+pub(super) fn changed_places(
+    src: Sources,
+    parses: [&Parsed; 3],
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    cores: &[Vec<Range<usize>>; 3],
+    merged: &str,
+) -> bool {
     let mut lines: HashMap<&str, Places> = HashMap::new();
     let texts = [src.base, src.ours, src.theirs, merged];
     for (v, text) in texts.into_iter().enumerate() {
@@ -67,27 +117,32 @@ pub(super) fn changed_places(src: Sources, parses: [&Parsed; 3], merged: &str) -
             .map(|e| e.span.clone())
             .peekable();
         let mut start = 0;
-        for (n, whole) in text.split_inclusive('\n').enumerate() {
+        for whole in text.split_inclusive('\n') {
             let end = start + whole.len();
             while imports.next_if(|i| i.end <= start).is_some() {}
             let import = imports.peek().is_some_and(|i| i.start < end);
-            start = end;
+            let at = std::mem::replace(&mut start, end);
             let line = whole.trim_end();
             if !telling(line) {
                 continue;
             }
             let place = &mut lines.entry(line).or_default()[v];
             *place = match *place {
-                Place::Nowhere if !import => Place::At(n),
+                Place::Nowhere if !import => Place::At(at),
                 _ => Place::Unclear,
             };
         }
     }
+    let paired = paired(src, changes, units, cores);
     let added = |p: &Places, side: usize| {
-        p[0] == Place::Nowhere && p[3 - side] == Place::Nowhere && p[side].line().is_some()
+        let new = p[0] == Place::Nowhere && p[3 - side] == Place::Nowhere;
+        new && p[side].line().is_some_and(|at| {
+            let codes = &paired[side - 1];
+            let next = codes.partition_point(|r| r.start <= at);
+            next == 0 || codes[next - 1].end <= at
+        })
     };
-    // With one side's additions only, nothing can come between.
-    if ![1, 2].iter().all(|&s| lines.values().any(|p| added(p, s))) {
+    if ![1, 2].iter().any(|&s| lines.values().any(|p| added(p, s))) {
         return false;
     }
     let mut kept: Vec<[usize; 4]> = lines
