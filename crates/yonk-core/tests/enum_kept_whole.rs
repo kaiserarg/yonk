@@ -174,7 +174,10 @@ fn a_shifted_value_conflicts() {
 #[test]
 fn a_shifted_value_further_back_conflicts() {
     let list = |parts: &[&[&'static str]]| parts.concat();
-    let (n1, n2) = (["// One.", "// Two.", "// Three."], ["// Four.", "// Five."]);
+    let (n1, n2) = (
+        ["// One.", "// Two.", "// Three."],
+        ["// Four.", "// Five."],
+    );
     let end = ["z = 90,"];
     // `a` to `c` (`head` and `mid`), and what follows the comments after each.
     let of = |head: &[&'static str], mid: &[&'static str], tail: &[&'static str]| {
@@ -252,6 +255,97 @@ fn a_value_that_does_not_count_merges_clean() {
     let other = of("a,", &["w,", "b,", "c,"], &[]);
     let want = of("a,", &["w,", "b,", "c,"], &["x,"]);
     assert_clean(HEADS[0], &base, &one, &other, &want);
+}
+
+/// A new member can count from a new one with a value, and what the other side
+/// adds can land between the two.
+#[test]
+fn a_value_added_after_a_new_start_conflicts() {
+    let (n1, n2) = (
+        ["// One.", "// Two.", "// Three."],
+        ["// Four.", "// Five.", "// Six."],
+    );
+    let of = |start: &[&'static str], mid: &[&'static str], x: &[&'static str]| {
+        [start, &n1, mid, &n2, x, &["z = 90,"]].concat()
+    };
+    let (w, x) = (["w = 50,"].as_slice(), ["x,"].as_slice());
+    let a = ["a = 1,"].as_slice();
+    let n = ["a = 1,", "n = 5,"].as_slice();
+    for (base, one, other) in [
+        (of(a, &[], &[]), of(n, &[], x), of(a, w, &[])),
+        // Two that count from it, side by side or apart.
+        (of(a, &[], &[]), of(n, &[], &["x,", "y,"]), of(a, w, &[])),
+        (
+            of(a, &[], &[]),
+            of(&["a = 1,", "n = 5,", "y,"], &[], x),
+            of(a, w, &[]),
+        ),
+        // Nothing stands before the new start.
+        (of(&[], &[], &[]), of(&["n = 5,"], &[], x), of(&[], w, &[])),
+        // `one` drops the value of an old member.
+        (
+            [a, &n1, &["x = 3,", "z = 90,"]].concat(),
+            [n, &n1, &["x,", "z = 90,"]].concat(),
+            [a, &n1[..1], w, &n1[1..], &["x = 3,", "z = 90,"]].concat(),
+        ),
+        // `other` deletes the member before the start, or the one after `x`.
+        (of(a, &[], &[]), of(n, &[], x), of(&[], w, &[])),
+        (
+            [of(a, &[], &[]), n1.to_vec(), vec!["q = 99,"]].concat(),
+            [of(n, &[], x), n1.to_vec(), vec!["q = 99,"]].concat(),
+            [a, &n1, w, &n2, &n1, &["q = 99,"]].concat(),
+        ),
+        // Both add the start.
+        (of(a, &[], &[]), of(n, &[], x), of(n, w, &[])),
+    ] {
+        assert_conflict_inside(HEADS[0], &base, &one, &other);
+    }
+}
+
+#[test]
+fn a_new_start_that_nothing_cuts_off_merges_clean() {
+    let (n1, n2) = (
+        ["// One.", "// Two.", "// Three."],
+        ["// Four.", "// Five.", "// Six."],
+    );
+    let of = |start: &[&'static str], mid: &[&'static str], x: &[&'static str]| {
+        [start, &n1, mid, &n2, x, &["z = 90,"]].concat()
+    };
+    let (w, x) = (["w = 50,"].as_slice(), ["x,"].as_slice());
+    let a = ["a = 1,"].as_slice();
+    let n = ["a = 1,", "n = 5,"].as_slice();
+    let both = ["a = 1,", "n = 5,", "x,"].as_slice();
+    for (base, one, other, want) in [
+        // The two are added in one piece.
+        (
+            of(a, &[], &[]),
+            of(both, &[], &[]),
+            of(a, w, &[]),
+            of(both, w, &[]),
+        ),
+        // The value before the start does not count, nor does a member gone.
+        (
+            of(a, &[], &[]),
+            of(a, &["n = 5,"], x),
+            of(&["a = 7,"], &[], &[]),
+            of(&["a = 7,"], &["n = 5,"], x),
+        ),
+        (
+            of(&["k = 0,", "// K.", "a = 1,"], &[], &[]),
+            of(&["k = 0,", "// K.", "a = 1,", "n = 5,"], &[], x),
+            of(&["// K.", "a = 1,"], &[], &[]),
+            of(&["// K.", "a = 1,", "n = 5,"], &[], x),
+        ),
+        // Both add the start.
+        (
+            of(a, &[], &[]),
+            of(n, &[], x),
+            of(n, &[], &[]),
+            of(n, &[], x),
+        ),
+    ] {
+        assert_clean(HEADS[0], &base, &one, &other, &want);
+    }
 }
 
 #[test]

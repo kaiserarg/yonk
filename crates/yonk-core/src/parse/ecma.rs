@@ -774,6 +774,8 @@ struct Declared {
     unclear_keys: HashSet<String>,
     /// The key and the text of each member, in order.
     members: Vec<(String, String)>,
+    /// The line each member starts on.
+    rows: Vec<usize>,
     /// The enum members without an initializer.
     implicit: HashSet<String>,
 }
@@ -825,6 +827,7 @@ fn declared(root: Node, src: &str) -> HashMap<String, Declared> {
                 entry.implicit.insert(key.clone());
             }
             entry.members.push((key, written));
+            entry.rows.push(m.start_position().row);
             let key = dotted.or_else(|| name_key(m, "name", src));
             entry.keys.extend(key);
         }
@@ -935,8 +938,9 @@ fn rival_edits(base: &Declared, one: &Declared, other: &Declared) -> bool {
 /// Whether `one` adds an enum member without an initializer, or drops one,
 /// and `other` changes what its value counts from: the member of base before
 /// it, what follows that member, or the value that it counts from in turn
-/// ([`counts_from`]). A comment between the two hides this from git's line
-/// merge, and the value in the merge would be that of neither side.
+/// ([`counts_from`], or [`cut_off`] if that one is new too). A comment between
+/// the two hides this from git's line merge, and the value in the merge would
+/// be that of neither side.
 fn shifted_value(base: &Declared, one: &Declared, other: &Declared) -> bool {
     // Without the members that `one` drops: nothing counts from them.
     let kept = |d: &Declared| {
@@ -974,11 +978,36 @@ fn shifted_value(base: &Declared, one: &Declared, other: &Declared) -> bool {
                         || one.implicit.contains(key) && counts_from(base, one, other, key);
                 }
                 if !one.implicit.contains(key) {
-                    return false;
+                    return cut_off(base, one, other, i);
                 }
             }
             after(base, None) != after(other, None)
         })
+}
+
+/// Whether `other` puts a member where `one` has the new ones that end in its
+/// member `i`, which counts from a new one with a value: it can land between
+/// the two. Only if a line of something else, say a comment, stands between
+/// them: what `one` adds in one piece stays in one piece.
+fn cut_off(base: &Declared, one: &Declared, other: &Declared, i: usize) -> bool {
+    let new = &one.members[..i];
+    let start = (new.iter().rposition(|(k, _)| !one.implicit.contains(k))).unwrap_or(0);
+    if (one.rows[start..=i].windows(2)).all(|w| w[1] <= w[0] + 1) {
+        return false;
+    }
+    let has = |d: &Declared, key: &str| d.members.iter().any(|(k, _)| k == key);
+    // The key after the last of `new` that `d` has, or its first key, leaving
+    // out what `other` deletes. A start that both sides add is no change.
+    let next = |d: &Declared| {
+        let kept = |k: &&str| has(d, k) && has(other, k);
+        let before = new.iter().rev().map(|(k, _)| k.as_str()).find(kept);
+        let mut keys = d.members.iter().map(|(k, _)| k.as_str()).filter(kept);
+        if before.is_some() {
+            keys.find(|k| Some(*k) == before);
+        }
+        keys.next().map(str::to_string)
+    };
+    next(other) != next(base)
 }
 
 /// Whether `other` changes the value that the member `key`, without one in
