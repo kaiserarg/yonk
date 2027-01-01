@@ -1,6 +1,6 @@
-//! An item of a named list (a variable, a field, an attribute) that one side
-//! moved and the other removed or moved elsewhere: git's line merge is clean and
-//! has the item back, or twice.
+//! An item of a list (the value of a variable, a field or a key, a returned
+//! list, an argument) that one side moved and the other removed or moved
+//! elsewhere: git's line merge is clean and has the item back, or twice.
 
 use std::path::Path;
 use yonk_core::line::DiffAlgorithm;
@@ -10,7 +10,7 @@ use yonk_core::{MergeOptions, MergeOutcome};
 const LIST: &str = "a b c d e f";
 
 /// Files with a list (`$`, one item a line; `~` if the last has no comma).
-const SHELLS: [(&str, &str, &str); 42] = [
+const SHELLS: [(&str, &str, &str); 69] = [
     ("first field", "A.java", "class A {\n    static final String[] X = {\n$    };\n\n    int f() {\n        return 1;\n    }\n}\n"),
     ("field with a new", "A.java", "package p;\n\nclass A {\n    int n;\n\n    String[] x = new String[] {\n$    };\n\n    int f() {\n        return 1;\n    }\n}\n"),
     ("only member", "A.java", "class A {\n    String x[] = {\n$    };\n}\n"),
@@ -58,6 +58,34 @@ const SHELLS: [(&str, &str, &str); 42] = [
     ("new array in a method", "A.java", "class A {\n    int f() {\n        String[] x = new String[] {\n$        };\n        return x.length;\n    }\n}\n"),
     ("array in an annotation", "A.java", "class A {\n    int n;\n\n    @Names({\n$    })\n    int f() {\n        return 1;\n    }\n}\n"),
     ("named array in an annotation", "A.java", "@Names(value = {\n$})\nclass A {\n    int f() {\n        return 1;\n    }\n}\n"),
+    // Lists without a name of their own
+    ("value of a key", "a.ts", "export const c = {\n  n: 1,\n  plugins: [\n$  ],\n};\n"),
+    ("value of a key in a call", "a.js", "module.exports = defineConfig({\n  n: 1,\n  plugins: [\n$  ],\n});\n"),
+    ("default export", "a.ts", "export default [\n$];\n"),
+    ("returned", "a.ts", "export function f() {\n  return [\n$  ];\n}\n"),
+    ("returned by an arrow", "a.ts", "export const f = () => [\n$];\n"),
+    ("argument", "a.ts", "use(1, [\n$]);\n"),
+    ("argument in a function", "a.ts", "export function f() {\n  use(1, [\n$  ]);\n}\n"),
+    ("first argument", "a.ts", "export function f() {\n  use([\n$  ], 1);\n}\n"),
+    ("value of a key", "a.py", "X = {\n    'n': 1,\n    'k': [\n$    ],\n}\n"),
+    ("returned", "a.py", "def f():\n    return [\n$    ]\n"),
+    ("returned with another", "a.py", "def f():\n    return 1, [\n$    ]\n"),
+    ("argument", "a.py", "use(1, [\n$])\n"),
+    ("named argument", "a.py", "def f():\n    use(1, x=[\n$    ])\n"),
+    ("argument of a decorator", "a.py", "@mark.parametrize('x', [\n$])\ndef f(x):\n    return x\n\n\n@mark.parametrize('x', [1, 2])\ndef g(x):\n    return x\n"),
+    ("argument", "A.java", "class A {\n    void f() {\n        use(1, List.of(\n~        ));\n    }\n}\n"),
+    ("returned", "A.java", "class A {\n    String[] f() {\n        return new String[] {\n$        };\n    }\n}\n"),
+    ("returned with an error", "a.go", "package a\n\nfunc F() ([]string, error) {\n\treturn []string{\n$\t}, nil\n}\n"),
+    ("argument", "a.go", "package a\n\nfunc F() {\n\tuse(1, []string{\n$\t})\n}\n"),
+    ("field of a struct", "a.go", "package a\n\nvar X = T{\n\tN: 1,\n\tK: []string{\n$\t},\n}\n"),
+    ("value of a map", "a.go", "package a\n\nvar X = map[string][]string{\n\t\"k\": {\n$\t},\n}\n"),
+    ("returned", "a.rs", "fn f() -> Vec<S> {\n    return vec![\n$    ];\n}\n"),
+    ("last expression", "a.rs", "fn f() -> Vec<S> {\n    g();\n    vec![\n$    ]\n}\n"),
+    ("argument", "a.rs", "fn f() {\n    g(1, &[\n$    ]);\n}\n"),
+    ("field of a struct", "a.rs", "fn f() -> T {\n    T {\n        n: 1,\n        k: vec![\n$        ],\n    }\n}\n"),
+    ("returned", "A.cs", "class A\n{\n    string[] F()\n    {\n        return new[]\n        {\n$        };\n    }\n}\n"),
+    ("returned by an arrow", "A.cs", "class A\n{\n    string[] F() => new[]\n    {\n$    };\n}\n"),
+    ("argument", "A.cs", "class A\n{\n    void F()\n    {\n        G(1, new[]\n        {\n$        });\n    }\n}\n"),
 ];
 
 fn filled(shell: &str, items: &str) -> String {
@@ -204,6 +232,46 @@ fn an_item_may_move_between_functions() {
         let theirs = file("b c d e f", "p q r s");
         assert_conflict("two functions", path, [&base, &ours, &theirs]);
     }
+}
+
+/// Lists without a name are told apart by the code around them.
+#[test]
+fn an_item_may_move_between_lists_without_a_name() {
+    for (path, shell) in [
+        ("a.ts", "export const c = {\n  p: {\n    k: [\n$    ],\n  },\n  q: {\n    k: [\n%    ],\n  },\n};\n"),
+        ("a.ts", "export function f() {\n  use('one', [\n$  ]);\n  use('two', [\n%  ]);\n}\n"),
+        ("a.py", "def f():\n    return [\n$    ]\n\n\ndef g():\n    return [\n%    ]\n"),
+        ("a.go", "package a\n\nvar X = map[string][]string{\n\t\"p\": {\n$\t},\n\t\"q\": {\n%\t},\n}\n"),
+        ("A.java", "class A {\n    Map<String, String[]> f() {\n        return Map.of(\"p\", new String[] {\n$        }, \"q\", new String[] {\n%        });\n    }\n}\n"),
+    ] {
+        let file = |x: &str, y: &str| filled(shell, x).replace('%', &filled("$", y));
+        let base = file(LIST, "p q r s");
+        let ours = file("b c d e f", "p q r s a");
+        let theirs = file("a b c d e", "p q r s");
+        let want = file("b c d e", "p q r s a");
+        assert_clean("two lists", path, [&base, &ours, &theirs], &want);
+        let ours = file("b c d e f a", "p q r s a");
+        let theirs = file("b c d e f", "p q r s");
+        assert_conflict("two lists", path, [&base, &ours, &theirs]);
+    }
+}
+
+/// The code beside an argument may change: its list is still found.
+#[test]
+fn an_edited_argument_does_not_hide_the_item() {
+    let shell = "export function f() {\n  use(\n    1,\n    [\n$    ],\n  );\n}\n";
+    let ours = filled(shell, "b c d e f a").replace("1,", "2,");
+    let [base, theirs] = [LIST, "b c d e f"].map(|l| filled(shell, l));
+    assert_conflict("edited argument", "a.ts", [&base, &ours, &theirs]);
+}
+
+/// A name that a version has twice is not judged.
+#[test]
+fn two_returns_of_one_function_are_not_judged() {
+    let shell = "def f(x):\n    if x:\n        return []\n    return [\n$    ]\n";
+    let [base, ours, theirs] = [LIST, "b a c d e f", "a b c d e"].map(|l| filled(shell, l));
+    let want = filled(shell, "b a c d e");
+    assert_clean("two returns", "a.py", [&base, &ours, &theirs], &want);
 }
 
 /// Items that a version has twice can't be told apart.

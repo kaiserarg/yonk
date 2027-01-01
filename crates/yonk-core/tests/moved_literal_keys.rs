@@ -1,6 +1,7 @@
-//! A key of a named object, dict, map or struct literal that one side moved and
-//! the other removed or moved elsewhere: git's line merge is clean and has the
-//! key back, or twice.
+//! A key of an object, dict, map or struct literal (the value of a variable, a
+//! field or a key, a returned one, an argument) that one side moved and the
+//! other removed or moved elsewhere: git's line merge is clean and has the key
+//! back, or twice.
 
 use std::path::Path;
 use yonk_core::line::DiffAlgorithm;
@@ -11,7 +12,7 @@ const KEYS: &str = "a b c d e f";
 
 /// Files with a literal (`$`, one entry a line) and an entry of it (`@` is the
 /// key, `#` its value).
-const SHELLS: [(&str, &str, &str, &str); 20] = [
+const SHELLS: [(&str, &str, &str, &str); 36] = [
     ("package map", "a.go", "package a\n\nvar X = map[string]int{\n$}\n\nfunc F() int {\n\treturn 1\n}\n", "\t\"@\": #,\n"),
     ("map of a group", "a.go", "package a\n\nvar (\n\tn = 1\n\tX = map[string]int{\n$\t}\n\tm = 2\n)\n", "\t\t\"@\": #,\n"),
     ("local map", "a.go", "package a\n\nfunc F() {\n\tx := map[string]int{\n$\t}\n\tuse(x)\n}\n", "\t\t\"@\": #,\n"),
@@ -32,6 +33,23 @@ const SHELLS: [(&str, &str, &str, &str); 20] = [
     ("attribute of self", "a.py", "class A:\n    def __init__(self):\n        self.x = {\n$        }\n        self.n = 1\n", "            \"@\": #,\n"),
     ("dict of names", "a.py", "def f():\n    x = {\n$    }\n    use(x)\n", "        K.@: #,\n"),
     ("top-level dict", "a.py", "X = {\n$}\n", "    \"@\": #,\n"),
+    // Without a name of their own
+    ("argument", "a.ts", "function f() {\n  use({\n$  });\n}\n", "    @: #,\n"),
+    ("argument after another", "a.ts", "export const f = () => {\n  app.use('x', {\n$  });\n};\n", "    '@': #,\n"),
+    ("argument of a new", "a.js", "function f() {\n  go(1, new A(n, {\n$  }));\n}\n", "    @: #,\n"),
+    ("returned object", "a.ts", "export function f() {\n  const n = 1;\n  return {\n$  };\n}\n", "    @: #,\n"),
+    ("object of an arrow", "a.ts", "export const f = () => ({\n$});\n", "  @: #,\n"),
+    ("default export", "a.js", "export default {\n$};\n", "  @: #,\n"),
+    ("value of a key", "a.ts", "export const c = {\n  n: 1,\n  rules: {\n$  },\n  m: 2,\n};\n", "    '@': #,\n"),
+    ("value of a key of an argument", "a.ts", "export default define({\n  n: 1,\n  rules: {\n$  },\n});\n", "    @: #,\n"),
+    ("argument", "a.py", "def f():\n    use(1, {\n$    })\n", "        \"@\": #,\n"),
+    ("named argument", "a.py", "def f():\n    use(1, x={\n$    })\n", "        \"@\": #,\n"),
+    ("returned dict", "a.py", "def f():\n    n = 1\n    return {\n$    }\n", "        \"@\": #,\n"),
+    ("value of a key", "a.py", "X = {\n    \"n\": 1,\n    \"k\": {\n$    },\n}\n", "        \"@\": #,\n"),
+    ("argument", "a.go", "package a\n\nfunc F() {\n\tuse(1, T{\n$\t})\n}\n", "\t\t@: #,\n"),
+    ("returned pointer", "a.go", "package a\n\nfunc F() (*T, error) {\n\treturn &T{\n$\t}, nil\n}\n", "\t\t@: #,\n"),
+    ("value of a field", "a.go", "package a\n\nvar X = T{\n\tN: 1,\n\tM: map[string]int{\n$\t},\n}\n", "\t\t\"@\": #,\n"),
+    ("value of a key, without a type", "a.go", "package a\n\nvar X = map[string]T{\n\t\"n\": {},\n\t\"k\": {\n$\t},\n}\n", "\t\t@: #,\n"),
 ];
 
 /// `shell` with the entries `keys`; `a=7` has that value, any other key 1.
@@ -182,4 +200,53 @@ fn a_removed_getter_leaves_its_setter() {
     let ours = file(&[b, set, c, d]);
     let theirs = file(&[b, set, c]);
     assert_clean("accessors", "a.ts", [&base, &ours, &theirs], &theirs);
+}
+
+/// Objects without a name are told apart by the code around them.
+#[test]
+fn a_key_may_move_between_literals_without_a_name() {
+    for (path, shell, entry) in [
+        ("a.ts", "export function f() {\n  use('one', {\n$  });\n  use('two', {\n%  });\n}\n", "    @: #,\n"),
+        ("a.ts", "export const c = {\n  p: {\n$  },\n  q: {\n%  },\n};\n", "    @: #,\n"),
+        ("a.ts", "function f() {\n  return {\n$  };\n}\n\nfunction g() {\n  return {\n%  };\n}\n", "    @: #,\n"),
+        ("a.py", "def f():\n    return {\n$    }\n\n\ndef g():\n    return {\n%    }\n", "        \"@\": #,\n"),
+        ("a.go", "package a\n\nvar X = map[string]T{\n\t\"p\": {\n$\t},\n\t\"q\": {\n%\t},\n}\n", "\t\t@: #,\n"),
+    ] {
+        let file = |x: &str, y: &str| {
+            filled(shell, entry, x).replace('%', &filled("$", entry, y))
+        };
+        let base = file(KEYS, "p q r s");
+        let ours = file("b c d e f", "p q r s a");
+        let theirs = file("a b c d e", "p q r s");
+        let want = file("b c d e", "p q r s a");
+        assert_clean("two literals", path, [&base, &ours, &theirs], &want);
+        let ours = file("b c d e f a", "p q r s a");
+        let theirs = file("b c d e f", "p q r s");
+        assert_conflict("two literals", path, [&base, &ours, &theirs]);
+    }
+}
+
+/// Two calls of one function with an object each can't be told apart, and
+/// neither can two returns.
+#[test]
+fn literals_of_one_name_are_not_judged() {
+    for (path, shell, entry) in [
+        ("a.ts", "function f() {\n  use({ a: 1 });\n  use({\n$  });\n}\n", "    @: #,\n"),
+        ("a.py", "def f(x):\n    if x:\n        return {}\n    return {\n$    }\n", "        \"@\": #,\n"),
+    ] {
+        let [base, ours, theirs, want] =
+            [KEYS, "b a c d e f", "a b c d e", "b a c d e"].map(|k| filled(shell, entry, k));
+        assert_clean("one name", path, [&base, &ours, &theirs], &want);
+    }
+}
+
+/// In a Go array, an item without a key has the index after the one before it.
+#[test]
+fn a_go_array_with_some_indexes_is_not_judged() {
+    let file = |rows: &str| format!("package a\n\nvar X = map[string][9]int{{\n\t\"k\": {{\n{rows}\t}},\n}}\n");
+    let base = file("\t\t2: 7,\n\t\t8,\n\t\t9,\n\t\t5: 3,\n\t\t4,\n");
+    let ours = base.replace("\t\t9,\n", "\t\t10,\n");
+    let theirs = base.replace("\t\t4,\n", "\t\t6,\n");
+    let want = ours.replace("\t\t4,\n", "\t\t6,\n");
+    assert_clean("indexes", "a.go", [&base, &ours, &theirs], &want);
 }

@@ -13,28 +13,34 @@
 //!
 //! With one item per line, git's line merge is clean and has the item back, or
 //! twice. `list_append` refuses that for a plain top-level list of TypeScript
-//! and Python; [`misplaced`] does so for every list with a name, by the same
-//! rule (`list_append::wanted`): the value of a variable, a constant, a field
-//! or an attribute (`self.x`), at the top level, in a type or in a function,
-//! and the array of a Java annotation. It can only refuse a clean result, never
-//! make one.
+//! and Python; [`misplaced`] does so for every list that can be told from the
+//! others, by the same rule (`list_append::wanted`). It can only refuse a clean
+//! result, never make one. Such a list is
+//!
+//! - one with a name: the value of a variable, a constant, a field or an
+//!   attribute (`self.x`), at the top level, in a type or in a function, the
+//!   array of a Java annotation, the value of a key or of a named argument;
+//! - what a function returns or a module exports by default;
+//! - an argument, named after the call and the argument before it:
+//!   `use("x", [...])`.
 //!
 //! What counts as a list is in [`items_of`]: also a set or a tuple, a list that
 //! is all a call gets (`new Set([...])`), Java's `List.of(...)` and Rust's
 //! `vec![...]`.
 //!
-//! A TypeScript object, a Python dict and a Go map or struct literal count as
-//! the list of their keys ([`entry_key`]): a key that one side removed must not
-//! come back, whatever its value is. `object_keys` refuses that only in a
-//! constant of TypeScript or Python at the top level.
+//! An object of TypeScript, a dict of Python and a map or struct literal of Go
+//! count as the list of their keys ([`entry_key`]), in all these places: a key
+//! that one side removed must not come back, whatever its value is.
+//! `object_keys` refuses that only in a constant of TypeScript or Python at the
+//! top level.
 //!
-//! A list is found again in each version by its name and the types and
-//! functions around it, and by its name alone, as a side may rename a type. A
-//! name that a version has twice is not judged.
+//! A list is found again in each version by its name and the types, functions
+//! and keys around it, and by its name alone, as a side may rename a type. A
+//! name that a version has twice is not judged: two returns of one function,
+//! say.
 //!
-//! Not judged: a list or an object without a name of its own (an argument among
-//! others, a returned list, the value of a key, an item of another list), and an
-//! item that a version has twice.
+//! Not judged: a list or an object that is an item of another list, and an item
+//! or a key that a version has twice.
 
 use super::doubled_members_csharp::{self, in_any_branch};
 use super::list_append::{differs, item_key, wanted, Counts};
@@ -46,20 +52,20 @@ use crate::Language;
 use std::collections::HashMap;
 use tree_sitter::Node;
 
-/// A list with a name.
+/// A list that can be found again in another version.
 struct List {
-    /// Its name after those of the types and functions around it, and alone.
+    /// Its name after those of the code around it, and alone.
     names: [String; 2],
     items: Counts,
 }
 
 /// Whether `merged`, a clean merge of `texts` (`[base, ours, theirs]`: one unit
-/// or whole files), lost, revived or doubled an item of a named list.
+/// or whole files), lost, revived or doubled an item of a list.
 pub(super) fn misplaced(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     let Some(wraps) = wraps(lang) else {
         return false;
     };
-    if !texts.iter().all(|t| may_hold(t)) || adds_up(texts, merged) {
+    if adds_up(texts, merged) {
         return false;
     }
     if lang.name() == "csharp" {
@@ -93,26 +99,21 @@ fn wraps(lang: Language) -> Option<Wraps> {
 /// Whether `merged` has every line as often as base, plus what each side added
 /// and less what each removed: if so, it is not parsed. An item only goes wrong
 /// when both sides made one change, which a merge takes once: both took the
-/// item from its old place.
+/// item from its old place. Blank lines and closing brackets are no items.
 fn adds_up([base, ours, theirs]: [&str; 3], merged: &str) -> bool {
     let mut left: HashMap<&str, isize> = HashMap::new();
     for (text, by) in [(base, 1), (merged, 1), (ours, -1), (theirs, -1)] {
-        for line in text.lines() {
+        let is_code = |line: &&str| !line.trim_matches(closes).is_empty();
+        for line in text.lines().filter(is_code) {
             *left.entry(line).or_default() += by;
         }
     }
     left.values().all(|&n| n == 0)
 }
 
-/// Whether `text` may name a list: if not, it is not parsed. A bracket follows
-/// a `=` before the statement ends (or a comment, which may hide it), or opens
-/// the arguments of an annotation.
-fn may_hold(text: &str) -> bool {
-    text.contains("({")
-        || text.split('=').skip(1).any(|value| {
-            let end = value.find([';', '{', '[', '(', '/', '#']);
-            end.is_some_and(|at| !value[at..].starts_with(';'))
-        })
+/// What can stand before the code of a unit, or after its last item.
+fn closes(c: char) -> bool {
+    c.is_whitespace() || "})];,".contains(c)
 }
 
 fn breaks(lang: Language, wraps: Wraps, texts: [&str; 3], merged: &str) -> bool {
@@ -158,10 +159,10 @@ fn by_name(lists: &[List], sort: usize) -> HashMap<&str, Option<&Counts>> {
     out
 }
 
-/// The named lists of `text`, or `None` if it parses in none of the wraps.
+/// The lists of `text`, or `None` if it parses in none of the wraps.
 fn lists(lang: Language, wraps: Wraps, text: &str) -> Option<Vec<List>> {
     // A unit can start with the end of the block above it.
-    let text = text.trim_start_matches(|c: char| c.is_whitespace() || "})];,".contains(c));
+    let text = text.trim_start_matches(closes);
     wraps.iter().find_map(|(before, after)| {
         let wrapped = [before, text, after].concat();
         let parsed = parse_with_tree(lang, &wrapped).ok()?;
@@ -169,23 +170,25 @@ fn lists(lang: Language, wraps: Wraps, text: &str) -> Option<Vec<List>> {
     })
 }
 
-/// The named lists below `root`. What starts before `from` is a wrap.
+/// The lists below `root`. What starts before `from` is a wrap.
 fn lists_in(root: Node, src: &str, from: usize) -> Vec<List> {
     let mut out = Vec::new();
     // The names around a node, by index.
     let mut scopes = vec![String::new()];
     let mut work = vec![(root, 0)];
     while let Some((node, scope)) = work.pop() {
-        for (name, value) in named_values(node, src) {
+        let named = named_values(node, src).into_iter();
+        let named = named.map(|(name, value)| ([name.clone(), name], value));
+        for ([name, alone], value) in named.chain(nameless_values(node, src)) {
             if let Some(items) = items_of(value, src) {
                 out.push(List {
-                    names: [format!("{}{name}", scopes[scope]), name],
+                    names: [format!("{}{name}", scopes[scope]), alone],
                     items,
                 });
             }
         }
         let mut inner = scope;
-        if node.start_byte() >= from {
+        if node.start_byte() >= from && scopes[scope].len() < MAX_SCOPE {
             if let Some(name) = scope_name(node, src) {
                 inner = scopes.len();
                 scopes.push(format!("{}{name}.", scopes[scope]));
@@ -196,13 +199,21 @@ fn lists_in(root: Node, src: &str, from: usize) -> Vec<List> {
     out
 }
 
+/// The length in bytes from which a scope gets no more names: code nested very
+/// deep would take memory by the square of its depth.
+const MAX_SCOPE: usize = 1000;
+
+/// The longest code, in bytes, that an argument's name takes from its call.
+const MAX_PART: usize = 80;
+
 /// The source of `node`.
 fn text<'s>(node: Node, src: &'s str) -> &'s str {
     src.get(node.byte_range()).unwrap_or_default()
 }
 
 /// What `node` adds to the names of the lists in it: the name of a type, a
-/// function or a variable, or the title of a test (`it("...", () => ...)`).
+/// function, a variable or a key, or the title of a test (`it("...", () =>
+/// ...)`).
 fn scope_name(node: Node, src: &str) -> Option<String> {
     let field = |name| node.child_by_field_name(name).map(|n| text(n, src));
     match node.kind() {
@@ -223,7 +234,23 @@ fn scope_name(node: Node, src: &str) -> Option<String> {
             let is_title = title.kind().contains("string");
             is_title.then(|| text(title, src).to_owned())
         }
-        "function_item"
+        // The arguments of a decorator belong to what it decorates.
+        "decorated_definition" => {
+            let of = node.child_by_field_name("definition")?;
+            of.child_by_field_name("name")
+                .map(|n| text(n, src).to_owned())
+        }
+        "pair" | "keyed_element" => key_value(node).map(|(key, _)| item_key(text(key, src))),
+        "assignment" | "assignment_expression" | "short_var_declaration" => {
+            field("left").map(str::to_owned)
+        }
+        "let_declaration" => field("pattern").map(str::to_owned),
+        "field_initializer" => field("field").map(str::to_owned),
+        "const_item"
+        | "static_item"
+        | "var_spec"
+        | "keyword_argument"
+        | "function_item"
         | "mod_item"
         | "trait_item"
         | "function_definition"
@@ -232,6 +259,92 @@ fn scope_name(node: Node, src: &str) -> Option<String> {
         | "variable_declarator" => field("name").map(str::to_owned),
         kind if kind.ends_with("_declaration") => field("name").map(str::to_owned),
         _ => None,
+    }
+}
+
+/// The key and the value of an entry of an object, a dict or a Go literal.
+fn key_value(entry: Node) -> Option<(Node, Node)> {
+    let field = |name| entry.child_by_field_name(name);
+    if let (Some(key), Some(value)) = (field("key"), field("value")) {
+        return Some((key, value));
+    }
+    match named_children(entry)[..] {
+        [key, value] => Some((key, value)),
+        _ => None,
+    }
+}
+
+/// The values in `node` that have no name, each with two made up for it: one
+/// that says most about its place, and one that is still there after an edit
+/// beside it.
+fn nameless_values<'t>(node: Node<'t>, src: &str) -> Vec<([String; 2], Node<'t>)> {
+    let field = |name| node.child_by_field_name(name);
+    let code = |node| {
+        let mut nodes = named_children(node);
+        nodes.retain(|n| !n.kind().ends_with("comment"));
+        nodes
+    };
+    let same = |name: String, value| ([name.clone(), name], value);
+    let one = |name: &str, value: Option<Node<'t>>| {
+        let value = value.map(|v| same(name.to_owned(), v));
+        value.into_iter().collect()
+    };
+    match node.kind() {
+        "return_statement" | "return_expression" => {
+            let mut values = code(node);
+            // Go and Python: `return a, b`
+            if let [list] = values[..] {
+                if list.kind() == "expression_list" {
+                    values = code(list);
+                }
+            }
+            let values = values.into_iter().enumerate();
+            values
+                .map(|(i, v)| same(format!("return {i}"), v))
+                .collect()
+        }
+        // Rust: the last expression of a function.
+        "function_item" => one("return 0", field("body").and_then(|body| code(body).pop())),
+        // C#: `string[] F() => [...]`
+        "method_declaration" | "local_function_statement" => one("return 0", field("body")),
+        "arrow_function" | "lambda_expression" | "lambda" | "closure_expression" => {
+            one("=>", field("body"))
+        }
+        "export_statement" => one("export default", field("value")),
+        "call"
+        | "call_expression"
+        | "new_expression"
+        | "method_invocation"
+        | "invocation_expression"
+        | "object_creation_expression" => {
+            let arguments =
+                field("arguments").filter(|a| matches!(a.kind(), "arguments" | "argument_list"));
+            let Some(arguments) = arguments else {
+                return Vec::new();
+            };
+            // The end of the code before the arguments: `.use` of a long chain.
+            let callee = src.get(node.start_byte()..arguments.start_byte());
+            let callee = callee.unwrap_or_default();
+            let mut from = callee.len().saturating_sub(MAX_PART);
+            while !callee.is_char_boundary(from) {
+                from += 1;
+            }
+            let callee = item_key(&callee[from..]);
+            let mut before = None;
+            let mut out = Vec::new();
+            for (i, argument) in code(arguments).into_iter().enumerate() {
+                let alone = format!("{callee}({i}");
+                let name = match before.replace(argument).map(|b| text(b, src)) {
+                    Some(b) if b.len() <= MAX_PART => format!("{callee}({},", item_key(b)),
+                    _ => alone.clone(),
+                };
+                if argument.kind() != "keyword_argument" {
+                    out.push(([name, alone], argument));
+                }
+            }
+            out
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -244,6 +357,12 @@ fn named_values<'t>(node: Node<'t>, src: &str) -> Vec<(String, Node<'t>)> {
         "let_declaration" => (field("pattern"), field("value")),
         // Python, and TypeScript's `this.x = [...]`
         "assignment" | "assignment_expression" => (field("left"), field("right")),
+        // Python: `f(x=[...])`
+        "keyword_argument" => (field("name"), field("value")),
+        // Rust: `S { x: vec![...] }`
+        "field_initializer" => (field("field"), field("value")),
+        // The entry of an object, a dict or a Go literal.
+        "pair" | "keyed_element" => key_value(node).unzip(),
         // C#
         "property_declaration" => (field("name"), field("value")),
         // TypeScript and JavaScript
@@ -357,6 +476,21 @@ fn items_of(value: Node, src: &str) -> Option<Counts> {
                 .then(|| only(named_children(arguments)))?;
         }
         "argument_list" | "argument" => return only(named_children(value)),
+        // Go: the value of a key. `{...}` has the type that its map gives it.
+        "literal_element" => return only(named_children(value)),
+        "literal_value" => {
+            let mut items = named_children(value);
+            items.retain(is_item);
+            let with_key = items.iter().filter(|n| n.kind() == "keyed_element");
+            let with_key = with_key.count();
+            keyed = with_key > 0;
+            // Only some have a key: it is an array, and a key is the index
+            // that the items after it count on from.
+            if keyed && with_key < items.len() {
+                return None;
+            }
+            value
+        }
         // `new String[] { ... }`, `new() { ... }`, `=> new[] { ... }`,
         // `new ArrayList<>(List.of(...))`
         "array_creation_expression"
