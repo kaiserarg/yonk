@@ -165,6 +165,80 @@ fn beside_a_deleted_member_it_conflicts() {
     assert!(out.conflicts() > 0, "{}", out.text());
 }
 
+/// One side moves and edits a member, and the other adds an overload of it at
+/// the same place, with an escape in one of the two names: a conflict, as when
+/// both are spelled alike.
+#[test]
+fn an_escaped_overload_beside_a_moved_member_conflicts() {
+    for (name, other) in [
+        ("k", "k"),
+        ("k", r"\u006b"),
+        ("k", r"'\x6b'"),
+        ("'k'", r"\u{6b}"),
+        (r"\u006b", "k"),
+        (r"'\x6b'", r"\u006b"),
+        ("'a-b'", r"'a\x2db'"),
+    ] {
+        for open in TYPES {
+            let [was, is, first, last, add] = [
+                &format!("{name}(q: 1): 0;"),
+                &format!("{name}(a: 1): 2;"),
+                FIRST,
+                LAST,
+                &format!("{other}(a: 2): 1;"),
+            ]
+            .map(|m| in_type(open, m));
+            let base = file(open, &[&was, &first, &last]);
+            let moved = file(open, &[&first, &last, &is]);
+            let only_moved = file(open, &[&first, &last, &was]);
+            let added = file(open, &[&was, &first, &last, &add]);
+            for mover in [moved, only_moved] {
+                for (ours, theirs) in [(&mover, &added), (&added, &mover)] {
+                    let out = merge("a.ts", &base, ours, theirs);
+                    assert!(out.conflicts() > 0, "{open}: {name} {other}\n{}", out.text());
+                    assert!(out.text().contains(&add), "{}", out.text());
+                }
+            }
+        }
+    }
+}
+
+/// The same where the member is edited or deleted in its place, right before
+/// the new overload.
+#[test]
+fn an_escaped_overload_beside_an_edited_member_conflicts() {
+    let t = |m: &[&str]| file("interface A", &[&[FIRST], m].concat());
+    for other in ["k", r"\u006b", r"'\x6b'"] {
+        let add = format!("{other}(a: 2): 1;");
+        let added = t(&["k(q: 1): 0;", &add]);
+        for changed in [t(&["k(a: 1): 2;"]), t(&[])] {
+            for (ours, theirs) in [(&changed, &added), (&added, &changed)] {
+                let out = merge("a.ts", &t(&["k(q: 1): 0;"]), ours, theirs);
+                assert!(out.conflicts() > 0, "{other}\n{}", out.text());
+            }
+        }
+    }
+}
+
+/// What git merges, and another member at the same place, stay clean.
+#[test]
+fn an_escaped_overload_apart_from_a_moved_member_merges_clean() {
+    let (was, is) = ("k(q: 1): 0;", "k(a: 1): 2;");
+    let base = file("interface A", &[was, FIRST, "mid(): void;", LAST]);
+    let ours = file("interface A", &[FIRST, "mid(): void;", LAST, is]);
+    let add = r"\u006b(a: 2): 1;";
+    let theirs = file("interface A", &[was, FIRST, add, "mid(): void;", LAST]);
+    let out = merge("a.ts", &base, &ours, &theirs);
+    assert_eq!(out.conflicts(), 0, "{}", out.text());
+    assert_eq!(
+        out.text(),
+        file("interface A", &[FIRST, add, "mid(): void;", LAST, is])
+    );
+    let theirs = file("interface A", &[was, FIRST, "mid(): void;", LAST, r"\u006a(): 1;"]);
+    let out = merge("a.ts", &base, &ours, &theirs);
+    assert_eq!(out.conflicts(), 0, "{}", out.text());
+}
+
 /// Far apart, two spellings are merged as one spelling is.
 #[test]
 fn one_name_added_at_two_places_conflicts() {

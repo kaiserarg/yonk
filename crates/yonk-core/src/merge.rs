@@ -1140,6 +1140,17 @@ fn entity_merge(
             checked(git_fallback(FallbackReason::Ambiguous), &changes)
         };
     }
+    // Nor can the units say what a side's new `\u006b` is to the `k` that the
+    // other side edited or moved: git's line merge decides if it conflicts.
+    if crate::parse::beside_changed(
+        lang,
+        &changes,
+        [&b, &o, &t],
+        [ours_reordered, theirs_reordered],
+    ) && !line_merge(base, ours, theirs, &opts.line).is_clean()
+    {
+        return checked(git_fallback(FallbackReason::Ambiguous), &changes);
+    }
     let mut changes = if layout == Layout::Theirs {
         let swapped = Sources {
             base,

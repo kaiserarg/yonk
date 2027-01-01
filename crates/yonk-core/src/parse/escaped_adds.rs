@@ -13,10 +13,15 @@
 //! They are rival units ([`LanguagePack::rival_adds`](super::LanguagePack::rival_adds)):
 //! they conflict where git's line merge has a conflict, as both sides adding
 //! `k` does. Where git is clean, such as at two places, they stay two overloads.
+//!
+//! When `k` is in base, and one side adds `\u006b` while the other edits or
+//! moves `k` ([`beside_changed`]), git's line merge decides if it conflicts, as
+//! it does for a second `k`.
 
-use super::member_spelling::{without_accessor, without_number};
+use super::member_spelling::{is_ecma, without_accessor, without_number};
 use super::{split_member, unescape};
-use crate::{Entity, EntityKind};
+use crate::matching::{EntityChange, Side};
+use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -70,6 +75,59 @@ pub(super) fn rivals(base: &[Entity], ours: &[Entity], theirs: &[Entity]) -> [Ve
 pub(crate) fn only_spellings(rivals: &[Vec<String>; 2]) -> bool {
     let mut names = rivals.iter().flatten().peekable();
     names.peek().is_some() && names.all(|name| member(name).is_some())
+}
+
+/// Whether one side adds a member that base has in another spelling, one of the
+/// two with an escape, and the other side edits, deletes or moves base's.
+/// `reordered` says whether ours and theirs put units in another order: which
+/// of them moved is not always the one marked so.
+pub(crate) fn beside_changed(
+    lang: Language,
+    changes: &[EntityChange],
+    [base, ours, theirs]: [&[Entity]; 3],
+    reordered: [bool; 2],
+) -> bool {
+    let escaped = |e: &Entity| e.kind == EntityKind::Method && e.name.contains('\\');
+    if !is_ecma(lang) || ![base, ours, theirs].iter().any(|v| v.iter().any(escaped)) {
+        return false;
+    }
+    let in_ours: fn(&EntityChange) -> &Side = |c| &c.ours;
+    let in_theirs: fn(&EntityChange) -> &Side = |c| &c.theirs;
+    let [ours_reordered, theirs_reordered] = reordered;
+    [
+        (ours, in_ours, in_theirs, theirs_reordered),
+        (theirs, in_theirs, in_ours, ours_reordered),
+    ]
+    .into_iter()
+    .any(|(units, adder, other, moved)| {
+        // Each member the side adds, and whether its name has an escape.
+        let mut added: HashMap<Member, bool> = HashMap::new();
+        for c in changes {
+            if c.base.is_some() || other(c).index.is_some() {
+                continue;
+            }
+            if let Some((name, member)) = method_at(units, adder(c).index) {
+                *added.entry(member).or_default() |= name.contains('\\');
+            }
+        }
+        !added.is_empty()
+            && changes
+                .iter()
+                .filter(|c| moved || other(c).change.is_changed())
+                .filter_map(|c| method_at(base, c.base))
+                .any(|(name, member)| {
+                    added
+                        .get(&member)
+                        .is_some_and(|&escape| escape || name.contains('\\'))
+                })
+    })
+}
+
+/// The key of the method `units` has at `at`, and the member it is.
+fn method_at(units: &[Entity], at: Option<usize>) -> Option<(&str, Member<'_>)> {
+    let e = units.get(at?)?;
+    let name = e.name.as_str();
+    (e.kind == EntityKind::Method).then_some((name, member(name)?))
 }
 
 /// The member with the key `key`. `None` for a computed name that is no

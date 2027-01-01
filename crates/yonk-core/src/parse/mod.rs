@@ -85,7 +85,7 @@ pub(crate) use computed_name::{
     bare, canonical_name, computed_expression, expression_key, known_name, literal_key, unescape,
 };
 pub(crate) use ecma::{rival_enums, rival_types, types_kept_whole, KeepWhole};
-pub(crate) use escaped_adds::only_spellings;
+pub(crate) use escaped_adds::{beside_changed, only_spellings};
 pub(crate) use import_type::is_import;
 pub(crate) use member_spelling::written_key;
 pub use member_spelling::{
