@@ -148,14 +148,14 @@ fn is_enclosed(part: &str) -> bool {
 }
 
 /// `name` without the `#n` that numbers a repeated key.
-fn without_number(name: &str) -> &str {
+pub(super) fn without_number(name: &str) -> &str {
     match name.rsplit_once('#') {
         Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => head,
         _ => name,
     }
 }
 
-fn without_accessor(part: &str) -> &str {
+pub(super) fn without_accessor(part: &str) -> &str {
     let accessor = ["get ", "set ", "field "].iter();
     let mut found = accessor.filter_map(|a| part.strip_prefix(a));
     found.next().unwrap_or(part)

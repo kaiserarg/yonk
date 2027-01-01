@@ -2,7 +2,7 @@
 //! the three grammars agree on every node kind it looks at.
 
 use super::{
-    block_scope, canonical_name, computed_expression, field_text, in_block, leading_start, named_children, owns_lines,
+    block_scope, canonical_name, computed_expression, escaped_adds, field_text, in_block, leading_start, named_children, owns_lines,
     push_class, push_class_nested, push_statement, split_member, statement_key, text, Item, LanguagePack,
     BLOCK_SEP, CALLEE_GROUP, MAX_BLOCK_DEPTH, MAX_CLASS_NESTING,
 };
@@ -40,7 +40,7 @@ impl LanguagePack for TypeScript {
         suite_form_changed(versions)
     }
     fn rival_adds(&self, versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
-        rival_adds(versions)
+        rival_units(versions)
     }
     fn container_label(&self, kind: EntityKind, text: &str) -> Option<&'static str> {
         container_label(kind, text)
@@ -77,7 +77,7 @@ impl LanguagePack for Tsx {
         suite_form_changed(versions)
     }
     fn rival_adds(&self, versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
-        rival_adds(versions)
+        rival_units(versions)
     }
     fn container_label(&self, kind: EntityKind, text: &str) -> Option<&'static str> {
         container_label(kind, text)
@@ -113,7 +113,7 @@ impl LanguagePack for JavaScript {
         suite_form_changed(versions)
     }
     fn rival_adds(&self, versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
-        rival_adds(versions)
+        rival_units(versions)
     }
     fn container_label(&self, kind: EntityKind, text: &str) -> Option<&'static str> {
         container_label(kind, text)
@@ -582,7 +582,8 @@ fn key_of_name(name: Node, src: &str) -> Option<String> {
     let canonical = || Some(canonical_name(name, src).into_owned());
     let is_computed = name.kind() == "computed_property_name";
     // Most names are plain. One with an escape stays apart: `'\x6b'` and `k`
-    // added at two places are two overloads (tests/doubled_members_ecma.rs).
+    // added at two places are two overloads (tests/doubled_members_ecma.rs),
+    // and at one place a conflict (`escaped_adds`).
     // In brackets it doesn't: `['\x6b']` and `['k']` are one canonical name.
     if name.kind() == "property_identifier" || !is_computed && text(name, src).contains('\\') {
         return canonical();
@@ -1446,6 +1447,19 @@ fn push_suite(stmt: Node, start: usize, src: &str, items: &mut Vec<Item>) {
         test_key,
         |n| nested_suite(n, src),
     );
+}
+
+/// The units both sides add that must conflict if git's line merge does: rival
+/// test cases ([`rival_adds`]) and one member in two spellings
+/// ([`escaped_adds::rivals`]).
+fn rival_units(versions: &[&[Entity]]) -> Option<[Vec<String>; 2]> {
+    let [mut ours, mut theirs] = rival_adds(versions)?;
+    if let [base, o, t] = versions {
+        let [more_ours, more_theirs] = escaped_adds::rivals(base, o, t);
+        ours.extend(more_ours);
+        theirs.extend(more_theirs);
+    }
+    Some([ours, theirs])
 }
 
 /// The entities each side adds where both sides add test cases at one

@@ -87,6 +87,84 @@ fn one_name_in_two_spellings_conflicts() {
     }
 }
 
+/// A name with an escape is the name it stands for.
+#[test]
+fn one_name_with_an_escape_conflicts() {
+    for (one, other) in [
+        (r"'\x6b'(): 7;", "k(): 8;"),
+        (r"'\x6b'(): 7;", "'k'(): 8;"),
+        (r"'\x6b'(): 7;", "['k'](): 8;"),
+        (r"'\x6b'(): 7;", r"\u006b(): 8;"),
+        (r"'\x6b'(): 7;", r#""\x6b"(): 8;"#),
+        (r"\u006b(): 7;", "k(): 8;"),
+        (r"\u{6b}(): 7;", "k(): 8;"),
+        (r"'a\x2db'(): 7;", "'a-b'(): 8;"),
+        (r"'a\x2eb'(): 7;", "'a.b'(): 8;"),
+        (r"'\x31'(): 7;", "0x1(): 8;"),
+        (r"'a\\b'(): 7;", r"['a\\b'](): 8;"),
+        (r"'\x6b'(a: string): 7;", "k(a: number): 8;"),
+    ] {
+        for open in TYPES {
+            for (one, other) in [(one, other), (other, one)] {
+                let out = added(open, one, other, false);
+                assert!(out.conflicts() > 0, "{open}: {one} {other}\n{}", out.text());
+                // The conflict holds both lines, and nothing is lost.
+                for part in [FIRST, LAST, one, other] {
+                    assert!(out.text().contains(part), "{open}: {part}\n{}", out.text());
+                }
+            }
+        }
+    }
+}
+
+/// At two places git is clean, and both stay, as they are written.
+#[test]
+fn an_escaped_overload_elsewhere_merges_clean() {
+    let (one, other) = (r"'\x6b'(a: string): 7;", "k(a: number): 8;");
+    let out = added("interface A", one, other, true);
+    assert_eq!(out.conflicts(), 0, "{}", out.text());
+    assert_eq!(out.text(), file("interface A", &[FIRST, one, LAST, other]));
+}
+
+/// Where git is clean, the two spellings change nothing: what else both sides
+/// add twice still conflicts, and is not written twice.
+#[test]
+fn an_escaped_overload_elsewhere_hides_no_conflict() {
+    let base = file("interface A", &[FIRST]);
+    for (shared, conflicts) in [("k(a: 2): 2;", true), ("k(a: 1): 2;", false)] {
+        let ours = file("interface A", &["k(a: 1): 2;", r"'\x6b'(): 2;", FIRST]);
+        let theirs = file("interface A", &[FIRST, shared, r"\u006b(): 2;"]);
+        let out = merge("a.ts", &base, &ours, &theirs);
+        assert_eq!(out.conflicts() > 0, conflicts, "{}", out.text());
+        if !conflicts {
+            assert_eq!(out.text().matches(shared).count(), 1, "{}", out.text());
+        }
+    }
+}
+
+/// Other code around the two: it merges, and only the two conflict.
+#[test]
+fn the_rest_of_the_file_merges() {
+    let g = |v: u8| format!("function g() {{\n  return {v};\n}}\n");
+    let t = |m: &[&str]| file("interface A", &[&[FIRST, LAST], m].concat());
+    let base = t(&[]) + &g(1);
+    let ours = t(&[r"'\x6b'(): 7;"]) + &g(1);
+    let theirs = t(&["k(): 8;"]) + &g(2);
+    let out = merge("a.ts", &base, &ours, &theirs);
+    assert_eq!(out.conflicts(), 1, "{}", out.text());
+    assert!(out.text().ends_with(&g(2)), "{}", out.text());
+}
+
+/// A last member that one side deletes doesn't hide that the two meet.
+#[test]
+fn beside_a_deleted_member_it_conflicts() {
+    let base = file("interface A", &[FIRST, LAST]);
+    let ours = file("interface A", &[FIRST, r"'\x6b'(): 7;"]);
+    let theirs = file("interface A", &[FIRST, LAST, "k(): 8;"]);
+    let out = merge("a.ts", &base, &ours, &theirs);
+    assert!(out.conflicts() > 0, "{}", out.text());
+}
+
 /// Far apart, two spellings are merged as one spelling is.
 #[test]
 fn one_name_added_at_two_places_conflicts() {
@@ -116,6 +194,10 @@ fn two_names_merge_clean() {
         ("'01'(): 7;", "1(): 8;"),
         ("'k '(): 7;", "k(): 8;"),
         ("'k'(): 7;", "[ k ](): 8;"),
+        (r"'\x6b'(): 7;", "j(): 8;"),
+        (r"'\x6b'(): 7;", "[k](): 8;"),
+        (r"'\x5bk]'(): 7;", "[k](): 8;"),
+        (r"get '\x6b'(): 7;", "set k(v: 7);"),
     ] {
         for (one, other) in [(one, other), (other, one)] {
             let out = added("interface A", one, other, false);

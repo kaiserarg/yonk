@@ -1142,6 +1142,14 @@ fn entity_merge(
     {
         return checked(fallback(FallbackReason::Ambiguous), &changes);
     }
+    // One member in two spellings is a conflict only where git has one.
+    let rivals = if crate::parse::only_spellings(&rivals)
+        && line_merge(base, ours, theirs, &opts.line).is_clean()
+    {
+        Default::default()
+    } else {
+        rivals
+    };
     let Some(rival_units) = rival_units(&rivals, &mut changes, &b, &o, &t, src) else {
         // A rival unit the merge can't find: the line merge decides.
         return checked(git_fallback(FallbackReason::Ambiguous), &changes);
