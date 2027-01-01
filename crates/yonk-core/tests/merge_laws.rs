@@ -106,16 +106,6 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        ticket: "bug-yonk-merge-both-sides-delete",
-        law: 4,
-        matches: |c, _| !is_keyed(c) && touching(c) == Some(false),
-        example: Example {
-            path: "ops.py",
-            base: "import math\n\n\ndef add(a, b):\n    return a + b\n\n\ndef negate(a):\n    return -a\n",
-            changes: &[(true, 6, 3, ""), (false, 7, 1, "")],
-        },
-    },
-    Known {
         ticket: "bug-yonk-merge-a-member-moved-to-another",
         law: 3,
         matches: |c, _| matches!(c.ext(), "java" | "cs") && moves(c),
@@ -161,11 +151,6 @@ const KNOWN: &[Known] = &[
     },
 ];
 
-/// Whether the file is configuration or a lockfile, merged key by key.
-fn is_keyed(case: &Case) -> bool {
-    matches!(case.ext(), "toml" | "lock" | "yaml" | "yml" | "json")
-}
-
 /// The ops of one side.
 fn ops(case: &Case, ours: bool) -> impl Iterator<Item = &Op> {
     case.changes
@@ -192,20 +177,6 @@ fn added_beside(case: &Case, at: usize, within: usize) -> bool {
         ops(case, ours).any(|o| o.remove > 0 && (o.at..o.at + o.remove).contains(&at))
             && ops(case, !ours).any(|o| o.remove == 0 && o.at.abs_diff(at) <= within)
     })
-}
-
-/// Whether both sides take lines out of the base within two lines of each
-/// other, and whether either puts something else there.
-fn touching(case: &Case) -> Option<bool> {
-    let mut edited = None;
-    for a in ops(case, true).filter(|o| o.remove > 0) {
-        for b in ops(case, false).filter(|o| o.remove > 0) {
-            if a.at <= b.at + b.remove + 1 && b.at <= a.at + a.remove + 1 {
-                *edited.get_or_insert(false) |= !(a.insert.is_empty() && b.insert.is_empty());
-            }
-        }
-    }
-    edited
 }
 
 /// Lines `at..at + remove` of the base replaced by `insert`.

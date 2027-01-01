@@ -4993,7 +4993,12 @@ fn merge_units(
     let (ours_carriers, theirs_carriers) = relocated(changes, base, ours, theirs, src);
     // Units that carry code both sides cut from a unit they kept, on the
     // side that moved it: the other side deleted it.
-    let (ours_stranded, theirs_stranded) = stranded(changes, [base, ours, theirs], src);
+    let (mut ours_stranded, mut theirs_stranded) = stranded(changes, [base, ours, theirs], src);
+    // So do units that hold what one side left of a definition the other
+    // side deleted in full.
+    let left = left_lines::holders(changes, [base, ours, theirs], src, opts.diff_algorithm);
+    ours_stranded.extend(left.0);
+    theirs_stranded.extend(left.1);
     // Containers one side deleted and the other changed: one block each
     // (see `deleted_parent`).
     let (parents, parent_of) = deleted_parent::groups(changes, [base, ours, theirs], src, nested);
@@ -5184,8 +5189,8 @@ fn merge_units(
                 )
             }
             // Holds code one side cut from a unit and the other deleted
-            // (see `stranded`), or is a call one side renamed and the other
-            // deleted (see `renamed_statement`): git's clean line merge may still decide.
+            // (see `stranded` and `left_lines`), or is a call one side renamed and the
+            // other deleted (see `renamed_statement`): git's clean line merge may still decide.
             _ if strands => conflict(
                 &mut out,
                 opts,
@@ -6878,6 +6883,7 @@ mod groups;
 mod import_edits; // bead yonk-cw5k9.2
 mod keyed_list_items; // bead yonk-cw5k9.39
 mod keyword_args_python; // bead yonk-cw5k9.42
+mod left_lines;
 mod line_endings; // bead yonk-cw5k9.2
 mod list_append; // bead yonk-slg.24
 mod list_removals; // bead yonk-cw5k9.2
