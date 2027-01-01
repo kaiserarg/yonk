@@ -167,6 +167,35 @@ fn code_that_a_side_moved_is_no_measure() {
 }
 
 #[test]
+fn a_class_added_last_stays_below_code_in_the_unit_of_an_added_class() {
+    // The ticket: if2 is in the unit of fn1 in base, and of class201 in the
+    // version that adds it. Both classes have members.
+    clean(
+        ["fn1 if2 if3", "fn1 if2 if3 class101", "fn1 class201 if2"],
+        "fn1 class201 if2 class101",
+    );
+    clean(
+        [
+            "fn1 if2 if3",
+            "fn1 if2 if3 class101 class102",
+            "fn1 class201 class202 if2",
+        ],
+        "fn1 class201 class202 if2 class101 class102",
+    );
+    // No order of whole units is right: theirs adds on both sides of if2.
+    let [b, o, t] = [
+        "fn1 if2 if3",
+        "fn1 class201 if2",
+        "fn1 class101 if2 if3 class102",
+    ]
+    .map(|v| file("a.ts", v));
+    if let Some(text) = merge("a.ts", [&b, &o, &t]) {
+        assert!(in_order("a.ts", &text, "fn1 class201 if2"), "{text}");
+        assert!(in_order("a.ts", &text, "fn1 class101 if2 class102"), "{text}");
+    }
+}
+
+#[test]
 fn one_sides_additions_keep_their_place_beside_what_the_other_deletes() {
     for blocks in [
         // The ticket: the constant came out above call1.

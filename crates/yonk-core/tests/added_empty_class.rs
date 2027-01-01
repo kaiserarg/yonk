@@ -470,10 +470,10 @@ fn a_class_with_members_added_beside_a_delete_stays_whole() {
     // (path, how a class starts, how its method does, whether the merge is
     // clean with the delete in ours and in theirs)
     let cases = [
-        ("a.ts", "class C", "m", [true, false]),
-        ("a.js", "export class C", "m", [true, false]),
-        ("A.java", "class C", "int m", [true, false]),
-        ("a.rs", "impl C", "fn m", [true, false]),
+        ("a.ts", "class C", "m", [true, true]),
+        ("a.js", "export class C", "m", [true, true]),
+        ("A.java", "class C", "int m", [true, true]),
+        ("a.rs", "impl C", "fn m", [true, true]),
     ];
     for (path, head, sig, clean) in cases {
         let [c100, c200, c3] = [100, 200, 3].map(|n| method(n, head, sig));

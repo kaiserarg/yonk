@@ -1282,23 +1282,10 @@ fn entity_merge(
         (&t, theirs, &cores[2], |c| c.theirs.index),
         layout == Layout::Unmoved,
     );
-    let merge = |force: &HashSet<usize>, theirs_first: bool| {
+    let merge = |force: &HashSet<usize>, order: Option<Vec<usize>>| {
         merge_units(
-            &changes,
-            &b,
-            &o,
-            &t,
-            src,
-            nested,
-            layout,
-            lang,
-            plain_ts,
-            &opts.line,
-            force,
-            &joined,
-            &edited,
-            &left,
-            theirs_first,
+            &changes, &b, &o, &t, src, nested, layout, lang, plain_ts, &opts.line, force, &joined,
+            &edited, &left, order,
         )
     };
     // A version split over constants, one part bumped by each side: those
@@ -1306,7 +1293,7 @@ fn entity_merge(
     let mut split_version = version_parts::split(&changes);
     // Folded comments can make a singly edited part appear edited by both.
     split_version.extend(&mixed);
-    let Some(mut merged) = merge(&split_version, false) else {
+    let Some(mut merged) = merge(&split_version, None) else {
         // Spans didn't index the sources: never trust a partial result.
         return checked(git_fallback(FallbackReason::ParseError), &changes);
     };
@@ -1384,25 +1371,36 @@ fn entity_merge(
         })
     };
     let mut valid = validated(&merged);
-    let mut theirs_first = false;
+    // The layout of `merged`, if it is not the first one.
+    let mut chosen: Option<Vec<usize>> = None;
     // Both sides added members at the end of one block, ours' last one a
     // nested block: its closer is in the block's own closer unit, so theirs'
-    // members landed inside it. With theirs' first they don't. Only a result
-    // that passes every check replaces the first one (bead yonk-jjwp).
+    // members landed inside it. With theirs' first they don't. Or ours' added
+    // class holds loose code that theirs' added class comes after: then ours'
+    // go first (see `ours_first`). Only a result that passes every check
+    // replaces the first one (bead yonk-jjwp).
     let wrong_scope = match &valid {
         Some(Err(why)) => matches!(why, Rejection::MisplacedCode | Rejection::ParseError),
         Some(Ok(_)) => false,
         None => merged.misplaced && merged.conflicts == 0 && !merged.passed && !merged.relocated,
     };
     if wrong_scope && layout == Layout::Unmoved && rival_units.is_empty() && !rehosted {
-        if let Some(other) = merge(&split_version, true) {
+        // The matcher's own layout has theirs' additions first.
+        let theirs_first = || Some((0..changes.len()).collect());
+        let ours_first = || ours_first::order(&changes, nested);
+        let layouts: [&dyn Fn() -> Option<Vec<usize>>; 2] = [&theirs_first, &ours_first];
+        for order in layouts.into_iter().filter_map(|layout| layout()) {
+            let Some(other) = merge(&split_version, Some(order.clone())) else {
+                continue;
+            };
             let other_valid = validated(&other);
             if matches!(other_valid, Some(Ok(_)))
                 && !(kept && breaks_parsed(lang, src, parses, &other.text) > 0)
             {
                 merged = other;
                 valid = other_valid;
-                theirs_first = true;
+                chosen = Some(order);
+                break;
             }
         }
     }
@@ -1431,7 +1429,7 @@ fn entity_merge(
         };
         split_version.extend(&force);
         let forced = (!force.is_empty())
-            .then(|| merge(&split_version, theirs_first))
+            .then(|| merge(&split_version, chosen))
             .flatten();
         if let Some(forced) = forced {
             let picks = line_picks(&forced.text, size);
@@ -1612,7 +1610,7 @@ fn entity_merge(
                 return rivals_fall_back();
             }
             line_conflicts = Some(lm.conflicts);
-            return match (&valid, merge(&rival_units, false)) {
+            return match (&valid, merge(&rival_units, None)) {
                 // The same merge with the rival units in conflict, and
                 // nothing else changed: never clean.
                 (Ok(_), Some(forced)) if forced.conflicts > 0 => {
@@ -1688,7 +1686,7 @@ fn entity_merge(
                     doubled,
                 ));
             }
-            let forced = match merge(&force, false).filter(|m| m.conflicts > 0) {
+            let forced = match merge(&force, None).filter(|m| m.conflicts > 0) {
                 Some(m) => {
                     if let Some(tr) = trace.as_deref_mut() {
                         tr.record(lang, &changes, [&b, &o, &t], src, &m.conflicted_at);
@@ -1759,7 +1757,7 @@ fn entity_merge(
             let lm = git
                 .take()
                 .unwrap_or_else(|| line_merge(base, ours, theirs, &opts.line));
-            let forced = merge(&(&split_version | &copied), false).filter(|m| {
+            let forced = merge(&(&split_version | &copied), None).filter(|m| {
                 m.conflicts > 0 && !m.misplaced && !m.passed && !renamed_doubles(&m.text)
             });
             let forced = match forced {
@@ -1929,7 +1927,7 @@ fn entity_merge(
     if renamed_doubles(&merged.text) {
         merged = go_renamed_members::forced(&changes, [&b, &o, &t], src)
             .into_iter()
-            .filter_map(|set| merge(&(&split_version | &set), false))
+            .filter_map(|set| merge(&(&split_version | &set), None))
             .find(|m| m.conflicts > 0 && !m.misplaced && !renamed_doubles(&m.text))
             .unwrap_or_else(|| {
                 whole_file = true;
@@ -1946,7 +1944,7 @@ fn entity_merge(
         |text: &str| detached_comments::miscounted_conflict(lang, &changes, units, src, text, size);
     if let Some(holders) = detached(&merged.text).filter(|_| !whole_file) {
         let forced = (!holders.is_empty())
-            .then(|| merge(&(&split_version | &holders), false))
+            .then(|| merge(&(&split_version | &holders), None))
             .flatten()
             .filter(|m| {
                 m.conflicts > 0
@@ -5414,7 +5412,7 @@ fn merge_units(
     joined: &HashSet<usize>,
     edited: &HashSet<usize>,
     left: &left_behind::LeftBehind,
-    theirs_first: bool,
+    order: Option<Vec<usize>>,
 ) -> Option<Merged> {
     let mut out = Merged {
         text: String::with_capacity(src.ours.len().max(src.theirs.len()) + 64),
@@ -5541,12 +5539,7 @@ fn merge_units(
     // Code of one deleted unit that ours has both in a unit it kept and in one
     // it added: which of them is base's code isn't clear.
     out.misplaced |= returned.values().any(|h| left.placed.contains_key(h));
-    // The matcher's own layout has theirs' additions first.
-    let order = if theirs_first {
-        (0..changes.len()).collect()
-    } else {
-        insertion_order(changes, nested, &left.placed, &returned)
-    };
+    let order = order.unwrap_or_else(|| insertion_order(changes, nested, &left.placed, &returned));
     for &i in &order {
         let c = &changes[i];
         if let Some(&g) = parent_of.get(&i) {
@@ -7545,6 +7538,7 @@ mod narrow; // bead yonk-h5zr
 mod nested_enums;
 mod object_keys; // bead yonk-slg.23
 mod only_code;
+mod ours_first;
 mod outdated_argument;
 mod passed_over;
 mod realigned_literal; // bead yonk-cw5k9.2
