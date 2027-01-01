@@ -470,6 +470,59 @@ fn a_pr_that_needs_a_review_waits_and_lands_once_approved() {
     }
 }
 
+/// A short outage of the server that the queue is on: the first save of who
+/// waits fails, all five tries of it, and a later step of the run saves it.
+#[cfg(unix)]
+#[test]
+fn who_waits_is_saved_later_in_the_run_if_it_failed_once() {
+    use std::os::unix::fs::PermissionsExt;
+    // Refuses to save who waits as often as the file says.
+    const HOOK: &str = r#"#!/bin/sh
+[ "$1" = prepared ] || exit 0
+while read -r _ new ref; do
+  [ "$ref" = refs/yonk/queue ] || continue
+  git log -1 --format=%B "$new" | grep -q '^Yonk-Wait: ' || continue
+  left=$(cat "$(git rev-parse --git-dir)/refuse")
+  [ "$left" -gt 0 ] || continue
+  echo $((left - 1)) > "$(git rev-parse --git-dir)/refuse"
+  exit 1
+done
+exit 0
+"#;
+    for (name, extra, refuse, saved) in [
+        ("save-serial", &[][..], 5, true),
+        ("save-train", &["--parallel", "2", "--max-batch", "1"], 5, true),
+        // Down until the run ends: the next one saves it.
+        ("save-never", &[], 1000, false),
+    ] {
+        let repo = reviewed_repo(name);
+        repo.write(".git/hooks/reference-transaction", HOOK);
+        let hook = repo.0.join(".git/hooks/reference-transaction");
+        std::fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        repo.write(".git/refuse", &refuse.to_string());
+        let answers = reviews_of(1, &repo.head(1), &[]);
+        repo.write(".git/reviews", &answers);
+        let file = repo.0.join(".git/reviews");
+        let args = ["run", "--test-cmd", "true", "--reviews"];
+        let out = repo.queue(&[&args[..], &[file.to_str().unwrap()], extra].concat());
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        let log = ok(out);
+        let count = |text: &str, part: &str| text.matches(part).count();
+        assert_eq!(count(&log, "#1 waits: "), 1, "{name}: {log}");
+        assert_eq!(count(&err, "can't save which PRs wait"), 1, "{name}: {err}");
+        assert_eq!(repo.queued(), [1], "{name}");
+
+        let waiting = || repo.status(&["--pr", "1"])["pr_status"]["waiting"].is_string();
+        assert_eq!(waiting(), saved, "{name}: {err}");
+        repo.write(".git/refuse", "0");
+        repo.run_reviewed(&answers, extra);
+        assert!(waiting(), "{name}");
+        // Saved once, by whichever run could.
+        let all = repo.git(&["log", "--format=%B", "refs/yonk/queue"]);
+        assert_eq!(count(&all, "Yonk-Wait: #1 "), 1, "{name}: {all}");
+    }
+}
+
 /// CI is down while #1 waits for an approval: #1 is told of the approval, #3
 /// of the outage, and neither is sent back.
 #[test]

@@ -749,7 +749,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             let mut trial: Option<state::Stored> = None;
             let mut train = train_mode.then(|| Train::limited(steps));
             let (mut taken, mut first) = (0, true);
-            let mut noted = Vec::new();
+            let mut noted = Noted::default();
             let mut paused = None;
             // With `--stop-after`: whether that ended the run, and whether a
             // batch came to an end before.
@@ -1249,26 +1249,36 @@ fn read_reviews(path: &Path) -> Reviews {
     Reviews::parse(&String::from_utf8_lossy(&text))
 }
 
-/// Say which PRs wait, and save it for `status`, if it is new since `noted`.
-/// They stay queued either way, so a failure to save is only a warning.
+/// What [`note_waiting`] has done in this run.
+#[derive(Default)]
+struct Noted {
+    said: Vec<Waiting>,
+    saved: Vec<Waiting>,
+}
+
+/// Say which PRs wait, and save it for `status`, as far as `noted` has neither.
+/// They stay queued either way, so a failure to save is only a warning, given
+/// once with the line about the PR; the next call tries to save it again.
 fn note_waiting(
     git: &Git,
     remote: Option<&str>,
     trial: bool,
     waiting: &[Waiting],
-    noted: &mut Vec<Waiting>,
+    noted: &mut Noted,
 ) {
-    let new = waiting.iter().filter(|w| !noted.contains(w));
-    let mut new: Vec<Waiting> = new.cloned().collect();
-    if new.is_empty() {
-        return;
-    }
+    let without = |done: &[Waiting]| -> Vec<Waiting> {
+        let new = waiting.iter().filter(|w| !done.contains(w));
+        new.cloned().collect()
+    };
+    let to_say = without(&noted.said);
     let waits = if trial { "would wait" } else { "waits" };
-    for w in &new {
+    for w in &to_say {
         watch::say(trial, &format!("#{} {waits}: {}", w.pr, w.reason));
     }
-    noted.extend(new.iter().cloned());
-    if trial {
+    let warn = !to_say.is_empty();
+    noted.said.extend(to_say);
+    let to_save = without(&noted.saved);
+    if trial || to_save.is_empty() {
         return;
     }
     let saved = state::load(git, remote)
@@ -1276,14 +1286,17 @@ fn note_waiting(
         .and_then(|stored| {
             // Most runs find what the last one did.
             let known = stored_waiting(git, &stored);
+            let mut new = to_save.clone();
             new.retain(|w| !known.contains(w));
             if new.is_empty() {
                 return Ok(());
             }
             update(git, remote, &state::wait_message(&new, &[]), |_| {})
         });
-    if let Err(e) = saved {
-        eprintln!("yonk: warning: can't save which PRs wait: {e:#}");
+    match saved {
+        Ok(()) => noted.saved.extend(to_save),
+        Err(e) if warn => eprintln!("yonk: warning: can't save which PRs wait: {e:#}"),
+        Err(_) => {}
     }
 }
 
