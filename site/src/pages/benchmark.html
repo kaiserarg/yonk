@@ -23,7 +23,7 @@
 <section class="grey" aria-labelledby="tools-title"><div class="band">
   <div class="lead wide">
     <h2 id="tools-title">Against other merge tools</h2>
-    <p>On pull requests written by agents, Mergiraf merges a few more files than Yonk, and gets more of them wrong. On merges made by people, Yonk clears the most.</p>
+    <p>On pull requests written by agents and on merges made by people, Yonk clears the most. Each of the other tools still merges some files that Yonk leaves to you.</p>
   </div>
   <div class="charts">
     <div>{{AGENT_BARS}}</div>
@@ -37,7 +37,7 @@
   <dl class="grid3">
     <div><dt>Edits inside one function</dt><dd>{{CODE_LOSS}} When two sides change the same function, Yonk is more likely to leave the conflict to you.</dd></div>
     <div><dt>Speed</dt><dd>A median of 6.6 ms a file, against 2.1 ms for Git&rsquo;s line merge.</dd></div>
-    <div><dt>Wrong merges</dt><dd>Two of its merges on agent pull requests were wrong, and one in the 20-repo run. Each known case is <a href="{{REPO}}/blob/main/docs/BENCHMARK.md">written up with its status</a>.</dd></div>
+    <div><dt>Wrong merges</dt><dd>The newest run on agent pull requests found none among the files Yonk merged there; the run before found two, and the 20-repo run one. Those are <a href="{{REPO}}/blob/main/docs/BENCHMARK.md">written up with their status</a>. Random tests have found more since, and not all are fixed yet.</dd></div>
   </dl>
 </section>
 

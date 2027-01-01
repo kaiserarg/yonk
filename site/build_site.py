@@ -419,18 +419,22 @@ def agent_bars() -> str:
     for t in d["tools"]:
         cls = "bar" if t["name"] == "Yonk" else "bar other"
         parts = [("", t["removed"] - t["wrong"]), ("wrong", t["wrong"])]
+        wrong = f'{t["wrong"]} wrong' if t["wrong"] else "none found wrong"
         rows.append(f'<li><div class="label"><strong>{esc(t["name"])}</strong>'
-                    f'<span>{t["removed"]} merged, {t["wrong"]} wrong</span></div>'
+                    f'<span>{t["removed"]} merged, {wrong}</span></div>'
                     f'<div class="{cls}">{bar(parts, most)}</div></li>')
     yonk = next(t for t in d["tools"] if t["name"] == "Yonk")
     others = " and ".join(f'{t["checked"]} of {t["removed"]} for {esc(t["name"].split()[0])}'
                           for t in d["tools"] if t is not yonk)
-    return (f'<p class="figure"><strong>{yonk["wrong"]}</strong> wrong merges found in {yonk["removed"]}, '
+    return (f'<p class="figure"><strong>{yonk["removed"]}</strong> of {d["files"]} conflicted files merged, '
             "on agents\u2019 own pull requests</p>"
             f'<ul class="bars">{"".join(rows)}</ul>'
-            f'<p class="small">{d["files"]} files that Git left in conflict, from pull requests in {d["repos"]} '
-            f"repositories. Claude, working for Yonk, read all {yonk['checked']} of Yonk\u2019s results, "
-            f"{others}. {yonk['unsure']} more of Yonk\u2019s are unclear. "
+            f'<p class="small">Files that Git left in conflict, from pull requests in {d["repos"]} '
+            f"repositories, run on {d['date']}. Claude, working for Yonk, read the results: "
+            f"all {yonk['checked']} of Yonk\u2019s, {others}. It found {yonk['wrong'] or 'none'} of "
+            f"Yonk\u2019s wrong in this run; {yonk['unsure']} are unclear. Some of Yonk\u2019s newer rules were tested on "
+            "these same files. Random tests found other wrong merges in Yonk after this run, and not all "
+            "are fixed yet. "
             f'<a href="{REPO_URL}/blob/main/{esc(d["source"])}">Method and verdicts</a></p>')
 
 

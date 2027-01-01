@@ -433,7 +433,8 @@ same files stayed conflicted, but for two.
 **Mergiraf's number in this table is two too low for its merging**: its 10-second limit
 stopped it on `package-lock.json` in cline `fc576a26b2e5`, which it merges in the replay
 and merged in the older runs, and on `litellm/proxy/_lazy_openapi_snapshot.json` in litellm
-`7e1f17b50318`, a 1.4 MB file that it merged in about 11 seconds when run alone.
+`7e1f17b50318`, a 1.4 MB file that it merged in about 11 seconds when run alone. The bench
+has given Mergiraf 60 seconds a file since 2026-12-30; this table was not measured again.
 
 | Tool | Git conflicts | Removed | Added over git | Caught breaks | Flagged by `yonk check` | Driver errors |
 |---|--:|--:|--:|--:|--:|--:|
@@ -581,7 +582,8 @@ sums of all of them are in the second table, which now has all 19 repos of the c
 The 19-repo section merged the same 32 files again on a newer Yonk build, `961aa46d`. Yonk
 and weave remove the same files there as here. Mergiraf removes 9 there, not 8: the one
 more is `_lazy_openapi_snapshot.json` in `7e1f17b50318`, 1.4 MB, where its 10-second limit
-stopped it here. Run again on that file with a limit of 50 seconds, on a machine doing other
+stopped it here (the bench has given it 60 seconds a file since 2026-12-30; this table was
+not measured again). Run again on that file with a limit of 50 seconds, on a machine doing other
 work, it took 16 and wrote the bytes of the 19-repo run. It is counted here as the bench
 measured it. Every result removed here has the same bytes there. Mergiraf's false clean
 merge here was not among the results read there, so its count of 20 leaves it out.

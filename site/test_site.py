@@ -645,11 +645,23 @@ class SiteTest(unittest.TestCase):
 
     def test_agent_pr_data_matches_docs_benchmark(self):
         d = json.loads((SITE / "data" / "agent-prs.json").read_text())
-        doc = (ROOT / "docs" / "BENCHMARK.md").read_text()
+        # The rows must be in the section the page links to, and that the newest replay.
+        path, anchor = d["source"].split("#")
+        parts = re.split(r"(?m)^(?=## )", (ROOT / path).read_text())
+        replays = [s for s in parts if "conflicted files again" in s.split("\n")[0]]
+        heading = replays[0].split("\n")[0][3:].lower()
+        self.assertEqual(anchor, re.sub(r"[^a-z0-9 -]", "", heading).replace(" ", "-"))
+        doc = replays[0]
+        self.assertIn(f"{d['files']} files are in {d['repos']} of them", " ".join(doc.split()))
         for t in d["tools"]:
             row = f"| {t['name']} | {t['removed']} | {t['share']} | {t['checked']} | {t['wrong']} | {t['unsure']} |"
             self.assertIn(row, doc)
-            self.assertIn(f"{t['removed']} merged, {t['wrong']} wrong", self.html)
+            wrong = f"{t['wrong']} wrong" if t["wrong"] else "none found wrong"
+            self.assertIn(f"{t['removed']} merged, {wrong}", self.html)
+            if t["name"] == "Yonk":
+                self.assertEqual(t["checked"], t["removed"])
+            else:
+                self.assertIn(f"{t['checked']} of {t['removed']} for {t['name'].split()[0]}", self.html)
 
     def test_demo_board_is_what_yonk_demo_prints(self):
         saved = (SITE / "data" / "demo.txt").read_text()

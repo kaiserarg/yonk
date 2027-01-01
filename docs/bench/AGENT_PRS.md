@@ -14,9 +14,21 @@ The run of 2026-12-25 adds repos the rerun left out; its loss table is in
 [its own section](#2026-12-25-the-repos-added-bead-yonk-rk03r). grafana and litellm were
 added later: see [grafana's](#2026-12-25-grafana-added-bead-yonk-5yb3j) and
 [litellm's](#2026-12-25-litellm-added-bead-yonk-l9lm5).
-The newest totals, all 19 repos on one build, are in
-[the last section](#2026-12-25-all-19-repos-on-one-build-bead-yonk-2f8rn):
-Yonk removes 166 of 493 conflicted files, with 2 false clean merges.
+
+**The newest totals** are from the run of 2026-12-30
+([BENCHMARK.md](../BENCHMARK.md#2026-12-30-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-conflicted-files-again-on-main-21c0a1b3)):
+of the 493 conflicted files, Yonk removes 237 (48%), Mergiraf 178 (36.1%) and
+weave 133 (26.9%). Claude, working for Yonk, read the results: all 237 of Yonk's,
+155 of Mergiraf's and 122 of weave's. Among those, 20 of Mergiraf's and 4 of
+weave's are false clean merges. None of Yonk's was found to be one in this run,
+and 2 are unsure. Some of Yonk's newer rules were tested on files of this corpus,
+so it is not a fresh test of them. Random tests found other wrong merges in Yonk
+after this run, and not all are fixed yet. Mergiraf removes 34 files that Yonk
+leaves and weave 20.
+
+The loss tables below are from older runs on older Yonk builds; the newest of
+them is in [the last section](#2026-12-25-all-19-repos-on-one-build-bead-yonk-2f8rn),
+where Yonk removes 166 of 493.
 
 In the run of 2026-12-23, no result of Yonk's was found to be a false clean
 merge: of 68 removed conflicts, 66 read as right and 2 as unsure (the table in
@@ -393,8 +405,8 @@ of the first table on this page; every rival result counted here was read by han
 
 ## 2026-12-25: all 19 repos on one build (bead yonk-2f8rn)
 
-These are the newest numbers; the sections above are from older runs with older
-Yonk builds. The run and its totals are in
+**An older run**: the [top of this page](#agent-pr-pairs-where-weave-or-mergiraf-merges-and-yonk-does-not)
+has the newest totals. The sections above are older still. The run and its totals are in
 [BENCHMARK.md](../BENCHMARK.md#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn),
 and the data is in `bench/runs/20261225T164533Z-agent-prs-19-repos/`.
 

@@ -121,6 +121,19 @@ class Rerun(unittest.TestCase):
             if c["tool"] == "yonk" and c["verdict"] == "false_clean":
                 self.assertIn(f"`{c['merge'][:12]}`", self.flat)
 
+    def test_agent_prs_summary_is_the_run(self):
+        y, w, m = (self.numbers(t) for t in ("yonk", "weave", "mergiraf"))
+        top = " ".join(read(ROOT, "docs", "bench", "AGENT_PRS.md").split("\n## ")[0].split())
+        self.assertIn(self.anchor, top)
+        self.assertIn(f"of the {y[0]} conflicted files, Yonk removes {y[1]} ({y[2]}), Mergiraf {m[1]} ({m[2]}) "
+                      f"and weave {w[1]} ({w[2]})", top)
+        self.assertIn(f"all {y[3]} of Yonk's, {m[3]} of Mergiraf's and {w[3]} of weave's", top)
+        self.assertIn(f"{m[4]} of Mergiraf's and {w[4]} of weave's are false clean merges", top)
+        self.assertEqual(y[4], 0)
+        self.assertIn(f"None of Yonk's was found to be one in this run, and {y[5]} are unsure", top)
+        self.assertIn(f"Mergiraf removes {self.only('mergiraf', 'yonk')} files that Yonk leaves "
+                      f"and weave {self.only('weave', 'yonk')}.", top)
+
     def test_comparison_table_is_the_run(self):
         numbers = {t: self.numbers(t) for t in pairs.TOOLS}
         body = section(self.comparison, "Benchmark")
