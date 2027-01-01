@@ -507,6 +507,26 @@ The rule behind all of these is in [CONTRIBUTING.md](../CONTRIBUTING.md#the-one-
 any error in the entity merge falls back to the line merge, never to a crash
 and never to a wrong clean merge.
 
+## After the merge: a conflict that branch history settles
+
+The merge driver sees three texts and no history. `yonk resolve <path>`, given
+no fix, looks at the history of a plain `git merge`
+([`later_side`](../crates/yonk/src/absorbed.rs)). When one branch's own commits
+once held the other side's exact file and then changed it, that branch's file is
+the newer one, and it is kept. The report's `reason` names the commit.
+
+Two branches can write the same small edit by chance, so one of these must hold
+too: the file is not in the merge base; every file git leaves in conflict
+matches the same way; a new file matches at that same commit; or it is the only
+file in conflict and the newer one still has every word the other side added, at
+least three of them long. When only the conflicts of a file match, and not the
+whole file, they alone are taken from that branch.
+
+It stays a conflict when the branch went back to a version from before it held
+the other side's file, when the match is only the merge base's version, when the
+checks of step 7 refuse the result, or when history is missing. The command never
+fetches any.
+
 ## Answers to common objections
 
 **Why not just use Git's line merge?** Git conflicts whenever two edits touch

@@ -155,6 +155,9 @@ pub enum Guard {
     /// Another conflicted file, not in the merge base, matches in the same
     /// direction at the same commit.
     NewFileToo,
+    /// It is the only file in conflict, and the kept side still has every word
+    /// of the other's edit, some of them too long for chance ([`all_kept`]).
+    AllKept,
 }
 
 /// [`later_side`]'s answer: one side started from the other's file.
@@ -183,9 +186,14 @@ type History = Vec<(String, Option<Entry>)>;
 /// ([`Guard::NewFile`]), or every file git leaves in conflict (at least two)
 /// matches in the same direction ([`Guard::AllConflicts`]), or one of the other
 /// conflicted files is not in the merge base and the same commit held the
-/// other side's exact version of it too ([`Guard::NewFileToo`]). And the other
+/// other side's exact version of it too ([`Guard::NewFileToo`]), or it is the
+/// only file in conflict and the later side still has all that the other side's
+/// edit added ([`Guard::AllKept`]). And the other
 /// side must never have held a version the later side held afterwards: then
-/// it went back to its file on purpose.
+/// it went back to its file on purpose. Nor may the later side itself have gone
+/// back to a version from before it held the other's ([`built_on`]): it then
+/// undid that work.
+/// A match that is only the merge base's version says nothing.
 ///
 /// `top` is the top of the work tree and `path` is relative to it. Nothing is
 /// read from the worktree.
@@ -217,7 +225,7 @@ pub fn later_side(top: &Path, path: &str) -> Result<Result<Later, String>> {
     if stages.get(&2) != tips[0].get(path) || stages.get(&3) != tips[1].get(path) {
         stay!("the index does not hold the two branches' own versions of it");
     }
-    let find = |file: &str| direction(top, file, [&ours, theirs], [&tips[0], &tips[1]]);
+    let find = |file: &str| direction(top, file, [&ours, theirs], [&tips[0], &tips[1], &tips[2]]);
 
     let (kept, held_at) = match find(path)? {
         Ok(found) => found,
@@ -270,12 +278,27 @@ pub fn later_side(top: &Path, path: &str) -> Result<Result<Later, String>> {
             }
             Guard::NewFileToo
         } else if paths.len() < 2 {
-            stay!(
-                "{} once held {}' exact file, but that can be chance: the file is in the merge \
-                 base and no other file is in conflict",
-                kept.label(),
-                kept.other().label()
-            );
+            let (mine, other) = match kept {
+                Kept::Ours => (0, 1),
+                Kept::Theirs => (1, 0),
+            };
+            let version = |i: usize| match tips[i].get(path) {
+                Some((_, id)) => text(top, id),
+                None => Err("one side does not have it".into()),
+            };
+            let why = match (version(2), version(mine), version(other)) {
+                (Ok(b), Ok(m), Ok(o)) => all_kept(&b, &o, &m).err(),
+                (Err(why), ..) | (_, Err(why), _) | (.., Err(why)) => Some(why),
+            };
+            if let Some(why) = why {
+                stay!(
+                    "{} once held {}' exact file, but that can be chance: the file is in the merge \
+                     base and no other file is in conflict, and {why}",
+                    kept.label(),
+                    kept.other().label()
+                );
+            }
+            Guard::AllKept
         } else {
             Guard::AllConflicts
         }
@@ -290,17 +313,52 @@ pub fn later_side(top: &Path, path: &str) -> Result<Result<Later, String>> {
 /// The fewest telling lines ([`telling`]) that make a match more than chance.
 const MIN_TELLING: usize = 3;
 
+/// The fewest letters and digits of a line or word that count as telling.
+const LONG: usize = 12;
+
 /// The lines of each side of a conflict that count as its place.
 const CONTEXT: usize = 2;
 
 /// The distinct lines, trimmed, that `base` lacks and that are long enough not
-/// to be written the same way by chance: at least 12 letters and digits.
+/// to be written the same way by chance: at least [`LONG`] letters and digits.
 fn telling<'a>(lines: impl Iterator<Item = &'a str>, base: &str) -> BTreeSet<&'a str> {
     let base: BTreeSet<&str> = base.lines().map(str::trim).collect();
     lines
         .map(str::trim)
-        .filter(|l| l.chars().filter(|c| c.is_alphanumeric()).count() >= 12 && !base.contains(l))
+        .filter(|l| l.chars().filter(|c| c.is_alphanumeric()).count() >= LONG && !base.contains(l))
         .collect()
+}
+
+/// Whether `later` still has all that `early` changed in `base`, and that is
+/// more than chance; else why not. Words are what blanks separate, so an edit
+/// inside one very long line counts like any other.
+///
+/// Every word `early` has more often than `base` is at least as often in
+/// `later`, and no long word it has less often is back. [`MIN_TELLING`]
+/// distinct long words must be new: a version number that two branches both
+/// wrote has none, and one that `later` raised again is not kept.
+fn all_kept(base: &str, early: &str, later: &str) -> Result<(), String> {
+    let [b, e, l] = [base, early, later].map(|text| {
+        let mut n: BTreeMap<&str, usize> = BTreeMap::new();
+        for word in text.split_whitespace() {
+            *n.entry(word).or_default() += 1;
+        }
+        n
+    });
+    let long = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).count() >= LONG;
+    let added = || e.iter().filter(|(w, n)| **n > times(&b, *w));
+    if added().any(|(w, n)| times(&l, w) < *n) {
+        return Err("it changed some of that edit again".into());
+    }
+    if b.iter()
+        .any(|(w, n)| long(w) && times(&e, w) < *n && times(&l, w) > times(&e, w))
+    {
+        return Err("it has a word again that the edit removed".into());
+    }
+    if added().filter(|(w, _)| long(w)).count() < MIN_TELLING {
+        return Err("the edit adds only a few long words".into());
+    }
+    Ok(())
 }
 
 /// One side's commits that changed a file, newest first, each with the file's
@@ -332,6 +390,9 @@ pub struct SideText {
 ///   conflict, or a line it adds more often than now;
 /// - the other side never held a version of the file that the later side held
 ///   afterwards;
+/// - the later side did not go back: neither the merge base nor one of its
+///   versions from before it held those regions ([`built_on`]) has its own
+///   region of a conflict, and it put no such version of the whole file back;
 /// - in the other side's history, newest first, each of its regions is there
 ///   once in one unbroken run of versions from its tip, so it never changed or
 ///   deleted one and then put it back.
@@ -510,6 +571,22 @@ pub fn later_conflicts(
         .iter()
         .filter_map(|(_, v)| v.as_ref().map(|(e, _)| e))
         .collect();
+    let holders: Vec<&str> = read[mine]
+        .iter()
+        .filter(|(_, v)| v.as_ref().is_some_and(|(_, body)| holds(body, other)))
+        .map(|(commit, _)| commit.as_str())
+        .collect();
+    let mut back = any(&base, mine) || merge.stages.get(&1).is_some_and(|e| since.contains(e));
+    for (commit, version) in &read[mine][at + 1..] {
+        let again = |(e, body): &(Entry, String)| any(body, mine) || since.contains(e);
+        if back || !version.as_ref().is_some_and(again) {
+            continue;
+        }
+        back = !built_on(top, commit, &holders)?;
+    }
+    if back {
+        stay!("{}", went_back_on(kept));
+    }
     let others = || read[other].iter().filter_map(|(_, v)| v.as_ref());
     if others().any(|(e, body)| any(body, mine) || since.contains(e)) {
         stay!("each side's history holds a version the other moved on from, so neither is later");
@@ -2096,12 +2173,12 @@ fn raw(top: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 
 /// Which side's version of `file` is the later one, and that side's newest
 /// commit that holds the other side's; or why neither is. `commits` and
-/// `tips` are ours, then theirs.
+/// `tips` are ours, then theirs; the last of `tips` is the merge base.
 fn direction(
     top: &Path,
     file: &str,
     commits: [&str; 2],
-    tips: [&BTreeMap<String, Entry>; 2],
+    tips: [&BTreeMap<String, Entry>; 3],
 ) -> Result<Result<(Kept, String), String>> {
     let (Some(ours), Some(theirs)) = (tips[0].get(file), tips[1].get(file)) else {
         return Ok(Err("one side does not have the file".into()));
@@ -2116,6 +2193,10 @@ fn direction(
     }
     if ours.0 != theirs.0 {
         return Ok(Err("the two sides give it different file modes".into()));
+    }
+    let base = tips[2].get(file);
+    if base == Some(ours) || base == Some(theirs) {
+        return Ok(Err("one side's file is the merge base's version".into()));
     }
     let (Some(ours_past), Some(theirs_past)) = (
         history(top, commits[1], commits[0], file)?,
@@ -2138,6 +2219,22 @@ fn direction(
         if found.is_some() || other.iter().any(|(_, e)| went_back(e)) {
             return Ok(Err(NEITHER_LATER.into()));
         }
+        // Newer than `at`, yet the same as a version from before it that was
+        // not itself made from the other side's file.
+        let mut back = base.is_some_and(|e| since.contains(e));
+        let holders: Vec<&str> = mine
+            .iter()
+            .filter(|(_, e)| e.as_ref() == Some(wanted))
+            .map(|(commit, _)| commit.as_str())
+            .collect();
+        for (commit, entry) in &mine[at + 1..] {
+            if !back && entry.as_ref().is_some_and(|e| since.contains(e)) {
+                back = !built_on(top, commit, &holders)?;
+            }
+        }
+        if back {
+            return Ok(Err(went_back_on(kept)));
+        }
         found = Some((kept, mine[at].0.clone()));
     }
     Ok(found
@@ -2147,6 +2244,29 @@ fn direction(
 /// Why [`direction`] gives no side when both match.
 const NEITHER_LATER: &str =
     "each side's history holds a version the other moved on from, so neither is later";
+
+/// Whether `commit` has one of `holders` in its history. A branch that held the
+/// other side's file, worked on it, tried something more and took only that
+/// back is still built on it: it undid its own work, not the other's.
+fn built_on(top: &Path, commit: &str, holders: &[&str]) -> Result<bool> {
+    for holder in holders {
+        match run(top, &["merge-base", "--is-ancestor", holder, commit])?.0 {
+            0 => return Ok(true),
+            1 => {}
+            _ => anyhow::bail!("`git merge-base --is-ancestor {holder} {commit}` failed"),
+        }
+    }
+    Ok(false)
+}
+
+/// Why a side that undid the other's work is not the later one.
+fn went_back_on(kept: Kept) -> String {
+    format!(
+        "{} held {}' version and then went back to an older one",
+        kept.label(),
+        kept.other().label()
+    )
+}
 
 /// The empty file's blob id, in SHA-1 and SHA-256 repositories.
 fn is_empty_blob(id: &str) -> bool {

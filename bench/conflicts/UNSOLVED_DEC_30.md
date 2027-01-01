@@ -34,7 +34,7 @@ The run `bench/runs/20261230T043347Z-agent-conflicts-19-repos` leaves 256 of 493
 - The list is `replay.json`'s files with `yonk` in `left` whose merge and path share no row with any `UNSOLVED*.md` page.
 - `replay.py --show` shows only the files of `cases.json`, so base, ours and theirs were fetched by commit from the public repositories, with the merges of the runs' `corpus.toml` files. "Ours" and "theirs" are the first and second parent. In long files the conflicting regions were read, not the whole file.
 - "What stops Yonk" is from `yonk merge --json` on the three versions, built from main on 2026-12-30.
-- H1 was checked in the last 120 commits of each branch that change the file. `yonk resolve`, which has the history rule, was not run on these merges.
+- H1 was checked in the last 120 commits of each branch that change the file. `yonk resolve`, which has the history rule, was run on these merges on 2027-01-01: [results](#h1-resolve).
 - Rival results: the hand checks in `bench/runs/*/checks.json`, whose bytes are the ones `replay.json` records, except three Mergiraf results (`devin-conflict-resolver.yml`, `SelectedCalendarRepository.test.ts`, `handleMarkNoShow.ts`), read here from Mergiraf 0.20.0 run again.
 - "One answer" is a reading, not a test run: no merged result was compiled.
 
@@ -173,6 +173,29 @@ Files that no rival merges are not listed. A rule here must not produce any resu
 - `decide_test.go` (5f3076cc2b): theirs' history holds ours' file; theirs adds three cases.
 - `decide.json` (5f3076cc2b): theirs' history holds ours' file; theirs adds a table and its cases.
 - `switchyard-go.test.ts` (8e95d01ca0): theirs' history holds ours' file; theirs adds tests.
+
+<a id="h1-resolve"></a>
+#### What `yonk resolve` does with the 12
+
+Run on 2027-01-01: each merge made with `git merge` and the Yonk driver, in a clone with the whole history of the files in conflict, then `yonk resolve <path>`. **11 of 12 are solved**, with the same file in both side orders. Before this check it was 10: `schema.d.ts` is new. The 7 next.js files equal the landed file. The other 5 are in merges of two open pull requests that nobody made by hand, so there is no landed file to compare with.
+
+| Merge | File | Result | Commit that held the other side's file, and why it is not chance |
+|---|---|---|---|
+| 02c1a30bdf | `utils.py` | solved, theirs; nothing landed | `5c5d1898f03b`; the only file in conflict, and theirs still has all of ours' edit |
+| 7d954bfaf7 | `schema.d.ts` | solved, ours; nothing landed | `850d4e6f9c92`; the only file in conflict, and ours still has all of theirs' edit (new rule) |
+| d08c96a88d | `projectAttributeDetails.tsx` | left | `projectAttributes.tsx`, which git leaves in conflict too, does not match: ours never held theirs' version of it |
+| 8b7fe00d20 | `fx.go` | solved, theirs; nothing landed | `be55cc864d68`; not in the merge base |
+| 8b7fe00d20 | `statemachine_test.go` | solved, theirs; nothing landed | `3050bf24f0e6`; not in the merge base |
+| 2d316fa3f3 | `switchyard-route-table.ts` | solved, equal to the landed file | `9e67803a0d79`; every file in conflict matches |
+| 2d316fa3f3 | `decide.json` | solved, equal to the landed file | `e8b74d0b73cd`; not in the merge base |
+| 2d316fa3f3 | `next.config.ts` | solved, equal to the landed file | `27d6a84c5268`; not in the merge base |
+| 5f3076cc2b | `switchyard-route-table.ts` | solved, equal to the landed file | `2f678d6dcb22`; every file in conflict matches |
+| 5f3076cc2b | `decide_test.go` | solved, equal to the landed file | `e13630b307c2`; every file in conflict matches |
+| 5f3076cc2b | `decide.json` | solved, equal to the landed file | `b6a5a8d85069`; not in the merge base |
+| 8e95d01ca0 | `switchyard-go.test.ts` | solved, equal to the landed file | `8fed36a060e8`; not in the merge base |
+
+- The size limit for merging inside a line and the cross-file rule stop only the merge driver. `yonk resolve` takes a whole file, so neither matters there.
+- The rule got stricter too: a branch that held the other side's file and then went back to a version from before it is no longer taken for the later one. Until then `yonk resolve` kept such a file. None of the 12 files, nor the files of [UNSOLVED.md's H1](UNSOLVED.md#files-h1), lost its answer by this.
 
 <a id="files-a1"></a>
 ### A1: Each side adds a different named thing at the same place

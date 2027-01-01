@@ -790,6 +790,304 @@ fn a_locked_index_is_an_error() {
 }
 
 // ---------------------------------------------------------------------------
+// A lone file of the base whose whole edit the later side still has.
+
+/// An API type whose route names stand in one line too long to merge inside.
+fn routes(names: &[&str]) -> String {
+    let old: Vec<String> = (0..400).map(|n| format!("\"/old/{n}\"")).collect();
+    let new: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
+    let all = [&old[..200], &new, &old[200..]].concat().join(" | ");
+    format!("export interface Routes {{\n  management: {all};\n}}\n")
+}
+
+const DAILY: [&str; 3] = [
+    "/team/daily/activity/keys",
+    "/team/daily/activity/search",
+    "/team/daily/activity/export",
+];
+
+#[test]
+fn a_lone_file_with_all_of_the_other_sides_edit_is_settled() {
+    let (base, early) = (routes(&[]), routes(&DAILY));
+    let late = routes(&[&DAILY[..], &["/team/key/bulk"]].concat());
+    let r = Repo::new("allkept", &[("schema.ts", &base)]);
+    let held = stacked(&r, &[("schema.ts", &early)], &[("schema.ts", &late)]);
+    for (ours, theirs, kept) in ORDERS {
+        r.merge(ours, theirs);
+        r.keeps("schema.ts", kept, &held, "all-kept", &late);
+        r.abort();
+    }
+}
+
+#[test]
+fn a_lone_file_without_all_of_the_other_sides_edit_stays() {
+    let base = routes(&[]);
+    let (two, other) = (&DAILY[..2], [DAILY[0], DAILY[1], "/team/daily/spend/all"]);
+    let gone = base.replace("\"/old/7\" | ", "");
+    let long = "  // generated_route_declarations\n}\n";
+    let with_old = base.replace("}\n", long);
+    for (name, base, early, late, why) in [
+        // The later side dropped or replaced a route of the edit.
+        (
+            "dropped",
+            &base,
+            routes(&DAILY),
+            routes(two),
+            "changed some of that edit",
+        ),
+        (
+            "replaced",
+            &base,
+            routes(&DAILY),
+            routes(&other),
+            "changed some of that edit",
+        ),
+        // Two new names, or none, can be the same by chance.
+        (
+            "few",
+            &base,
+            routes(two),
+            routes(&DAILY),
+            "only a few long words",
+        ),
+        (
+            "removal",
+            &base,
+            gone.clone(),
+            gone.replace("/old/9\"", "/old/nine\""),
+            "only a few long words",
+        ),
+        // A line that the edit removed is back.
+        (
+            "back",
+            &with_old,
+            routes(&DAILY),
+            routes(&DAILY)
+                .replace("}\n", long)
+                .replace("/old/9\"", "/old/nine\""),
+            "a word again",
+        ),
+    ] {
+        let r = Repo::new(&format!("lone-{name}"), &[("schema.ts", base)]);
+        stacked(&r, &[("schema.ts", &early)], &[("schema.ts", &late)]);
+        stays_both_ways(&r, "schema.ts", why);
+    }
+}
+
+/// With a second file in conflict that does not match, the edit that is all
+/// there proves nothing for the merge.
+#[test]
+fn a_file_with_all_of_the_edit_next_to_one_nobody_held_stays() {
+    let late = routes(&[&DAILY[..], &["/team/key/bulk"]].concat());
+    let r = Repo::new(
+        "allkept-beside",
+        &[("schema.ts", &routes(&[])), ("app.py", "LIMIT = 1\n")],
+    );
+    let early = routes(&DAILY);
+    stacked(
+        &r,
+        &[("schema.ts", &early)],
+        &[("schema.ts", &late), ("app.py", "LIMIT = 4\n")],
+    );
+    r.git(&["checkout", "-q", "early"]);
+    r.commit(&[("app.py", "LIMIT = 3\n")]);
+    stays_both_ways(
+        &r,
+        "schema.ts",
+        "`app.py`, also in conflict, does not match",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// A conflict only through the cross-file rule.
+
+/// Alone, the test file merges clean: `late` only adds a test. It is in
+/// conflict because that test calls a function that conflicts in `tasks.go`,
+/// which git merges first (it goes from the last path to the first).
+#[test]
+fn a_file_in_conflict_only_through_another_one_is_settled() {
+    let tasks =
+        |args: &str| format!("package tasks\n\nfunc runTask({args}) int {{\n\treturn 1\n}}\n");
+    let first = "package tasks\n\nimport \"testing\"\n\nfunc TestFirst(t *testing.T) {\n\tt.Log(\"first\")\n}\n";
+    let more = format!("{first}\nfunc TestRun(t *testing.T) {{\n\tif runTask(1, 2) != 1 {{\n\t\tt.Fail()\n\t}}\n}}\n");
+    let r = Repo::new("crossfile", &[("README.md", "# tasks\n")]);
+    let held = stacked(
+        &r,
+        &[("tasks.go", &tasks("a int")), ("run_test.go", first)],
+        &[("tasks.go", &tasks("a int, b int")), ("run_test.go", &more)],
+    );
+    for (name, text) in [("base", ""), ("one", first), ("two", &more)] {
+        r.write(&format!(".git/{name}.go"), text);
+    }
+    let alone = [
+        "merge",
+        ".git/base.go",
+        ".git/one.go",
+        ".git/two.go",
+        "run_test.go",
+    ];
+    let out = r.yonk(&[&alone[..], &["--output", ".git/out.go"]].concat());
+    assert!(out.status.success(), "alone it is clean: {}", show(&out));
+    // `early` goes on with tasks.go, so that file stays a conflict.
+    r.git(&["checkout", "-q", "early"]);
+    r.commit(&[("tasks.go", &tasks("a string"))]);
+    for (ours, theirs, kept) in ORDERS {
+        r.merge(ours, theirs);
+        r.stays("tasks.go", "neither side's own commits");
+        r.keeps("run_test.go", kept, &held, "new-file", &more);
+        r.abort();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The later side undid the other's work.
+
+/// `late` has its own file, takes `early`'s, and then goes back, with `end` as
+/// its last version.
+fn undone(name: &str, end: &str) -> Repo {
+    let own = "def area(w, h):\n    return compute_rectangle_area(w, h)\n";
+    let end = if end.is_empty() { own } else { end };
+    let r = Repo::new(name, &[("README.md", "# shapes\n")]);
+    r.git(&["tag", "-f", "base"]);
+    r.branch("early");
+    r.commit(&[("geo.py", AREA)]);
+    r.branch("late");
+    r.commit(&[("geo.py", own)]);
+    r.commit(&[("geo.py", AREA)]);
+    r.commit(&[("geo.py", own)]);
+    r.commit(&[("geo.py", end)]);
+    r
+}
+
+#[test]
+fn a_file_put_back_to_an_older_version_stays() {
+    stays_both_ways(
+        &undone("putback", ""),
+        "geo.py",
+        "went back to an older one",
+    );
+}
+
+#[test]
+fn a_file_put_back_and_then_changed_stays() {
+    let end = "def area(w, h):\n    return compute_rectangle_area(w, h) * 2\n";
+    stays_both_ways(
+        &undone("putback-more", end),
+        "geo.py",
+        "went back to an older one",
+    );
+}
+
+/// The later side worked on the other's file, tried more, and took only that
+/// back: its last version was there before, but it was made from that file. (A
+/// next.js branch added a flag to a test and removed it again.)
+#[test]
+fn a_side_that_undid_only_its_own_work_is_still_later() {
+    let tried = "def area(w, h, unit):\n    return w * h * 1.0 * unit\n";
+    let r = Repo::new("ownwork", &[("README.md", "# shapes\n")]);
+    r.git(&["tag", "-f", "base"]);
+    r.branch("early");
+    r.commit(&[("geo.py", AREA)]);
+    r.branch("late");
+    r.commit(&[("geo.py", AREA)]);
+    r.commit(&[("geo.py", AREA2)]);
+    r.commit(&[("geo.py", tried)]);
+    let held = r.commit(&[("geo.py", AREA)]);
+    r.commit(&[("geo.py", AREA2)]);
+    for (ours, theirs, kept) in ORDERS {
+        r.merge(ours, theirs);
+        r.keeps("geo.py", kept, &held, "new-file", AREA2);
+        r.abort();
+    }
+}
+
+/// Files that all match, one of which the later side put back to the merge
+/// base's version before it changed it again.
+#[test]
+fn a_file_put_back_to_the_base_stays() {
+    let r = Repo::new("putbase", &[("a.py", "RATE = 1\n"), ("b.py", "SIZE = 1\n")]);
+    r.git(&["tag", "-f", "base"]);
+    r.branch("early");
+    r.commit(&[("a.py", "RATE = 2\n"), ("b.py", "SIZE = 2\n")]);
+    r.branch("late");
+    r.commit(&[("a.py", "RATE = 2\n"), ("b.py", "SIZE = 2\n")]);
+    r.commit(&[("a.py", "RATE = 1\n"), ("b.py", "SIZE = 3\n")]);
+    r.commit(&[("a.py", "RATE = 5\n")]);
+    stays_both_ways(&r, "a.py", "went back to an older one");
+    stays_both_ways(&r, "b.py", "does not match the same way");
+}
+
+/// `early` never changed b.py, and `late` passed through that same version: a
+/// match with the merge base's file. Git settles such a file by itself, so the
+/// index is made here as a tool that wants it looked at would leave it.
+#[test]
+fn a_match_that_is_only_the_base_version_stays() {
+    let r = Repo::new(
+        "onlybase",
+        &[("a.py", "RATE = 1\n"), ("b.py", "SIZE = 1\n")],
+    );
+    r.git(&["tag", "-f", "base"]);
+    r.branch("early");
+    r.commit(&[("a.py", "RATE = 2\n")]);
+    r.branch("late");
+    r.commit(&[("a.py", "RATE = 2\n"), ("b.py", "SIZE = 2\n")]);
+    r.commit(&[("b.py", "SIZE = 1\n")]);
+    r.commit(&[("a.py", "RATE = 25\n"), ("b.py", "SIZE = 3\n")]);
+    for (ours, theirs, _) in ORDERS {
+        r.merge(ours, theirs);
+        let stages: Vec<String> = [(1, "base"), (2, ours), (3, theirs)]
+            .iter()
+            .map(|(n, rev)| {
+                let id = r.git(&["rev-parse", &format!("{rev}:b.py")]);
+                format!("100644 {} {n}\tb.py\n", id.trim())
+            })
+            .collect();
+        r.git(&["update-index", "--force-remove", "b.py"]);
+        r.write(".git/stages", &stages.concat());
+        let out = r
+            .cmd("git")
+            .args(["update-index", "--index-info"])
+            .stdin(std::fs::File::open(r.0.join(".git/stages")).unwrap())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", show(&out));
+        r.stays("b.py", "merge base's version");
+        r.stays("a.py", "can be chance");
+        r.abort();
+    }
+}
+
+/// As above, with the conflicts alone.
+#[test]
+fn conflicts_changed_tried_and_changed_back_are_still_later() {
+    let r = page_repo("ownwork-part");
+    let (taken, late) = (page(IMPORT, ELEMENT, "''"), page(IMPORT2, ELEMENT2, "''"));
+    partly(&r, &taken, &late);
+    let held = r.commit(&[("page.tsx", &taken)]);
+    r.commit(&[("page.tsx", &late)]);
+    let want = page(IMPORT2, ELEMENT2, "'paid orders only'");
+    for (ours, theirs, kept) in ORDERS {
+        r.merge(ours, theirs);
+        r.keeps("page.tsx", kept, &held, "conflicts", &want);
+        r.abort();
+    }
+}
+
+/// The same for the conflicts alone: the file as a whole was never the same
+/// before, only the text of its conflicts.
+#[test]
+fn conflicts_put_back_to_an_older_text_stay() {
+    let r = page_repo("putback-part");
+    let (own, taken) = (page(IMPORT2, ELEMENT2, "''"), page(IMPORT, ELEMENT, "''"));
+    partly(&r, &own, &taken);
+    r.commit(&[(
+        "page.tsx",
+        &own.replace("return 'Orders'", "return 'All orders'"),
+    )]);
+    stays_both_ways(&r, "page.tsx", "went back to an older one");
+}
+
+// ---------------------------------------------------------------------------
 // One conflict at a time: the files differ elsewhere too.
 
 /// A page that imports its parts and renders them. `import` and `element` are

@@ -40,11 +40,14 @@
 //! file is kept. That can be chance (two branches bump one version file), so
 //! it counts only when the file is not in the merge base (`"guard":
 //! "new-file"`) or when every file git leaves in conflict in this merge, at
-//! least two, matches in the same direction (`"guard": "all-conflicts"`). The
+//! least two, matches in the same direction (`"guard": "all-conflicts"`), or
+//! when it is the only one and that side's file still has every word the other
+//! side added, at least three of them long (`"guard": "all-kept"`). The
 //! report names the side kept (`kept`), its commit that held the other
 //! side's file (`held_at`) and the `reason`. Anything else stays a conflict:
 //! no plain `git merge` in progress, a shallow clone, several merge bases, a
-//! side that went back to an older version, a file edited since the merge, or
+//! side that went back to an older version (also the one that held the other's
+//! file: it undid that work), a file edited since the merge, or
 //! one the checks below refuse. The error says which, and nothing is written.
 //! It works on any text file, with or without a conflict packet. The merge
 //! driver never does this: it sees three files and no history.
@@ -525,6 +528,10 @@ fn take_later_side(path_arg: &str, dry_run: bool) -> Result<ExitCode> {
                 Guard::NewFileToo => (
                     "new-file-same-commit",
                     "a new file, also in conflict, matches the same way at that commit",
+                ),
+                Guard::AllKept => (
+                    "all-kept",
+                    "the later file still has all that the other side's edit added",
                 ),
             };
             let reason = format!(
