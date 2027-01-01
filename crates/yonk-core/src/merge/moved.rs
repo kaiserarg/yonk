@@ -394,6 +394,37 @@ pub(super) fn moved_edit(
     counted && landed_in_moved(core, other_core, base, mover, merged)
 }
 
+/// Whether git's clean result `merged` holds the edit `core` to `other_core` in
+/// the one place where `mover` still has the definition as it is in `base`.
+/// Nothing moved then, so a line of it in code that `mover` added is no copy
+/// left behind (see [`copy_left`]).
+///
+/// The edited definition must be new in `merged`, and the old one gone. Nor may
+/// `mover` have a second one under the same header, as the two branches of an
+/// `#if` can: the edit may belong in both.
+/// `base`, `mover` and `merged` are whole files.
+pub(super) fn edited_in_place(
+    core: &str,
+    other_core: &str,
+    base: &str,
+    mover: &str,
+    merged: &str,
+) -> bool {
+    let (core, other_core) = (core.trim(), other_core.trim());
+    if core.is_empty() || other_core.is_empty() {
+        return false;
+    }
+    let count = |text: &str, part: &str| text.matches(part).count();
+    let header = core.lines().next().unwrap_or(core).trim_end();
+    count(base, header) == count(mover, header)
+        && count(base, core) == 1
+        && count(mover, core) == 1
+        && count(mover, other_core) == 0
+        && count(merged, other_core) == 1
+        // An edit can leave all of the old text inside the new.
+        && count(merged, core) == count(other_core, core)
+}
+
 /// The clean merge of a file where one side moved code out of a function into
 /// a new one it calls, and the other side edited that code in the old place:
 /// the edit is made in the new place, and the rest merges as always.

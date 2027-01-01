@@ -304,7 +304,7 @@ fn group(
     Some((Group { head, ranges }, held))
 }
 
-/// Whether one side added a member to a container (a class, a
+/// The members that one side added to a container (a class, a
 /// `describe(...)` suite) that the other side deleted: a unit new on one
 /// side whose name lies under (`C.m`, `describe('b').it('y')`) a container
 /// base has and the other side lost. This includes added or modified trailing
@@ -312,7 +312,10 @@ fn group(
 /// that by grafting the member onto the container before it (bead
 /// yonk-o4pu: a suite deleted on one side, a test added to it on the other,
 /// lands in the previous suite), so the entity merge's conflict stands.
-pub(super) fn member_added_to_deleted(changes: &[EntityChange], units: [&[Entity]; 3]) -> bool {
+pub(super) fn members_added_to_deleted<'a>(
+    changes: &'a [EntityChange],
+    units: [&[Entity]; 3],
+) -> Vec<&'a EntityChange> {
     let added = |c: &&EntityChange| {
         if c.ours.index.is_some() == c.theirs.index.is_some() {
             return false;
@@ -329,7 +332,7 @@ pub(super) fn member_added_to_deleted(changes: &[EntityChange], units: [&[Entity
         }
     };
     if !changes.iter().any(|c| added(&c)) {
-        return false;
+        return Vec::new();
     }
     // Containers each side lost, by base name: [ours lost, theirs lost].
     let mut lost: [HashSet<&str>; 2] = [HashSet::new(), HashSet::new()];
@@ -347,9 +350,9 @@ pub(super) fn member_added_to_deleted(changes: &[EntityChange], units: [&[Entity
         }
     }
     if lost.iter().all(HashSet::is_empty) {
-        return false;
+        return Vec::new();
     }
-    changes.iter().filter(added).any(|c| {
+    let to_lost = |c: &&EntityChange| {
         // The added unit, and what the other side lost.
         let (e, lost) = match (c.ours.index, c.theirs.index) {
             (Some(i), None) => (units[1].get(i), &lost[1]),
@@ -376,7 +379,8 @@ pub(super) fn member_added_to_deleted(changes: &[EntityChange], units: [&[Entity
             s = outer;
         }
         false
-    })
+    };
+    changes.iter().filter(added).filter(to_lost).collect()
 }
 
 /// The text of unit `i` in `src`.

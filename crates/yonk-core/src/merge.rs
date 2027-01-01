@@ -893,6 +893,7 @@ fn entity_merge(
                         lang,
                         changes,
                         [&b, &o, &t],
+                        parses,
                         src,
                         &cores,
                         &opts.line,
@@ -1226,6 +1227,7 @@ fn entity_merge(
                         lang,
                         &changes,
                         [&b, &o, &t],
+                        parses,
                         src,
                         &cores,
                         &opts.line,
@@ -1537,6 +1539,7 @@ fn entity_merge(
                 lang,
                 &changes,
                 [&b, &o, &t],
+                parses,
                 src,
                 &cores,
                 &opts.line,
@@ -2109,7 +2112,7 @@ fn mixed_version(
 ///   up differently.
 /// - one side added a member to a container (a class, a test suite) the
 ///   other side deleted; git can come out clean by grafting the member onto
-///   the container before it (`deleted_parent::member_added_to_deleted`).
+///   the container before it (`deleted_parent::members_added_to_deleted`).
 ///   The same goes for a member the keeping side changed.
 /// - one side moved code out of a definition but left a copy of a line that
 ///   the other side edits ([`copies_left`]).
@@ -2135,6 +2138,7 @@ fn entity_caught(
     lang: Language,
     changes: &[EntityChange],
     units: [&[Entity]; 3],
+    parses: [&Parsed; 3],
     src: Sources,
     cores: &[Vec<std::ops::Range<usize>>; 3],
     opts: &line::MergeOptions,
@@ -2147,7 +2151,7 @@ fn entity_caught(
     }
     let caught = |clip| {
         caught_reading(
-            lang, changes, units, src, cores, opts, loose_kept, clip, merged,
+            lang, changes, units, parses, src, cores, opts, loose_kept, clip, merged,
         )
     };
     if !caught(false) {
@@ -2511,6 +2515,7 @@ fn caught_reading(
     lang: Language,
     changes: &[EntityChange],
     units: [&[Entity]; 3],
+    parses: [&Parsed; 3],
     src: Sources,
     cores: &[Vec<std::ops::Range<usize>>; 3],
     opts: &line::MergeOptions,
@@ -2532,9 +2537,30 @@ fn caught_reading(
                 && member == family(&unit.name).strip_prefix(was)
         })
     };
+    // The types that only one version splits into members, asked about when a
+    // member of one looks deleted.
+    let texts = [src.base, src.ours, src.theirs];
+    // The unit of a nested type that is split is its header: no core ends in it.
+    let code = |side, i: Option<usize>| {
+        let (unit, text) = text_of(side, i?)?;
+        Some(code_in(side, unit, false).unwrap_or(text.trim()))
+    };
+    let codes: [&dyn Fn(&EntityChange) -> _; 3] = [
+        &|c| code(base, c.base),
+        &|c| code(ours, c.ours.index),
+        &|c| code(theirs, c.theirs.index),
+    ];
+    let whole_types = std::cell::OnceCell::new();
+    let find_whole = || whole_type_csharp::find(lang, changes, units, parses, texts, codes, merged);
     // A member added to a container the other side deleted.
-    if deleted_parent::member_added_to_deleted(changes, units) {
-        return true;
+    let added = deleted_parent::members_added_to_deleted(changes, units);
+    if !added.is_empty() {
+        // Unless the container is still there, whole, and has the member.
+        let holds =
+            |whole| whole_type_csharp::hold(&added, whole, units, parses, texts, codes, merged);
+        if !holds(whole_types.get_or_init(find_whole)) {
+            return true;
+        }
     }
     // A member changed in a container the other side deleted. The matcher
     // may pair it with a look-alike the deleter added elsewhere (a rename,
@@ -2712,7 +2738,21 @@ fn caught_reading(
                 {
                     return false;
                 }
-                // ...unless the other side already wrote that same change
+                // ...unless the other side still has the definition as it was, in
+                // a container that stands whole there (a C# type that gained
+                // an `#if` around a member), and git's merge edited it there.
+                if moved::edited_in_place(core, kept_core, src.base, other.1, merged)
+                    && whole_types
+                        .get_or_init(find_whole)
+                        .types
+                        .iter()
+                        .any(|(side, e)| {
+                            std::ptr::eq(texts[*side], other.1) && encloses(&e.name, &unit.name)
+                        })
+                {
+                    return false;
+                }
+                // ...or the other side already wrote that same change
                 // itself (it split or rewrote the definition and carried the
                 // edit along): nothing of the change is lost.
                 if absorbed(core, kept_core, other.1, src.base) {
@@ -2777,6 +2817,16 @@ fn caught_reading(
                     || !moved::moved_edit(core, "", kept_core, src.base, other.1, keeper.1, merged)
             })
     })
+}
+
+/// Whether `name` is a member of the container `outer`, at any depth.
+fn encloses(outer: &str, name: &str) -> bool {
+    let mut name = name;
+    std::iter::from_fn(|| {
+        name = split_member(name)?.0;
+        Some(name)
+    })
+    .any(|o| o == outer)
 }
 
 /// Whether `merged` holds each function, class, method and type of the three
@@ -7518,6 +7568,7 @@ mod union_members; // bead yonk-cw5k9.66
 mod version; // bead yonk-slg.64
 pub(crate) mod version_parts; // bead yonk-d95h
 mod whitespace; // bead yonk-4h9e
+mod whole_type_csharp;
 
 #[cfg(test)]
 mod delete_vs_change;
