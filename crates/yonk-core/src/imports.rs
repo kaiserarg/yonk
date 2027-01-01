@@ -46,14 +46,16 @@
 //! result that bind the same name where neither side had that, or a name
 //! that one side still uses but the result no longer binds (one side removed
 //! `import * as sinon` while the other added a test calling `sinon.spy()`;
-//! see `still_used`), or that both sides still bind but the result does not
-//! (base imported it twice and each side removed another of the two; see
-//! `lost_by_both`), or that the result binds to something else than the side
-//! whose new code uses it (see `Block::rebound`). A false clean merge is the
-//! worst bug, so every doubt falls back.
+//! see `still_used`), that both sides still bind but the result does not (base
+//! imported it twice and each side removed another of the two; see
+//! `lost_by_both`), that the result binds to something else than the side
+//! whose new code uses it (see `Block::rebound`), or that the result binds
+//! while a side's new code reads it as something its imports do not bind, such
+//! as a builtin (see `captures`). A false clean merge is the worst bug, so
+//! every doubt falls back.
 
 use crate::line::{merge_lines_with_options, DiffAlgorithm, Labels, MergeOptions};
-use crate::merge::unbound::uncovered;
+use crate::merge::unbound::{new_read, uncovered};
 use crate::parse::{parse_with_tree_many, Parsed};
 use crate::{Entity, EntityKind, Language};
 use std::cell::OnceCell;
@@ -319,9 +321,9 @@ pub fn merge_imports(
     if lost_by_both(syn, &result, [&o, &t], [files[1], files[2]]) {
         return None;
     }
-    // Nor may new code use a name that stays bound, but to something else than
-    // its side imports. No later check can notice that.
-    if new_code_rebound((lang, syn), &result, [&b, &o, &t], files) {
+    // Nor may new code use a name that the result binds to something else than
+    // its side does. Where the name stays bound, no later check can notice.
+    if new_code_changed((lang, syn), &result, [&b, &o, &t], files, &mut code) {
         return None;
     }
     // Every check has passed: only the layout can still change.
@@ -335,13 +337,19 @@ pub fn merge_imports(
 
 /// Whether `result`, another merge of the import blocks `texts` (base, ours,
 /// theirs), binds a name that one side's new code uses to something else than
-/// that side does, or loses a name that both bind (see [`lost_by_both`]). A block that does not split into statements has no answer:
-/// `false`.
+/// that side does: to another import ([`new_code_rebound`]), or where that side
+/// has no import of the name at all ([`captures`]). Or whether it loses a name
+/// that both bind ([`lost_by_both`]). A block that does not split into
+/// statements has no answer: `false`.
+///
+/// `respelled`: the result is known to write the same modules another way, so
+/// the first is not asked.
 pub(crate) fn rebinds(
     lang: Language,
     [base, ours, theirs]: [&str; 3],
     result: &str,
     files: [&str; 3],
+    respelled: bool,
 ) -> bool {
     let Some(syn) = Syntax::of(lang) else {
         return false;
@@ -350,8 +358,27 @@ pub(crate) fn rebinds(
     let (Some(b), Some(o), Some(t), Some(r)) = (b, o, t, r) else {
         return false;
     };
+    let blocks = [&b, &o, &t];
     lost_by_both(syn, &r, [&o, &t], [files[1], files[2]])
-        || new_code_rebound((lang, syn), &r, [&b, &o, &t], files)
+        || if respelled {
+            captures((lang, syn), &r, blocks, files, &mut None)
+        } else {
+            new_code_changed((lang, syn), &r, blocks, files, &mut None)
+        }
+}
+
+/// Whether a side's new code uses a name that `result` binds to something else
+/// than that side does, for blocks that are split already. `code` is the sides'
+/// code, read and parsed once for both rules, and only when one needs it.
+fn new_code_changed<'a>(
+    syntax: (Language, Syntax),
+    result: &Block,
+    blocks: [&'a Block<'a>; 3],
+    files: [&'a str; 3],
+    code: &mut Option<[SideCode<'a>; 2]>,
+) -> bool {
+    new_code_rebound(syntax, result, blocks, files, code)
+        || captures(syntax, result, blocks, files, code)
 }
 
 /// Whether `result` no longer binds a name that both `sides` bind: base
@@ -389,24 +416,79 @@ fn lost_by_both(syn: Syntax, result: &Block, sides: [&Block; 2], files: [&str; 2
     })
 }
 
-/// Whether `result` binds a name that one side's new code uses to something
-/// else than that side does, for blocks that are split already.
-fn new_code_rebound(
+/// Whether a side's new code uses a name that it imports and that `result`
+/// binds to something else.
+fn new_code_rebound<'a>(
     syntax: (Language, Syntax),
     result: &Block,
-    blocks: [&Block; 3],
-    files: [&str; 3],
+    blocks: [&'a Block<'a>; 3],
+    files: [&'a str; 3],
+    code: &mut Option<[SideCode<'a>; 2]>,
 ) -> bool {
     let [_, ours, theirs] = blocks;
     let rebound = [ours, theirs].map(|side| result.rebound(side));
     if rebound.iter().all(HashSet::is_empty) {
         return false;
     }
-    let code = side_codes(syntax, blocks, files);
+    let code = code.get_or_insert_with(|| side_codes(syntax, blocks, files));
     rebound
         .iter()
-        .zip(&code)
+        .zip(code.iter())
         .any(|(names, code)| names.iter().any(|name| code.new_use(name, false)))
+}
+
+/// Whether `result` binds a name that a side's block does not, and that side's
+/// new code reads it: it meant a builtin (`open`), a global (`fetch`) or a
+/// definition of its own, and would now read the other side's import.
+///
+/// A name that a scope of that code binds itself is no such read. Nor is one
+/// that base and the side both bind at the top level outside the block (in a
+/// `try` or `if TYPE_CHECKING:`): the other side moved that import up. Nor is
+/// one that the same definition had in base, on a line the side edited: the
+/// import was written for that read.
+fn captures<'a>(
+    (lang, syn): (Language, Syntax),
+    result: &Block,
+    blocks: [&'a Block<'a>; 3],
+    files: [&'a str; 3],
+    code: &mut Option<[SideCode<'a>; 2]>,
+) -> bool {
+    let bound = |block: &Block, name: &str| {
+        let mut names = block
+            .stmts
+            .iter()
+            .flat_map(|s| s.names.iter().chain(&s.packages));
+        names.any(|n| n == name)
+    };
+    let [base, ours, theirs] = blocks;
+    let [base_file, sides @ ..] = files;
+    let mut sides = [ours, theirs].into_iter().zip(sides).enumerate();
+    sides.any(|(i, (side, file))| {
+        // Most imports end here, before anything is diffed or parsed.
+        let names: HashSet<&str> = result
+            .stmts
+            .iter()
+            .flat_map(|s| s.names.iter().chain(&s.packages))
+            .map(String::as_str)
+            .filter(|n| file.contains(n) && !bound(side, n))
+            .collect();
+        if names.is_empty() {
+            return false;
+        }
+        let lines = code_lines(file, side);
+        let names: Vec<&str> = names.into_iter().filter(|n| used(syn, &lines, n)).collect();
+        if names.is_empty() {
+            return false;
+        }
+        let code = code.get_or_insert_with(|| side_codes((lang, syn), blocks, files));
+        let Some([was, now]) = code[i].parsed() else {
+            return true;
+        };
+        let versions = [(base_file, was), (file, now)];
+        names
+            .iter()
+            .any(|name| new_read(lang, versions, name, bound(base, name)))
+    })
 }
 
 /// The text `git merge` gives a Go block with blank lines between its

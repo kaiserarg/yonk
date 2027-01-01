@@ -530,3 +530,359 @@ fn a_kept_line_that_now_uses_the_rebound_import_stays_clean_as_in_git() {
         check(u.name, &[u.path], [&base, &ours, &theirs], Some(&want));
     }
 }
+
+/// A file of three parts: the import block, one side's new code, and a
+/// definition that every version has.
+fn parts(path: &str, imports: &str, new: &str) -> String {
+    let old = match path {
+        "x.py" => "def old():\n    return [c]\n",
+        "x.go" => "func old() string {\n\treturn c.Name\n}\n",
+        _ => "function old() {\n  return [c];\n}\n",
+    };
+    format!("{imports}\n{new}{old}")
+}
+
+/// Two import blocks that Git cannot merge: one side adds an import of `name`,
+/// which the other side's new code reads without importing it.
+struct Capture {
+    name: &'static str,
+    path: &'static str,
+    /// Base, the side with the new code, the side with the new import.
+    imports: [&'static str; 3],
+}
+
+const PY: &str = "import json\nfrom me import c\n";
+const PY_SWAPPED: &str = "from me import c\nimport json\n";
+const PY_OPEN: &str = "import json\nfrom mo import open\nfrom me import c\n";
+const TS: &str = "import { a } from './a';\nimport { c } from './c';\n";
+const TS_SWAPPED: &str = "import { c } from './c';\nimport { a } from './a';\n";
+const TS_FETCH: &str =
+    "import { a } from './a';\nimport { fetch } from './f';\nimport { c } from './c';\n";
+
+const CAPTURES: &[Capture] = &[
+    Capture {
+        name: "python, swapped",
+        path: "x.py",
+        imports: [PY, PY_SWAPPED, PY_OPEN],
+    },
+    Capture {
+        name: "python, both append",
+        path: "x.py",
+        imports: [
+            PY,
+            "import json\nfrom me import c\nimport zz\n",
+            "import json\nfrom me import c\nfrom mo import wrap as open\n",
+        ],
+    },
+    // Not `merge_imports`: the import of each side takes the place of base's.
+    Capture {
+        name: "python, replaced and appended",
+        path: "x.py",
+        imports: [
+            "from lib import c\n",
+            "from lib import c\nimport zz\n",
+            "import open\n",
+        ],
+    },
+    Capture {
+        name: "ts, swapped",
+        path: "x.ts",
+        imports: [TS, TS_SWAPPED, TS_FETCH],
+    },
+    Capture {
+        name: "js, default import",
+        path: "x.js",
+        imports: [
+            TS,
+            TS_SWAPPED,
+            "import { a } from './a';\nimport fetch from './f';\nimport { c } from './c';\n",
+        ],
+    },
+    Capture {
+        name: "go",
+        path: "x.go",
+        imports: [
+            "package p\n\nimport (\n\t\"x/c\"\n)\n",
+            "package p\n\nimport (\n\t\"x/c\"\n\t\"x/d\"\n)\n",
+            "package p\n\nimport (\n\t\"x/c\"\n\t\"x/max\"\n)\n",
+        ],
+    },
+];
+
+fn new_reader(path: &str) -> &'static str {
+    match path {
+        "x.py" => "def top():\n    return open(1)\n\n",
+        "x.go" => "func top() int {\n\treturn max(1, 2)\n}\n\n",
+        _ => "function top() {\n  return fetch(1);\n}\n\n",
+    }
+}
+
+/// The side's author called a builtin or a global.
+#[test]
+fn new_code_that_reads_a_name_only_the_other_side_imports_conflicts() {
+    for c in CAPTURES {
+        let [base, code, import] = c.imports;
+        let base = parts(c.path, base, "");
+        let code = parts(c.path, code, new_reader(c.path));
+        let import = parts(c.path, import, "");
+        check(c.name, &[c.path], [&base, &code, &import], None);
+    }
+}
+
+/// The other reads that are new, in Python and TypeScript. Each pair is the
+/// code of base and of the side that does not import the name.
+#[test]
+fn every_new_read_of_the_other_sides_import_conflicts() {
+    for (name, path, was, now) in [
+        ("top level", "x.py", "", "X = open(1)\n\n"),
+        (
+            "a line in an old function",
+            "x.py",
+            "def f():\n    return 1\n\n",
+            "def f():\n    open(1)\n    return 1\n\n",
+        ),
+        (
+            "a kept line whose parameter is gone",
+            "x.py",
+            "def f(a, open):\n    a = 1\n    return open(a)\n\n",
+            "def f(a):\n    a = 1\n    return open(a)\n\n",
+        ),
+        (
+            "a definition of its own",
+            "x.py",
+            "",
+            "def open(a):\n    return a\n\n\ndef top():\n    return open(1)\n\n",
+        ),
+        (
+            "a type",
+            "x.ts",
+            "",
+            "function top(a: fetch) {\n  return a;\n}\n\n",
+        ),
+    ] {
+        let imports = if path == "x.py" {
+            [PY, PY_SWAPPED, PY_OPEN]
+        } else {
+            [TS, TS_SWAPPED, TS_FETCH]
+        };
+        let [base, code, import] = imports;
+        let base = parts(path, base, was);
+        let code = parts(path, code, now);
+        let import = parts(path, import, was);
+        check(name, &[path], [&base, &code, &import], None);
+    }
+}
+
+/// Code that does not read the other side's import keeps both import edits.
+#[test]
+fn a_name_that_is_not_read_from_the_imports_still_merges() {
+    let local = "def top(open):\n    return open(1)\n\n";
+    let words = "def top():\n    # open it\n    return c.open('open', open=1)\n\n";
+    let inner = "def top():\n    from z import open\n    return open(1)\n\n";
+    let hoisted = "try:\n    from mo import open\nexcept ImportError:\n    pass\n\n";
+    let read = new_reader("x.py");
+    let ts_local = "function top(fetch) {\n  return fetch(1);\n}\n\n";
+    for (name, path, was, now) in [
+        ("a parameter", "x.py", "", local.to_owned()),
+        ("a comment, text and members", "x.py", "", words.to_owned()),
+        ("an import in the function", "x.py", "", inner.to_owned()),
+        ("only an old read", "x.py", read, read.to_owned()),
+        (
+            "base imports it under the block",
+            "x.py",
+            hoisted,
+            format!("{hoisted}{read}"),
+        ),
+        ("a parameter in TS", "x.ts", "", ts_local.to_owned()),
+    ] {
+        let imports = if path == "x.py" {
+            [PY, PY_SWAPPED, PY_OPEN]
+        } else {
+            [TS, TS_SWAPPED, TS_FETCH]
+        };
+        let [base, code, import] = imports;
+        let base = parts(path, base, was);
+        let code = parts(path, code, &now);
+        let import = parts(path, import, was);
+        for (o, t) in [(&code, &import), (&import, &code)] {
+            let text = merge(path, &base, o, t).unwrap_or_else(|| panic!("{name}: a conflict"));
+            assert!(text.contains(now.trim_end()), "{name}: {text}");
+            let added = if path == "x.py" { "from mo" } else { "'./f'" };
+            assert!(text.contains(added), "{name}: {text}");
+        }
+    }
+}
+
+/// Git's own clean merge stands: the two import edits are far apart.
+#[test]
+fn an_import_git_merges_clean_is_left_to_git() {
+    let block = |first: &str, last: &str| format!("{first}import b1\nimport b2\nimport b3\n{last}");
+    let base = parts("x.py", &block("import a\n", "from me import c\n"), "");
+    let ours = parts(
+        "x.py",
+        &block("import a\n", "from me import c, d\n"),
+        new_reader("x.py"),
+    );
+    let theirs = parts(
+        "x.py",
+        &block("import a\nfrom mo import open\n", "from me import c\n"),
+        "",
+    );
+    for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+        let text = merge("x.py", &base, o, t).expect("git merges this clean");
+        assert!(text.contains("from mo import open\n"), "{text}");
+    }
+}
+
+/// Base's code and the code of the side that does not import the name, which
+/// the other side's new import binds (`open` in Python, `fetch` in TS and
+/// `max` in Go).
+type Edit = (&'static str, &'static str, &'static str, &'static str);
+
+/// The three versions of an [`Edit`].
+fn edited(path: &str, was: &str, now: &str) -> [String; 3] {
+    let imports = CAPTURES.iter().find(|c| c.path == path).unwrap().imports;
+    let [base, code, import] = imports;
+    [(base, was), (code, now), (import, was)].map(|(i, c)| parts(path, i, c))
+}
+
+/// The side only edited a line that read the name before: the import was
+/// written for that read.
+const SAME_READS: &[Edit] = &[
+    (
+        "an edited line",
+        "x.py",
+        "def f(a):\n    return a and open(a)\n\n",
+        "def f(a):\n    return a and c and open(a)\n\n",
+    ),
+    (
+        "a method",
+        "x.py",
+        "class K:\n    def f(self):\n        return open(1)\n\n",
+        "class K:\n    def f(self):\n        return open(2)\n\n",
+    ),
+    (
+        "one of two reads is gone",
+        "x.py",
+        "def f(a):\n    open(1)\n    return open(a)\n\n",
+        "def f(a):\n    return open(a, 2)\n\n",
+    ),
+    (
+        "a top-level statement",
+        "x.py",
+        "X = open(1)\n\n",
+        "X = open(2)\n\n",
+    ),
+    (
+        "a method in TS",
+        "x.ts",
+        "class K {\n  f(a) {\n    return a && fetch(a);\n  }\n}\n\n",
+        "class K {\n  f(a) {\n    return a && c && fetch(a);\n  }\n}\n\n",
+    ),
+    (
+        "an arrow function",
+        "x.ts",
+        "export const f = (a) => fetch(a);\n\n",
+        "export const f = (a) => a && fetch(a);\n\n",
+    ),
+    (
+        "a Go method",
+        "x.go",
+        "func (k K) f() int {\n\treturn max(1, 2)\n}\n\n",
+        "func (k K) f() int {\n\treturn max(1, 3)\n}\n\n",
+    ),
+];
+
+#[test]
+fn an_edited_line_that_already_read_the_name_merges() {
+    for (name, path, was, now) in SAME_READS {
+        let [base, code, import] = edited(path, was, now);
+        for (o, t) in [(&code, &import), (&import, &code)] {
+            let text = merge(path, &base, o, t).unwrap_or_else(|| panic!("{name}: a conflict"));
+            assert!(text.contains(now.trim_end()), "{name}: {text}");
+        }
+    }
+}
+
+const GAINED_READS: &[Edit] = &[
+    (
+        "an edited line gains the read",
+        "x.py",
+        "def f(a):\n    return a\n\n",
+        "def f(a):\n    return open(a)\n\n",
+    ),
+    (
+        "a second read on the same line",
+        "x.py",
+        "def f(a):\n    return open(a)\n\n",
+        "def f(a):\n    return open(a) or open(1)\n\n",
+    ),
+    (
+        "a second read on a line of its own",
+        "x.py",
+        "def f(a):\n    return open(a)\n\n",
+        "def f(a):\n    open(1)\n    return open(a)\n\n",
+    ),
+    (
+        "the read moves to another function",
+        "x.py",
+        "def f(a):\n    return open(a)\n\n\ndef g(a):\n    return a\n\n",
+        "def f(a):\n    return a\n\n\ndef g(a):\n    return open(a)\n\n",
+    ),
+    (
+        "a method of another class",
+        "x.py",
+        "class K:\n    def f(self):\n        return open(1)\n\n",
+        "class L:\n    def f(self):\n        return open(2)\n\n",
+    ),
+    (
+        "a local binding is taken away beside a read",
+        "x.py",
+        "def f(a):\n    open(1)\n\n    def g(open):\n        return open(a)\n\n",
+        "def f(a):\n    open(1)\n\n    def g():\n        return open(a)\n\n",
+    ),
+    (
+        "two definitions of one name",
+        "x.py",
+        "def f(a):\n    return open(a)\n\n\ndef f(a):\n    return a\n\n",
+        "def f(a):\n    return a\n\n\ndef f(a):\n    return open(a, 1)\n\n",
+    ),
+    (
+        "another top-level variable",
+        "x.py",
+        "X = open(1)\n\n",
+        "Y = open(2)\n\n",
+    ),
+    (
+        "a top-level statement beside an edited one",
+        "x.py",
+        "X = open(1)\n\n",
+        "X = open(2)\nY = open(1)\n\n",
+    ),
+    (
+        "base bound it at the top level",
+        "x.py",
+        "open = c\n\n\ndef f(a):\n    return open(a)\n\n",
+        "def f(a):\n    return open(a, 1)\n\n",
+    ),
+    (
+        "a second read in TS",
+        "x.ts",
+        "function f(a) {\n  return fetch(a);\n}\n\n",
+        "function f(a) {\n  return fetch(a) || fetch(1);\n}\n\n",
+    ),
+    (
+        "a second read in Go",
+        "x.go",
+        "func f() int {\n\treturn max(1, 2)\n}\n\n",
+        "func f() int {\n\treturn max(1, max(2, 3))\n}\n\n",
+    ),
+];
+
+#[test]
+fn a_definition_that_gains_a_read_conflicts() {
+    for (name, path, was, now) in GAINED_READS {
+        let [base, code, import] = edited(path, was, now);
+        check(name, &[path], [&base, &code, &import], None);
+    }
+}

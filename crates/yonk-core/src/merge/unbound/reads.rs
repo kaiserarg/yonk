@@ -25,13 +25,13 @@ use tree_sitter::{Node, Tree};
 /// for a language without rules here: no value read is ever found there,
 /// which leaves the callers' text rules (calls, member reads) alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Family {
+pub(super) enum Family {
     Ecma,
     Python,
     Go,
 }
 
-fn family(lang: Language) -> Option<Family> {
+pub(super) fn family(lang: Language) -> Option<Family> {
     if lang == Language::TypeScript || lang == Language::Tsx || lang == Language::JavaScript {
         Some(Family::Ecma)
     } else if lang == Language::Python {
@@ -84,6 +84,28 @@ pub(super) fn definite(lang: Language, src: &str, parsed: &Parsed, name: &str) -
     !name.is_empty()
         && super::super::mentions(src, name)
         && family(lang).is_some_and(|fam| !scan(fam, &parsed.tree, src, name, true).is_empty())
+}
+
+/// Whether `src` binds `name` at its top level: a definition, an assignment or
+/// an import, also one in a top-level `if` or `try`. A bare Python annotation
+/// (`name: int`) binds nothing.
+pub(super) fn binds_at_top(lang: Language, src: &str, parsed: &Parsed, name: &str) -> bool {
+    let Some(fam) = family(lang) else {
+        return false;
+    };
+    let bare = |node: Node| {
+        fam == Family::Python
+            && node.parent().is_some_and(|p| {
+                p.kind() == "assignment" && p.child_by_field_name("right").is_none()
+            })
+    };
+    super::any(parsed.tree.root_node(), |node| {
+        is_name(fam, node.kind())
+            && src.get(node.byte_range()) == Some(name)
+            && matches!(position(fam, node), Position::Binding)
+            && scope_of(fam, node).is_none()
+            && !bare(node)
+    })
 }
 
 /// A read of the name.

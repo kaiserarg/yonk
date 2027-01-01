@@ -315,7 +315,9 @@ conflicts too (`as_sets` in
 
 Where Git conflicts in an import block of these languages or Go, Yonk keeps the
 conflict too when one side changed what an imported name stands for and the
-other side's new code uses that name.
+other side's new code uses that name. The same goes for a name that one side
+started to import while the other side's new code reads it without importing
+it, such as the builtin `open`.
 
 ### 7. Validate before writing
 

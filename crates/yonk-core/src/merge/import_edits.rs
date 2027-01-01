@@ -242,7 +242,10 @@ fn prefixed(lang: Language, [b, o, t]: [&str; 3], [fb, fo, ft]: [&str; 3]) -> Op
         Block::read(lang, o)?,
         Block::read(lang, t)?,
     ];
-    let respells = [respelled(&base, &ours), respelled(&base, &theirs)];
+    let respells = [
+        respelled_paths(&base, &ours),
+        respelled_paths(&base, &theirs),
+    ];
     let (paths, other, cut) = match respells.each_ref().map(HashSet::is_empty) {
         [false, true] => (&ours, &theirs, [fo, ft]),
         [true, false] => (&theirs, &ours, [ft, fo]),
@@ -259,8 +262,17 @@ fn prefixed(lang: Language, [b, o, t]: [&str; 3], [fb, fo, ft]: [&str; 3]) -> Op
     in_one_spelling(lang, [&base, paths, other], &old, &code)
 }
 
+/// Whether `text` is what [`prefixed`] makes of the import block: a name whose
+/// path only got [`ALIAS`] there still stands for the same.
+pub(super) fn respelled(lang: Language, texts: [&str; 3], files: [&str; 3], text: &str) -> bool {
+    matches!(
+        lang,
+        Language::TypeScript | Language::Tsx | Language::JavaScript
+    ) && prefixed(lang, texts, files).as_deref() == Some(text)
+}
+
 /// The paths of `base` that `side` now writes with [`ALIAS`].
-fn respelled<'a>(base: &Block<'a>, side: &Block) -> HashSet<&'a str> {
+fn respelled_paths<'a>(base: &Block<'a>, side: &Block) -> HashSet<&'a str> {
     let now: HashSet<&str> = side.stmts.iter().map(|s| s.path).collect();
     base.stmts
         .iter()

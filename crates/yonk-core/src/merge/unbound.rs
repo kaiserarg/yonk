@@ -31,6 +31,7 @@ use crate::{Entity, EntityKind, Language};
 use std::collections::HashSet;
 use tree_sitter::Node;
 
+mod new_reads;
 mod reads;
 mod unhidden;
 
@@ -45,6 +46,29 @@ fn scoped(lang: Language) -> bool {
             | Language::Python
             | Language::Go
     )
+}
+
+/// Whether a side's new code reads `name`, which its import block does not
+/// bind. `versions` are base and the side, each with its parse; `imported` is
+/// whether base's import block binds the name.
+///
+/// When both bind the name at the top level outside that block, its reads
+/// are of that. When only one of them binds it, every read changed.
+pub(crate) fn new_read(
+    lang: Language,
+    versions: [(&str, &Parsed); 2],
+    name: &str,
+    imported: bool,
+) -> bool {
+    let [_, (now, tree)] = versions;
+    if !reads::reads(lang, now, Some(tree), name) {
+        return false;
+    }
+    let [was, now] = versions.map(|(src, tree)| reads::binds_at_top(lang, src, tree, name));
+    if was && now && !imported {
+        return false;
+    }
+    (was || imported) != now || new_reads::gained(lang, versions, name)
 }
 
 /// [`unresolved`]'s result: the names, and which of them the merged text
