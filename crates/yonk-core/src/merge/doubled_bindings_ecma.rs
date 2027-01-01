@@ -23,7 +23,8 @@
 //! list, and as a list of its own.
 //!
 //! An import is only seen in a whole file: `doubled_key` skips import units.
-//! Two import statements are two lists, and are not compared.
+//! Two import statements are two lists, and are not compared here
+//! (`git_text::imports_clash` does).
 //!
 //! It can only refuse a clean result, never make one. Text that doesn't parse
 //! is not judged.

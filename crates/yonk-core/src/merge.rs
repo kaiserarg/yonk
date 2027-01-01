@@ -6241,9 +6241,9 @@ fn settled_loose<'a>(
 }
 
 /// A clean [`unit_merge`] result that holds a definition both sides added
-/// twice (a function in a nested Rust `mod`, which is one unit), or a key or
+/// twice (a function in a nested Rust `mod`, which is one unit), a key or
 /// case both added twice in one object literal or `switch` (see
-/// [`doubled_entry`]), becomes a conflict, one that stands where git's line
+/// [`doubled_entry`]), or an import both moved (`git_text::imports_clash`), becomes a conflict, one that stands where git's line
 /// merge is clean: git doubles it too, or puts one side's copy in similar code
 /// elsewhere.
 fn refuse_doubled(
@@ -6256,7 +6256,8 @@ fn refuse_doubled(
 ) -> (line::LineMerge, Option<usize>) {
     if !m.is_clean()
         || !(split_end::doubled(lang, [o, t], &m.text)
-            || doubled_key(lang, kind, [b, o, t], &m.text))
+            || doubled_key(lang, kind, [b, o, t], &m.text)
+            || (kind == EntityKind::Import && git_text::imports_clash(lang, [b, o, t], &m.text)))
     {
         return (m, side);
     }
@@ -6289,7 +6290,7 @@ fn repeated_entry(lang: Language, texts: [&str; 3], merged: &str) -> bool {
 
 /// Whether the clean merge `merged` of `texts` declares a name twice in one
 /// list (the members of a type, the bindings of a pattern, a declaration
-/// group) where no input does. Unlike the rest of [`doubled_entry`], also
+/// group), or imports it twice, where no input does. Unlike the rest of [`doubled_entry`], also
 /// asked of a whole file in which no unit changed on both sides: a type's
 /// first and last members can belong to different units.
 fn doubled_name(lang: Language, texts: [&str; 3], merged: &str) -> bool {
@@ -6301,6 +6302,7 @@ fn doubled_name(lang: Language, texts: [&str; 3], merged: &str) -> bool {
         || doubled_methods::doubled(lang, texts, merged)
         || doubled_members_python::doubled(lang, texts, merged)
         || doubled_decls_go::doubled(lang, texts, merged)
+        || git_text::imports_clash(lang, texts, merged)
 }
 
 /// [`doubled_entry`] for one unit of `kind`. Imports hold no literals and no

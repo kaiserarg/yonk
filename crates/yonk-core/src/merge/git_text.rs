@@ -1,7 +1,8 @@
 //! Git's own merge of the whole file (task merge-git-clean-rule): run at most
 //! once per file and line diff ([`Scope`]), the one difference from its clean
 //! text that Yonk keeps on purpose ([`only_tidier`]), and the checks of that
-//! text that no other module has ([`added_twice`], [`imported_twice`]).
+//! text that no other module has ([`added_twice`], [`imported_twice`],
+//! [`imports_clash`]).
 
 use super::doubled_bindings_ecma::bound;
 use super::{Change, Entity, EntityChange, EntityKind, Sources};
@@ -10,6 +11,7 @@ use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use tree_sitter::Node;
 
 /// Where a text is and how long it is: enough to know it again while the
 /// caller of [`Scope::new`] still borrows it.
@@ -143,12 +145,34 @@ pub(super) fn added_twice(
 /// that: both sides added the import, in different places. The other checks
 /// look at one statement at a time.
 pub(super) fn imported_twice(lang: Language, texts: [&str; 3], merged: &str) -> bool {
+    twice(lang, texts, merged).is_some_and(|names| !names.is_empty())
+}
+
+/// [`imported_twice`] without the imports that a language takes twice: Rust's
+/// `use a::*` and `use a::T as _`, and Go's `_ "a"`. They are untidy, which is
+/// no reason to refuse a clean merge, only to like another one better.
+pub(super) fn imports_clash(lang: Language, texts: [&str; 3], merged: &str) -> bool {
+    let allowed = |name: &str| match lang {
+        Language::Go => name.starts_with('_'),
+        _ => name.ends_with("*;") || name.ends_with(" as _;"),
+    };
+    !texts[1..].contains(&merged)
+        && twice(lang, texts, merged).is_some_and(|names| !names.iter().all(|n| allowed(n)))
+}
+
+/// What the imports of `merged` bring in more often than those of each of
+/// `texts`: names, or whole imports in Go and Rust. `None` when a text can't
+/// be read.
+fn twice(lang: Language, texts: [&str; 3], merged: &str) -> Option<Vec<String>> {
     let statement = match lang {
         Language::TypeScript | Language::Tsx | Language::JavaScript => "import_statement",
         Language::Go => "import_spec",
         _ if lang.name() == "rust" => "use_declaration",
-        _ => return false,
+        _ => return None,
     };
+    if !may_import_twice(statement, merged) {
+        return Some(Vec::new());
+    }
     let count = |text: &str| {
         let mut names: HashMap<String, usize> = HashMap::new();
         let parsed = parse_with_tree(lang, text).ok()?;
@@ -160,11 +184,15 @@ pub(super) fn imported_twice(lang: Language, texts: [&str; 3], merged: &str) -> 
                         "import_statement" => named_children(node)
                             .into_iter()
                             .flat_map(|clause| bound(clause, text))
+                            .map(str::to_owned)
                             .collect(),
-                        _ => Vec::from_iter(text.get(node.byte_range())),
+                        _ => Vec::from_iter(
+                            text.get(node.byte_range())
+                                .map(|code| format!("{}{code}", condition(node, text))),
+                        ),
                     };
                     for name in bound {
-                        *names.entry(name.to_owned()).or_default() += 1;
+                        *names.entry(name).or_default() += 1;
                     }
                 } else if matches!(node.kind(), "import_declaration" | "import_spec_list") {
                     work.extend(named_children(node));
@@ -173,18 +201,104 @@ pub(super) fn imported_twice(lang: Language, texts: [&str; 3], merged: &str) -> 
         }
         Some(names)
     };
-    let Some(found) = count(merged).filter(|m| m.values().any(|n| *n > 1)) else {
-        return false;
-    };
+    let mut found = count(merged)?;
+    found.retain(|_, n| *n > 1);
+    if found.is_empty() {
+        return Some(Vec::new());
+    }
     let [Some(b), Some(o), Some(t)] = texts.map(count) else {
-        return false;
+        return None;
     };
-    found.iter().any(|(name, n)| {
-        *n > 1
-            && [&b, &o, &t]
+    found.retain(|name, n| {
+        [&b, &o, &t]
+            .iter()
+            .all(|m| m.get(name).copied().unwrap_or(0) < *n)
+    });
+    Some(found.into_keys().collect())
+}
+
+/// Whether the import statements of `text` have a sign of something that is
+/// there twice: if not, it is not parsed. In doubt yes: a wrong no is a wrong
+/// clean merge.
+fn may_import_twice(statement: &str, text: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+    let quote = ['"', '\'', '`'];
+    // The code behind each keyword `key`.
+    let behind = |key: &'static str| {
+        text.match_indices(key).filter_map(move |(at, _)| {
+            let rest = text.get(at + key.len()..)?;
+            (!text.get(..at)?.ends_with(word) && !rest.starts_with(word)).then_some(rest)
+        })
+    };
+    let mut seen = HashSet::new();
+    match statement {
+        // The path, on a line of its own or behind `import`.
+        "import_spec" => text.lines().any(|line| {
+            let line = line.trim_start();
+            let (head, spec) = match line.strip_prefix("import") {
+                Some(spec) => (true, spec.trim_start()),
+                None => (false, line),
+            };
+            let alias = spec
+                .trim_start_matches(|c| word(c) || c == '.')
+                .trim_start();
+            if !alias.starts_with(quote) {
+                // Two imports on one line, or a comment before the path.
+                return (head || spec.starts_with("/*")) && spec.contains(quote);
+            }
+            let mut parts = alias.split(quote);
+            let path = parts.nth(1).unwrap_or("");
+            parts.any(|p| p.contains(';')) || !seen.insert(path)
+        }),
+        // The first line of the statement, or all of it.
+        "use_declaration" => behind("use").any(|rest| {
+            let line = rest.split(['\n', ';']).next().unwrap_or("");
+            !seen.insert(line.trim_end())
+        }),
+        // The words up to `from "..."`.
+        _ => behind("import").any(|rest| {
+            if rest.trim_start().starts_with(['(', '.', '"', '\'']) {
+                return false;
+            }
+            let end = rest
+                .match_indices("from")
+                .find(|(at, from)| {
+                    rest.get(at + from.len()..)
+                        .is_some_and(|r| r.trim_start().starts_with(quote))
+                })
+                .map_or(rest.len(), |(at, _)| at);
+            let clause = rest.get(..end).unwrap_or(rest);
+            // A comment can hold a `from "..."` of its own, and a clause
+            // without one (`import a = ..`, the word in a comment) runs on
+            // into the next import.
+            if ["//", "/*", "=", "import"]
                 .iter()
-                .all(|m| m.get(name).copied().unwrap_or(0) < *n)
-    })
+                .any(|s| clause.contains(s))
+            {
+                return true;
+            }
+            // The name that is bound comes last: `type A`, `a as b`, `* as c`.
+            clause
+                .split(['{', '}', ','])
+                .filter_map(|item| item.split_whitespace().last())
+                .any(|name| !seen.insert(name))
+        }),
+    }
+}
+
+/// The `#[cfg(..)]` lines right above a Rust import: under two conditions, one
+/// import may be there twice.
+fn condition(node: Node, text: &str) -> String {
+    let mut out = String::new();
+    let mut above = node.prev_named_sibling();
+    while let Some(attribute) = above.filter(|a| a.kind() == "attribute_item") {
+        let code = text.get(attribute.byte_range()).unwrap_or("");
+        if code.contains("cfg") {
+            out.insert_str(0, code);
+        }
+        above = attribute.prev_named_sibling();
+    }
+    out
 }
 
 /// The line numbers of `text` that hold something, with the lines.
@@ -423,6 +537,80 @@ mod tests {
                 !imported_twice(lang, [base, side, merged], merged),
                 "{merged}"
             );
+        }
+    }
+
+    /// A text with a doubled import is always parsed, one without rarely.
+    #[test]
+    fn only_text_that_may_import_twice_is_parsed() {
+        let (ts, go, rust) = ("import_statement", "import_spec", "use_declaration");
+        for (statement, text, want) in [
+            (
+                ts,
+                "import { a } from 'a';\nimport { b } from 'b';\n",
+                false,
+            ),
+            (
+                ts,
+                "import type { A } from 'a';\nimport type B from 'b';\n",
+                false,
+            ),
+            (
+                ts,
+                "import { a as b } from 'a';\nimport { a } from 'a';\n",
+                false,
+            ),
+            (
+                ts,
+                "import { type } from 'a';\nimport type from 'b';\n",
+                true,
+            ),
+            (ts, "import a = require('a');\nimport a from 'b';\n", true),
+            (ts, "import 'a';\nimport 'a';\nawait import('a');\n", false),
+            (
+                ts,
+                "import { a } from 'a';\nimport { c, a } from 'b';\n",
+                true,
+            ),
+            (
+                ts,
+                "import {\n  c as a, // don't\n} from 'a'\nimport a from \"b\"\n",
+                true,
+            ),
+            (
+                ts,
+                "import { 'x y' as a } from 'a';import * as a from 'b'\n",
+                true,
+            ),
+            (
+                ts,
+                "// we import\nimport { a } from 'a';\nimport a from 'b';\n",
+                true,
+            ),
+            (
+                ts,
+                "import { a }/**/from/**/'a';\nimport a from 'b';\n",
+                true,
+            ),
+            (
+                ts,
+                "import { // from 'x'\n  a } from 'a';\nimport a from 'b';\n",
+                true,
+            ),
+            (go, "import (\n\t\"a\"\n\t/* x */ \"a\"\n)\n", true),
+            (go, "import (\n\t\"a\"; \"a\"\n)\n", true),
+            (go, "import (\n\t\"a\"\n\tb \"b\"\n)\n", false),
+            (go, "import \"a\"\nimport \"b\"\n", false),
+            (go, "import (\n\t\"a\"\n\t\"b\"\n\t\"a\" // x\n)\n", true),
+            (go, "import \"a\"\nimport (\n\tx \"a\"\n)\n", true),
+            (go, "import \"a\"; import \"a\"\n", true),
+            (go, "import (\"a\"; \"a\")\n", true),
+            (rust, "use a::b;\nuse a::c;\n", false),
+            (rust, "use a::b;\npub use a::b;\n", true),
+            (rust, "use a::b; use a::b;\n", true),
+            (rust, "use a::{\n    b,\n};\nuse a::{\n    b,\n};\n", true),
+        ] {
+            assert_eq!(may_import_twice(statement, text), want, "{text}");
         }
     }
 }
