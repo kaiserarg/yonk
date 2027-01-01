@@ -9,7 +9,8 @@
 //! Most such statements are folded into the code around them, so no unit says
 //! that they were deleted. Where git's line merge (`git merge-file`'s or `git
 //! merge`'s) is clean, its text has the moved copy: the delete is lost. For
-//! functions and classes, `delete_against_move` in the parent module tells.
+//! functions and classes, `delete_against_move` in the parent module tells, and
+//! for the members of a class or a block, [`member`].
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,6 +19,8 @@ use tree_sitter::{Node, Tree};
 use super::{code_line, Sources};
 use crate::parse::{parse_with_tree, Parsed};
 use crate::{EntityKind, Language};
+
+mod member;
 
 /// What a statement can be in: code without a name, a unit with a key of its
 /// own (`if debug:`, `exports.a = 1`) or a constant (`LIMIT = 1`).
@@ -29,8 +32,13 @@ const STATEMENTS: [EntityKind; 3] = [
 
 /// Whether `merged`, a clean text, has a statement that stood once in base and
 /// that one side deleted or edited while the other kept it once. A 3-way merge
-/// never does, unless it mistook the other side's move for an addition.
+/// never does, unless it mistook the other side's move for an addition. The same
+/// for a member of a class or a block ([`member::came_back`]).
 pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
+    statement_came_back(lang, src, parses, merged) || member::came_back(lang, src, parses, merged)
+}
+
+fn statement_came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
     let [base, ours, theirs] = parses;
     let now = [
         statements(&ours.tree, src.ours),
