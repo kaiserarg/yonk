@@ -73,7 +73,8 @@
 //! another place than git's was three wrong clean merges on December 30, 2026.
 //! Git's text is not taken where a check finds it broken: the tests above, a
 //! definition out of its scope, a definition, statement or import that both
-//! sides added and git has twice, a change on the
+//! sides added and git has twice, a side's edit in another definition than it
+//! was made to (`misplaced_edit`), a change on the
 //! wrong side of a look-alike comment, a name that lost its binding, or a text
 //! that doesn't parse. Then the entity merge's text stands if the same checks
 //! find nothing in it, else the whole file conflicts. One difference stays by
@@ -877,6 +878,10 @@ fn entity_merge(
         })
     };
     let unit_doubles = |changes: &[EntityChange]| units_hold(changes, doubled_key);
+    // Whether git put a side's edit in another definition than that side did.
+    let misplaced_edit = |changes: &[EntityChange], text: &str| {
+        misplaced_edit::misplaced_edit(lang, src, parses, changes, [&b, &o, &t], text)
+    };
     // Git can attach an addition or an edit to the preceding container, or
     // leave a conflict that replaces its header without replacing its body.
     let check_parents = |r: MergeReport, changes: &[EntityChange], mixed: bool| {
@@ -1230,6 +1235,7 @@ fn entity_merge(
             } else {
                 doubled_name(lang, [base, ours, theirs], &lm.text)
             })
+            && !misplaced_edit(&changes, &lm.text)
         {
             if let Some(tr) = trace.as_deref_mut() {
                 tr.record(lang, &changes, [&b, &o, &t], src, &[]);
@@ -1452,6 +1458,7 @@ fn entity_merge(
             || delete_against_move(&changes, &b, src, text)
             || doubles(text)
             || unit_doubles(&changes)
+            || misplaced_edit(&changes, text)
             || entity_caught(
                 lang,
                 &changes,
@@ -3526,6 +3533,9 @@ fn refuse_by_changes(
         return refused(src, opts, r, trace);
     }
     let [b, o, t] = parses.map(|p| p.entities.as_slice());
+    if misplaced_edit::misplaced_edit(lang, src, parses, &[], [b, o, t], text) {
+        return refused(src, opts, r, trace);
+    }
     // Most merges delete and rename nothing: skip matching when both sides kept every name.
     fn names(v: &[Entity]) -> HashSet<&str> {
         v.iter().map(|e| e.name.as_str()).collect()
@@ -7379,6 +7389,7 @@ mod local_cases_rust; // bead yonk-dmeoz
 mod local_literal; // bead yonk-a1pyn
 mod localized; // bead yonk-pbxqb
 mod lost_using_csharp;
+mod misplaced_edit;
 mod moved;
 mod moved_in_body; // bead yonk-cw5k9.45
 mod moved_scope;
