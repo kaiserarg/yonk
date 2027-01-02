@@ -131,6 +131,11 @@ The last `grep` must print four lines. Tag and publish (step 3) as soon as the
 bump is on public `main`: until the release exists, the Actions' install step
 fails.
 
+In `CHANGELOG.md`, put what "Unreleased" holds under a new heading
+`## [<version>] - <date>` and add its link at the bottom.
+`crates/yonk/tests/changelog_versions.rs` fails when the published version has
+no such section.
+
 Dry-run the crates.io packaging before
 merging; `yonk` depends on the published `yonk-core`, so only `yonk-core` can
 be fully verified before the first one is uploaded:
