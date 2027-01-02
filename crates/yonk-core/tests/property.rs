@@ -320,6 +320,9 @@ fn passed(base: &[Ent], side: &[Ent], name: &str) -> Vec<String> {
 /// - One side moved an entity past one the other side deleted. A swap reads
 ///   the same whichever of the two moved, and a delete against a move
 ///   conflicts (merge.rs, `flips`).
+/// - Only one entity had [`FILLER`] lines, both sides took one out of it, and
+///   a side wrote one in another entity: it may have moved the line there,
+///   which the other side deleted (merge.rs, `stranded`).
 ///
 /// Every other disjoint case, deletions, moves, and additions before the
 /// first entity included, must merge clean. That covers an entity deleted
@@ -350,7 +353,30 @@ fn ambiguous(m: &Model) -> Option<String> {
             return Some(format!("{x} moved past {y}, which the other side deleted"));
         }
     }
-    None
+    filler_may_have_moved(m)
+}
+
+/// The function that alone held [`FILLER`] lines in base, if both sides took
+/// one out of it (or deleted it) and one of them wrote one somewhere else.
+fn filler_may_have_moved(m: &Model) -> Option<String> {
+    let fillers = |body: &[u32]| body.iter().filter(|v| **v == FILLER).count();
+    let in_file = |ents: &[Ent]| ents.iter().map(|e| fillers(&e.body)).sum::<usize>();
+    let (at, had) = m
+        .base
+        .iter()
+        .map(|e| fillers(&e.body))
+        .enumerate()
+        .find(|(_, n)| *n > 0)?;
+    if in_file(&m.base) != had {
+        return None;
+    }
+    let (o, t) = &m.sides[at];
+    let held = [o, t].map(|s| s.as_deref().map_or(0, fillers));
+    let elsewhere = in_file(&m.ours) > held[0] || in_file(&m.theirs) > held[1];
+    (held.iter().all(|n| *n < had) && elsewhere).then(|| {
+        let name = &m.base[at].name;
+        format!("a line that only {name} had, deleted there by both sides, is elsewhere on one")
+    })
 }
 
 /// A false conflict the engine keeps out of caution: repeated calls
@@ -1330,6 +1356,25 @@ fn ambiguous_shapes_are_named_and_never_merge_wrong() {
             }
         }
     }
+    // Both sides take the only filler line out of f1. Theirs writes one in f0.
+    let mut filler = plain(3);
+    filler.base[1] = vec![true];
+    filler.ours[1] = Edit::Modify(vec![(0, 0)]);
+    filler.mirror[1] = true;
+    filler.theirs[0] = Edit::Modify(vec![(3, 0)]);
+    let why = ambiguous(&Model::build(&filler)).unwrap_or_default();
+    assert!(why.contains("only f1 had"), "{why}");
+    for lang in [Lang::Ts, Lang::Py, Lang::Go] {
+        for layout in layouts(lang) {
+            check(lang, layout, &filler).unwrap();
+        }
+    }
+    // Not when another function has such a line too, or nobody writes one.
+    let mut two = filler.clone();
+    two.base[2] = vec![true];
+    assert_eq!(ambiguous(&Model::build(&two)), None);
+    filler.theirs[0] = Edit::Keep;
+    assert_eq!(ambiguous(&Model::build(&filler)), None);
     // A move that passes nothing the other side deleted is in scope.
     let mut far = plain(3);
     far.ours_move = Some((0, 1));
@@ -1337,6 +1382,29 @@ fn ambiguous_shapes_are_named_and_never_merge_wrong() {
     let m = Model::build(&far);
     assert_eq!(passed(&m.base, &m.ours, "f0"), vec!["f1".to_owned()]);
     assert_eq!(ambiguous(&m), None);
+}
+
+/// A line that two functions have, which each side deletes one of, and both
+/// sides write it in a third one: every version holds it twice, the merge
+/// once. That is no lost line.
+#[test]
+fn a_repeated_line_deleted_twice_and_written_once_merges_clean() {
+    let mut spec = plain(4);
+    (spec.base[1], spec.base[2]) = (vec![true], vec![true]);
+    spec.ours[2] = Edit::Delete;
+    spec.theirs[1] = Edit::Delete;
+    spec.ours[3] = Edit::Modify(vec![(3, 0)]);
+    spec.mirror[3] = true;
+    assert_eq!(ambiguous(&Model::build(&spec)), None);
+    for lang in [Lang::Ts, Lang::Py, Lang::Go] {
+        for layout in layouts(lang) {
+            if layout == Layout::Repeated {
+                continue;
+            }
+            let seen = check(lang, layout, &spec).unwrap_or_else(|e| panic!("{e}"));
+            assert!(seen.clean, "{lang:?} {layout:?}");
+        }
+    }
 }
 
 /// Found by the property tests (bead yonk-h7fy): both sides delete `f2`

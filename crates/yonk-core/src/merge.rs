@@ -108,7 +108,7 @@
 
 use crate::line::{self, Labels};
 use crate::matching::{
-    match_entities_unless, match_entities_with, Change, EntityChange, MatchOptions, Sources,
+    match_entities_unless, match_entities_with, Change, EntityChange, MatchOptions, Side, Sources,
 };
 #[cfg(test)]
 use crate::parse::parse_entities;
@@ -1365,6 +1365,7 @@ fn entity_merge(
                     lang,
                     src,
                     loose,
+                    base: &b,
                     ours: &o,
                     theirs: &t,
                     changes: &changes,
@@ -3826,9 +3827,11 @@ fn delete_against_move(
     src: Sources,
     merged: &str,
 ) -> bool {
-    let moved =
-        |side: fn(&EntityChange) -> &Change| changes.iter().any(|c| *side(c) == Change::Moved);
-    let (ours_moved, theirs_moved) = (moved(|c| &c.ours.change), moved(|c| &c.theirs.change));
+    let passed = |c: &EntityChange, side: fn(&EntityChange) -> &Side| {
+        side(c).change == Change::Moved && moved_copies::moved(changes, base, src.base, c, side)
+    };
+    let moved = |side| changes.iter().any(|c| passed(c, side));
+    let (ours_moved, theirs_moved) = (moved(|c| &c.ours), moved(|c| &c.theirs));
     changes.iter().any(|c| {
         if matches!(
             c.kind,
@@ -3836,17 +3839,18 @@ fn delete_against_move(
         ) {
             return false;
         }
-        let (other, reordered, deleter) = match (&c.ours.change, &c.theirs.change) {
-            (Change::Deleted, other) => (other, theirs_moved, src.ours),
-            (other, Change::Deleted) => (other, ours_moved, src.theirs),
-            _ => return false,
-        };
+        let (keeper, reordered, deleter): (fn(&EntityChange) -> &Side, _, _) =
+            match (&c.ours.change, &c.theirs.change) {
+                (Change::Deleted, _) => (|c| &c.theirs, theirs_moved, src.ours),
+                (_, Change::Deleted) => (|c| &c.ours, ours_moved, src.theirs),
+                _ => return false,
+            };
         let kept = || {
             let text = c.base.and_then(|i| src.base.get(base.get(i)?.span.clone()));
             text.map(str::trim)
                 .is_some_and(|t| merged.matches(t).count() > deleter.matches(t).count())
         };
-        *other == Change::Moved || (*other == Change::Unchanged && reordered && kept())
+        passed(c, keeper) || (keeper(c).change == Change::Unchanged && reordered && kept())
     })
 }
 
@@ -7740,6 +7744,7 @@ mod localized; // bead yonk-pbxqb
 mod lost_using_csharp;
 mod misplaced_edit;
 mod moved;
+mod moved_copies;
 mod moved_in_body; // bead yonk-cw5k9.45
 mod moved_scope;
 mod name_list_items; // bead yonk-cw5k9.41
@@ -13376,7 +13381,7 @@ function defineGetter(obj, name, getter) {
                 const ADD: (u8, u8) = (8, 0);
                 const APPEND: (u8, u8) = (9, 0);
                 let (empty, full) = ((1, false), (3, false));
-                let cases: [Case; 3] = [
+                let cases: [Case; 4] = [
                     (
                         Lang::Ts,
                         false,
@@ -13397,6 +13402,15 @@ function defineGetter(obj, name, getter) {
                         vec![full, empty],
                         vec![APPEND, ADD],
                         vec![ADD, DELETE],
+                    ),
+                    // Two empty `impl K1`: ours renames the first, and theirs
+                    // deletes the functions before and between them.
+                    (
+                        Lang::Rust,
+                        false,
+                        vec![(0, false), empty, (0, false), (1, true)],
+                        vec![KEEP, (6, 0), KEEP, KEEP],
+                        vec![DELETE, ADD, DELETE, (7, 0)],
                     ),
                 ];
                 for (lang, blank, kinds, a, b) in cases {

@@ -336,6 +336,9 @@ fn passed(base: &[Ent], side: &[Ent], name: &str) -> Vec<String> {
 ///   the deleted entity renamed and edited, which the other side's delete
 ///   must conflict with (merge.rs, `relocated` and `resembles`); the
 ///   generator's short bodies make any addition look like that.
+/// - Only one entity had [`FILLER`] lines, both sides took one out of it, and
+///   a side wrote one in another entity: it may have moved the line there,
+///   which the other side deleted (merge.rs, `stranded`).
 ///
 /// Every other disjoint case, deletions, moves, and additions before the
 /// first entity included, must merge clean.
@@ -378,8 +381,31 @@ fn ambiguous(m: &Model) -> Option<String> {
             "{} deleted on both sides next to an addition",
             e.name
         )),
-        _ => None,
+        _ => filler_may_have_moved(m),
     }
+}
+
+/// The function that alone held [`FILLER`] lines in base, if both sides took
+/// one out of it (or deleted it) and one of them wrote one somewhere else.
+fn filler_may_have_moved(m: &Model) -> Option<String> {
+    let fillers = |body: &[u32]| body.iter().filter(|v| **v == FILLER).count();
+    let in_file = |ents: &[Ent]| ents.iter().map(|e| fillers(&e.body)).sum::<usize>();
+    let (at, had) = m
+        .base
+        .iter()
+        .map(|e| fillers(&e.body))
+        .enumerate()
+        .find(|(_, n)| *n > 0)?;
+    if in_file(&m.base) != had {
+        return None;
+    }
+    let (o, t) = &m.sides[at];
+    let held = [o, t].map(|s| s.as_deref().map_or(0, fillers));
+    let elsewhere = in_file(&m.ours) > held[0] || in_file(&m.theirs) > held[1];
+    (held.iter().all(|n| *n < had) && elsewhere).then(|| {
+        let name = &m.base[at].name;
+        format!("a line that only {name} had, deleted there by both sides, is elsewhere on one")
+    })
 }
 
 /// False conflicts the engine still has by design of its units, named so
@@ -1019,6 +1045,33 @@ fn hand_written_shapes_hold() {
             for spec in [&del_mod, &both] {
                 let seen = check(lang, layout, spec).unwrap_or_else(|e| panic!("{e}"));
                 assert!(seen.must_conflict && !seen.clean, "{lang:?} {layout:?}");
+            }
+        }
+    }
+}
+
+/// Lines that the file repeats. Each side deletes another copy and both write
+/// the same new one: the file then holds the line as often in every version,
+/// and the merge less often. And ours replaces a copy beside which theirs
+/// inserts one more, while ours writes the line elsewhere too: no code moved.
+#[test]
+fn edits_to_repeated_lines_merge_clean() {
+    let mut replaced = plain(4);
+    (replaced.base[1], replaced.base[3]) = (vec![true], vec![true]);
+    replaced.ours[3] = Edit::Delete;
+    replaced.theirs[1] = Edit::Delete;
+    replaced.ours[0] = Edit::Modify(vec![(3, 0)]);
+    replaced.mirror[0] = true;
+    let mut inserted = plain(3);
+    inserted.base[1] = vec![false, true, true];
+    inserted.ours[1] = Edit::Modify(vec![(0, 1)]);
+    inserted.ours[2] = Edit::Modify(vec![(3, 0)]);
+    inserted.theirs[1] = Edit::Modify(vec![(3, 1)]);
+    for lang in [Lang::Rust, Lang::Java] {
+        for layout in layouts(lang) {
+            for spec in [&replaced, &inserted] {
+                let seen = check(lang, layout, spec).unwrap_or_else(|e| panic!("{e}"));
+                assert!(seen.clean, "{lang:?} {layout:?}");
             }
         }
     }

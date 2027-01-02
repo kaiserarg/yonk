@@ -216,7 +216,7 @@ pub(super) fn copy_left_alone(
         return false;
     }
     let mut touched = touched_lines(core, mover_core, other_core, alg);
-    touched.retain(|l| kept.contains_key(l));
+    touched.retain(|l, _| kept.contains_key(l));
     if touched.is_empty() {
         return false;
     }
@@ -238,13 +238,20 @@ pub(super) fn copy_left_alone(
                 both.any(|(a, b)| a == l || b == l)
             });
         }
+        // Code inserted beside a line leaves it as it is. A unit that gained
+        // that one line and nothing else doesn't show where the code went.
+        if let (1, Some(l)) = (gains.len(), gains.keys().next()) {
+            if touched.get(l) == Some(&false) {
+                continue;
+            }
+        }
         if moved || (renamed && was.is_empty() && gains.len() >= 2) {
             for (l, n) in gains {
                 *gained.entry(l).or_insert(0) += n;
             }
         }
     }
-    touched.iter().any(|l| {
+    touched.keys().any(|l| {
         let new = gained.get(l).copied().unwrap_or(0);
         new > 0 && held(l) + new > had.get(l).copied().unwrap_or(0)
     })
@@ -256,7 +263,8 @@ fn is_comment(l: &str) -> bool {
 }
 
 /// The code lines of `core` that the edit to `other_core` replaces or deletes,
-/// and those on either side of code it inserts. Lines that only stand between
+/// and those on either side of code it inserts, each with whether the edit
+/// replaces or deletes it. Lines that only stand between
 /// two edits are not touched, nor are those of an edit that `mover_core` has
 /// too, at the same place: the mover made it itself, whatever it copied. The raw
 /// lines are compared: in Python a new indentation is an edit.
@@ -265,13 +273,13 @@ fn touched_lines<'a>(
     mover_core: &str,
     other_core: &str,
     alg: line::DiffAlgorithm,
-) -> HashSet<&'a str> {
+) -> HashMap<&'a str, bool> {
     let old: Vec<&str> = core.split_inclusive('\n').collect();
     let new: Vec<&str> = other_core.split_inclusive('\n').collect();
     let blank = |lines: &[&str]| lines.iter().all(|l| l.trim().is_empty());
     let mover: Vec<&str> = mover_core.split_inclusive('\n').collect();
     let movers = line::diff_ranges(core, mover_core, alg);
-    let mut touched = HashSet::new();
+    let mut touched = HashMap::new();
     for (was, now) in line::diff_ranges(core, other_core, alg) {
         let (Some(cut), Some(put)) = (old.get(was.clone()), new.get(now)) else {
             continue;
@@ -284,11 +292,14 @@ fn touched_lines<'a>(
         }
         let mut code = cut.iter().filter_map(|l| super::code_line(l)).peekable();
         if code.peek().is_some() {
-            touched.extend(code);
+            touched.extend(code.map(|l| (l, true)));
         } else if !blank(cut) || !blank(put) {
             let (above, below) = (&old[..was.start], &old[was.end..]);
-            touched.extend(above.iter().rev().find_map(|l| super::code_line(l)));
-            touched.extend(below.iter().find_map(|l| super::code_line(l)));
+            let above = above.iter().rev().find_map(|l| super::code_line(l));
+            let below = below.iter().find_map(|l| super::code_line(l));
+            for l in above.into_iter().chain(below) {
+                touched.entry(l).or_insert(false);
+            }
         }
     }
     touched
@@ -4411,6 +4422,26 @@ func Lint(x int) {
                 ["a b c", "a b h", "a new c"],
                 &[["b", "b g"], ["-", "c"]],
                 false,
+            ),
+            // Beside a line that the mover has one copy less of: the other units
+            // have just that line, or one has more of the code.
+            (
+                "inserted beside a repeated line",
+                ["a b b", "a b", "a b b b"],
+                &[["g", "g b"], ["h", "h b"]],
+                false,
+            ),
+            (
+                "inserted beside moved code",
+                ["a b b c", "a b", "a b new b c"],
+                &[["g", "g b b c"]],
+                true,
+            ),
+            (
+                "replaced a repeated line",
+                ["a b b", "a b", "a new b"],
+                &[["g", "g b"], ["h", "h b"]],
+                true,
             ),
             (
                 "no moved line",

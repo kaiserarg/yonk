@@ -77,7 +77,9 @@ pub(crate) struct Inputs<'a> {
     pub src: Sources<'a>,
     /// [`loose_lines`] of base, ours and theirs.
     pub loose: [&'a HashMap<LooseLine<'a>, i64>; 3],
-    /// Ours' and theirs' entities (or units: they carry the same names).
+    /// Base's, ours' and theirs' entities (or units: they carry the same
+    /// names).
+    pub base: &'a [Entity],
     pub ours: &'a [Entity],
     pub theirs: &'a [Entity],
     /// The match the merge was built from.
@@ -123,7 +125,7 @@ pub(crate) fn validate(
     if !loose_lines_conserved(base, ours, theirs, &loose)
         || !loose_edits_kept([base, ours, theirs, &loose])
         || !loose_lines_placed(inputs.src, base, merged)
-        || !untouched_lines_kept(inputs.src, merged)
+        || !(untouched_lines_kept(inputs.src, merged) || copies_replaced(inputs, merged))
         || !blocks_kept(nested, result)
         || !top_level_kept(top_level, result)
         || members.is_some_and(|m| !members_kept(m, result))
@@ -293,6 +295,70 @@ pub(crate) fn untouched_lines_kept(src: Sources, merged: &str) -> bool {
         }
     }
     counts.values().all(|[b, _, _, n]| n >= b)
+}
+
+/// Whether a line that [`untouched_lines_kept`] misses had copies that the
+/// sides did touch: all versions hold it as often, but ours deleted one copy,
+/// theirs another, and both wrote the same new one, say. Then `merged` has to
+/// hold it as often as the units do in a 3-way merge of their counts. A line
+/// that no unit changed, or that only moved, still counts with every copy.
+fn copies_replaced(inputs: &Inputs, merged: &str) -> bool {
+    let Sources { base, ours, theirs } = inputs.src;
+    let versions = [
+        (base, inputs.base),
+        (ours, inputs.ours),
+        (theirs, inputs.theirs),
+    ];
+    // How often each unit holds a line, by where the line starts.
+    let held = versions.map(|(text, units)| {
+        let mut counts: HashMap<(&str, Option<usize>), i64> = HashMap::new();
+        let mut start = 0;
+        for whole in text.split_inclusive('\n') {
+            let after = units.partition_point(|u| u.span.start <= start);
+            let unit = after
+                .checked_sub(1)
+                .filter(|&i| units.get(i).is_some_and(|u| start < u.span.end));
+            start += whole.len();
+            let line = whole.strip_suffix('\n').unwrap_or(whole);
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if !line.trim().is_empty() {
+                *counts.entry((line, unit)).or_insert(0) += 1;
+            }
+        }
+        counts
+    });
+    let mut totals: HashMap<&str, [i64; 4]> = HashMap::new();
+    for (i, counts) in held.iter().enumerate() {
+        for ((line, _), n) in counts {
+            totals.entry(line).or_default()[i] += n;
+        }
+    }
+    for line in merged.lines() {
+        if let Some(total) = totals.get_mut(line) {
+            total[3] += 1;
+        }
+    }
+    totals.into_iter().all(|(line, [all, o, t, got])| {
+        if got >= all || o != all || t != all {
+            return true;
+        }
+        let want = |units: [Option<usize>; 3]| {
+            let [b, o, t] = [0, 1, 2].map(|v| held[v].get(&(line, units[v])).copied().unwrap_or(0));
+            // Where the sides agree, their count: whether they deleted one copy
+            // or two can't be told, and a lost line is worse than a conflict.
+            if o == t {
+                o
+            } else {
+                (o + t - b).max(0)
+            }
+        };
+        let in_units = inputs.changes.iter().map(|c| {
+            let units = [c.base, c.ours.index, c.theirs.index];
+            // A version without the unit has none of its lines.
+            want(units.map(|i| i.or(Some(usize::MAX))))
+        });
+        got >= in_units.chain([want([None; 3])]).sum::<i64>().min(all)
+    })
 }
 
 /// Whether a clean result keeps the code between entities (top-level
@@ -557,6 +623,7 @@ mod tests {
             lang,
             src,
             loose: [&loose.0, &loose.1, &loose.2],
+            base: &b,
             ours: &o,
             theirs: &t,
             changes: &changes,
@@ -1007,6 +1074,72 @@ mod tests {
                 want,
                 "{merged:?}"
             );
+        }
+    }
+
+    /// A statement that every version holds as often, though each side deleted
+    /// another copy of it, and both wrote the same new one.
+    #[test]
+    fn a_repeated_line_counts_by_what_became_of_its_copies() {
+        let f = |name: &str, own: &str, repeated: bool| {
+            let line = if repeated { "  x += 1;\n" } else { "" };
+            format!("function {name}() {{\n{line}  {own};\n}}\n")
+        };
+        let [f0, f1, f2, f3] = [
+            f("f0", "a()", false),
+            f("f1", "b()", true),
+            f("f2", "c()", false),
+            f("f3", "d()", true),
+        ];
+        let [f0x, f2x] = [f("f0", "a()", true), f("f2", "c()", true)];
+        let base = [&f0[..], &f1, &f2, &f3].concat();
+        let reject = Err(Rejection::MisplacedCode);
+        // (ours, theirs, merged, want)
+        let cases = [
+            (
+                vec![&f0x, &f1, &f2],
+                vec![&f0x, &f2, &f3],
+                vec![&f0x, &f2],
+                Ok(()),
+            ),
+            // The new copy is lost.
+            (
+                vec![&f0x, &f1, &f2],
+                vec![&f0x, &f2, &f3],
+                vec![&f0, &f2],
+                reject,
+            ),
+            // Each side wrote one in another function: both belong there.
+            (
+                vec![&f0x, &f1, &f2],
+                vec![&f0, &f2x, &f3],
+                vec![&f0x, &f2x],
+                Ok(()),
+            ),
+            (
+                vec![&f0x, &f1, &f2],
+                vec![&f0, &f2x, &f3],
+                vec![&f0x, &f2],
+                reject,
+            ),
+            // A function that only moved keeps its copy.
+            (
+                vec![&f1, &f0, &f2, &f3],
+                vec![&f0, &f1, &f2, &f3],
+                vec![&f0, &f2, &f3],
+                reject,
+            ),
+        ];
+        for (ours, theirs, merged, want) in cases {
+            let text = |v: Vec<&String>| v.into_iter().map(String::as_str).collect::<String>();
+            let (ours, theirs, merged) = (text(ours), text(theirs), text(merged));
+            for [o, t] in [[&ours, &theirs], [&theirs, &ours]] {
+                assert_eq!(
+                    check(Language::TypeScript, &base, o, t, &merged),
+                    want,
+                    "{merged}"
+                );
+            }
         }
     }
 
@@ -1506,6 +1639,7 @@ mod properties {
             lang,
             src,
             loose: loose.each_ref(),
+            base: b,
             ours: o,
             theirs: t,
             changes: &changes,
