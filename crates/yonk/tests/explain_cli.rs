@@ -289,3 +289,44 @@ fn a_merge_commit_that_a_rebase_makes_again_gets_its_note() {
     let shown = String::from_utf8_lossy(&out.stdout);
     assert!(shown.contains("kept theirs     function div"), "{shown}");
 }
+
+/// Git leaves the id of an annotated tag in `MERGE_HEAD`, and the commit it
+/// names becomes the parent. The merge gets its note all the same, and one
+/// still in progress keeps its records for the commit that concludes it.
+#[test]
+fn a_merge_of_an_annotated_tag_gets_its_note() {
+    for (name, nested, stopped) in [
+        ("tag", false, false),
+        ("tag-of-tag", true, false),
+        ("tag-no-commit", false, true),
+    ] {
+        let dir = repo(
+            name,
+            true,
+            &format!("{BASE}{OURS_ADD}"),
+            &format!("{BASE}{THEIRS_ADD}"),
+        );
+        let d = dir.0.as_path();
+        ok(d, &["tag", "-a", "-m", "v1", "v1", "feature"]);
+        if nested {
+            ok(d, &["tag", "-a", "-m", "v2", "v2", "v1"]);
+        }
+        let tag = if nested { "v2" } else { "v1" };
+        if stopped {
+            ok(d, &["merge", "--no-commit", "--no-ff", tag]);
+            // The hook may run while the merge is in progress.
+            let out = yonk(d, &["explain", "--record"]);
+            assert!(out.status.success(), "{name}: {}", text(&out));
+            ok(d, &["commit", "-q", "--no-edit"]);
+        } else {
+            ok(d, &["merge", "--no-edit", tag]);
+        }
+        let out = yonk(d, &["explain", "HEAD"]);
+        assert!(out.status.success(), "{name}: {}", text(&out));
+        let shown = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            shown.contains("kept theirs     function div"),
+            "{name}: {shown}"
+        );
+    }
+}

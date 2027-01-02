@@ -113,9 +113,9 @@ fn record() -> Result<ExitCode> {
     let ids = git(&["rev-list", "--parents", "-n", "1", "HEAD"])?;
     let ids: Vec<&str> = ids.split_whitespace().collect();
     // git still has MERGE_HEAD when post-merge runs after a merge commit; it
-    // then names HEAD's second parent. Any other MERGE_HEAD is a merge in
-    // progress.
-    if let Ok(merge_head) = git(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]) {
+    // then names HEAD's second parent, or an annotated tag of it. Any other
+    // MERGE_HEAD is a merge in progress.
+    if let Ok(merge_head) = git(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD^{commit}"]) {
         if ids.get(2) != Some(&merge_head.trim()) {
             return Ok(ExitCode::SUCCESS);
         }

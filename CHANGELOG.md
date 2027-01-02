@@ -176,6 +176,7 @@ that both sides changed.
 
 - The merge driver no longer takes minutes on a file in a wide merge.
 - `yonk edit rename` renames getters, setters and Rust fields.
+- `yonk explain` has the note of a merge of an annotated tag.
 
 ## [0.0.1-beta.1] - 2026-12-29
 
