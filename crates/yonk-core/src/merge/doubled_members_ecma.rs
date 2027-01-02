@@ -65,7 +65,7 @@ const WRAPS: [(&str, &str); 4] = [
 /// How the name of a member is written: names of different sorts differ even
 /// if they read the same.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Sort {
+pub(super) enum Sort {
     /// `n`, `'n'` and `['n']`.
     Plain,
     /// `#n`.
@@ -95,8 +95,8 @@ type Constants<'a> = HashMap<&'a str, (Sort, Cow<'a, str>)>;
 type Repeats = HashMap<Key<'static>, usize>;
 
 /// What a member defines for its name.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Role {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Role {
     /// A field, a property or an enum member.
     Value,
     Getter,
@@ -306,6 +306,20 @@ fn member<'a>(
         .or_else(|| computed_name(name, src))
         .map(|(sort, name)| key(Reading::Value, sort, name));
     Some((source, value, role))
+}
+
+/// What a name is of: whether the member is static, the sort of the name, and
+/// whether it is a getter or a setter. Two members of one name differ by it.
+pub(super) type NameOf = (bool, Sort, Option<Role>);
+
+/// The name that `node` defines, one for all its spellings, if it is a member
+/// of a type: `k` for `'k'` and `['\x6b']`, `[KEY]` for `[ KEY ]`. `Some(None)`
+/// for a name that may have another spelling that isn't known to be the same,
+/// such as `010`, and `None` for a node that is no such member.
+pub(super) fn one_name<'a>(node: Node, src: &'a str) -> Option<Option<(NameOf, Cow<'a, str>)>> {
+    let (_, value, role) = member(node, src, &Constants::new())?;
+    let accessor = matches!(role, Role::Getter | Role::Setter).then_some(role);
+    Some(value.map(|(_, is_static, sort, name)| ((is_static, sort, accessor), name)))
 }
 
 /// The name `[KEY]` stands for, if `KEY` is one of `constants`.

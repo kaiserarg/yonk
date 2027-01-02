@@ -193,8 +193,9 @@ const BLOCKS: [Block; 33] = [
     ],
 ];
 
-/// `block` with `members`, `gap` blank lines apart. `N` is a new member, and a
-/// `|` begins a second block like it, with another name.
+/// `block` with `members`, `gap` blank lines apart. `N` is a new member, `E`
+/// and `F` are `D` and `K`, edited, and a `|` begins a second block like it,
+/// with another name.
 fn file(block: Block, members: &str, gap: usize) -> String {
     let [_, open, close, d, s, k] = block;
     let blocks = members.split('|').enumerate().map(|(i, members)| {
@@ -202,8 +203,10 @@ fn file(block: Block, members: &str, gap: usize) -> String {
             .split_whitespace()
             .map(|id| match id {
                 "D" => format!("    {d}\n"),
+                "E" => format!("    {}\n", edited(d)),
                 "S" => format!("    {s}\n"),
                 "K" => format!("    {k}\n"),
+                "F" => format!("    {}\n", k.replace('3', "5")),
                 "N" => format!("    {}\n", k.replace('3', "4").replace(['k', 'K'], "N")),
                 _ => unreachable!("{id}"),
             })
@@ -217,6 +220,28 @@ fn file(block: Block, members: &str, gap: usize) -> String {
         format!("{open}\n{}{close}", lines.join(&"\n".repeat(gap)))
     });
     blocks.collect::<Vec<_>>().join("\n")
+}
+
+/// `member` with the same name and other content.
+fn edited(member: &str) -> String {
+    let edits = [
+        ("1", "12"),
+        ("class E", "class E extends F"),
+        ("{}", "{ stop(); }"),
+        ("pass", "stop()"),
+        ("stop()", "stop(2)"),
+        ("struct E", "struct E(u8)"),
+        ("void m()", "void m(int x)"),
+        ("X,", "X = 7,"),
+        ("u8", "u16"),
+        ("int", "string"),
+        ("a()", "a(x int)"),
+    ];
+    let (from, to) = edits
+        .into_iter()
+        .find(|(from, _)| member.contains(from))
+        .expect("an edit");
+    member.replace(from, to)
 }
 
 fn renamed(open: &str) -> String {
@@ -273,13 +298,40 @@ fn a_moved_member_the_other_side_deleted_stays_deleted_or_conflicts() {
 }
 
 #[test]
+fn a_member_one_side_deletes_and_the_other_moves_and_edits_conflicts() {
+    for versions in [
+        ["D S K", "S K", "S E K"],
+        ["D S K", "S K", "S K E"],
+        ["S D K", "S K", "E S K"],
+        ["D K", "K", "K E"],
+        ["D K S", "K S", "K E S"],
+    ] {
+        each(versions, |block, _, [base, ours, theirs], got| {
+            // A call has no name that tells it from another one.
+            if block[3].starts_with("stop()") {
+                return;
+            }
+            assert!(
+                matches!(got, MergeOutcome::Conflict { .. }),
+                "{base}\n--- ours\n{ours}\n--- theirs\n{theirs}\n--- merged\n{}",
+                got.text()
+            );
+        });
+    }
+}
+
+#[test]
 fn a_member_deleted_or_moved_by_one_side_merges_clean() {
     for (versions, want) in [
         (["D S K", "S K", "D S K N"], "S K N"),
         // The same delete or move on both sides, or only a move.
         (["D S K", "S K", "S K"], "S K"),
+        (["D S K", "S E K", "S E K"], "S E K"),
         (["D S K", "S D K", "S D K"], "S D K"),
         (["D S K", "S D K", "D S K"], "S D K"),
+        // The other side edits another member.
+        (["D S K", "S K", "D S F"], "S F"),
+        (["D S K | N", "S K | N D", "D S F | N"], "S F | N D"),
         // Into another block, which is no delete in the whole file.
         (["D S K | N", "S K | N D", "D S K | N"], "S K | N D"),
     ] {
@@ -336,5 +388,172 @@ fn an_else_if_chain_of_any_length_is_no_crash() {
     let got = merge("a.js", [&base, &ours, &theirs]);
     if let MergeOutcome::Clean(text) = got {
         assert_eq!(text, ours.replace("last()", "end()"));
+    }
+}
+
+/// A file, what begins a block in it, a member with the value 1, and the same
+/// member as one side respells its name.
+const RESPELLED: [(&str, &str, &str, &str); 26] = [
+    ("a.ts", "interface A {", "[KEY]: 1;", "[ KEY ]: 1;"),
+    ("a.ts", "interface A {", "[KEY]: 1;", "[KEY /* c */]: 1;"),
+    ("a.ts", "interface A {", "a: 1;", "'a': 1;"),
+    ("a.ts", "interface A {", "'a': 1;", "\"a\": 1;"),
+    ("a.ts", "interface A {", "a: 1;", "['a']: 1;"),
+    ("a.ts", "interface A {", "a: 1;", "\\u0061: 1;"),
+    ("a.ts", "interface A {", "16: 1;", "0x10: 1;"),
+    ("a.ts", "interface A {", "[B.c]: 1;", "[B['c']]: 1;"),
+    ("a.ts", "interface A {", "[KEY]: { a: 1 };", "[ KEY ]: { a: 1 };"),
+    ("a.ts", "interface A {", "b: { a: 1 };", "'b': { a: 1 };"),
+    ("a.ts", "interface A {", "b: { 'a': 1 };", "b: { a: 1 };"),
+    ("a.ts", "enum A {", "'a' = 1,", "a = 1,"),
+    ("a.ts", "class A {", "[KEY] = 1;", "[ KEY ] = 1;"),
+    ("a.ts", "class A {", "static a = 1;", "static 'a' = 1;"),
+    ("a.js", "class A {", "[KEY] = 1;", "[ KEY ] = 1;"),
+    ("a.js", "class A {", "a() { return 1; }", "'a'() { return 1; }"),
+    ("a.js", "class A {", "get a() { return 1; }", "get ['a']() { return 1; }"),
+    ("a.js", "class A {", "#a = 1;", "#\\u0061 = 1;"),
+    ("a.js", "if (x) {", "b['a'] = 1;", "b.a = 1;"),
+    ("a.js", "if (x) {", "b['a-b'] = 1;", "b[ \"a-b\" ] = 1;"),
+    ("a.py", "if x:", "b['a'] = 1", "b[\"a\"] = 1"),
+    ("a.py", "if x:", "b.a = 1", "b . a = 1"),
+    ("a.py", "if x:", "b[16] = 1", "b[0x10] = 1"),
+    ("a.py", "if x:", "b['a'] = 1", "b['\\x61'] = 1"),
+    ("a.rs", "struct A {", "a: [u8; 1],", "r#a: [u8; 1],"),
+    ("a.cs", "class A {", "int a = 1;", "int @a = 1;"),
+];
+
+/// The respellings that are more than spacing, on the line of the value: an
+/// edit of that line by the other side may conflict with them.
+const ONE_LINE: &[&str] = &[
+    "'a': 1;",
+    "\"a\": 1;",
+    "['a']: 1;",
+    "\\u0061: 1;",
+    "0x10: 1;",
+    "[B['c']]: 1;",
+    "b: { a: 1 };",
+    "a = 1,",
+    "static 'a' = 1;",
+    "#\\u0061 = 1;",
+    "b.a = 1;",
+    "b[ \"a-b\" ] = 1;",
+    "b . a = 1",
+    "r#a: [u8; 1],",
+    "int @a = 1;",
+];
+
+/// A block that `open` begins, with `member` and others around it.
+fn around(path: &str, open: &str, members: [&str; 2]) -> String {
+    let others = match path {
+        "a.py" => ["y = 0", "go()", "z = 0"],
+        "a.rs" => ["y: u8,", "// note", "z: u8,"],
+        "a.cs" => ["int y;", "static A() { go(); }", "int z;"],
+        _ if open.starts_with("class") => ["y = 0;", "static { go(); }", "z = 0;"],
+        _ if open.starts_with("if") => ["y = 0;", "go();", "z = 0;"],
+        _ if open.starts_with("enum") => ["y = 0,", "// note", "z = 0,"],
+        _ => ["y: 0;", "// note", "z: 0;"],
+    };
+    let close = if path == "a.py" { "" } else { "}\n" };
+    let [y, s, z] = others;
+    let lines = [y, members[0], s, members[1], z];
+    let lines = lines.iter().filter(|l| !l.is_empty());
+    let lines: String = lines.map(|l| format!("    {l}\n")).collect();
+    format!("{open}\n{lines}{close}")
+}
+
+#[test]
+fn a_member_one_side_only_respells_is_not_deleted() {
+    for (path, open, member, respelled) in RESPELLED {
+        let file = |first: &str, last: &str| around(path, open, [first, last]);
+        let base = file(member, "");
+        let ours = file(respelled, "");
+        let two = |member: &str| {
+            let (before, after) = member.rsplit_once('1').expect("a value");
+            format!("{before}2{after}")
+        };
+        // The other side edits another member, or this one in place: there the
+        // line merge takes both edits, drops one of the spacing, or conflicts.
+        let theirs = base.replace("z", "w");
+        let want = MergeOutcome::Clean(ours.replace("z", "w"));
+        for sides in [[&*base, &ours, &theirs], [&*base, &theirs, &ours]] {
+            assert_eq!(merge(path, sides), want, "{path} {respelled}");
+        }
+        let edited = file(&two(member), "");
+        let both = [&edited, &file(&two(respelled), "")].map(|f| MergeOutcome::Clean(f.clone()));
+        let one_line = ONE_LINE.contains(&respelled);
+        for sides in [[&*base, &ours, &edited], [&*base, &edited, &ours]] {
+            let got = merge(path, sides);
+            assert!(
+                both.contains(&got) || one_line && matches!(got, MergeOutcome::Conflict { .. }),
+                "{path} {respelled} {got:?}"
+            );
+        }
+        // Deleted by the other side, and moved, edited and respelled here. What
+        // these two stand for isn't read, so the rule leaves them out.
+        if respelled.contains("0x10] =") || respelled.contains("\\x61") {
+            continue;
+        }
+        let moved = file("", &two(respelled));
+        let deleted = file("", "");
+        for sides in [[&*base, &deleted, &moved], [&*base, &moved, &deleted]] {
+            let got = merge(path, sides);
+            assert!(
+                matches!(got, MergeOutcome::Conflict { .. }),
+                "{path} {respelled} {got:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn two_members_that_only_look_alike_are_two() {
+    for (path, one, other) in [
+        ("a.ts", "static a = 1;", "a = 1;"),
+        ("a.js", "static a = 1;", "a = 1;"),
+        ("a.js", "#a = 1;", "a = 1;"),
+        ("a.js", "#a = 1;", "'#a' = 1;"),
+        ("a.js", "get a() { return 1; }", "set a(x) { go(1); }"),
+    ] {
+        for (gone, kept) in [(one, other), (other, one)] {
+            let file = |first: &str, last: &str| {
+                let first = format!("{kept}\n    b = 0;\n    {first}");
+                around(path, "class A {", [first.trim_end(), last])
+            };
+            let base = file(gone, "");
+            let deleted = file("", "");
+            let moved = file("", &gone.replace('1', "2"));
+            for sides in [[&*base, &deleted, &moved], [&*base, &moved, &deleted]] {
+                let got = merge(path, sides);
+                assert!(
+                    matches!(got, MergeOutcome::Conflict { .. }),
+                    "{path} {gone} {got:?}"
+                );
+            }
+            // An edit of the one that stays isn't of the deleted one.
+            let theirs = base.replacen(kept, &kept.replace('1', "2"), 1);
+            let want = deleted.replacen(kept, &kept.replace('1', "2"), 1);
+            for sides in [[&*base, &deleted, &theirs], [&*base, &theirs, &deleted]] {
+                let want = MergeOutcome::Clean(want.clone());
+                assert_eq!(merge(path, sides), want, "{path} {gone}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_block_on_one_line_that_one_side_only_respaces_keeps_the_edit() {
+    for (path, base, respaced) in [
+        ("a.js", "if (x) { a = 1; }\n", "if ( x ) { a = 1; }\n"),
+        (
+            "a.ts",
+            "interface A { [K]: { a: 1 } }\n",
+            "interface A { [ K ]: { a: 1 } }\n",
+        ),
+    ] {
+        let edited = base.replace('1', "2");
+        for sides in [[base, respaced, &edited], [base, &edited, respaced]] {
+            let want = MergeOutcome::Clean(edited.clone());
+            assert_eq!(merge(path, sides), want, "{path}");
+        }
     }
 }
