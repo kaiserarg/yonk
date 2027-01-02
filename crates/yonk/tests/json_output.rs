@@ -85,6 +85,7 @@ const MERGE_KEYS: &[&str] = &[
     "conflicts",
     "git_text_taken",
     "findings",
+    "checks_not_run",
     "dry_run",
 ];
 const CLAIM_KEYS: &[&str] = &[

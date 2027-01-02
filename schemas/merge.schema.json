@@ -21,6 +21,11 @@
     "conflicts": { "type": "integer", "minimum": 0 },
     "git_text_taken": { "type": "boolean", "description": "True when git and Yonk both merged cleanly with different texts, so git's text is the result (`strategy` is then `git-identical`). Absent in older versions." },
     "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "checks_not_run": {
+      "type": "array",
+      "items": { "enum": ["npm-dependency", "deleted-method", "cross-file-conflict"] },
+      "description": "For a clean merge: the checks that apply to it but could not read the other files of a git merge, so the result may break on one of them. Absent in older versions."
+    },
     "dry_run": { "type": "boolean", "description": "True under the global `--dry-run`: nothing was written to `output`." }
   },
   "$defs": {

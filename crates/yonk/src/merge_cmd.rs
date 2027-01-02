@@ -45,6 +45,10 @@
 //! and cherry-pick merges too (bead yonk-3ud2r), where the picked commit is
 //! known as above and has the versions git handed the driver.
 //!
+//! With `--output` these checks read the merge git is in too, when it holds
+//! the versions given; the JSON report names those that could not
+//! ([`other_files`]).
+//!
 //! A conflicted git merge (repo path given, OURS overwritten) also gets a
 //! conflict packet at `.git/yonk/conflicts/<path>.json` (`yonk conflicts`),
 //! and each opening marker of a conflict in an entity names the entity and
@@ -83,6 +87,9 @@ use crate::{conflicts_cmd, explain, json_out, stats_cmd};
 
 #[path = "generated.rs"]
 pub(crate) mod generated;
+mod other_files;
+
+use other_files::OtherFiles;
 
 /// The line diff `git merge` runs: `merge-ort` (git's default strategy)
 /// hardcodes histogram, whatever `diff.algorithm` says. A merge driver
@@ -207,53 +214,40 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
         }
     }
     report_bumps(logical, &bumps, &mut trace);
-    // A git merge of a script: an added import of an npm package the
-    // merged package.json no longer declares conflicts (bead yonk-jmjg;
-    // rebase and cherry-pick merges too, bead yonk-wvho).
-    if let (Some(path), None) = (&args.path, &args.output) {
-        let style = || explicit.unwrap_or_else(git_conflict_style);
-        npm_dependency_breaks(
-            path,
-            [&b, &o, &t],
-            &mut report,
-            marker_size,
-            style,
-            args.theirs_label.as_deref(),
-            facts.as_ref().map(|f| f.base.as_str()),
-        );
-    }
-    // A git merge: new code that calls a method the other side deleted in
-    // another file keeps git's conflict (bead yonk-zerh0; rebase and
-    // cherry-pick merges too, bead yonk-3ud2r). Before the links below,
-    // which would record the file as clean.
-    let mut kept_for_link = false;
-    if let (Some(path), None) = (&args.path, &args.output) {
-        let style = || explicit.unwrap_or_else(git_conflict_style);
-        kept_for_link = deleted_method_calls(
-            path,
-            [&b, &o, &t],
-            &mut report,
-            marker_size,
-            style,
-            args.theirs_label.as_deref(),
-            facts.as_ref().map(|f| f.base.as_str()),
-        );
-    }
-    // A git merge: link this file to entities other files of the same merge
-    // leave in conflict (bead yonk-slg.60); may restore git's conflict.
-    if let (Some(path), None, false) = (&args.path, &args.output, args.dry_run) {
+    // What the merge's other files say. `--output` asks the same, where the
+    // merge that git is doing can be read; the report names what can't be.
+    let known_base = facts.as_ref().map(|f| f.base.as_str());
+    let others = OtherFiles::new(&args, [&bytes[1], &bytes[2]], known_base);
+    let versions = [b.as_str(), o.as_str(), t.as_str()];
+    let style = || match (explicit, &args.output) {
+        (Some(style), _) => style,
+        (None, Some(_)) => default_style,
+        (None, None) => git_conflict_style(),
+    };
+    // An added import of an npm package the merged package.json no longer
+    // declares conflicts (bead yonk-jmjg; rebase and cherry-pick merges too,
+    // bead yonk-wvho).
+    npm_dependency_breaks(logical, versions, &mut report, marker_size, style, &others);
+    // New code that calls a method the other side deleted in another file
+    // keeps git's conflict (bead yonk-zerh0; rebase and cherry-pick merges
+    // too, bead yonk-3ud2r). Before the links below, which would record the
+    // file as clean.
+    let mut kept_for_link =
+        deleted_method_calls(logical, versions, &mut report, marker_size, style, &others);
+    // Link this file to entities other files of the same merge leave in
+    // conflict (bead yonk-slg.60); may restore git's conflict.
+    if args.path.is_some() && !args.dry_run {
         claim_run_log();
-        let versions = [b.as_str(), o.as_str(), t.as_str()];
-        let style = || explicit.unwrap_or_else(git_conflict_style);
-        kept_for_link |= cross_file_links(path, versions, &mut report, marker_size, style);
     }
+    kept_for_link |= cross_file_links(logical, versions, &mut report, marker_size, style, &others);
     let text = report.outcome.text();
     if args.dry_run {
         if args.json {
             let versions = [b.as_str(), o.as_str(), t.as_str(), text];
             let conflicts = report.outcome.conflicts();
             let how = (report.strategy, report.git_text_taken);
-            json_out::print_merge(logical, dest, versions, conflicts, how, true);
+            let not_run = others.not_run();
+            json_out::print_merge(logical, dest, versions, conflicts, how, &not_run, true);
         } else {
             print_dry_run(dest, report.outcome.conflicts());
         }
@@ -265,14 +259,21 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
         (Some(path), None) if report.outcome.conflicts() > 0 => {
             annotate(path, [&b, &o, &t, text], marker_size)
         }
+        // The packet names the conflicts for the record below; the markers
+        // of `--output` stay plain.
+        (Some(path), Some(_)) if report.outcome.conflicts() > 0 && others.driver_with_output() => {
+            let (_, packet) = annotate(path, [&b, &o, &t, text], marker_size);
+            (Cow::Borrowed(text), packet)
+        }
         _ => (Cow::Borrowed(text), None),
     };
     // A conflicted git merge records its conflicted entities for the files
     // merged after it, and reports the earlier ones that use them (bead
     // yonk-slg.60). A file that kept git's conflict only for such a link
     // records nothing, as before.
-    if let (Some(path), None, false) = (&args.path, &args.output, kept_for_link) {
-        if report.outcome.conflicts() > 0 {
+    if let (Some(path), false) = (&args.path, kept_for_link) {
+        if report.outcome.conflicts() > 0 && (args.output.is_none() || others.driver_with_output())
+        {
             let names = conflicted_names(&report, &trace, core_packet.as_ref());
             record_conflicts(path, names);
         }
@@ -284,16 +285,7 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
     }
     let text = text.as_ref();
     std::fs::write(dest, text).with_context(|| format!("writing {}", dest.display()))?;
-    // The conflict count of git's own line merge does not depend on the style.
-    let line_conflicts = || {
-        let opts = line::MergeOptions {
-            diff_algorithm: GIT_MERGE_DIFF,
-            level: GIT_MERGE_LEVEL,
-            ..Default::default()
-        };
-        line::merge_lines_with_options(&b, &o, &t, &Default::default(), &opts).conflicts
-    };
-    stats_cmd::record_merge(logical, &report, line_conflicts);
+    stats_cmd::record_merge(logical, &report, || git_line_conflicts([&b, &o, &t]));
     // Conflict packets (`yonk conflicts`): only for a git merge (the repo
     // path given, OURS overwritten). Runs after the result is written and
     // can neither fail the merge nor change its text or exit code.
@@ -318,6 +310,7 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
             versions,
             report.outcome.conflicts(),
             (report.strategy, report.git_text_taken),
+            &others.not_run(),
             false,
         );
     } else if report.breaks > 0 && report.outcome.conflicts() == 0 {
@@ -432,6 +425,7 @@ fn merge_bytes(args: &MergeArgs, versions: [&[u8]; 3]) -> Result<ExitCode> {
             versions,
             conflicts,
             (strategy, false),
+            &[],
             args.dry_run,
         );
     } else if args.dry_run {
@@ -1049,6 +1043,7 @@ fn cross_file_links(
     report: &mut MergeReport,
     marker_size: usize,
     style: impl FnOnce() -> ConflictStyle,
+    others: &OtherFiles,
 ) -> bool {
     if report.outcome.conflicts() > 0 {
         return false;
@@ -1063,7 +1058,10 @@ fn cross_file_links(
     if used.is_empty() {
         return false;
     }
-    let Some((file, mut log)) = run_log_for(&rel) else {
+    let Some((file, mut log)) = others.run_log(&rel) else {
+        if others.reports() && git_conflicts(report, || git_line_conflicts(versions)) {
+            others.did_not_run(other_files::CROSS_FILE_CONFLICT);
+        }
         return false;
     };
     let git_merge = |style| {
@@ -1121,7 +1119,7 @@ fn cross_file_links(
         log.clean.push((rel, used.into_iter().collect()));
         true
     };
-    if changed {
+    if let (true, Some(file)) = (changed, file) {
         save_run_log(&file, &log);
     }
     kept
@@ -1130,19 +1128,17 @@ fn cross_file_links(
 /// Keep git's conflict in a file whose new code calls a method the other
 /// side deleted in another file (bead yonk-zerh0; the rule is in
 /// `checks::crossfile_conflicts`). Only a merge of one commit or a pick
-/// ([`merge_context`], from git's `label` for the other side; bead
-/// yonk-3ud2r), and only where git's line merge conflicts and the entity
-/// merge is clean, so a conflict git does not have is never added, and git
-/// is not run for a file it merges cleanly. Any error leaves the merge as it
-/// is. `true` when it kept git's conflict.
+/// ([`OtherFiles::merge`]; bead yonk-3ud2r), and only where git's line merge
+/// conflicts and the entity merge is clean, so a conflict git does not have is
+/// never added, and git is not run for a file it merges cleanly. Any error
+/// leaves the merge as it is. `true` when it kept git's conflict.
 fn deleted_method_calls(
     path: &Path,
     versions: [&str; 3],
     report: &mut MergeReport,
     marker_size: usize,
     style: impl FnOnce() -> ConflictStyle,
-    label: Option<&str>,
-    known_base: Option<&str>,
+    others: &OtherFiles,
 ) -> bool {
     if report.outcome.conflicts() > 0 {
         return false;
@@ -1157,20 +1153,17 @@ fn deleted_method_calls(
     if calls.iter().all(BTreeSet::is_empty) {
         return false;
     }
-    let Some(ctx) = merge_context(label) else {
-        return false;
-    };
-    let git_conflicted = git_conflicts(report, || {
-        let opts = line::MergeOptions {
-            diff_algorithm: GIT_MERGE_DIFF,
-            level: GIT_MERGE_LEVEL,
-            ..Default::default()
-        };
-        line::merge_lines_with_options(b, o, t, &Default::default(), &opts).conflicts
-    });
-    if !git_conflicted {
+    let merge = others.merge();
+    if merge.is_none() && !others.reports() {
         return false;
     }
+    if !git_conflicts(report, || git_line_conflicts(versions)) {
+        return false;
+    }
+    let Some(merge) = merge else {
+        others.did_not_run(other_files::DELETED_METHOD);
+        return false;
+    };
     let caller = FileVersions {
         path: &rel,
         base: b,
@@ -1178,9 +1171,14 @@ fn deleted_method_calls(
         theirs: t,
         merged: report.outcome.text(),
     };
-    let found = find_deleted_call(Path::new("."), &caller, &calls, &ctx, known_base);
-    let Ok(Some(call)) = found else {
-        return false;
+    let found = find_deleted_call(&merge.repo, &caller, &calls, &merge.ctx, others.known_base);
+    let call = match found {
+        Ok(Some(call)) => call,
+        Ok(None) => return false,
+        Err(_) => {
+            others.did_not_run(other_files::DELETED_METHOD);
+            return false;
+        }
     };
     let side = match call.side {
         MergeSide::Ours => "ours",
@@ -1423,8 +1421,7 @@ fn npm_dependency_breaks(
     report: &mut MergeReport,
     marker_size: usize,
     style: impl Fn() -> ConflictStyle,
-    label: Option<&str>,
-    known_base: Option<&str>,
+    others: &OtherFiles,
 ) {
     if report.outcome.conflicts() > 0 {
         return;
@@ -1434,20 +1431,20 @@ fn npm_dependency_breaks(
     if !npm_deps::may_add_package_import(&rel, b, o, t) {
         return;
     }
-    let Some(ctx) = merge_context(label) else {
+    let Some(merge) = others.merge() else {
+        others.did_not_run(other_files::NPM_DEPENDENCY);
         return;
     };
-    let manifests: Option<Vec<Manifest>> = read_manifests(Path::new("."), &rel, &ctx, known_base)
-        .ok()
-        .map(|manifests| {
-            manifests
-                .into_iter()
-                .map(|(path, [base, ours, theirs])| {
-                    let merged = merged_manifest(&base, &ours, &theirs);
-                    (path, [base, ours, theirs, merged])
-                })
-                .collect()
-        });
+    let read = read_manifests(&merge.repo, &rel, &merge.ctx, others.known_base);
+    let manifests: Option<Vec<Manifest>> = read.ok().map(|manifests| {
+        manifests
+            .into_iter()
+            .map(|(path, [base, ours, theirs])| {
+                let merged = merged_manifest(&base, &ours, &theirs);
+                (path, [base, ours, theirs, merged])
+            })
+            .collect()
+    });
     // The style of a fallback is asked of git below, only if it conflicts.
     let opts = MergeOptions {
         line: line::MergeOptions {
@@ -1467,6 +1464,8 @@ fn npm_dependency_breaks(
             );
             if report.outcome.conflicts() > 0 {
                 *report = git_line_report(versions, marker_size, style);
+            } else {
+                others.did_not_run(other_files::NPM_DEPENDENCY);
             }
         }
         NpmCheck::Broke(found) => {
@@ -1479,6 +1478,16 @@ fn npm_dependency_breaks(
             }
         }
     }
+}
+
+/// How many conflicts git's line merge of `versions` has, in any style.
+fn git_line_conflicts([b, o, t]: [&str; 3]) -> usize {
+    let opts = line::MergeOptions {
+        diff_algorithm: GIT_MERGE_DIFF,
+        level: GIT_MERGE_LEVEL,
+        ..Default::default()
+    };
+    line::merge_lines_with_options(b, o, t, &Default::default(), &opts).conflicts
 }
 
 /// git's line merge of `versions` as a report, written in `style` when it
@@ -1536,8 +1545,10 @@ enum MergeContext {
     /// read from the merge base of HEAD and theirs.
     Merge { theirs: String },
     /// A pick: theirs is the picked commit; the files are read from
-    /// the picked commit's parent, git's own base for a pick.
-    Pick { picked: String },
+    /// the picked commit's parent, git's own base for a pick. Ours is the
+    /// pre-merge index (`:0`) while git runs the pick, and HEAD once it
+    /// has stopped.
+    Pick { picked: String, ours: &'static str },
 }
 
 /// The merge this driver run is part of. An ordinary `git merge` sets one
@@ -1565,7 +1576,7 @@ fn merge_context(label: Option<&str>) -> Option<MergeContext> {
             None => apply_rebase_pick()?,
         },
     };
-    Some(MergeContext::Pick { picked })
+    Some(MergeContext::Pick { picked, ours: ":0" })
 }
 
 /// The commits `git merge` merges, from the `GITHEAD_<commit>` variables
@@ -1730,11 +1741,11 @@ fn pick_commit(repo: &Path, prefix: &str) -> Result<String> {
 }
 
 /// The revisions `ctx` merges: base, ours, theirs. Ordinary merges use the
-/// merge base and HEAD. Picks use the picked commit's only parent and the
-/// pre-merge stage-0 index (`:0`, which names files but is not a tree),
-/// which can differ from HEAD with -n. `known_base` is an ordinary merge's
-/// base when [`run_facts`] has it; a pick, whose base is another commit,
-/// never uses it.
+/// merge base and HEAD. Picks use the picked commit's only parent and, while
+/// git runs them, the pre-merge stage-0 index (`:0`, which names files but is
+/// not a tree), which can differ from HEAD with -n. `known_base` is an
+/// ordinary merge's base when [`run_facts`] has it; a pick, whose base is
+/// another commit, never uses it.
 fn merge_revs(
     repo: &Path,
     ctx: &MergeContext,
@@ -1748,9 +1759,9 @@ fn merge_revs(
             };
             (base, "HEAD", theirs.clone())
         }
-        MergeContext::Pick { picked } => {
+        MergeContext::Pick { picked, ours } => {
             let picked = pick_commit(repo, picked)?;
-            (pick_parent(repo, &picked)?, ":0", picked)
+            (pick_parent(repo, &picked)?, *ours, picked)
         }
     })
 }
@@ -2036,6 +2047,7 @@ mod tests {
             conflicts: report.outcome.conflicts(),
             git_text_taken: false,
             findings: &[],
+            checks_not_run: &[],
             dry_run: false,
         });
         assert_eq!(doc["fallback_reason"], "cross-file-conflict");
@@ -2557,7 +2569,10 @@ mod tests {
         assert_eq!(read(&merge, Some(&base)), asked);
         // It is what is read, not looked up again.
         assert!(read(&merge, Some(&older))[0].contains("older"));
-        let pick = MergeContext::Pick { picked: theirs };
+        let pick = MergeContext::Pick {
+            picked: theirs,
+            ours: ":0",
+        };
         assert_eq!(read(&pick, Some(&older)), read(&pick, None));
         assert!(read(&pick, Some(&older))[0].contains("base"));
     }

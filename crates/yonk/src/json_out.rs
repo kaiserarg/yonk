@@ -87,6 +87,7 @@ pub fn print_merge(
     versions: [&str; 4],
     conflicts: usize,
     (strategy, git_text_taken): (MergeStrategy, bool),
+    checks_not_run: &[&str],
     dry_run: bool,
 ) {
     let [base, ours, theirs, merged] = versions;
@@ -105,6 +106,7 @@ pub fn print_merge(
         conflicts,
         git_text_taken: git_text_taken && conflicts == 0,
         findings: &findings,
+        checks_not_run: if conflicts == 0 { checks_not_run } else { &[] },
         dry_run,
     }));
 }
@@ -120,6 +122,9 @@ pub struct MergeDoc<'a> {
     /// Git's clean text was taken over Yonk's own clean text.
     pub git_text_taken: bool,
     pub findings: &'a [Finding],
+    /// The checks that apply to this clean merge and could not read the
+    /// other files of a git merge.
+    pub checks_not_run: &'a [&'a str],
     /// `--dry-run`: nothing was written to `output`.
     pub dry_run: bool,
 }
@@ -139,6 +144,7 @@ pub fn merge(d: &MergeDoc) -> Value {
             "conflicts": d.conflicts,
             "git_text_taken": d.git_text_taken,
             "findings": d.findings.iter().map(finding).collect::<Vec<_>>(),
+            "checks_not_run": d.checks_not_run,
             "dry_run": d.dry_run,
         }),
     )
@@ -382,12 +388,16 @@ mod tests {
             conflicts: 0,
             git_text_taken: false,
             findings: &findings,
+            checks_not_run: &["deleted-method"],
             dry_run: false,
         });
         assert_versioned(&v, "merge");
         assert_eq!(
             snap(&v),
             r#"{
+  "checks_not_run": [
+    "deleted-method"
+  ],
   "clean": true,
   "conflicts": 0,
   "dry_run": false,
@@ -421,12 +431,14 @@ mod tests {
             conflicts: 2,
             git_text_taken: false,
             findings: &[],
+            checks_not_run: &[],
             dry_run: true,
         });
         assert_versioned(&v, "merge");
         assert_eq!(
             snap(&v),
             r#"{
+  "checks_not_run": [],
   "clean": false,
   "conflicts": 2,
   "dry_run": true,
