@@ -15,7 +15,8 @@
 //! 3. The `post-merge` and `post-commit` hooks run `yonk explain --record`.
 //!    When `HEAD` is now a merge commit, the pending records stamped with its
 //!    first parent become a [`Note`] ([`Note::from_pending`]), written as a
-//!    git note under [`NOTES_REF`]. The pending file is then cleared.
+//!    git note under [`NOTES_REF`]. The pending file is then cleared. `HEAD`'s
+//!    reflog tells the records of a run that was undone (`git merge --abort`).
 //! 4. `yonk explain <commit> [--json]` reads the note back ([`render`]).
 
 use std::collections::BTreeMap;
@@ -287,6 +288,10 @@ pub struct FileProvenance {
     /// The commit `HEAD` pointed at during the merge (pending records only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
+    /// How many bytes `HEAD`'s reflog had during the merge (pending records
+    /// only). `None` when git keeps no such file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_log: Option<u64>,
 }
 
 /// Build the provenance of one finished merge. `ours_unchanged` says whether
@@ -327,6 +332,7 @@ pub fn file_provenance(
         conflicts,
         entities,
         head: None,
+        head_log: None,
     }
 }
 
@@ -343,8 +349,9 @@ impl Note {
     /// from the pending file's text. Keeps records stamped with that parent
     /// (or unstamped ones), the last record for each path wins (a merge
     /// redone after an abort), and malformed lines are skipped. `None` when
-    /// no record applies.
-    pub fn from_pending(text: &str, first_parent: &str) -> Option<Note> {
+    /// no record applies. `head_log` is `HEAD`'s reflog, empty if there is
+    /// none: it tells which records are of a run that was undone.
+    pub fn from_pending(text: &str, first_parent: &str, head_log: &[u8]) -> Option<Note> {
         let mut files: BTreeMap<String, FileProvenance> = BTreeMap::new();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let Ok(mut f) = serde_json::from_str::<FileProvenance>(line) else {
@@ -353,7 +360,11 @@ impl Note {
             if f.head.as_deref().is_some_and(|h| h != first_parent) {
                 continue;
             }
+            if f.head_log.is_some_and(|len| undone(head_log, len)) {
+                continue;
+            }
             f.head = None;
+            f.head_log = None;
             files.insert(f.path.clone(), f);
         }
         (!files.is_empty()).then(|| Note {
@@ -372,6 +383,36 @@ impl Note {
         // Plain structs of strings and numbers: serialization cannot fail.
         serde_json::to_string_pretty(self).unwrap_or_default() + "\n"
     }
+}
+
+/// `HEAD`'s reflog in a git dir (per worktree).
+pub fn head_log_path(git_dir: &Path) -> PathBuf {
+    git_dir.join("logs").join("HEAD")
+}
+
+/// Whether the merge that ran when `HEAD`'s reflog had `len` bytes was undone
+/// before the newest commit. The commit that concludes a merge is the next
+/// entry. `git merge --abort`, `git reset` and `git stash` end the merge and,
+/// on a branch, add an entry of their own. On a detached `HEAD` they add none,
+/// nor does `git checkout -f`: then, and when git wrote no log or dropped old
+/// entries since, the answer is `false`.
+fn undone(head_log: &[u8], len: u64) -> bool {
+    let Some(since) = usize::try_from(len).ok().and_then(|n| head_log.get(n..)) else {
+        return false;
+    };
+    let before = &head_log[..head_log.len() - since.len()];
+    let whole = before.last().map_or(true, |&b| b == b'\n');
+    whole && since.iter().filter(|&&b| b == b'\n').count() > 1
+}
+
+/// Whether `HEAD`'s reflog says that `commit`, its newest entry, was made by
+/// `git merge -s ours`, which merges no file and so runs no driver.
+pub fn kept_ours_whole(head_log: &[u8], commit: &str) -> bool {
+    let log = head_log.strip_suffix(b"\n").unwrap_or(head_log);
+    let last = log.rsplit(|&b| b == b'\n').next().unwrap_or_default();
+    // `<old id> <new id> <who and when>\t<message>`
+    last.split(|&b| b == b' ').nth(1) == Some(commit.as_bytes())
+        && last.ends_with(b": Merge made by the 'ours' strategy.")
 }
 
 /// Human-readable form of a note, as `yonk explain` prints it.
@@ -783,6 +824,7 @@ mod tests {
                 conflicts: 0,
                 entities: vec![],
                 head: head.map(str::to_owned),
+                head_log: None,
             };
             if d == Decision::Conflict {
                 f.conflicts = 1;
@@ -799,7 +841,7 @@ mod tests {
             rec("z.py", Some(&p), Decision::Combined),
         ]
         .join("\n");
-        let note = Note::from_pending(&text, &p).expect("records apply");
+        let note = Note::from_pending(&text, &p, b"").expect("records apply");
         let got: Vec<_> = note
             .files
             .iter()
@@ -813,8 +855,44 @@ mod tests {
             ]
         );
         assert_eq!(Note::parse(&note.to_json()).unwrap(), note);
-        assert!(Note::from_pending(&text, &"c".repeat(40)).is_some()); // a.go is unstamped
-        assert!(Note::from_pending("", &p).is_none());
+        assert!(Note::from_pending(&text, &"c".repeat(40), b"").is_some()); // a.go is unstamped
+        assert!(Note::from_pending("", &p, b"").is_none());
+    }
+
+    #[test]
+    fn a_reflog_tells_an_undone_run() {
+        let old = "a b me\tcommit: x\n";
+        let reset = "b b me\treset: moving to HEAD\n";
+        let commit = "b c me\tcommit (merge): y\n";
+        let len = old.len() as u64;
+        for (log, want) in [
+            (format!("{old}{commit}"), false),
+            (format!("{old}{reset}{commit}"), true),
+            (format!("{old}{reset}{reset}{commit}"), true),
+            // No entry for the commit, no log, or old entries dropped since.
+            (old.to_owned(), false),
+            (String::new(), false),
+            (commit[..5].to_owned(), false),
+            (format!("x{old}{reset}{commit}"), false),
+        ] {
+            assert_eq!(undone(log.as_bytes(), len), want, "{log:?}");
+        }
+        assert!(!undone(old.as_bytes(), u64::MAX));
+    }
+
+    #[test]
+    fn a_reflog_tells_a_merge_that_kept_ours() {
+        let ours = "a b me <m@e> 1 +0000\tmerge t: Merge made by the 'ours' strategy.\n";
+        let ort = ours.replace("'ours'", "'ort'");
+        for (log, commit, want) in [
+            (ours.to_owned(), "b", true),
+            (format!("{ort}{ours}"), "b", true),
+            (format!("{ours}{ort}"), "b", false),
+            (ours.to_owned(), "c", false),
+            (String::new(), "b", false),
+        ] {
+            assert_eq!(kept_ours_whole(log.as_bytes(), commit), want, "{log:?}");
+        }
     }
 
     #[test]
@@ -883,6 +961,7 @@ mod tests {
             conflicts: 0,
             entities: vec![],
             head: None,
+            head_log: None,
         };
         append_pending(&path, &f).unwrap();
         append_pending(&path, &f).unwrap();

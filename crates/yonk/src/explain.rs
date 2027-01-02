@@ -98,11 +98,16 @@ pub fn record_merge(logical: &Path, report: &MergeReport, trace: Trace, ours_unc
     if !provenance::enabled_marker(&common).exists() {
         return;
     }
-    let head = provenance::find_git_dir(&cwd, git_dir_env.as_deref())
-        .and_then(|gd| provenance::read_head(&gd, &common));
+    let git_dir = provenance::find_git_dir(&cwd, git_dir_env.as_deref());
+    let head_log = git_dir
+        .as_deref()
+        .and_then(|gd| std::fs::metadata(provenance::head_log_path(gd)).ok())
+        .map(|log| log.len());
+    let head = git_dir.and_then(|gd| provenance::read_head(&gd, &common));
     let path = logical.to_string_lossy().replace('\\', "/");
     let mut rec = provenance::file_provenance(&path, report, trace, ours_unchanged);
     rec.head = head;
+    rec.head_log = head_log;
     let _ = provenance::append_pending(&provenance::pending_path(&common), &rec);
 }
 
@@ -129,7 +134,13 @@ fn record() -> Result<ExitCode> {
     };
     // A merge commit: its own id, then two or more parents.
     if let [head, first_parent, _, ..] = ids.as_slice() {
-        if let Some(note) = Note::from_pending(&text, first_parent) {
+        let git_dir = git(&["rev-parse", "--absolute-git-dir"])?;
+        let log = provenance::head_log_path(Path::new(git_dir.trim()));
+        // Without a reflog, every record of a merge into the parent counts.
+        let log = std::fs::read(log).unwrap_or_default();
+        let note = Note::from_pending(&text, first_parent, &log)
+            .filter(|_| !provenance::kept_ours_whole(&log, head));
+        if let Some(note) = note {
             git_stdin(
                 &[
                     "notes",

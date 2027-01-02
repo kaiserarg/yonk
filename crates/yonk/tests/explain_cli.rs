@@ -233,6 +233,85 @@ fn other_branch(d: &Path) {
     ok(d, &["checkout", "-q", "main"]);
 }
 
+/// `git merge -s ours` merges no file. A run of the same merge that was undone
+/// before has the same two parents, and is not in the note either.
+#[test]
+fn a_merge_that_keeps_ours_has_no_note_from_an_undone_run() {
+    type Steps = &'static [&'static [&'static str]];
+    const OURS: &[&str] = &["merge", "--no-edit", "-s", "ours", "feature"];
+    const OURS_STOPPED: &[&str] = &["merge", "--no-commit", "-s", "ours", "feature"];
+    const COMMIT: &[&str] = &["commit", "-q", "-m", "merge"];
+    const DETACH: &[&str] = &["checkout", "-q", "--detach"];
+    const MERGE: &[&str] = &["merge", "--no-commit", "feature"];
+    const ABORT: &[&str] = &["merge", "--abort"];
+    let cases: [(&str, Steps); 6] = [
+        ("ours-abort", &[MERGE, ABORT, OURS]),
+        ("ours-reset", &[MERGE, &["reset", "-q", "--hard"], OURS]),
+        ("ours-twice", &[MERGE, ABORT, MERGE, ABORT, OURS]),
+        ("ours-stopped", &[MERGE, ABORT, OURS_STOPPED, COMMIT]),
+        // Git logs nothing for an undo by `checkout -f`, or on no branch.
+        ("ours-checkout", &[MERGE, &["checkout", "-q", "-f"], OURS]),
+        ("ours-detached", &[DETACH, MERGE, ABORT, OURS]),
+    ];
+    for (name, steps) in cases {
+        // One of each: a clean run and one with a conflict.
+        for theirs in [
+            format!("{BASE}{THEIRS_ADD}"),
+            BASE.replace("return 1", "return 11"),
+        ] {
+            let ours = BASE.replace("return 1", "return 10");
+            let dir = repo(name, true, &ours, &theirs);
+            let d = dir.0.as_path();
+            for &step in steps {
+                if step == MERGE {
+                    git(d, step); // May stop at the conflict.
+                    ok(d, &["rev-parse", "--verify", "MERGE_HEAD"]);
+                } else {
+                    ok(d, step);
+                }
+            }
+            ok(d, &["rev-parse", "--verify", "HEAD^2"]);
+            let out = yonk(d, &["explain", "HEAD"]);
+            assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+            assert!(text(&out).contains("no yonk provenance"), "{}", text(&out));
+        }
+    }
+}
+
+/// The run that the merge commit concludes keeps its note, whatever was undone
+/// before it.
+#[test]
+fn a_merge_made_again_after_an_abort_gets_its_note() {
+    for (name, detach, concluded_by_commit) in [
+        ("again", false, false),
+        ("again-stopped", false, true),
+        ("again-detached", true, true),
+    ] {
+        let dir = repo(
+            name,
+            true,
+            &format!("{BASE}{OURS_ADD}"),
+            &format!("{BASE}{THEIRS_ADD}"),
+        );
+        let d = dir.0.as_path();
+        if detach {
+            ok(d, &["checkout", "-q", "--detach"]);
+        }
+        ok(d, &["merge", "--no-commit", "feature"]);
+        ok(d, &["merge", "--abort"]);
+        if concluded_by_commit {
+            ok(d, &["merge", "--no-commit", "feature"]);
+            ok(d, &["commit", "-q", "-m", "merge"]);
+        } else {
+            ok(d, &["merge", "--no-edit", "feature"]);
+        }
+        let out = yonk(d, &["explain"]);
+        assert!(out.status.success(), "{name}: {}", text(&out));
+        let shown = String::from_utf8_lossy(&out.stdout);
+        assert!(shown.contains("kept theirs     function div"), "{shown}");
+    }
+}
+
 /// `git merge-tree` runs the driver too, but changes no branch: the next
 /// merge commit's note must not name its files.
 #[test]

@@ -508,6 +508,7 @@ fn decision() -> impl Strategy<Value = Decision> {
 fn record(
     path: impl Strategy<Value = String>,
     head: impl Strategy<Value = Option<String>>,
+    head_log: impl Strategy<Value = Option<u64>>,
 ) -> impl Strategy<Value = FileProvenance> {
     let entity = (text(), text(), decision(), text(), text()).prop_map(
         |(kind, name, decision, ours, theirs)| EntityProvenance {
@@ -525,21 +526,28 @@ fn record(
         0usize..4,
         prop::collection::vec(entity, 0..4),
         head,
+        head_log,
     )
         .prop_map(
-            |(path, strategy, decision, conflicts, entities, head)| FileProvenance {
+            |(path, strategy, decision, conflicts, entities, head, head_log)| FileProvenance {
                 path,
                 strategy,
                 decision,
                 conflicts,
                 entities,
                 head,
+                head_log,
             },
         )
 }
 
 const PARENT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// `HEAD`'s reflog: a merge that ran after its first entry was undone by the
+/// second, and one that ran after that is concluded by the third.
+const LOG: &[u8] = b"old\nreset\ncommit\n";
+const UNDONE: u64 = 4;
+const CONCLUDED: u64 = 10;
 
 /// One line of the pending file.
 #[derive(Clone, Debug)]
@@ -556,6 +564,7 @@ fn pending() -> impl Strategy<Value = Vec<Line>> {
             prop::sample::select(vec!["a.py", "b \"q\".ts", "é\n.go"]).prop_map(str::to_owned),
             prop::sample::select(vec![Some(PARENT), Some(OTHER), None])
                 .prop_map(|h| h.map(str::to_owned)),
+            prop::sample::select(vec![Some(UNDONE), Some(CONCLUDED), None]),
         )
     };
     let line = prop_oneof![
@@ -609,22 +618,23 @@ proptest! {
 
     #[test]
     fn notes_round_trip(files in prop::collection::vec(
-        record(text(), prop::option::of(text())),
+        record(text(), prop::option::of(text()), prop::option::of(any::<u64>())),
         0..5,
     )) {
         round_trip(files)?;
     }
 
     #[test]
-    fn pending_keeps_only_this_parent(lines in pending()) {
+    fn pending_keeps_only_this_merge(lines in pending()) {
         let mut text = String::new();
         let mut want: BTreeMap<String, FileProvenance> = BTreeMap::new();
         for line in &lines {
             match line {
                 Line::Whole(r) => {
                     text += &serde_json::to_string(r).unwrap();
-                    if r.head.as_deref() != Some(OTHER) {
-                        want.insert(r.path.clone(), FileProvenance { head: None, ..r.clone() });
+                    if r.head.as_deref() != Some(OTHER) && r.head_log != Some(UNDONE) {
+                        let bare = FileProvenance { head: None, head_log: None, ..r.clone() };
+                        want.insert(r.path.clone(), bare);
                     }
                 }
                 Line::Torn(r, at) => {
@@ -643,7 +653,7 @@ proptest! {
             version: NOTE_VERSION,
             files: want.into_values().collect(),
         });
-        prop_assert_eq!(Note::from_pending(&text, PARENT), want, "{}", text);
+        prop_assert_eq!(Note::from_pending(&text, PARENT, LOG), want, "{}", text);
     }
 }
 
