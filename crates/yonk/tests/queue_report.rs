@@ -17,6 +17,11 @@ use test_support::TempDir;
 
 const YONK: &str = env!("CARGO_BIN_EXE_yonk");
 
+/// An address that nothing can listen on: binding port 0 means "any free
+/// port". One that was bound, read and closed can be handed out again, to the
+/// [`Server`] of the same test too.
+const DEAD: &str = "127.0.0.1:0";
+
 #[derive(Clone, Debug)]
 struct Request {
     line: String,
@@ -389,11 +394,15 @@ fn a_batch_that_main_moved_under_is_reported() {
 }
 
 #[test]
+fn no_server_can_get_the_dead_address() {
+    let taken = TcpListener::bind(DEAD).map(|l| l.local_addr().unwrap().to_string());
+    assert_ne!(taken.ok().as_deref(), Some(DEAD));
+    assert!(TcpStream::connect(DEAD).is_err());
+}
+
+#[test]
 fn a_server_that_is_down_or_refuses_changes_nothing() {
-    // A port that nothing listens on.
-    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
-    let down = format!("http://{}/reports", closed.local_addr().unwrap());
-    drop(closed);
+    let down = format!("http://{DEAD}/reports");
     let server = Server::start(Answer::Status(500));
     for (url, why) in [(down, "curl failed"), (server.url(), "HTTP 500")] {
         let f = Fixture::new();
@@ -563,9 +572,7 @@ fn a_trial_reports_a_split_and_a_held_pull_request() {
 
 #[test]
 fn a_trial_goes_on_without_its_server() {
-    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
-    let down = format!("http://{}/reports", closed.local_addr().unwrap());
-    drop(closed);
+    let down = format!("http://{DEAD}/reports");
     let server = Server::start(Answer::Status(500));
     let f = Fixture::new();
     f.enqueue(1);
