@@ -89,11 +89,11 @@ const FUNCTIONS: &[&str] = &[
 
 /// Where code stands, each part a hash: 0 is the file itself.
 #[derive(Clone, Copy, Default)]
-struct Place {
+pub(super) struct Place {
     /// The outermost function; none outside of functions.
     function: Option<u64>,
     /// The names of the functions and classes around it.
-    named: u64,
+    pub(super) named: u64,
     /// These, and the headers of all blocks around it.
     block: u64,
 }
@@ -221,10 +221,10 @@ fn counts<'a>(statements: impl Iterator<Item = &'a Statement>) -> HashMap<(u64, 
 }
 
 /// A block below a statement.
-struct Body<'t> {
-    node: Node<'t>,
+pub(super) struct Body<'t> {
+    pub(super) node: Node<'t>,
     /// Where its statements are: a case begins with what it matches.
-    span: Range<usize>,
+    pub(super) span: Range<usize>,
     /// Whether it is a function's own block.
     runs: bool,
     /// The name of the function or class whose block it is.
@@ -233,7 +233,7 @@ struct Body<'t> {
 
 /// The block of a function that is in no other function.
 struct Function<'t, 's> {
-    node: Node<'t>,
+    pub(super) node: Node<'t>,
     place: Place,
     text: &'s str,
 }
@@ -324,7 +324,7 @@ fn statements(functions: Vec<Function>, same: &HashSet<&str>, src: &str) -> Vec<
 
 /// The outermost blocks in `node`, a child of a node of kind `parent`, in
 /// their order.
-fn bodies<'t>(node: Node<'t>, parent: &str) -> Vec<Body<'t>> {
+pub(super) fn bodies<'t>(node: Node<'t>, parent: &str) -> Vec<Body<'t>> {
     let mut found = Vec::new();
     // Java's `{ ... }` right in a class runs for each new object.
     let runs = parent == "class_body" && node.kind() == "block";
@@ -358,7 +358,7 @@ fn bodies<'t>(node: Node<'t>, parent: &str) -> Vec<Body<'t>> {
 }
 
 /// The place of what stands in `body`, which has `header` before it.
-fn inside(place: Place, body: &Body, header: &str, src: &str) -> Place {
+pub(super) fn inside(place: Place, body: &Body, header: &str, src: &str) -> Place {
     let hashed = |outer: u64, more: u64, text: &str| {
         let mut hash = DefaultHasher::new();
         (outer, more).hash(&mut hash);
@@ -392,7 +392,7 @@ fn is_statement(node: Node) -> bool {
 /// Hashes `text` without its whitespace: a statement that a side only indented
 /// or laid out anew is the same. So an edit of only the spaces in a string is
 /// not seen.
-fn words(text: &str, hash: &mut DefaultHasher) {
+pub(super) fn words(text: &str, hash: &mut DefaultHasher) {
     for c in text.chars().filter(|c| !c.is_whitespace()) {
         c.hash(hash);
     }

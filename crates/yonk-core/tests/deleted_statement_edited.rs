@@ -1,6 +1,7 @@
-//! A top-level statement without a name (an assert, a one-line `if`, an export
-//! list) that one side deletes and the other moves and edits never merges clean
-//! with the edited copy in it: the delete would be lost.
+//! A statement without a name (an assert, a one-line `if`, an export list) that
+//! one side deletes and the other moves and edits never merges clean with the
+//! edited copy in it: the delete would be lost. So at the top level of a file,
+//! and in functions and classes.
 
 use std::path::Path;
 use yonk_core::merge::{merge_files, MergeOptions, MergeOutcome};
@@ -119,5 +120,191 @@ fn what_is_no_edit_of_the_deleted_statement_still_merges() {
             let want = MergeOutcome::Clean(text(want, gap));
             assert_eq!(got, want, "{path}, {gap} blank lines: {base}");
         });
+    }
+}
+
+/// Places for statements: a file name, the text before them, their indent, and
+/// the text after them.
+const PLACES: &[(&str, &str, &str, &str)] = &[
+    ("a.py", "def f():\n", "    ", ""),
+    ("a.py", "async def f(k):\n", "    ", ""),
+    ("a.py", "class A:\n", "    ", ""),
+    ("a.py", "class A:\n    def m(self):\n", "        ", ""),
+    ("a.py", "def f():\n    with lock:\n", "        ", ""),
+    ("a.py", "if debug:\n", "    ", ""),
+    ("a.js", "function f() {\n", "  ", "}\n"),
+    ("a.js", "class A {\n  m() {\n", "    ", "  }\n}\n"),
+    ("a.js", "class A {\n  static {\n", "    ", "  }\n}\n"),
+    ("a.ts", "export const f = async () => {\n", "  ", "};\n"),
+    ("a.ts", "it(\"works\", () => {\n", "  ", "});\n"),
+    ("a.ts", "function f(n: number) {\n  switch (n) {\n    case 1:\n", "      ", "  }\n}\n"),
+    ("a.tsx", "function F() {\n  useEffect(() => {\n", "    ", "  }, []);\n}\n"),
+    ("a.go", "package a\n\nfunc f() {\n", "\t", "}\n"),
+    ("a.go", "package a\n\nfunc (t *T) m() {\n", "\t", "}\n"),
+    ("a.rs", "fn f() {\n", "    ", "}\n"),
+    ("a.rs", "impl A {\n    fn m(&self) {\n", "        ", "    }\n}\n"),
+    ("A.java", "class A {\n  void m() {\n", "    ", "  }\n}\n"),
+    ("A.java", "class A {\n  static {\n", "    ", "  }\n}\n"),
+    ("A.cs", "class A {\n  void M() {\n", "    ", "  }\n}\n"),
+];
+
+/// Statements that an edit leaves much like they were, by the extension.
+fn edited_in_body(path: &str) -> &'static [(&'static str, &'static str)] {
+    match path.rsplit('.').next().unwrap_or("") {
+        "py" => &[
+            ("assert k == 1", "assert k == 2"),
+            ("assert k", "assert k, 'no k'"),
+            ("if k: a()", "if k: b()"),
+            ("for i in k: a(i)", "for i in k: b(i)"),
+            ("del k", "del k, j"),
+        ],
+        "go" => &[
+            ("if k { a() }", "if k && j { a() }"),
+            ("if k { a() }", "if k { b() }"),
+            ("for k { a() }", "for k { b() }"),
+        ],
+        "rs" => &[
+            ("if k { a(); }", "if k && j { a(); }"),
+            ("if k { a(); }", "if k { b(); }"),
+            ("while k { a(); }", "while k { b(); }"),
+        ],
+        "java" => &[
+            ("assert k == 1;", "assert k == 2;"),
+            ("if (k) a();", "if (k) b();"),
+            ("for (int i : k) a(i);", "for (int i : k) b(i);"),
+        ],
+        "cs" => &[
+            ("if (k) A();", "if (k) B();"),
+            ("foreach (var i in k) A(i);", "foreach (var i in k) B(i);"),
+        ],
+        _ => &[
+            ("if (k) a();", "if (k) b();"),
+            ("if (k) a();", "if (j) a();"),
+            ("for (const i of k) a(i);", "for (const i of k) b(i);"),
+            ("if (k) throw new Stop(1);", "if (k) throw new Stop(2);"),
+        ],
+    }
+}
+
+/// A version of a place, its statements written like those of [`each`].
+fn placed((path, before, indent, after): (&str, &str, &str, &str), statements: &str) -> String {
+    let end = if path.ends_with(".py") || path.ends_with(".go") {
+        ""
+    } else {
+        ";"
+    };
+    let lines = statements.split(" | ").map(|s| match s.strip_suffix("()") {
+        Some(name) if !name.contains(' ') => format!("{indent}{s}{end}\n"),
+        _ => format!("{indent}{s}\n"),
+    });
+    format!("{before}{}{after}", lines.collect::<String>())
+}
+
+#[test]
+fn a_statement_in_a_function_or_class_conflicts_too() {
+    let mut lost = Vec::new();
+    for place in PLACES {
+        for (old, new) in edited_in_body(place.0) {
+            for [base, edited, deleted] in [
+                [
+                    format!("{old} | run() | last()"),
+                    format!("run() | {new} | last()"),
+                    "run() | last()".to_string(),
+                ],
+                [
+                    format!("run() | last() | {old}"),
+                    format!("run() | {new} | last()"),
+                    "run() | last()".to_string(),
+                ],
+            ] {
+                let [b, e, d] = [&base, &edited, &deleted].map(|v| placed(*place, v));
+                for [ours, theirs] in [[&e, &d], [&d, &e]] {
+                    let opts = MergeOptions::default();
+                    let got = merge_files(Path::new(place.0), &b, ours, theirs, &opts);
+                    if let MergeOutcome::Clean(text) = got.expect("merge") {
+                        lost.push(format!("{}: {base}\n{text}", place.0));
+                    }
+                }
+            }
+        }
+    }
+    let first = lost.first().map_or("", String::as_str);
+    assert!(lost.is_empty(), "{} deletes lost, as {first}", lost.len());
+}
+
+#[test]
+fn what_is_no_edit_in_a_function_or_class_still_merges() {
+    for (path, [base, ours, theirs], want) in [
+        // Both sides delete the assert, and one adds another one.
+        (
+            "a.py",
+            [
+                "def f():\n    assert k == 1\n    run()\n    last()\n",
+                "def f():\n    run()\n    assert other\n    last()\n",
+                "def f():\n    run()\n    last()\n",
+            ],
+            "def f():\n    run()\n    assert other\n    last()\n",
+        ),
+        // One side adds to another function what is like the deleted assert.
+        (
+            "a.py",
+            [
+                "def f():\n    assert k == 1\n    run()\n\n\ndef g():\n    last()\n",
+                "def f():\n    run()\n\n\ndef g():\n    last()\n",
+                "def f():\n    run()\n\n\ndef g():\n    last()\n    assert k == 2\n",
+            ],
+            "def f():\n    run()\n\n\ndef g():\n    last()\n    assert k == 2\n",
+        ),
+        // Each side edits another line of one `if`.
+        (
+            "a.js",
+            [
+                "function f() {\n  if (k) {\n    a(1);\n    b();\n    c();\n    d();\n    e(1);\n  }\n}\n",
+                "function f() {\n  if (k) {\n    a(2);\n    b();\n    c();\n    d();\n    e(1);\n  }\n}\n",
+                "function f() {\n  if (k) {\n    a(1);\n    b();\n    c();\n    d();\n    e(2);\n  }\n}\n",
+            ],
+            "function f() {\n  if (k) {\n    a(2);\n    b();\n    c();\n    d();\n    e(2);\n  }\n}\n",
+        ),
+    ] {
+        for [ours, theirs] in [[ours, theirs], [theirs, ours]] {
+            let opts = MergeOptions::default();
+            let got = merge_files(Path::new(path), base, ours, theirs, &opts).expect("merge");
+            assert_eq!(got, MergeOutcome::Clean(want.to_string()), "{base}");
+        }
+    }
+}
+
+#[test]
+fn the_same_statement_in_another_types_method_hides_nothing() {
+    for (path, [first, second], [old, new]) in [
+        (
+            "a.rs",
+            ["impl A {\n    fn m() {\n", "    }\n}\n\nimpl B {\n    fn m() {\n"],
+            ["        if k { a(); }\n", "        if k { b(); }\n"],
+        ),
+        (
+            "a.go",
+            [
+                "package a\n\nfunc (x *A) m() {\n",
+                "}\n\nfunc (x *B) m() {\n",
+            ],
+            ["\tif k { a() }\n", "\tif k { b() }\n"],
+        ),
+    ] {
+        let end = if path == "a.rs" { "    }\n}\n" } else { "}\n" };
+        let (run, last) = if path == "a.rs" {
+            ("        run();\n", "        last();\n")
+        } else {
+            ("\trun()\n", "\tlast()\n")
+        };
+        let file = |body: &str| format!("{first}{body}{second}{old}{last}{last}{end}");
+        let base = file(&format!("{old}{run}{last}"));
+        let edited = file(&format!("{run}{new}{last}"));
+        let deleted = file(&format!("{run}{last}"));
+        for [ours, theirs] in [[&edited, &deleted], [&deleted, &edited]] {
+            let opts = MergeOptions::default();
+            let got = merge_files(Path::new(path), &base, ours, theirs, &opts).expect("merge");
+            assert!(matches!(got, MergeOutcome::Conflict { .. }), "{got:?}");
+        }
     }
 }

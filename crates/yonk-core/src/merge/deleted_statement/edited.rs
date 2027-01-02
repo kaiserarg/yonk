@@ -1,5 +1,5 @@
-//! A top-level statement without a name that one side deleted and the other
-//! moved and edited.
+//! A statement without a name that one side deleted and the other moved and
+//! edited, at the top level of a file or in a function, class or block.
 //!
 //! ```python
 //! assert k == 1       # ours deletes this line,
@@ -10,13 +10,18 @@
 //! it: the delete is lost. The text no longer tells that it is the deleted
 //! statement, so the parent module can't see it. Here the names in it tell.
 //! Statements with a key of their own (`limit = 5`) conflict without this.
+//!
+//! A statement is compared with those of its own function or class, in whatever
+//! block they stand there: those of another one are seldom an edit of it.
 
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use tree_sitter::{Node, Tree};
 
-use super::{words, Sources};
+use super::in_body::{bodies, inside, words, Place};
+use super::Sources;
 use crate::parse::{parse_with_tree, Parsed};
 use crate::Language;
 
@@ -26,16 +31,30 @@ const KINDS: &[&str] = &[
     "assert_statement",
     "delete_statement",
     "do_statement",
+    "enhanced_for_statement",
     "export_statement",
+    "expression_switch_statement",
+    "for_expression",
     "for_in_statement",
     "for_statement",
     "foreach_statement",
+    "if_expression",
     "if_statement",
+    "lock_statement",
+    "loop_expression",
+    "match_expression",
     "match_statement",
     "raise_statement",
+    "select_statement",
+    "switch_expression",
     "switch_statement",
+    "synchronized_statement",
     "throw_statement",
     "try_statement",
+    "try_with_resources_statement",
+    "type_switch_statement",
+    "using_statement",
+    "while_expression",
     "while_statement",
     "with_statement",
 ];
@@ -47,9 +66,12 @@ const MAX_PAIRS: usize = 250_000;
 struct Nameless<'t, 's> {
     node: Node<'t>,
     src: &'s str,
-    /// Its text, whatever its whitespace.
-    text: String,
+    key: Key,
 }
+
+/// The function or class a statement stands in, and its text, whatever its
+/// whitespace. Both hashed: blocks nest, and a text has those of all in it.
+type Key = (u64, u64);
 
 /// What a statement is made of.
 struct Parts<'s> {
@@ -64,18 +86,23 @@ struct Parts<'s> {
 /// copy for an addition.
 pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
     let [base, ours, theirs] = parses;
-    let was = nameless(&base.tree, src.base);
+    let same = unchanged([
+        (&base.tree, src.base),
+        (&ours.tree, src.ours),
+        (&theirs.tree, src.theirs),
+    ]);
+    let was = nameless(&base.tree, src.base, &same);
     if was.is_empty() {
         return false;
     }
     let now = [
-        nameless(&ours.tree, src.ours),
-        nameless(&theirs.tree, src.theirs),
+        nameless(&ours.tree, src.ours, &same),
+        nameless(&theirs.tree, src.theirs, &same),
     ];
-    let has = now.each_ref().map(|v| texts(v));
+    let has = now.each_ref().map(|v| keys(v));
     // Gone from both sides: one deleted it, the other edited it. Nearly always
     // none.
-    let gone = |s: &Nameless| has.iter().all(|side| !side.contains(s.text.as_str()));
+    let gone = |s: &Nameless| has.iter().all(|side| !side.contains(&s.key));
     if !was.iter().any(gone) {
         return false;
     }
@@ -84,11 +111,11 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
         // Too many to compare: don't trust the clean merge.
         return true;
     };
-    let kept: Vec<&str> = (0..was.len())
+    let kept: Vec<Key> = (0..was.len())
         .filter(|&i| gone(&was[i]))
         .filter_map(|i| match (ours[i], theirs[i]) {
-            (Some(edit), None) if !has[1].contains(edit) => Some(edit),
-            (None, Some(edit)) if !has[0].contains(edit) => Some(edit),
+            (Some(edit), None) if !has[1].contains(&edit) => Some(edit),
+            (None, Some(edit)) if !has[0].contains(&edit) => Some(edit),
             _ => None,
         })
         .collect();
@@ -98,40 +125,56 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
     let Ok(result) = parse_with_tree(lang, merged) else {
         return false;
     };
-    let result = nameless(&result.tree, merged);
-    let result = texts(&result);
+    let result = keys(&nameless(&result.tree, merged, &same));
     kept.iter().any(|edit| result.contains(edit))
 }
 
-/// What `side` made of each statement in `was`: the text of the new statement
-/// most like it, each taken once. `None` when there are too many to compare.
-fn edits<'a>(was: &[Nameless], side: &'a [Nameless]) -> Option<Vec<Option<&'a str>>> {
+/// What `side` made of each statement in `was`: the new statement most like it
+/// in the same function or class, each taken once. `None` when there are too
+/// many to compare.
+fn edits(was: &[Nameless], side: &[Nameless]) -> Option<Vec<Option<Key>>> {
     let mut found = vec![None; was.len()];
-    let (before, after) = (texts(was), texts(side));
-    let changed = |v: &[Nameless], other: &HashSet<&str>| -> Vec<usize> {
-        let new = |&i: &usize| !other.contains(v[i].text.as_str());
+    let (before, after) = (keys(was), keys(side));
+    let changed = |v: &[Nameless], other: &HashSet<Key>| -> Vec<usize> {
+        let new = |&i: &usize| !other.contains(&v[i].key);
         (0..v.len()).filter(new).collect()
     };
-    let (old, new) = (changed(was, &after), changed(side, &before));
-    if old.len().saturating_mul(new.len()) > MAX_PAIRS {
+    let old = changed(was, &after);
+    let mut new: HashMap<u64, Vec<usize>> = HashMap::new();
+    for j in changed(side, &before) {
+        new.entry(side[j].key.0).or_default().push(j);
+    }
+    let beside = |i: usize| new.get(&was[i].key.0).map_or(&[][..], Vec::as_slice);
+    if old.iter().map(|&i| beside(i).len()).sum::<usize>() > MAX_PAIRS {
         return None;
     }
-    let old: Vec<_> = old.into_iter().map(|i| (i, parts(&was[i]))).collect();
-    let new: Vec<_> = new.into_iter().map(|j| (j, parts(&side[j]))).collect();
-    let lists = |v: &[Nameless]| v.iter().filter(|s| is_export(s.node)).count();
-    let only_list = lists(was) == 1 && lists(side) == 1;
+    let made_of: HashMap<usize, Parts> = old
+        .iter()
+        .flat_map(|&i| beside(i))
+        .map(|&j| (j, parts(&side[j])))
+        .collect();
+    let lists = |v: &[Nameless], scope: u64| {
+        let lists = v.iter().filter(|s| s.key.0 == scope && is_export(s.node));
+        lists.count()
+    };
     let mut pairs = Vec::new();
-    for (i, a) in &old {
-        for (j, b) in &new {
-            let node = was[*i].node;
-            if node.kind() != side[*j].node.kind() {
+    for i in old {
+        let new = beside(i);
+        if new.is_empty() {
+            continue;
+        }
+        let (node, scope) = (was[i].node, was[i].key.0);
+        let a = parts(&was[i]);
+        let only_list = is_export(node) && lists(was, scope) == 1 && lists(side, scope) == 1;
+        for &j in new {
+            if node.kind() != side[j].node.kind() {
                 continue;
             }
-            if let Some(like) = likeness(a, b) {
-                pairs.push((Reverse(like), *i, *j));
-            } else if only_list && is_export(node) {
+            if let Some(like) = likeness(&a, &made_of[&j]) {
+                pairs.push((Reverse(like), i, j));
+            } else if only_list {
                 // `export { a };` and `export { b };` share nothing.
-                pairs.push((Reverse((0, 0)), *i, *j));
+                pairs.push((Reverse((0, 0)), i, j));
             }
         }
     }
@@ -139,7 +182,7 @@ fn edits<'a>(was: &[Nameless], side: &'a [Nameless]) -> Option<Vec<Option<&'a st
     let mut taken = HashSet::new();
     for (_, i, j) in pairs {
         if found[i].is_none() && taken.insert(j) {
-            found[i] = Some(side[j].text.as_str());
+            found[i] = Some(side[j].key);
         }
     }
     Some(found)
@@ -191,27 +234,80 @@ fn is_export(node: Node) -> bool {
     node.kind() == "export_statement"
 }
 
-/// The top-level statements of a file that are of one of the [`KINDS`].
-fn nameless<'t, 's>(tree: &'t Tree, src: &'s str) -> Vec<Nameless<'t, 's>> {
-    let root = tree.root_node();
-    let mut cursor = root.walk();
-    root.named_children(&mut cursor)
-        .filter_map(|n| match n.kind() {
-            "global_statement" => n.named_child(0),
-            _ => Some(n),
-        })
-        .filter(|n| KINDS.contains(&n.kind()))
-        .filter(|n| {
-            let named = ["declaration", "value"];
-            !is_export(*n) || named.iter().all(|f| n.child_by_field_name(f).is_none())
-        })
-        .filter_map(|node| {
-            let text = words(src.get(node.byte_range())?);
-            Some(Nameless { node, src, text })
-        })
-        .collect()
+/// The texts of the top-level nodes that all versions have: nothing in them
+/// needs a look.
+fn unchanged<'s>(versions: [(&Tree, &'s str); 3]) -> HashSet<&'s str> {
+    let [mut same, ours, theirs] = versions.map(|(tree, src)| {
+        let root = tree.root_node();
+        let mut cursor = root.walk();
+        let nodes = root.named_children(&mut cursor);
+        let texts = nodes.filter_map(|n| src.get(n.byte_range()));
+        texts.collect::<HashSet<_>>()
+    });
+    same.retain(|text| ours.contains(text) && theirs.contains(text));
+    same
 }
 
-fn texts<'a>(statements: &'a [Nameless]) -> HashSet<&'a str> {
-    statements.iter().map(|s| s.text.as_str()).collect()
+/// The statements of a file that are of one of the [`KINDS`], without those in
+/// top-level nodes whose text is in `same`.
+fn nameless<'t, 's>(tree: &'t Tree, src: &'s str, same: &HashSet<&str>) -> Vec<Nameless<'t, 's>> {
+    let mut found = Vec::new();
+    let root = tree.root_node();
+    // A stack of its own: code can nest as deep as the file is long.
+    let mut open = vec![(root, Place::default())];
+    while let Some((body, place)) = open.pop() {
+        let mut cursor = body.walk();
+        for node in body.named_children(&mut cursor) {
+            let text = src.get(node.byte_range()).unwrap_or_default();
+            if let Some(node) = statement(node) {
+                let mut hash = DefaultHasher::new();
+                words(text, &mut hash);
+                let key = (place.named, hash.finish());
+                found.push(Nameless { node, src, key });
+            }
+            if body == root && same.contains(text) {
+                continue;
+            }
+            let mut around = place;
+            if let Some(owner) = owner(node).and_then(|n| src.get(n.byte_range())) {
+                let mut hash = DefaultHasher::new();
+                (around.named, owner).hash(&mut hash);
+                around.named = hash.finish();
+            }
+            let mut start = node.start_byte();
+            for b in bodies(node, body.kind()) {
+                let header = src.get(start..b.span.start).unwrap_or_default();
+                start = b.span.end;
+                open.push((b.node, inside(around, &b, header, src)));
+            }
+        }
+    }
+    found
+}
+
+/// The statement of one of the [`KINDS`] that `node`, a child of a block, is or
+/// holds.
+fn statement(node: Node) -> Option<Node> {
+    let node = match node.kind() {
+        // C#'s top-level code; Rust's `if` with more code below it.
+        "global_statement" | "expression_statement" => node.named_child(0)?,
+        _ => node,
+    };
+    let has = |field| node.child_by_field_name(field).is_some();
+    let named = is_export(node) && (has("declaration") || has("value"));
+    (KINDS.contains(&node.kind()) && !named).then_some(node)
+}
+
+/// The type whose methods `node` has, where no name tells: methods of two types
+/// often have the same name.
+fn owner(node: Node) -> Option<Node> {
+    match node.kind() {
+        "impl_item" => node.child_by_field_name("type"),
+        "method_declaration" => node.child_by_field_name("receiver"),
+        _ => None,
+    }
+}
+
+fn keys(statements: &[Nameless]) -> HashSet<Key> {
+    statements.iter().map(|s| s.key).collect()
 }
