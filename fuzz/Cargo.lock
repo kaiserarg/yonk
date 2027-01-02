@@ -399,6 +399,7 @@ dependencies = [
 name = "yonk-core"
 version = "0.0.1"
 dependencies = [
+ "memchr",
  "rustix",
  "serde",
  "serde_json",

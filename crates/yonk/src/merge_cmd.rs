@@ -1383,9 +1383,15 @@ fn find_deleted_call(
     // Called by one side and mentioned less by the other: may be deleted.
     let [by_ours, by_theirs] = calls;
     let mut lost = BTreeSet::new();
+    let (mut left_ours, mut left_theirs) = (by_ours.clone(), by_theirs.clone());
     for (_, [b, o, t]) in &files {
-        lost.extend(crossfile_conflicts::lost_names(b, o, by_theirs));
-        lost.extend(crossfile_conflicts::lost_names(b, t, by_ours));
+        let mut new = crossfile_conflicts::lost_names(b, o, &left_theirs);
+        new.extend(crossfile_conflicts::lost_names(b, t, &left_ours));
+        for name in &new {
+            left_ours.remove(name);
+            left_theirs.remove(name);
+        }
+        lost.append(&mut new);
     }
     if lost.is_empty() {
         return Ok(None);

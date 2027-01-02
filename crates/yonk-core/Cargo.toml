@@ -18,6 +18,7 @@ categories = ["development-tools", "text-processing"]
 csharp = ["dep:tree-sitter-c-sharp"]
 
 [dependencies]
+memchr = "2"
 serde = { version = "1", features = ["derive"] }
 # preserve_order: tsc breaks ties between tsconfig `paths` prefixes by file order.
 serde_json = { version = "1", features = ["preserve_order"] }

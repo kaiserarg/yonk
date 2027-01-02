@@ -245,7 +245,35 @@ fn parse(out: &str, submodules: bool) -> Result<Vec<RawEntry>> {
 /// UTF-8 maps to `None`. So does a name git can't read back from one line of
 /// input (it holds a newline or a NUL, or ends in a carriage return): sent as
 /// it is, it would name another object or shift every later reply.
+///
+/// Thousands of blobs are read by a few `git cat-file`s at once: unpacking
+/// them takes git most of a second in a large repository.
 pub fn cat_blobs<'a>(repo: &Path, ids: &[&'a str]) -> Result<HashMap<&'a str, Option<String>>> {
+    const SHARE: usize = 1000;
+    const READERS: usize = 4;
+    if ids.len() > SHARE {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let readers = ids.len().div_ceil(SHARE).min(cores).min(READERS);
+        let shares = ids.chunks(ids.len().div_ceil(readers));
+        return std::thread::scope(|scope| {
+            let readers: Vec<_> = shares
+                .map(|ids| scope.spawn(move || cat_share(repo, ids)))
+                .collect();
+            let mut all = HashMap::with_capacity(ids.len());
+            for reader in readers {
+                let Ok(share) = reader.join() else {
+                    bail!("a reader of git cat-file failed");
+                };
+                all.extend(share?);
+            }
+            Ok(all)
+        });
+    }
+    cat_share(repo, ids)
+}
+
+/// The blobs of one `git cat-file --batch`, for [`cat_blobs`].
+fn cat_share<'a>(repo: &Path, ids: &[&'a str]) -> Result<HashMap<&'a str, Option<String>>> {
     let text = |blob: Option<Vec<u8>>| String::from_utf8(blob?).ok();
     let blobs = cat_blob_bytes(repo, ids)?;
     Ok(blobs.into_iter().map(|(id, b)| (id, text(b))).collect())
@@ -597,6 +625,24 @@ mod tests {
             git(&dir, args).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn thousands_of_blobs_are_read_by_several_gits() {
+        let names: Vec<String> = (0..30).map(|n| format!("f{}", n * 100)).collect();
+        let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+        let dir = repo_with("shares", &files);
+        let asked: Vec<String> = (0..2950).map(|n| format!("HEAD:f{n}")).collect();
+        let ids: Vec<&str> = asked.iter().map(String::as_str).collect();
+        let blobs = cat_blobs(&dir, &ids).unwrap();
+        assert_eq!(blobs.len(), ids.len());
+        for (n, id) in ids.iter().enumerate() {
+            let want = (n % 100 == 0).then(|| format!("f{n}"));
+            assert_eq!(blobs[id], want, "{id}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        // One that fails is an error, not missing files.
+        assert!(cat_blobs(&dir, &ids).is_err());
     }
 
     #[test]

@@ -495,10 +495,17 @@ pub fn lost_names(base: &str, side: &str, names: &BTreeSet<String>) -> BTreeSet<
     if base == side || names.is_empty() {
         return BTreeSet::new();
     }
+    let (base, side) = without_common_ends(base, side);
+    // Most words start like none of the names: no lookup for those.
+    let mut starts = [false; 256];
+    for first in names.iter().filter_map(|name| name.as_bytes().first()) {
+        starts[usize::from(*first)] = true;
+    }
     let count = |text: &str| {
         let mut counts = std::collections::HashMap::<String, usize>::new();
         for word in text.split(|c| !is_ident_char(c)) {
-            if names.contains(word) {
+            let first = word.as_bytes().first();
+            if first.is_some_and(|&b| starts[usize::from(b)]) && names.contains(word) {
                 *counts.entry(word.to_owned()).or_default() += 1;
             }
         }
@@ -511,6 +518,38 @@ pub fn lost_names(base: &str, side: &str, names: &BTreeSet<String>) -> BTreeSet<
         .collect()
 }
 
+/// `a` and `b` without the whole lines they both start with, and both end
+/// with. In a wide merge most of each file is the same on both sides.
+/// Equal bytes can start or stop inside a character, so the texts are only cut
+/// right after a line end, right before one, or not at all.
+fn without_common_ends<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
+    const CHUNK: usize = 64;
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let same = |(x, y): &(&[u8], &[u8])| x == y;
+    let chunks = x.chunks_exact(CHUNK).zip(y.chunks_exact(CHUNK));
+    let mut at = chunks.take_while(same).count() * CHUNK;
+    at += std::iter::zip(&x[at..], &y[at..])
+        .take_while(|(x, y)| x == y)
+        .count();
+    let start = x[..at].iter().rposition(|&c| c == b'\n');
+    let start = start.map_or(0, |at| at + 1);
+    let (a, b) = (&a[start..], &b[start..]);
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let chunks = x.rchunks_exact(CHUNK).zip(y.rchunks_exact(CHUNK));
+    let mut len = chunks.take_while(same).count() * CHUNK;
+    let (x, y) = (&x[..x.len() - len], &y[..y.len() - len]);
+    len += std::iter::zip(x.iter().rev(), y.iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    // The first of these lines may differ in its start.
+    let tail = &a.as_bytes()[a.len() - len..];
+    let len = tail
+        .iter()
+        .position(|&c| c == b'\n')
+        .map_or(0, |at| len - at);
+    (&a[..a.len() - len], &b[..b.len() - len])
+}
+
 /// The names of `calls` (called by ours, by theirs) that the other side
 /// removed as a method from one of the changed `files` (base, ours, theirs)
 /// and defines in none of them: those [`calls_to_deleted_methods`] can
@@ -518,7 +557,7 @@ pub fn lost_names(base: &str, side: &str, names: &BTreeSet<String>) -> BTreeSet<
 /// methods of a library (`Assert.Equal`) or of several classes (`get`); they
 /// end here, before the files that mention them are merged and compared,
 /// which takes minutes for hundreds of files. Only versions that may define a
-/// name are parsed.
+/// name are parsed, and once a file is found that still defines it, no more.
 pub fn deleted_methods(
     files: &[(&str, [&str; 3])],
     calls: &[BTreeSet<String>; 2],
@@ -526,15 +565,55 @@ pub fn deleted_methods(
     let mut all = BTreeSet::new();
     // What ours calls theirs may have deleted, and the other way around.
     for (names, side) in calls.iter().zip([2, 1]) {
-        let mut deleted = BTreeSet::new();
-        for (path, versions) in files {
+        // The names no file is known to define after the merge. One that is
+        // defined is settled, so no other file is read for it: of thousands
+        // of changed files that mention a common name, a few get parsed.
+        let mut open: Vec<&String> = names.iter().collect();
+        let mut deleted: Vec<&String> = Vec::new();
+        let settle = |path: &str, versions: &[&str; 3], open: &mut Vec<&String>| {
+            let after = versions[side];
+            let kept = defined(path, after)?;
+            // A file with a version that can't be read defines nothing for
+            // the check.
+            let known = |text: &&str| {
+                text.len() <= MAX_FILE_BYTES && (*text == after || defined(path, text).is_some())
+            };
+            if open.iter().any(|name| kept.contains_key(*name)) && versions.iter().all(known) {
+                open.retain(|name| !kept.contains_key(*name));
+            }
+            Some(kept)
+        };
+        let mut settled = vec![false; files.len()];
+        // The files that look like they define a name come first, the short
+        // ones before the long. This only sets the order: the answer does not
+        // depend on it.
+        let mut shortest: Vec<usize> = (0..files.len()).collect();
+        shortest.sort_by_key(|&i| files[i].1[side].len());
+        let mut tries = vec![0; names.len()];
+        for i in shortest {
+            let (path, versions) = &files[i];
+            let mut parse = false;
+            for (name, tries) in names.iter().zip(&mut tries) {
+                if *tries < MAX_TRIES && open.contains(&name) && looks_defined(versions[side], name)
+                {
+                    *tries += 1;
+                    parse = true;
+                }
+            }
+            if parse {
+                settle(path, versions, &mut open);
+                settled[i] = true;
+            }
+        }
+        for ((path, versions), settled) in files.iter().zip(&mut settled) {
             let (base, after) = (versions[0], versions[side]);
             if base == after {
                 continue;
             }
-            let mut names: Vec<&String> = names
+            let mut names: Vec<&String> = open
                 .iter()
-                .filter(|name| !deleted.contains(*name) && may_define(base, name))
+                .copied()
+                .filter(|name| !deleted.contains(name) && may_define(base, name))
                 .collect();
             if names.is_empty() {
                 continue;
@@ -546,39 +625,60 @@ pub fn deleted_methods(
             if names.is_empty() {
                 continue;
             }
-            if let Some(after) = defined(path, after) {
+            let after = if *settled {
+                defined(path, after)
+            } else {
+                settle(path, versions, &mut open)
+            };
+            if let Some(after) = after {
+                *settled = true;
                 let gone = names
                     .into_iter()
                     .filter(|name| after.get(*name) != Some(&true));
-                deleted.extend(gone.cloned());
+                deleted.extend(gone);
             }
         }
-        for (path, versions) in files {
-            if deleted.is_empty() {
+        open.retain(|name| deleted.contains(name));
+        for ((path, versions), settled) in files.iter().zip(settled) {
+            if open.is_empty() {
                 break;
             }
-            let after = versions[side];
-            if !deleted.iter().any(|name| may_define(after, name)) {
-                continue;
-            }
-            let Some(kept) = defined(path, after) else {
-                continue;
-            };
-            // A file with a version that can't be read defines nothing for
-            // the check.
-            let known = |text: &&str| text.len() <= MAX_FILE_BYTES && defined(path, text).is_some();
-            if deleted.iter().any(|name| kept.contains_key(name)) && versions.iter().all(known) {
-                deleted.retain(|name| !kept.contains_key(name));
+            if !settled && open.iter().any(|name| may_define(versions[side], name)) {
+                settle(path, versions, &mut open);
             }
         }
-        all.append(&mut deleted);
+        all.extend(open.into_iter().cloned());
     }
     all
+}
+
+/// In how many files that look like they define a name [`deleted_methods`]
+/// looks for its definition first.
+const MAX_TRIES: u8 = 4;
+
+/// Whether `text` seems to define the method `name`: `void name(`, `def
+/// name(`, `List<T> name<U>(`. A guess: it misses some and takes some calls
+/// for a definition.
+fn looks_defined(text: &str, name: &str) -> bool {
+    places(text, name).any(|at| {
+        let (before, after) = (&text[..at], &text[at + name.len()..]);
+        let Some(before) = before.strip_suffix(' ') else {
+            return false;
+        };
+        let word = before.rsplit(|c| !is_ident_char(c)).next().unwrap_or("");
+        after.starts_with(['(', '<'])
+            && before.ends_with(|c| is_ident_char(c) || matches!(c, '>' | ']' | '?' | ')'))
+            && !before.ends_with("=>")
+            && !["return", "new", "await", "else", "throw"].contains(&word)
+            && !in_line_comment(before)
+    })
 }
 
 /// The plain names `text` defines, and whether a method has the name; `None`
 /// when it does not parse.
 fn defined(path: &str, text: &str) -> Option<HashMap<String, bool>> {
+    #[cfg(test)]
+    wide_tests::PARSES.with(|n| n.set(n.get() + 1));
     let parsed = parse_with_tree(Language::from_path(Path::new(path))?, text).ok()?;
     let mut names = HashMap::new();
     for e in parsed.entities.iter().filter(|e| is_definition(e)) {
@@ -587,6 +687,11 @@ fn defined(path: &str, text: &str) -> Option<HashMap<String, bool>> {
         }
     }
     Some(names)
+}
+
+/// Where `name` is in `text`: `match_indices`, many times as fast.
+fn places<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+    memchr::memmem::find_iter(text.as_bytes(), name)
 }
 
 /// Whether one of `names` is a word of `text`.
@@ -598,7 +703,7 @@ pub fn mentions_any(text: &str, names: &BTreeSet<String>) -> bool {
 /// (`x.name(`) or as a type argument, so that it may define it: a test
 /// without a parse, `true` when unsure.
 fn may_define(text: &str, name: &str) -> bool {
-    text.match_indices(name).any(|(at, _)| {
+    places(text, name).any(|at| {
         let (before, after) = (&text[..at], &text[at + name.len()..]);
         if before.ends_with(is_ident_char) || after.starts_with(is_ident_char) {
             return false; // Part of a longer name.
@@ -608,8 +713,21 @@ fn may_define(text: &str, name: &str) -> bool {
             // IShape.Area()`) is no method of the plain name ([`defined`]).
             return after.trim_start().starts_with(['=', '/']);
         }
-        !after.starts_with(['.', '>'])
+        !after.starts_with(['.', '>']) && !in_line_comment(before)
     })
+}
+
+/// What ends a line in one of the languages: C# and JavaScript have more than
+/// `\n` and `\r`. All of them are white space.
+const LINE_ENDS: [char; 5] = ['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
+
+/// Whether the end of `before` is surely in a comment: its last line starts
+/// with `//`, and nothing on it can end a comment or a string that an earlier
+/// line opened. Many mentions of a common word are in a file's licence and
+/// docs.
+fn in_line_comment(before: &str) -> bool {
+    let line = &before[before.rfind(LINE_ENDS).unwrap_or(0)..];
+    line.trim_start().starts_with("//") && !line.contains(['"', '\'', '`']) && !line.contains("*/")
 }
 
 /// The languages whose files can call each other's methods, as `lang` sees
@@ -1254,6 +1372,9 @@ fn call_title(args: &str) -> Option<&str> {
     }
     None
 }
+
+#[cfg(test)]
+mod wide_tests;
 
 #[cfg(test)]
 mod tests {
