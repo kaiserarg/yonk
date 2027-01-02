@@ -15,7 +15,9 @@
 //! block they stand there: those of another one are seldom an edit of it.
 //!
 //! Nothing tells copies of one statement apart, so they are counted: when one
-//! side deleted a copy, all but one may be left, edited or not.
+//! side deleted a copy, all but one may be left, edited or not. An edit can also
+//! make a statement the same as another one that base has: then a side has more
+//! copies of that one than base.
 //!
 //! When both sides moved the statement and edited it differently, the line merge
 //! keeps both edits in the same way. The count tells that too: one statement
@@ -130,8 +132,9 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
     for (key, n) in gone {
         let sides = [&ours, &theirs].map(|side| side.get(&key).unwrap_or(&none));
         let deleted = [0, 1].map(|i| n - count(&has[i], &key) - sides[i].len());
+        let added = |side: usize, e: &Key| count(&has[side], e) > count(&had, e);
         // An edit that the other side has too is no news to it.
-        let news = [0, 1].map(|i| sides[i].iter().any(|e| !has[1 - i].contains_key(e)));
+        let news = [0, 1].map(|i| sides[i].iter().any(|e| !added(1 - i, e)));
         if !(0..2).any(|i| news[i] && (deleted[1 - i] > 0 || news[1 - i])) {
             continue;
         }
@@ -140,7 +143,7 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
             for e in sides[i] {
                 // What the other side has, but not as an edit of this statement,
                 // may be one that it added.
-                if !has[1 - i].contains_key(e) || sides[1 - i].contains(e) {
+                if !added(1 - i, e) || sides[1 - i].contains(e) {
                     let times = sides[i].iter().filter(|other| *other == e).count();
                     let most = edits.entry(*e).or_default();
                     *most = times.max(*most);
@@ -157,7 +160,12 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
     };
     let result = counts(&nameless(&result.tree, merged, &same));
     doubted.into_iter().any(|(key, edits, most)| {
-        let edited = edits.iter().map(|(e, n)| count(&result, e).min(*n));
+        let edited = edits.iter().map(|(e, n)| {
+            // The copies that all versions have are no edits.
+            let others = has.iter().map(|side| count(side, e)).min();
+            let others = others.unwrap_or(0).min(count(&had, e));
+            count(&result, e).saturating_sub(others).min(*n)
+        });
         count(&result, &key) + edited.sum::<usize>() > most
     })
 }
@@ -183,10 +191,13 @@ fn edits(
             _ => true,
         })
         .collect();
+    // And as many copies as `was` has fewer of.
+    let mut left = had.clone();
     let mut new: HashMap<u64, Vec<usize>> = HashMap::new();
     for (j, s) in side.iter().enumerate() {
-        if !had.contains_key(&s.key) {
-            new.entry(s.key.0).or_default().push(j);
+        match left.get_mut(&s.key) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => new.entry(s.key.0).or_default().push(j),
         }
     }
     let beside = |i: usize| new.get(&was[i].key.0).map_or(&[][..], Vec::as_slice);

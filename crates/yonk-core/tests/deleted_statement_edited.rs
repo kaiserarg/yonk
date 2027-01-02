@@ -503,3 +503,138 @@ fn an_edit_that_both_sides_made_of_one_copy_hides_nothing() {
         }
     }
 }
+
+#[test]
+fn an_edit_that_makes_another_copy_of_a_kept_statement_conflicts_too() {
+    let mut lost = Vec::new();
+    let top = [("a.py", "", "", ""), ("a.js", "", "", ""), ("a.ts", "", "", "")];
+    for place in top.iter().chain(PLACES) {
+        for (old, new) in edited_in_body(place.0) {
+            // Another edit of the same statement.
+            let other = old.replace('k', "k.j");
+            for [base, edited, deleted] in [
+                // The copy that base has stands below the edited one, and above.
+                [
+                    format!("{old} | run() | stop() | last() | {new}"),
+                    format!("run() | {new} | stop() | last() | {new}"),
+                    format!("run() | stop() | last() | {new}"),
+                ],
+                [
+                    format!("{new} | run() | stop() | last() | {old}"),
+                    format!("{new} | run() | stop() | {new} | last()"),
+                    format!("{new} | run() | stop() | last()"),
+                ],
+                // Base has two of them.
+                [
+                    format!("{old} | run() | stop() | {new} | last() | {new}"),
+                    format!("run() | {new} | stop() | {new} | last() | {new}"),
+                    format!("run() | stop() | {new} | last() | {new}"),
+                ],
+                // The other side deletes the copy of base too.
+                [
+                    format!("{old} | run() | stop() | last() | {new}"),
+                    format!("run() | {new} | stop() | last() | {new}"),
+                    "run() | stop() | last()".to_owned(),
+                ],
+                // The other side moves and edits it too, in another way.
+                [
+                    format!("run() | {old} | stop() | last() | {new} | more()"),
+                    format!("run() | stop() | {new} | last() | {new} | more()"),
+                    format!("{other} | run() | stop() | last() | {new} | more()"),
+                ],
+            ] {
+                let [b, e, d] = [&base, &edited, &deleted].map(|v| placed(*place, v));
+                for [ours, theirs] in [[&e, &d], [&d, &e]] {
+                    let opts = MergeOptions::default();
+                    let got = merge_files(Path::new(place.0), &b, ours, theirs, &opts);
+                    if let MergeOutcome::Clean(text) = got.expect("merge") {
+                        lost.push(format!("{}: {base}\n{text}", place.0));
+                    }
+                }
+            }
+        }
+    }
+    let first = lost.first().map_or("", String::as_str);
+    assert!(lost.is_empty(), "{} deletes lost, as {first}", lost.len());
+}
+
+#[test]
+fn another_copy_of_a_kept_statement_still_merges() {
+    for place in PLACES {
+        for (old, new) in edited_in_body(place.0) {
+            for [base, ours, theirs, want] in [
+                // Only one side touches the statement.
+                [
+                    format!("{old} | run() | stop() | last() | {new}"),
+                    format!("{new} | run() | stop() | last() | {new}"),
+                    format!("{old} | run() | stop() | more() | last() | {new}"),
+                    format!("{new} | run() | stop() | more() | last() | {new}"),
+                ],
+                // Both sides make the same edit and the same move.
+                [
+                    format!("{old} | run() | stop() | last() | {new}"),
+                    format!("run() | {new} | stop() | last() | {new}"),
+                    format!("run() | {new} | stop() | more() | last() | {new}"),
+                    format!("run() | {new} | stop() | more() | last() | {new}"),
+                ],
+                // Both sides delete the statement, and no side makes a copy.
+                [
+                    format!("{old} | run() | stop() | last() | {new}"),
+                    format!("run() | stop() | last() | {new}"),
+                    format!("run() | stop() | more() | last() | {new}"),
+                    format!("run() | stop() | more() | last() | {new}"),
+                ],
+            ] {
+                let [b, o, t, w] = [&base, &ours, &theirs, &want].map(|v| placed(*place, v));
+                for [ours, theirs] in [[&o, &t], [&t, &o]] {
+                    let opts = MergeOptions::default();
+                    let got = merge_files(Path::new(place.0), &b, ours, theirs, &opts);
+                    let want = MergeOutcome::Clean(w.clone());
+                    assert_eq!(got.expect("merge"), want, "{}: {base}", place.0);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_edit_that_makes_a_copy_hides_no_second_edit() {
+    let mut kept = Vec::new();
+    for place in places() {
+        for (old, new) in edited_in_body(place.0) {
+            let other = &other_edit(new);
+            for versions in [
+                // Each side makes it the same as another statement of base.
+                [
+                    format!("{old} | run() | more() | last() | {new} | end() | {other}"),
+                    format!("run() | {new} | more() | last() | {new} | end() | {other}"),
+                    format!("run() | more() | {other} | last() | {new} | end() | {other}"),
+                ],
+                // Only one side does.
+                [
+                    format!("{old} | run() | more() | last() | {new}"),
+                    format!("run() | {new} | more() | last() | {new}"),
+                    format!("run() | more() | {other} | last() | {new}"),
+                ],
+                // Both make the first one such a copy. Then one side edits the
+                // second one, and the other deletes it.
+                [
+                    format!("{old} | then() | {old} | run() | more() | last() | {new}"),
+                    format!("{new} | then() | run() | {other} | more() | last() | {new}"),
+                    format!("{new} | then() | run() | more() | last() | {new}"),
+                ],
+            ] {
+                let [b, o, t] = versions.each_ref().map(|v| placed(*place, v));
+                for [ours, theirs] in [[&o, &t], [&t, &o]] {
+                    let opts = MergeOptions::default();
+                    let got = merge_files(Path::new(place.0), &b, ours, theirs, &opts);
+                    if let MergeOutcome::Clean(text) = got.expect("merge") {
+                        kept.push(format!("{}: {}\n{text}", place.0, versions[0]));
+                    }
+                }
+            }
+        }
+    }
+    let first = kept.first().map_or("", String::as_str);
+    assert!(kept.is_empty(), "{} keep both, as {first}", kept.len());
+}
