@@ -43,7 +43,8 @@
 //! code calls a method the other side deleted in another file (bead
 //! yonk-zerh0), read from the merge's commits like the manifests. Rebase
 //! and cherry-pick merges too (bead yonk-3ud2r), where the picked commit is
-//! known as above and has the versions git handed the driver.
+//! known as above and has the versions git handed the driver. The same goes for
+//! new C# code that uses the old name of a type the other side renamed.
 //!
 //! With `--output` these checks read the merge git is in too, when it holds
 //! the versions given; the JSON report names those that could not
@@ -64,15 +65,16 @@
 //! yonk-cw5k9.18). The merge itself is the same as without the header.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::rc::Rc;
 
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use yonk_core::checks::crossfile_conflicts::{self, DeletedCall, Link, RivalTests, RunLog};
 use yonk_core::checks::npm_deps;
-use yonk_core::checks::{self, FileVersions, FindingKind, MergeSide};
+use yonk_core::checks::{self, FileVersions, FindingKind, MergeSide, RenamedType};
 use yonk_core::driver::{merged_manifest, npm_check, Manifest, NpmCheck};
 use yonk_core::line::{self, ConflictStyle};
 use yonk_core::merge::{merge_files_traced, FallbackReason, MergeReport, MergeStrategy};
@@ -84,6 +86,7 @@ use yonk_core::structured::with_bump_policy;
 use yonk_core::{Language, MergeError, MergeOptions, MergeOutcome};
 
 use crate::bench::replay::REJECTIONS_ENV;
+use crate::gitread::TreeFiles;
 use crate::{conflicts_cmd, explain, json_out, stats_cmd};
 
 #[path = "generated.rs"]
@@ -230,12 +233,12 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
     // declares conflicts (bead yonk-jmjg; rebase and cherry-pick merges too,
     // bead yonk-wvho).
     npm_dependency_breaks(logical, versions, &mut report, marker_size, style, &others);
-    // New code that calls a method the other side deleted in another file
-    // keeps git's conflict (bead yonk-zerh0; rebase and cherry-pick merges
-    // too, bead yonk-3ud2r). Before the links below, which would record the
-    // file as clean.
+    // New code that calls a method the other side deleted in another file, or
+    // names a C# type it renamed, keeps git's conflict (bead yonk-zerh0; rebase
+    // and cherry-pick merges too, bead yonk-3ud2r). Before the links below,
+    // which would record the file as clean.
     let mut kept_for_link =
-        deleted_method_calls(logical, versions, &mut report, marker_size, style, &others);
+        uses_of_gone_code(logical, versions, &mut report, marker_size, style, &others);
     // Link this file to entities other files of the same merge leave in
     // conflict (bead yonk-slg.60); may restore git's conflict.
     if args.path.is_some() && !args.dry_run {
@@ -1128,12 +1131,13 @@ fn cross_file_links(
 
 /// Keep git's conflict in a file whose new code calls a method the other
 /// side deleted in another file (bead yonk-zerh0; the rule is in
-/// `checks::crossfile_conflicts`). Only a merge of one commit or a pick
-/// ([`OtherFiles::merge`]; bead yonk-3ud2r), and only where git's line merge
+/// `checks::crossfile_conflicts`), or uses the old name of a C# type the other
+/// side renamed (`checks::use_of_renamed_type`). Only a merge of one commit or a
+/// pick ([`OtherFiles::merge`]; bead yonk-3ud2r), and only where git's line merge
 /// conflicts and the entity merge is clean, so a conflict git does not have is
 /// never added, and git is not run for a file it merges cleanly. Any error
 /// leaves the merge as it is. `true` when it kept git's conflict.
-fn deleted_method_calls(
+fn uses_of_gone_code(
     path: &Path,
     versions: [&str; 3],
     report: &mut MergeReport,
@@ -1151,9 +1155,21 @@ fn deleted_method_calls(
         return false;
     }
     let calls = [o, t].map(|side| crossfile_conflicts::added_calls(b, side));
-    if calls.iter().all(BTreeSet::is_empty) {
+    // The checks that apply, by their names in the report.
+    let has_calls = calls.iter().any(|names| !names.is_empty());
+    let csharp = Language::from_path(Path::new(&rel)).is_some_and(|l| l.name() == "csharp");
+    let has_names = csharp && !crossfile_conflicts::added_by_either(b, o, t).is_empty();
+    if !has_calls && !has_names {
         return false;
     }
+    let none_ran = || {
+        if has_calls {
+            others.did_not_run(other_files::DELETED_METHOD);
+        }
+        if has_names {
+            others.did_not_run(other_files::RENAMED_TYPE);
+        }
+    };
     let merge = others.merge();
     if merge.is_none() && !others.reports() {
         return false;
@@ -1162,7 +1178,7 @@ fn deleted_method_calls(
         return false;
     }
     let Some(merge) = merge else {
-        others.did_not_run(other_files::DELETED_METHOD);
+        none_ran();
         return false;
     };
     let caller = FileVersions {
@@ -1172,24 +1188,46 @@ fn deleted_method_calls(
         theirs: t,
         merged: report.outcome.text(),
     };
-    let found = find_deleted_call(&merge.repo, &caller, &calls, &merge.ctx, others.known_base);
-    let call = match found {
-        Ok(Some(call)) => call,
-        Ok(None) => return false,
-        Err(_) => {
-            others.did_not_run(other_files::DELETED_METHOD);
-            return false;
-        }
+    let repo = merge.repo.as_path();
+    let Ok(changed) = ChangedFiles::read(repo, &caller, &merge.ctx, others.known_base) else {
+        none_ran();
+        return false;
     };
-    let side = match call.side {
+    let name = |side| match side {
         MergeSide::Ours => "ours",
         MergeSide::Theirs => "theirs",
     };
-    eprintln!(
-        "yonk merge: {rel}: kept git's conflict: its new code calls `{}`, \
-         which {side} deleted in {}",
-        call.name, call.file
-    );
+    let mut why = None;
+    if has_calls {
+        match find_deleted_call(repo, &caller, &calls, &changed) {
+            Ok(Some(call)) => {
+                let side = name(call.side);
+                why = Some(format!(
+                    "calls `{}`, which {side} deleted in {}",
+                    call.name, call.file
+                ));
+            }
+            Ok(None) => {}
+            Err(_) => others.did_not_run(other_files::DELETED_METHOD),
+        }
+    }
+    if has_names && why.is_none() {
+        match find_renamed_type(repo, &caller, &changed) {
+            Ok(Some(found)) => {
+                let (side, to) = (name(found.side), found.to.join("` and `"));
+                why = Some(format!(
+                    "uses the type `{}`, which {side} renamed to `{to}`",
+                    found.name
+                ));
+            }
+            Ok(None) => {}
+            Err(_) => others.did_not_run(other_files::RENAMED_TYPE),
+        }
+    }
+    let Some(why) = why else {
+        return false;
+    };
+    eprintln!("yonk merge: {rel}: kept git's conflict: its new code {why}");
     *report = MergeReport {
         strategy: MergeStrategy::Line(FallbackReason::CrossFileConflict),
         ..git_line_report(versions, marker_size, style)
@@ -1197,90 +1235,151 @@ fn deleted_method_calls(
     true
 }
 
+/// The other files of a merge that a side changed, in the language of one of
+/// its files (TypeScript, TSX and JavaScript count as one).
+struct ChangedFiles {
+    /// The commit that both sides started from.
+    base: String,
+    family: Vec<Language>,
+    /// By path, the text in base, ours and theirs: empty where there is none.
+    files: BTreeMap<String, [Rc<str>; 3]>,
+}
+
+impl ChangedFiles {
+    /// Those of the merge `ctx`, for its file `caller`. An error means unknown:
+    /// also a picked commit that does not hold the caller's versions, since the
+    /// sequencer state still names the last pick when a rebase applies its
+    /// autostash.
+    fn read(
+        repo: &Path,
+        caller: &FileVersions,
+        ctx: &MergeContext,
+        known_base: Option<&str>,
+    ) -> Result<Self> {
+        use crate::gitread::{cat_blobs, diff_raw, git, parse_raw, Renames};
+        let lang = Language::from_path(Path::new(caller.path)).context("not code")?;
+        let family = crossfile_conflicts::family(lang);
+        let (base, ours, theirs) = merge_revs(repo, ctx, known_base)?;
+        // Whether the picked commit is still to be matched with the caller, which
+        // it has under another name (ours renamed the file).
+        let mut unmatched = false;
+        if let MergeContext::Pick { .. } = ctx {
+            let specs = [&base, &theirs].map(|rev| format!("{rev}:{}", caller.path));
+            let blobs = cat_blobs(repo, &specs.each_ref().map(String::as_str))?;
+            let text = |spec: &String| blobs.get(spec.as_str()).and_then(Option::as_deref);
+            let [picked_base, picked] = specs.each_ref().map(text);
+            if picked_base.is_some_and(|text| text != caller.base)
+                || picked.is_some_and(|text| text != caller.theirs)
+            {
+                bail!("git is not merging the picked commit");
+            }
+            unmatched = picked.is_none();
+        }
+        // The blob ids of each other file a side changed: base, ours, theirs. A
+        // side that did not change the file has base's.
+        let mut ids: BTreeMap<String, [Option<String>; 3]> = BTreeMap::new();
+        let by_ours = if ours == ":0" {
+            // The index is no tree. A pick merges into it, not into HEAD (`-n`).
+            let options = ["--cached", "--raw", "-z", "--no-renames", "--no-abbrev"];
+            let args = [&["diff-index"], &options[..], &[&base, "--"]].concat();
+            parse_raw(&git(repo, &args)?)?
+        } else {
+            diff_raw(repo, &base, ours, Renames::Off)?
+        };
+        let by_theirs = diff_raw(repo, &base, &theirs, Renames::Off)?;
+        for (v, entries) in [(1, by_ours), (2, by_theirs)] {
+            for e in entries {
+                let ours_kind =
+                    Language::from_path(Path::new(&e.path)).is_some_and(|l| family.contains(&l));
+                if !ours_kind || e.path == caller.path {
+                    continue;
+                }
+                let versions = ids
+                    .entry(e.path)
+                    .or_insert_with(|| [e.old.clone(), e.old.clone(), e.old]);
+                versions[v] = e.new;
+            }
+        }
+        let wanted: BTreeSet<&str> = ids
+            .values()
+            .flatten()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        let blobs = cat_blobs(repo, &wanted.into_iter().collect::<Vec<_>>())?;
+        let blobs: HashMap<&str, Option<Rc<str>>> = blobs
+            .into_iter()
+            .map(|(id, text)| (id, text.map(Rc::from)))
+            .collect();
+        let text = |id: &Option<String>| match id {
+            None => Ok(Rc::from("")),
+            Some(id) => blobs
+                .get(id.as_str())
+                .and_then(Clone::clone)
+                .context("a changed file that can't be read"),
+        };
+        let mut files = BTreeMap::new();
+        for (path, [b, o, t]) in &ids {
+            files.insert(path.clone(), [text(b)?, text(o)?, text(t)?]);
+        }
+        if unmatched
+            && !files
+                .values()
+                .any(|[b, _, t]| **b == *caller.base && **t == *caller.theirs)
+        {
+            bail!("git is not merging the picked commit");
+        }
+        Ok(Self {
+            base,
+            family,
+            files,
+        })
+    }
+
+    /// Each path with its base, ours and theirs.
+    fn texts(&self) -> Vec<(&str, [&str; 3])> {
+        let files = self.files.iter();
+        files
+            .map(|(path, texts)| (path.as_str(), texts.each_ref().map(|t| &**t)))
+            .collect()
+    }
+}
+
+/// The C# type, renamed by one side, whose old name the other side's new code
+/// in `caller` uses. An error means unknown.
+fn find_renamed_type(
+    repo: &Path,
+    caller: &FileVersions,
+    changed: &ChangedFiles,
+) -> Result<Option<RenamedType>, checks::Unread> {
+    let merge = |path: &str, [b, o, t]: [&str; 3]| {
+        let (report, _) = merge_one(Path::new(path), b, o, t, &MergeOptions::default());
+        (report.outcome.conflicts() == 0).then(|| report.outcome.text().to_owned())
+    };
+    let unchanged = TreeFiles {
+        repo,
+        rev: &changed.base,
+        skip: &|path| path == caller.path || changed.files.contains_key(path),
+    };
+    checks::use_of_renamed_type(caller, &changed.texts(), &merge, &unchanged)
+}
+
 /// The first call `caller`'s sides added (`calls`: ours', theirs') to a
-/// method the other side of the merge `ctx` deleted in another file, and
-/// that nothing the caller can reach still defines. An error means unknown:
-/// also a picked commit that does not hold the caller's versions, since the
-/// sequencer state still names the last pick when a rebase applies its
-/// autostash.
+/// method the other side of the merge deleted in another file, and that
+/// nothing the caller can reach still defines. An error means unknown.
 fn find_deleted_call(
     repo: &Path,
     caller: &FileVersions,
     calls: &[BTreeSet<String>; 2],
-    ctx: &MergeContext,
-    known_base: Option<&str>,
+    others: &ChangedFiles,
 ) -> Result<Option<DeletedCall>> {
-    use crate::gitread::{cat_blobs, diff_raw, git, parse_raw, Renames};
-    let Some(lang) = Language::from_path(Path::new(caller.path)) else {
-        return Ok(None);
-    };
-    let family = crossfile_conflicts::family(lang);
-    let (base, ours, theirs) = merge_revs(repo, ctx, known_base)?;
-    // Whether the picked commit is still to be matched with the caller, which
-    // it has under another name (ours renamed the file).
-    let mut unmatched = false;
-    if let MergeContext::Pick { .. } = ctx {
-        let specs = [&base, &theirs].map(|rev| format!("{rev}:{}", caller.path));
-        let blobs = cat_blobs(repo, &specs.each_ref().map(String::as_str))?;
-        let text = |spec: &String| blobs.get(spec.as_str()).and_then(Option::as_deref);
-        let [picked_base, picked] = specs.each_ref().map(text);
-        if picked_base.is_some_and(|text| text != caller.base)
-            || picked.is_some_and(|text| text != caller.theirs)
-        {
-            bail!("git is not merging the picked commit");
-        }
-        unmatched = picked.is_none();
-    }
-    // The blob ids of each other file a side changed: base, ours, theirs. A
-    // side that did not change the file has base's.
-    let mut changed: BTreeMap<String, [Option<String>; 3]> = BTreeMap::new();
-    let by_ours = if ours == ":0" {
-        // The index is no tree. A pick merges into it, not into HEAD (`-n`).
-        let options = ["--cached", "--raw", "-z", "--no-renames", "--no-abbrev"];
-        let args = [&["diff-index"], &options[..], &[&base, "--"]].concat();
-        parse_raw(&git(repo, &args)?)?
-    } else {
-        diff_raw(repo, &base, ours, Renames::Off)?
-    };
-    let by_theirs = diff_raw(repo, &base, &theirs, Renames::Off)?;
-    for (v, entries) in [(1, by_ours), (2, by_theirs)] {
-        for e in entries {
-            let ours_kind =
-                Language::from_path(Path::new(&e.path)).is_some_and(|l| family.contains(&l));
-            if !ours_kind || e.path == caller.path {
-                continue;
-            }
-            let ids = changed
-                .entry(e.path)
-                .or_insert_with(|| [e.old.clone(), e.old.clone(), e.old]);
-            ids[v] = e.new;
-        }
-    }
-    let wanted: BTreeSet<&str> = changed
-        .values()
-        .flatten()
-        .flatten()
-        .map(String::as_str)
-        .collect();
-    let blobs = cat_blobs(repo, &wanted.into_iter().collect::<Vec<_>>())?;
-    let text = |id: &Option<String>| match id {
-        None => Ok(""),
-        Some(id) => blobs
-            .get(id.as_str())
-            .and_then(Option::as_deref)
-            .context("a changed file that can't be read"),
-    };
-    let mut files = Vec::with_capacity(changed.len());
-    for (path, [b, o, t]) in &changed {
-        files.push((path.as_str(), [text(b)?, text(o)?, text(t)?]));
-    }
-    if unmatched
-        && !files
-            .iter()
-            .any(|(_, [b, _, t])| *b == caller.base && *t == caller.theirs)
-    {
-        bail!("git is not merging the picked commit");
-    }
+    use crate::gitread::{cat_blobs, git};
+    let ChangedFiles {
+        base,
+        family,
+        files: changed,
+    } = others;
+    let mut files = others.texts();
     // Called by one side and mentioned less by the other: may be deleted.
     let [by_ours, by_theirs] = calls;
     let mut lost = BTreeSet::new();
@@ -1346,7 +1445,7 @@ fn find_deleted_call(
         // In base, not HEAD: the deleted method is there, so grep always
         // finds something (no match is an error exit).
         let mut args = vec!["grep", "--no-color", "--no-recurse-submodules"];
-        args.extend(["-l", "-z", "-I", "-w", "-F", "-e", &call.name, &base, "--"]);
+        args.extend(["-l", "-z", "-I", "-w", "-F", "-e", &call.name, base, "--"]);
         args.extend(globs.iter().map(String::as_str));
         let hits = git(repo, &args)?;
         let prefix = format!("{base}:");
@@ -1538,7 +1637,7 @@ fn git_line_report(
 }
 
 /// What git is merging, for reading other files of the merge
-/// ([`read_manifests`], [`find_deleted_call`]): an ordinary `git merge`, or a pick — a
+/// ([`read_manifests`], [`ChangedFiles::read`]): an ordinary `git merge`, or a pick — a
 /// cherry-pick, or a commit a rebase replays — whose base is the picked
 /// commit's parent, not the branches' merge base.
 enum MergeContext {

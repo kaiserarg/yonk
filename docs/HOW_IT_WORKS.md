@@ -483,7 +483,9 @@ nothing the call could mean still defines it, the driver keeps Git's conflict
 in the calling file. It applies only where the entity merge is clean and Git's
 line merge conflicts, in a `git merge` of one commit, a cherry-pick or a
 rebase. A pick is identified as above; unlike the npm check, it keeps the
-merge as it is when it cannot read what it needs. The exact conditions are in
+merge as it is when it cannot read what it needs. New C# code that uses the
+old name of a type the other side renamed keeps Git's conflict in the same
+way. The exact conditions are in
 [ARCHITECTURE.md](ARCHITECTURE.md)
 ([`crossfile_conflicts.rs`](../crates/yonk-core/src/checks/crossfile_conflicts.rs)).
 

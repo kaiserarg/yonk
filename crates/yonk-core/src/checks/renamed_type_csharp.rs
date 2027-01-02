@@ -34,14 +34,23 @@
 //! type parameter of that name in the file, a nested type `C` anywhere, or a
 //! type `C` of another namespace that the code sees.
 //!
+//! # In the merge driver
+//!
+//! [`use_of_renamed_type`] asks the same of a file that `yonk merge` merged clean
+//! and git conflicts, before the other files are merged: git's conflict stays.
+//!
 //! # Still missed
 //!
 //! Types without a namespace; `C` where only a `global using` brings `N`; a name
 //! written in part (`Testing.TestEnvironment`); attributes, `nameof(C)` and
 //! comments; code in an `#if`; and a file with a syntax error that has the name.
 
+use super::crossfile_conflicts::added_identifiers;
 use super::csharp::{is_csharp, TypeInfo};
-use super::{mentions, walk, FileAnalysis, Finding, FindingKind, MergeSide, RepoFiles};
+use super::{
+    analysis_threads, analyze_file, analyze_files, kept_trees, mentions, walk, FileAnalysis,
+    FileVersions, Finding, FindingKind, MergeSide, RepoFiles, TREE_BUDGET_BYTES,
+};
 use super::{BASE, MERGED};
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
@@ -56,35 +65,15 @@ pub(super) fn run(
     changed: &HashSet<&str>,
     out: &mut Vec<Finding>,
 ) {
-    let files: Vec<&FileAnalysis> = files.iter().filter(|f| is_csharp(f.lang)).collect();
-    let mut broken: Vec<Broken> = Vec::new();
-    for side in [MergeSide::Ours, MergeSide::Theirs] {
-        for (name, namespace) in lost_types(&files, side) {
-            if opaque.iter().any(|text| mentions(text, name)) {
-                continue;
-            }
-            broken.extend(
-                Renamed::new(&files, side, name, namespace)
-                    .into_iter()
-                    .flat_map(|renamed| renamed.new_uses(&files)),
-            );
-        }
-    }
-    if broken.is_empty() {
-        return;
-    }
-    let Some(unchanged) = Unchanged::read(repo, changed, &broken) else {
-        return;
-    };
-    for b in broken {
-        let uses = b.uses.iter().filter(|u| !unchanged.may_be_meant(&b, u));
-        let count = uses.count();
+    let sides = [MergeSide::Ours, MergeSide::Theirs];
+    let broken = broken_uses(files, opaque, repo, changed, &sides);
+    for (b, count) in broken.unwrap_or_default() {
         let reported = out.iter().any(|o| {
             o.kind == FindingKind::BrokenReference
                 && o.path.as_deref() == b.path
                 && o.symbol == b.name
         });
-        if count == 0 || reported {
+        if reported {
             continue;
         }
         let to: Vec<String> = b.to.iter().map(|n| format!("`{n}`")).collect();
@@ -105,6 +94,234 @@ pub(super) fn run(
             ),
         });
     }
+}
+
+/// The uses, and how many, of a type that one of `sides` renamed. `None` if the
+/// files that the merge didn't change can't be listed or read.
+fn broken_uses<'f>(
+    files: &'f [FileAnalysis],
+    opaque: &[&str],
+    repo: Option<&dyn RepoFiles>,
+    changed: &HashSet<&str>,
+    sides: &[MergeSide],
+) -> Option<Vec<(Broken<'f>, usize)>> {
+    let files: Vec<&FileAnalysis> = files.iter().filter(|f| is_csharp(f.lang)).collect();
+    let mut broken: Vec<Broken> = Vec::new();
+    for &side in sides {
+        for (name, namespace) in lost_types(&files, side) {
+            if opaque.iter().any(|text| mentions(text, name)) {
+                continue;
+            }
+            broken.extend(
+                Renamed::new(&files, side, name, namespace)
+                    .into_iter()
+                    .flat_map(|renamed| renamed.new_uses(&files)),
+            );
+        }
+    }
+    if broken.is_empty() {
+        return Some(Vec::new());
+    }
+    let unchanged = Unchanged::read(repo, changed, &broken)?;
+    let count = |b: &Broken| {
+        let uses = b.uses.iter().filter(|u| !unchanged.may_be_meant(b, u));
+        uses.count()
+    };
+    let counted = broken.into_iter().map(|b| {
+        let count = count(&b);
+        (b, count)
+    });
+    Some(counted.filter(|(_, count)| *count > 0).collect())
+}
+
+/// A type that one side renamed, and whose old name a merged file still uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenamedType {
+    /// The old name, with its namespace.
+    pub name: String,
+    /// The new names, without it: one for each type that had the old one.
+    pub to: Vec<String>,
+    /// The side that renamed it.
+    pub side: MergeSide,
+}
+
+/// What [`use_of_renamed_type`] needed could not be read, so its answer is unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unread;
+
+/// A C# type that one side renamed while the other added code to `user` that
+/// uses the old name, which `user.merged` keeps: for the merge driver, which
+/// knows the result of `user` only.
+///
+/// `others` are the other files that a side changed: path, base, ours and
+/// theirs, empty where there is none. `merge` merges one of them, and is `None` if
+/// that conflicts. Such a file counts as the side that renamed the type has it:
+/// that side no longer uses the old name, and the conflict may end that way.
+/// `repo` has the files that neither side changed.
+///
+/// Most merges end after one scan of the texts for a declaration that is gone,
+/// and most others once `user` turns out not to use the type.
+pub fn use_of_renamed_type(
+    user: &FileVersions,
+    others: &[(&str, [&str; 3])],
+    merge: &dyn Fn(&str, [&str; 3]) -> Option<String>,
+    repo: &dyn RepoFiles,
+) -> Result<Option<RenamedType>, Unread> {
+    let all = || {
+        let user = (user.path, [user.base, user.ours, user.theirs]);
+        others.iter().copied().chain([user])
+    };
+    let changed: HashSet<&str> = all().map(|(path, _)| path).collect();
+    let sides = [
+        (MergeSide::Ours, user.theirs),
+        (MergeSide::Theirs, user.ours),
+    ];
+    let mut file = None;
+    for (side, other) in sides {
+        let x = side.version();
+        let names = added_identifiers(user.base, other);
+        let y = side.other().version();
+        // The types of these names whose declaration is gone.
+        let mut lost: BTreeSet<(String, String)> = BTreeSet::new();
+        for (path, texts) in all().filter(|(_, texts)| texts[x] != texts[BASE]) {
+            let before = may_declare(texts[BASE], &names);
+            if before.is_empty() {
+                continue;
+            }
+            let after = may_declare(texts[x], &names);
+            if before.is_subset(&after) {
+                continue;
+            }
+            let types = top_types(path, texts[BASE]).unwrap_or_default();
+            lost.extend(types.into_iter().filter(|(name, _)| {
+                before.contains(name.as_str()) && !after.contains(name.as_str())
+            }));
+        }
+        if lost.is_empty() {
+            continue;
+        }
+        // Test classes named `Entity` come and go: before the other files are
+        // read, the new code must use one of these types.
+        let file = file.get_or_insert_with(|| analyze_file(user, true));
+        let Some(file) = file else {
+            return Err(Unread);
+        };
+        lost.retain(|(name, namespace)| {
+            let uses_it = |v| uses(file, v, name, namespace).is_some_and(|u| !u.is_empty());
+            uses_it(MERGED) && uses_it(y)
+        });
+        if lost.is_empty() {
+            continue;
+        }
+        let lost_names: BTreeSet<String> = lost.iter().map(|(name, _)| name.clone()).collect();
+        let in_namespace = |line: &str| {
+            let mut rest = lost.iter().filter_map(|(_, n)| n.strip_suffix(line));
+            rest.any(|r| r.is_empty() || r.ends_with('.'))
+        };
+        // A file that had the old name and no longer does can't matter unless it
+        // declares a type: in a wide merge hundreds of files used it.
+        let has = |text: &str| lost_names.iter().any(|name| mentions(text, name));
+        let mut merged: Vec<(&str, [&str; 3], String)> = Vec::new();
+        for &(path, texts) in others {
+            let [base, ours, theirs] = texts;
+            let text = if ours == theirs || theirs == base {
+                ours.to_string()
+            } else if ours == base {
+                theirs.to_string()
+            } else if !has(texts[x]) && !has(texts[y]) {
+                // What it merges to has no use either.
+                texts[x].to_string()
+            } else {
+                let both = !ours.is_empty() && !theirs.is_empty();
+                let merged = both.then(|| merge(path, texts)).flatten();
+                merged.unwrap_or_else(|| texts[x].to_string())
+            };
+            let declares = |v: usize| !may_declare(texts[v], &lost_names).is_empty();
+            let may_have_new_name = texts[x] != base && namespace_lines(texts[x]).any(in_namespace);
+            if has(texts[x]) || has(&text) || declares(BASE) || declares(y) || may_have_new_name {
+                merged.push((path, texts, text));
+            }
+        }
+        let mut versions: Vec<FileVersions> = merged
+            .iter()
+            .map(|(path, [base, ours, theirs], merged)| FileVersions {
+                path,
+                base,
+                ours,
+                theirs,
+                merged,
+            })
+            .collect();
+        versions.push(*user);
+        let keep = kept_trees(&versions, TREE_BUDGET_BYTES);
+        let analyses = analyze_files(&versions, &keep, analysis_threads(&versions));
+        let (mut files, mut opaque) = (Vec::new(), Vec::new());
+        for (f, analysis) in versions.iter().zip(analyses) {
+            match analysis {
+                Some(analysis) => files.push(analysis),
+                None => opaque.push(f.merged),
+            }
+        }
+        let found = broken_uses(&files, &opaque, Some(repo), &changed, &[side]).ok_or(Unread)?;
+        if let Some((b, _)) = found.iter().find(|(b, _)| b.path == Some(user.path)) {
+            return Ok(Some(RenamedType {
+                name: format!("{}.{}", b.namespace, b.name),
+                to: b.to.iter().map(|n| n.to_string()).collect(),
+                side,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// Those of `names` that `text` may declare as a type: a test without a parse
+/// that reads the text once, however many names there are. It misses a name on
+/// another line than the word before it.
+fn may_declare<'t>(text: &'t str, names: &BTreeSet<String>) -> BTreeSet<&'t str> {
+    const KINDS: [&str; 7] = [
+        "class",
+        "struct",
+        "interface",
+        "enum",
+        "record",
+        "union",
+        "delegate",
+    ];
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = BTreeSet::new();
+    for line in text.lines().map(str::trim_start) {
+        if line.starts_with("//") {
+            continue;
+        }
+        for kind in KINDS {
+            let Some((before, after)) = line.split_once(kind) else {
+                continue;
+            };
+            if before.ends_with(is_word) || !after.starts_with(char::is_whitespace) {
+                continue;
+            }
+            // `class Name`, but `delegate Task<int> Name(`.
+            let name = if kind == "delegate" {
+                let head = after.split('(').next().unwrap_or(after).trim_end();
+                head.rsplit(|c| !is_word(c)).next()
+            } else {
+                after.trim_start().split(|c| !is_word(c)).next()
+            };
+            out.extend(name.filter(|name| names.contains(*name)));
+        }
+    }
+    out
+}
+
+/// The name of each namespace that a line of `text` opens, as written there.
+fn namespace_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter_map(|line| {
+        let line = line.trim_start_matches('\u{feff}').trim_start();
+        let name = line.strip_prefix("namespace")?;
+        let name = name.strip_prefix(char::is_whitespace)?.trim_start();
+        let end = name.find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.')));
+        Some(&name[..end.unwrap_or(name.len())]).filter(|name| !name.is_empty())
+    })
 }
 
 /// The types, by name and namespace, that base and the other side declare, and
@@ -492,6 +709,22 @@ impl Unchanged {
     }
 }
 
+/// The types of a namespace, not nested, that the file declares: name and
+/// namespace. `None` if it can't be parsed.
+fn top_types(path: &str, text: &str) -> Option<BTreeSet<(String, String)>> {
+    let lang = Language::from_path(std::path::Path::new(path))?;
+    let parsed = parse_with_tree(lang, text).ok()?;
+    let file = super::csharp::read(&parsed.tree, text);
+    let types = file
+        .types()
+        .filter(|t| !t.nested && !t.namespace.is_empty());
+    Some(
+        types
+            .map(|t| (t.name.to_string(), t.namespace.to_string()))
+            .collect(),
+    )
+}
+
 /// The types `name` that the file declares, each with its namespace and whether
 /// it is nested; `None` if it can't be parsed.
 fn types_named(path: &str, text: &str, name: &str) -> Option<Vec<(String, bool)>> {
@@ -503,4 +736,38 @@ fn types_named(path: &str, text: &str, name: &str) -> Option<Vec<(String, bool)>
     let file = super::csharp::read(&parsed.tree, text);
     let types = file.types().filter(|t| t.name == name);
     Some(types.map(|t| (t.namespace.to_string(), t.nested)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_declaration_is_seen_without_a_parse() {
+        let names = BTreeSet::from(["Env".to_string(), "public".to_string()]);
+        for (line, declares) in [
+            ("public static class Env", true),
+            ("    internal enum Env : byte { A }", true),
+            ("public record struct Env(int A);", true),
+            ("public delegate Task<int> Env(int a);", true),
+            ("class EnvTest { Env e; }", false),
+            ("var subclass = Env.Get();", false),
+            ("run(delegate (Env e) { });", false),
+            ("/// The class Env is public", false),
+            ("where T : class, Env", false),
+        ] {
+            assert_eq!(
+                may_declare(line, &names).contains("Env"),
+                declares,
+                "{line}"
+            );
+            assert!(!may_declare(line, &names).contains("public"), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_namespace_is_seen_without_a_parse() {
+        let text = "\u{feff}namespace A.B;\n  namespace C {\nnamespaces D;\n// namespace E\n";
+        assert_eq!(namespace_lines(text).collect::<Vec<_>>(), ["A.B", "C"]);
+    }
 }

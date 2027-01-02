@@ -147,7 +147,7 @@ A second rule needs no conflict elsewhere (bead yonk-zerh0): git's conflict
 stays when one side adds a call to a method the other side deleted in another
 file. In vscode 613fe2ad5a63 (`agentService.ts`) git conflicts the calling
 file, and a clean entity merge there called a method that was gone. The rule
-applies when all of these hold (`deleted_method_calls` in `merge_cmd.rs`):
+applies when all of these hold (`uses_of_gone_code` in `merge_cmd.rs`):
 
 - git is merging one known commit (`merge_context`): a `git merge` of one
   commit (exactly one `GITHEAD_<commit>`, so not an octopus merge), or a
@@ -190,6 +190,16 @@ conflict: its new code calls `unregister`, which ours deleted in
 registry.ts``. It is not recorded in `merge-run`, so `yonk conflicts` lists no
 link for it. The lookup is by name, not by type. Any error, or a file that
 mentions the name but can't be read or parsed, leaves the merge as it is.
+
+The same lookup finds new C# code that uses the old name of a type the other
+side renamed (`checks::use_of_renamed_type`). In dotnet/efcore b6afc5172726 one
+side renamed `TestEnvironment` and the other added a test that reads it; git
+conflicts the test file. What counts as renamed and as a use is the rule of
+`yonk check` (`checks/renamed_type_csharp.rs`). The driver doesn't know how the
+merge's other files end: one that conflicts counts as the side that renamed the
+type has it. With `--output` it needs the merge git is in, like the rule above;
+where that can't be read, `yonk merge` merges the file clean and `--json` lists
+`renamed-type` in `checks_not_run`.
 
 ### Rival tests (beads yonk-qj2l, yonk-4olq)
 

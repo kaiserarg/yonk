@@ -115,7 +115,8 @@ yonk merge --json --output merged.ts base.ts ours.ts theirs.ts src/app.ts
   the same name defined twice, a function both sides edited). Findings are
   warnings; they never change the exit code.
 - Some breaks are only visible in the other files of a merge: new code that
-  calls a method the other side deleted elsewhere, imports an npm package it
+  calls a method the other side deleted elsewhere, uses the old name of a C# type
+  it renamed, imports an npm package it
   removed from `package.json`, or uses something that is in conflict in
   another file. As a git merge driver, Yonk leaves a conflict there. With
   `--output` it does the same when it can read the merge: run it inside the
@@ -304,7 +305,7 @@ against its schema, and the exact shapes are pinned by snapshot tests in
 | `conflicts` | Number of conflict blocks left. |
 | `git_text_taken` | `true` when git and Yonk both merged cleanly with different texts, so git's text is the result. |
 | `findings` | Semantic-check findings (see `yonk check --json`); always `[]` when the merge left conflicts. |
-| `checks_not_run` | For a clean merge, the checks that apply to it but could not read the other files of a git merge ([section 3](#3-calling-the-merge-directly)): `deleted-method`, `npm-dependency` (a new import of a package the other side removed) and `cross-file-conflict` (a use of something another file has in conflict; it needs the record the merge driver keeps during a `git merge`). `[]` when they ran or had nothing to check. |
+| `checks_not_run` | For a clean merge, the checks that apply to it but could not read the other files of a git merge ([section 3](#3-calling-the-merge-directly)): `deleted-method`, `renamed-type` (C# only: a use of the old name of a type the other side renamed), `npm-dependency` (a new import of a package the other side removed) and `cross-file-conflict` (a use of something another file has in conflict; it needs the record the merge driver keeps during a `git merge`). `[]` when they ran or had nothing to check. |
 | `dry_run` | `true` with `--dry-run`: the merge ran in memory and nothing was written to `output`. |
 
 ### `yonk/claim` (`yonk claim --json`)

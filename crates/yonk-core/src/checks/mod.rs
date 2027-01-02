@@ -260,6 +260,7 @@ mod record_java;
 mod reexport_dups_ecma;
 mod renamed_member;
 mod renamed_type_csharp;
+pub use renamed_type_csharp::{use_of_renamed_type, RenamedType, Unread};
 mod results_go;
 mod results_java;
 mod results_python;

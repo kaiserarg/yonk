@@ -1,5 +1,5 @@
 //! The git merge a `yonk merge` is part of, for the checks that read its
-//! other files: a method deleted in another file, an npm package removed from
+//! other files: a method deleted or a C# type renamed in another file, an npm package removed from
 //! `package.json`, a use of something that conflicts elsewhere.
 //!
 //! A driver run knows it from what git hands a driver. With `--output` the
@@ -23,6 +23,7 @@ use crate::gitread::{cat_blobs, git};
 
 /// The names of the checks in `checks_not_run` (docs/EMBEDDING.md).
 pub(super) const DELETED_METHOD: &str = "deleted-method";
+pub(super) const RENAMED_TYPE: &str = "renamed-type";
 pub(super) const NPM_DEPENDENCY: &str = "npm-dependency";
 pub(super) const CROSS_FILE_CONFLICT: &str = "cross-file-conflict";
 
