@@ -34,7 +34,7 @@ use std::ops::Range;
 
 use tree_sitter::{Node, Tree};
 
-use super::{call, callee_text, code_line, Sources};
+use super::{call, callee_text, code_line, twice, Sources};
 use crate::parse::{parse_with_tree, Parsed};
 use crate::Language;
 
@@ -111,6 +111,8 @@ struct Statement<'t> {
     text: u64,
     /// Where its text begins, up to the first block in it.
     header: Range<usize>,
+    /// Whether it is [`is_plain`].
+    plain: bool,
 }
 
 impl Statement<'_> {
@@ -150,8 +152,15 @@ impl Statement<'_> {
 
 /// Whether `merged`, a clean text, has a statement in a function that stood
 /// there once in base, and that one side deleted or edited while the other kept
-/// it once. Or a call there that one side deleted and the other edited.
-pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
+/// it once. Or a call there that one side deleted and the other edited. Also
+/// whether one stands there more often than the sides allow ([`twice`]).
+pub(super) fn came_back(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    merged: &str,
+    lines: &twice::Lines,
+) -> bool {
     let [base, ours, theirs] = parses;
     let was = functions(&base.tree, src.base);
     let ours = functions(&ours.tree, src.ours);
@@ -165,6 +174,9 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
     let was = statements(was, &same, src.base);
     let ours = statements(ours, &same, src.ours);
     let theirs = statements(theirs, &same, src.theirs);
+    if stands_twice(lang, src.base, [&was, &ours, &theirs], merged, &same, lines) {
+        return true;
+    }
     let keys = [&ours, &theirs].map(|v| v.iter().map(Statement::key).collect::<HashSet<_>>());
     let edited = edited_and_deleted([&was, &ours, &theirs], &keys, src);
     let gone: HashSet<u64> = {
@@ -309,6 +321,55 @@ fn calls<'v, 't>(
     found
 }
 
+/// Whether `merged` has a statement more often than `versions` (base, ours and
+/// theirs) allow: in its block, and where base has it once, in the function
+/// around that too, as each side may have moved it into another block.
+fn stands_twice(
+    lang: Language,
+    base: &str,
+    versions: [&[Statement]; 3],
+    merged: &str,
+    same: &HashSet<&str>,
+    lines: &twice::Lines,
+) -> bool {
+    if lines.is_empty() {
+        return false;
+    }
+    let [was, ..] = versions;
+    let text = |s: &Statement| base.get(s.header.clone()).unwrap_or_default();
+    let suspects: HashSet<u64> = was
+        .iter()
+        .filter(|s| lines.has(text(s)) && text(s).lines().any(|l| code_line(l).is_some()))
+        .map(|s| s.text)
+        .collect();
+    if suspects.is_empty() {
+        return false;
+    }
+    let count = |v: &[Statement], place: fn(&Statement) -> u64| {
+        let mut n: HashMap<(u64, u64), usize> = HashMap::new();
+        for s in v.iter().filter(|s| suspects.contains(&s.text)) {
+            *n.entry((place(s), s.text)).or_default() += 1;
+        }
+        n
+    };
+    let in_block = versions.map(|v| count(v, |s| s.place.block));
+    let in_named = versions.map(|v| count(v, |s| s.place.named));
+    let in_block = twice::most(in_block.each_ref());
+    let mut by_name = twice::most(in_named.each_ref());
+    // Two blocks that each side wrote anew can end with the same `return x`.
+    let plain: HashSet<u64> = was.iter().filter(|s| s.plain).map(|s| s.text).collect();
+    by_name.retain(|at, most| *most == 1 && in_named[0][*at] == 1 && plain.contains(&at.1));
+    if in_block.is_empty() && by_name.is_empty() {
+        return false;
+    }
+    let Ok(result) = parse_with_tree(lang, merged) else {
+        return false;
+    };
+    let result = statements(functions(&result.tree, merged), same, merged);
+    twice::exceeds(&count(&result, |s| s.place.block), &in_block)
+        || twice::exceeds(&count(&result, |s| s.place.named), &by_name)
+}
+
 /// How often each text occurs in each place.
 fn counts<'a>(statements: impl Iterator<Item = &'a Statement<'a>>) -> HashMap<(u64, u64), usize> {
     let mut n = HashMap::new();
@@ -413,6 +474,7 @@ fn statements<'t>(
             let in_block = inner
                 .first()
                 .is_some_and(|b| b.span.start == node.start_byte());
+            let plain = inner.is_empty() && is_plain(node);
             if !in_block && node.kind() != "pass_statement" {
                 found.push(Statement {
                     node,
@@ -420,6 +482,7 @@ fn statements<'t>(
                     text: hash.finish(),
                     header: node.start_byte()
                         ..inner.first().map_or(node.end_byte(), |b| b.span.start),
+                    plain,
                 });
             }
         }
@@ -492,6 +555,26 @@ fn is_comment(node: Node) -> bool {
 fn is_statement(node: Node) -> bool {
     let kind = node.kind();
     kind.ends_with("_statement") || kind.ends_with("_declaration") || BODIES.contains(&kind)
+}
+
+/// Whether `node` is a statement that does not leave its block: a `return x` or
+/// a `break` often ends several blocks, so two of them are no copies.
+fn is_plain(node: Node) -> bool {
+    const JUMPS: [&str; 7] = [
+        "break",
+        "continue",
+        "fallthrough",
+        "goto",
+        "raise",
+        "return",
+        "throw",
+    ];
+    // Rust's `return x;` is an expression.
+    let inner = match node.kind() {
+        "expression_statement" => node.named_child(0).unwrap_or(node),
+        _ => node,
+    };
+    is_statement(node) && !JUMPS.iter().any(|j| inner.kind().starts_with(j))
 }
 
 /// Hashes `text` without its whitespace: a statement that a side only indented

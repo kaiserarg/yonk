@@ -16,6 +16,9 @@
 //! can't tell. The moved copy may be edited too: then its name tells that it is
 //! the deleted member. For the top level of a file, the parent module does.
 //! Code in functions isn't looked at.
+//!
+//! Nor may a member, or a statement at the top level, be there twice because
+//! both sides moved it: see [`twice`].
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -23,7 +26,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use tree_sitter::{Node, Tree};
 
-use super::{code_line, Sources};
+use super::{code_line, twice, Sources};
 use crate::merge::doubled_members_ecma::{one_name, NameOf};
 use crate::parse::{expression_key, is_ecma, parse_with_tree, unescape, Parsed};
 use crate::Language;
@@ -125,6 +128,7 @@ const NO_MEMBERS: &[&str] = &[
     "decorator",
     "enum_body_declarations",
     "future_import_statement",
+    "import_declaration",
     "import_from_statement",
     "import_statement",
     "inner_attribute_item",
@@ -152,8 +156,15 @@ type Name<'s> = (Option<NameOf>, Cow<'s, str>);
 /// the member's own block, and in the whole file: there the block may have got
 /// another name, or the member another block. A member that the other side
 /// edited is found by its name, in its own block only: elsewhere the same name
-/// says little.
-pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
+/// says little. So too for one that stands in a block more often than the
+/// sides allow ([`twice`]), at the top level as well.
+pub(super) fn came_back(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    merged: &str,
+    lines: &twice::Lines,
+) -> bool {
     let [base, ours, theirs] = parses;
     let now = [
         members(lang, &ours.tree, src.ours),
@@ -164,6 +175,9 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
         places.collect::<HashSet<_>>()
     });
     let was = members(lang, &base.tree, src.base);
+    if stands_twice(lang, [&was, &now[0], &now[1]], merged, lines) {
+        return true;
+    }
     let renewed = edited_and_deleted(&was, &now);
     if !renewed.is_empty() {
         let Ok(result) = parse_with_tree(lang, merged) else {
@@ -214,6 +228,44 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
     };
     let result = counts(&members(lang, &result.tree, merged));
     deleted.iter().any(|at| result.contains_key(at))
+}
+
+/// Whether `merged` has a member or a top-level statement in its block more
+/// often than `versions` (base, ours and theirs) allow.
+fn stands_twice(
+    lang: Language,
+    versions: [&[Member]; 3],
+    merged: &str,
+    lines: &twice::Lines,
+) -> bool {
+    if lines.is_empty() {
+        return false;
+    }
+    let suspects: HashSet<(u64, String)> = versions[0]
+        .iter()
+        .filter(|m| lines.has(m.text))
+        .map(|m| (m.scope, words(m.text)))
+        .collect();
+    if suspects.is_empty() {
+        return false;
+    }
+    let count = |members: &[Member]| {
+        let mut n = HashMap::new();
+        for m in members {
+            let at = (m.scope, words(m.text));
+            if suspects.contains(&at) {
+                *n.entry(at).or_default() += 1;
+            }
+        }
+        n
+    };
+    let versions = versions.map(count);
+    let most = twice::most(versions.each_ref());
+    !most.is_empty()
+        && parse_with_tree(lang, merged).is_ok_and(|result| {
+            let result = count(&members(lang, &result.tree, merged));
+            twice::exceeds(&result, &most)
+        })
 }
 
 /// The members that stood once in their block in base, that one side deleted,

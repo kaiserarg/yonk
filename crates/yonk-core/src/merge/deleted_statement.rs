@@ -32,6 +32,7 @@ use crate::{EntityKind, Language};
 mod edited;
 mod in_body;
 mod member;
+mod twice;
 
 /// Parts of a callee that an edit can change while it stays the same call:
 /// `f(1)` in `f(1).stop()`, and the code of a function called where it stands.
@@ -50,12 +51,14 @@ const INNER: [&str; 6] = [
 /// an addition. Imports are left out: they merge as a set. The same for a member
 /// of a class or a block ([`member::came_back`]), and for a statement that the
 /// other side edited ([`edited::came_back`]). And for a statement in a function
-/// ([`in_body::came_back`]).
+/// ([`in_body::came_back`]). For members, the top level and functions, also
+/// whether one that both sides moved is there in both places ([`twice`]).
 pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
+    let lines = twice::Lines::new(src, merged);
     statement_came_back(lang, src, parses, merged)
-        || member::came_back(lang, src, parses, merged)
+        || member::came_back(lang, src, parses, merged, &lines)
         || edited::came_back(lang, src, parses, merged)
-        || in_body::came_back(lang, src, parses, merged)
+        || in_body::came_back(lang, src, parses, merged, &lines)
 }
 
 /// [`came_back`] for the statements at the top level. Also whether `merged` has
