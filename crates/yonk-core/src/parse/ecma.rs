@@ -928,14 +928,24 @@ pub(crate) fn rival_types(versions: [(Node, &str); 3]) -> HashSet<String> {
 }
 
 /// Whether one of the enums in `keys`, by node id per version with one key for
-/// the same enum, must conflict as [`rival_types`] does.
+/// the same enum, must conflict as [`rival_types`] does. Another indentation
+/// alone is no change: a side can wrap an enum in a scope.
 pub(crate) fn rival_enums(
     versions: [(Node, &str); 3],
     keys: [&HashMap<usize, String>; 3],
 ) -> bool {
     let all = [0, 1, 2].map(|v| {
         let (root, src) = versions[v];
-        declared_as(root, src, |node, _| keys[v].get(&node.id()).cloned())
+        let mut enums = declared_as(root, src, |node, _| keys[v].get(&node.id()).cloned());
+        for d in enums.values_mut() {
+            for (_, text) in &mut d.members {
+                *text = unindented(text);
+            }
+            for start in d.starts.values_mut().flatten() {
+                start.value = unindented(&start.value);
+            }
+        }
+        enums
     });
     !rivals_of(all).is_empty()
 }
@@ -946,21 +956,40 @@ fn rivals_of([base, ours, theirs]: [HashMap<String, Declared>; 3]) -> HashSet<St
         let (Some(o), Some(t)) = (ours.get(&name), theirs.get(&name)) else {
             continue;
         };
-        // A dotted name can keep the type whole ([`dotted_must_stay_whole`])
-        // though no version is indivisible alone.
-        if [&b, o, t].iter().any(|d| d.indivisible || d.dotted)
-            && (rival_edits(&b, o, t)
-                || rival_edits(&b, t, o)
-                || rival_dotted_adds(&b, o, t)
-                || rival_dotted_adds(&b, t, o)
-                || shifted_value(&b, o, t)
-                || shifted_value(&b, t, o)
-                || rival_starts(&b, o, t))
-        {
+        if rival(&b, o, t) {
             out.insert(name);
         }
     }
     out
+}
+
+/// [`rival_enums`] for the one enum that is the node of each version. Its name
+/// can differ.
+pub(crate) fn rival_enum(versions: [(Node, &str); 3]) -> bool {
+    let keys = versions.map(|(node, _)| HashMap::from([(node.id(), String::new())]));
+    rival_enums(versions, keys.each_ref())
+}
+
+/// `text` without the whitespace that its lines begin and end with. As it is
+/// if that can be part of a string: with a template, or a line ending in `\`.
+pub(crate) fn unindented(text: &str) -> String {
+    if text.contains('`') || text.lines().any(|l| l.ends_with('\\')) {
+        return text.to_string();
+    }
+    text.lines().map(str::trim).collect::<Vec<_>>().join("\n")
+}
+
+fn rival(b: &Declared, o: &Declared, t: &Declared) -> bool {
+    // A dotted name can keep the type whole ([`dotted_must_stay_whole`])
+    // though no version is indivisible alone.
+    [b, o, t].iter().any(|d| d.indivisible || d.dotted)
+        && (rival_edits(b, o, t)
+            || rival_edits(b, t, o)
+            || rival_dotted_adds(b, o, t)
+            || rival_dotted_adds(b, t, o)
+            || shifted_value(b, o, t)
+            || shifted_value(b, t, o)
+            || rival_starts(b, o, t))
 }
 
 /// Whether `one` and `other` both add a member with one key, not the same text

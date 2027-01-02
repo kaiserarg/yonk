@@ -492,6 +492,7 @@ fn merge_code(
     let r = refuse_misplaced(lang, src, &opts.line, r, trace.as_deref_mut());
     let r = refuse_between_copies(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_lost_using(lang, src, parses, &opts.line, r, trace.as_deref_mut());
+    let r = refuse_rewrapped_enum(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_rival_starts(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_renamed_member(lang, src, parses, &opts.line, r, trace);
     Ok(refuse_revived_comment(lang, src, &opts.line, r))
@@ -3699,6 +3700,23 @@ fn with_conflicts(
         refused_clean: line_conflicts == 0 && r.breaks == 0,
         ..r
     }
+}
+
+/// `r`, or a whole-file conflict when it is clean and both sides changed one
+/// TypeScript enum in ways that must conflict ([`rewrapped_enums`]). Every path
+/// that parsed the versions ends here: git merges it clean too.
+fn refuse_rewrapped_enum(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    if matches!(r.outcome, MergeOutcome::Clean(_)) && rewrapped_enums::rivals(lang, parses, src) {
+        return refused(src, opts, r, trace);
+    }
+    r
 }
 
 /// `r`, or its clean text with a conflict where one side's code uses a member
@@ -7695,6 +7713,7 @@ mod renamed_statement;
 mod repeated_places;
 mod returned;
 mod revived_comment;
+mod rewrapped_enums;
 mod same_edit; // bead yonk-cw5k9.2
 mod same_statement; // bead yonk-ba6r
 mod shared_line;
