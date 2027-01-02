@@ -13,6 +13,9 @@
 //!
 //! A statement is compared with those of its own function or class, in whatever
 //! block they stand there: those of another one are seldom an edit of it.
+//!
+//! Nothing tells copies of one statement apart, so they are counted: when one
+//! side deleted a copy, all but one may be left, edited or not.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -99,50 +102,82 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
         nameless(&ours.tree, src.ours, &same),
         nameless(&theirs.tree, src.theirs, &same),
     ];
-    let has = now.each_ref().map(|v| keys(v));
-    // Gone from both sides: one deleted it, the other edited it. Nearly always
+    let had = counts(&was);
+    let has = now.each_ref().map(|v| counts(v));
+    // Fewer on both sides: one deleted it, the other edited it. Nearly always
     // none.
-    let gone = |s: &Nameless| has.iter().all(|side| !side.contains(&s.key));
-    if !was.iter().any(gone) {
+    let gone: HashMap<Key, usize> = had
+        .iter()
+        .filter(|(key, n)| has.iter().all(|side| count(side, key) < **n))
+        .map(|(key, n)| (*key, *n))
+        .collect();
+    if gone.is_empty() {
         return false;
     }
-    let [ours, theirs] = [&now[0], &now[1]].map(|side| edits(&was, side));
+    let [ours, theirs] = [0, 1].map(|i| edits(&was, &had, &now[i], &has[i]));
     let (Some(ours), Some(theirs)) = (ours, theirs) else {
         // Too many to compare: don't trust the clean merge.
         return true;
     };
-    let kept: Vec<Key> = (0..was.len())
-        .filter(|&i| gone(&was[i]))
-        .filter_map(|i| match (ours[i], theirs[i]) {
-            (Some(edit), None) if !has[1].contains(&edit) => Some(edit),
-            (None, Some(edit)) if !has[0].contains(&edit) => Some(edit),
-            _ => None,
-        })
-        .collect();
-    if kept.is_empty() {
+    // The statements that one side edited and the other deleted, with the edits
+    // of them and how many of it all a right merge has at most.
+    let none = Vec::new();
+    let mut doubted: Vec<(Key, Vec<Key>, usize)> = Vec::new();
+    for (key, n) in gone {
+        let [ours, theirs] = [&ours, &theirs].map(|side| side.get(&key).unwrap_or(&none));
+        let deleted = [
+            n - count(&has[0], &key) - ours.len(),
+            n - count(&has[1], &key) - theirs.len(),
+        ];
+        // An edit that both sides have is no news to either.
+        let ours = ours.iter().filter(|e| !has[1].contains_key(e));
+        let theirs = theirs.iter().filter(|e| !has[0].contains_key(e));
+        let edits = [ours.copied().collect::<Vec<_>>(), theirs.copied().collect()];
+        if (0..2).any(|i| !edits[i].is_empty() && deleted[1 - i] > 0) {
+            doubted.push((key, edits.concat(), n - deleted[0].max(deleted[1])));
+        }
+    }
+    if doubted.is_empty() {
         return false;
     }
     let Ok(result) = parse_with_tree(lang, merged) else {
         return false;
     };
-    let result = keys(&nameless(&result.tree, merged, &same));
-    kept.iter().any(|edit| result.contains(edit))
+    let result = counts(&nameless(&result.tree, merged, &same));
+    doubted.into_iter().any(|(key, mut edits, most)| {
+        edits.sort_unstable();
+        let edited = edits.chunk_by(|a, b| a == b);
+        let edited = edited.map(|e| e.len().min(count(&result, &e[0])));
+        count(&result, &key) + edited.sum::<usize>() > most
+    })
 }
 
-/// What `side` made of each statement in `was`: the new statement most like it
-/// in the same function or class, each taken once. `None` when there are too
-/// many to compare.
-fn edits(was: &[Nameless], side: &[Nameless]) -> Option<Vec<Option<Key>>> {
-    let mut found = vec![None; was.len()];
-    let (before, after) = (keys(was), keys(side));
-    let changed = |v: &[Nameless], other: &HashSet<Key>| -> Vec<usize> {
-        let new = |&i: &usize| !other.contains(&v[i].key);
-        (0..v.len()).filter(new).collect()
-    };
-    let old = changed(was, &after);
+/// What `side` made of the statements in `was` that it has no more, or fewer
+/// of: for each the new statements most like it in the same function or class,
+/// each taken once. `None` when there are too many to compare. `had` and `has`
+/// are the [`counts`] of the two.
+fn edits(
+    was: &[Nameless],
+    had: &Counts,
+    side: &[Nameless],
+    has: &Counts,
+) -> Option<HashMap<Key, Vec<Key>>> {
+    // As many copies of a statement as are gone; any will do, they are alike.
+    let mut left = has.clone();
+    let old: Vec<usize> = (0..was.len())
+        .filter(|&i| match left.get_mut(&was[i].key) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                false
+            }
+            _ => true,
+        })
+        .collect();
     let mut new: HashMap<u64, Vec<usize>> = HashMap::new();
-    for j in changed(side, &before) {
-        new.entry(side[j].key.0).or_default().push(j);
+    for (j, s) in side.iter().enumerate() {
+        if !had.contains_key(&s.key) {
+            new.entry(s.key.0).or_default().push(j);
+        }
     }
     let beside = |i: usize| new.get(&was[i].key.0).map_or(&[][..], Vec::as_slice);
     if old.iter().map(|&i| beside(i).len()).sum::<usize>() > MAX_PAIRS {
@@ -179,10 +214,12 @@ fn edits(was: &[Nameless], side: &[Nameless]) -> Option<Vec<Option<Key>>> {
         }
     }
     pairs.sort_unstable();
-    let mut taken = HashSet::new();
+    let mut found: HashMap<Key, Vec<Key>> = HashMap::new();
+    let (mut edited, mut taken) = (HashSet::new(), HashSet::new());
     for (_, i, j) in pairs {
-        if found[i].is_none() && taken.insert(j) {
-            found[i] = Some(side[j].key);
+        if !edited.contains(&i) && taken.insert(j) {
+            edited.insert(i);
+            found.entry(was[i].key).or_default().push(side[j].key);
         }
     }
     Some(found)
@@ -308,6 +345,17 @@ fn owner(node: Node) -> Option<Node> {
     }
 }
 
-fn keys(statements: &[Nameless]) -> HashSet<Key> {
-    statements.iter().map(|s| s.key).collect()
+/// How often each statement occurs.
+type Counts = HashMap<Key, usize>;
+
+fn counts(statements: &[Nameless]) -> Counts {
+    let mut n = Counts::new();
+    for s in statements {
+        *n.entry(s.key).or_default() += 1;
+    }
+    n
+}
+
+fn count(counts: &Counts, key: &Key) -> usize {
+    counts.get(key).copied().unwrap_or(0)
 }

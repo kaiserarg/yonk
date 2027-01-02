@@ -308,3 +308,75 @@ fn the_same_statement_in_another_types_method_hides_nothing() {
         }
     }
 }
+
+#[test]
+fn a_statement_that_stands_twice_conflicts_too() {
+    let mut lost = Vec::new();
+    let top = [("a.py", "", "", ""), ("a.js", "", "", ""), ("a.ts", "", "", "")];
+    for place in top.iter().chain(PLACES) {
+        for (old, new) in edited_in_body(place.0) {
+            for [base, edited, deleted] in [
+                // The copy moved and edited is the one deleted.
+                [
+                    format!("{old} | run() | {old} | last()"),
+                    format!("run() | {new} | {old} | last()"),
+                    format!("run() | {old} | last()"),
+                ],
+                [
+                    format!("{old} | run() | last() | {old}"),
+                    format!("{old} | run() | {new} | last()"),
+                    format!("{old} | run() | last()"),
+                ],
+                // One copy of three.
+                [
+                    format!("{old} | run() | {old} | last() | {old}"),
+                    format!("run() | {new} | {old} | last() | {old}"),
+                    format!("run() | {old} | last() | {old}"),
+                ],
+            ] {
+                let [b, e, d] = [&base, &edited, &deleted].map(|v| placed(*place, v));
+                for [ours, theirs] in [[&e, &d], [&d, &e]] {
+                    let opts = MergeOptions::default();
+                    let got = merge_files(Path::new(place.0), &b, ours, theirs, &opts);
+                    if let MergeOutcome::Clean(text) = got.expect("merge") {
+                        lost.push(format!("{}: {base}\n{text}", place.0));
+                    }
+                }
+            }
+        }
+    }
+    let first = lost.first().map_or("", String::as_str);
+    assert!(lost.is_empty(), "{} deletes lost, as {first}", lost.len());
+}
+
+#[test]
+fn an_edit_and_a_delete_of_two_copies_still_merge() {
+    for place in PLACES {
+        for (old, new) in edited_in_body(place.0) {
+            for [base, ours, theirs, want] in [
+                // Each side changes another copy.
+                [
+                    format!("{old} | run() | go() | {old} | last()"),
+                    format!("{new} | run() | go() | {old} | last()"),
+                    format!("{old} | run() | go() | last()"),
+                    format!("{new} | run() | go() | last()"),
+                ],
+                // Both delete the first, and one edits the second.
+                [
+                    format!("{old} | run() | go() | {old} | last()"),
+                    format!("run() | go() | {new} | last()"),
+                    format!("run() | go() | {old} | last()"),
+                    format!("run() | go() | {new} | last()"),
+                ],
+            ] {
+                let [b, o, t, w] = [&base, &ours, &theirs, &want].map(|v| placed(*place, v));
+                for [ours, theirs] in [[&o, &t], [&t, &o]] {
+                    let opts = MergeOptions::default();
+                    let got = merge_files(Path::new(place.0), &b, ours, theirs, &opts);
+                    let want = MergeOutcome::Clean(w.clone());
+                    assert_eq!(got.expect("merge"), want, "{}: {base}", place.0);
+                }
+            }
+        }
+    }
+}
