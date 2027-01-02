@@ -135,3 +135,88 @@ fn a_move_beside_other_changes_still_merges() {
         }
     }
 }
+
+/// (base, the side that moves code, the side that renames `old2` to `new2`,
+/// the blocks in the order that they must have), blocks separated by `/`.
+const RENAMES: &[(&str, &str, &str, &str)] = &[
+    // The ticket: new2 stood below the if, and the move was gone.
+    (
+        "if (x1) {\n  y1();\n}/const old2 = make2();",
+        "const old2 = make2();/function f200() {\n  return 200;\n}/if (x1) {\n  y1();\n}",
+        "if (x1) {\n  y1();\n}/const new2 = make2();/call100();",
+        "const new2 = make2();/if (x1) {",
+    ),
+    (
+        "if (x1) {\n  y1();\n}/const old2 = make2();",
+        "const old2 = make2();/class C200 {\n  m() {}\n}/if (x1) {\n  y1();\n}",
+        "if (x1) {\n  y1();\n}/const new2 = make2();/call100();",
+        "const new2 = make2();/if (x1) {",
+    ),
+    // The code that the definition stands after is what moved.
+    (
+        "function d1() {\n  q1();\n}/class C2 {\n  m2() {}\n}/const old2 = make2();",
+        "class C2 {\n  m2() {}\n}/function d1() {\n  q1();\n}/const old2 = make2();/class C200 {\n  m() {}\n}",
+        "call101();/function d1() {\n  q1();\n}/class C2 {\n  m2() {}\n}/const new2 = make2();/call100();",
+        "class C2 {/function d1() {/const new2 = make2();",
+    ),
+    // new2 stood between the two functions.
+    (
+        "function f1() {\n  q1();\n}/function g3() {\n  q3();\n}/const old2 = make2();",
+        "function g3() {\n  q3();\n}/function f1() {\n  q1();\n}/const old2 = make2();",
+        "function f1() {\n  q1();\n}/function g3() {\n  q3();\n}/const new2 = make2();/call100();",
+        "function g3() {/function f1() {/const new2 = make2();",
+    ),
+    // A function, renamed and edited.
+    (
+        "call1();/function old2() {\n  q2();\n  return 2;\n}",
+        "function old2() {\n  q2();\n  return 2;\n}/function c200() {\n  q200();\n}/call1();",
+        "call1();/function new2() {\n  q2();\n  return 3;\n}/const b100 = make100();",
+        "function new2() {/call1();",
+    ),
+];
+
+#[test]
+fn a_definition_one_side_renames_keeps_the_other_sides_move() {
+    for (base, moves, renames, want) in RENAMES {
+        for sides in [[base, moves, renames], [base, renames, moves]] {
+            let [b, o, t] = sides.map(|v| v.replace('/', "\n\n") + "\n");
+            let Some(text) = merge("a.ts", [&b, &o, &t]) else {
+                continue;
+            };
+            let at = |line: &str| text.lines().position(|l| l == line);
+            let places: Vec<_> = want.split('/').map(at).collect();
+            let in_order = places.windows(2).all(|w| w[0] < w[1]);
+            assert!(in_order && places[0].is_some(), "{sides:?}\n{text}");
+        }
+    }
+}
+
+#[test]
+fn a_renamed_definition_beside_other_changes_still_merges() {
+    let code = |blocks: &str| blocks.replace('/', "\n\n") + "\n";
+    let c = "const old2 = make2();";
+    let f = "function f1() {\n  q1();\n}";
+    let g = "function g3() {\n  q3();\n}";
+    let new = "const new2 = make2();/call100();";
+    for (base, moves, renames, want) in [
+        // The other side moves nothing.
+        (
+            format!("{f}/{c}/{g}"),
+            format!("import {{ a }} from 'a';/{f}/{c}/{g}"),
+            format!("{f}/{new}/{g}"),
+            format!("import {{ a }} from 'a';/{f}/{new}/{g}"),
+        ),
+        // The renamed constant stands where the other side moved it.
+        (
+            format!("{f}/{c}/{g}"),
+            format!("{c}/{f}/{g}"),
+            format!("{f}/const new2 = make2();/{g}/call100();"),
+            format!("const new2 = make2();/{f}/{g}/call100();"),
+        ),
+    ] {
+        for [o, t] in [[&moves, &renames], [&renames, &moves]] {
+            let text = merge("a.ts", [&code(&base), &code(o), &code(t)]);
+            assert_eq!(text, Some(code(&want)), "{o}\n{t}");
+        }
+    }
+}

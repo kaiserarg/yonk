@@ -36,7 +36,17 @@ fn telling(line: &str) -> bool {
 /// that changed it, or base's when neither did. When each side changed it in
 /// its own way, any order can be right. Import lines are left out, as imports
 /// merge as a set.
-pub(super) fn broken(src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
+///
+/// `renamed` holds the first lines of definitions that one side renamed, old
+/// and new ([`super::renamed_lines`]). The lines are judged without them first,
+/// and then once more with each pair as one line, so pairs can only add
+/// refusals: what is broken without them stays broken.
+pub(super) fn broken(
+    src: Sources,
+    parses: [&Parsed; 3],
+    renamed: &[[&str; 2]],
+    merged: &str,
+) -> bool {
     let mut lines: HashMap<&str, Places> = HashMap::new();
     let mut start = 0;
     let mut imports = parses[0]
@@ -57,7 +67,12 @@ pub(super) fn broken(src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
             *base = (n, base.1 + 1 + u32::from(import));
         }
     }
+    let new = renamed.iter().filter(|[_, new]| telling(new));
+    let new: Vec<_> = new.filter(|[_, new]| !lines.contains_key(new)).collect();
     lines.retain(|_, p| p[0].1 == 1);
+    for [_, new] in &new {
+        lines.entry(*new).or_default();
+    }
     for (v, text) in [src.ours, src.theirs, merged].into_iter().enumerate() {
         for (n, line) in text.lines().enumerate() {
             if let Some(places) = lines.get_mut(line.trim_end()) {
@@ -66,8 +81,29 @@ pub(super) fn broken(src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
             }
         }
     }
+    // A new line isn't in base, so it is not one of these yet.
+    if misordered(&lines) {
+        return true;
+    }
+    if new.is_empty() {
+        return false;
+    }
+    for [old, new] in new {
+        let new = lines.remove(*new).unwrap_or_default();
+        if let Some(old) = lines.get_mut(*old) {
+            for (at, new) in old.iter_mut().zip(new) {
+                *at = (at.0.max(new.0), at.1 + new.1);
+            }
+        }
+    }
+    misordered(&lines)
+}
+
+/// Whether the lines that are once in each text are in the wrong order in the
+/// merge (see [`broken`]).
+fn misordered(lines: &HashMap<&str, Places>) -> bool {
     let mut kept: Vec<[usize; 4]> = lines
-        .into_values()
+        .values()
         .filter(|p| p.iter().all(|&(_, count)| count == 1))
         .map(|p| p.map(|(n, _)| n))
         .collect();
@@ -85,4 +121,41 @@ pub(super) fn broken(src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
         kept.sort_unstable_by_key(|k| k[2]);
     }
     !in_order(&kept, 3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::parse_with_tree;
+    use crate::Language;
+
+    /// What [`broken`] says without and with the pair of `old1` and `new1`, for
+    /// base, ours, theirs and the merge as calls separated by spaces.
+    fn judge(texts: [&str; 4]) -> [bool; 2] {
+        let texts = texts.map(|t| t.replace(' ', "();\n") + "();\n");
+        let [base, ours, theirs, merged] = texts.each_ref().map(String::as_str);
+        let src = Sources { base, ours, theirs };
+        let parses =
+            [base, ours, theirs].map(|t| parse_with_tree(Language::TypeScript, t).unwrap());
+        let pair: &[_] = &[["old1();", "new1();"]];
+        [&[], pair].map(|renamed| broken(src, parses.each_ref(), renamed, merged))
+    }
+
+    #[test]
+    fn a_pair_that_moved_too_hides_no_wrong_order() {
+        let got = judge(["a b old1", "b a old1", "new1 a b", "a b new1"]);
+        assert_eq!(got, [true, true]);
+    }
+
+    #[test]
+    fn a_pair_whose_old_line_is_still_there_hides_no_wrong_order() {
+        let got = judge(["a old1", "old1 a", "a old1 new1", "a old1 new1"]);
+        assert_eq!(got, [true, true]);
+    }
+
+    #[test]
+    fn a_pair_shows_a_wrong_order() {
+        let got = judge(["a old1", "old1 a", "a new1", "a new1"]);
+        assert_eq!(got, [false, true]);
+    }
 }

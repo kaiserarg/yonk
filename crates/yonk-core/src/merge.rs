@@ -1334,6 +1334,7 @@ fn entity_merge(
         }
         git = Some(lm);
     }
+    let renamed_lines = renamed_lines::find(&changes, [&b, &o, &t], src, &cores);
     // Never trust a clean entity merge unchecked.
     let validated = |m: &Merged| {
         let trusted = m.conflicts == 0 && !m.misplaced && !m.twice && !m.passed && !m.relocated;
@@ -1364,7 +1365,7 @@ fn entity_merge(
                         units,
                         src,
                     )
-                    || kept_order::broken(src, parses, &m.text)
+                    || kept_order::broken(src, parses, &renamed_lines, &m.text)
                     || only_code::reordered(parses, src, &result, &m.text)
                     || passed_over::swapped(parses, src, &result, &m.text)
                     || changed_places::changed_places(src, parses, &changes, units, &cores, &m.text)
@@ -7683,6 +7684,7 @@ mod reflowed; // bead yonk-cw5k9.2
 mod reindent;
 mod renamed_beside; // bead yonk-cw5k9.43
 mod renamed_edit;
+mod renamed_lines;
 mod renamed_member;
 mod renamed_override;
 mod renamed_statement;
