@@ -1,6 +1,5 @@
 //! `yonk outline`, `find`, `show`, `edit`, `context`, `diff` and `verify` on
-//! C# files: run the built binary on a small repository. Tests are built with
-//! the C# pack (feature `csharp`). Local git only, no network.
+//! C# files: run the built binary on a small repository. Local git only, no network.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

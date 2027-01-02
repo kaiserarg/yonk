@@ -13,6 +13,7 @@ RUN = os.path.join(HERE, "20261231T030000Z-csharp-replay")
 AGAIN = os.path.join(HERE, "20270101T021500Z-csharp-replay")
 THIRD = os.path.join(HERE, "20270101T095000Z-csharp-replay")
 FOURTH = os.path.join(HERE, "20270102T013500Z-csharp-replay")
+FIFTH = os.path.join(HERE, "20270102T073500Z-csharp-replay")
 spec = importlib.util.spec_from_file_location("csharp_replay", os.path.join(RUN, "replay.py"))
 replay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(replay)
@@ -130,6 +131,37 @@ class SavedFourth(SavedAgain):
     run_dir = FOURTH
     before = THIRD
     row = r"(?m)^\| {} \| \d+ \| \d+ \| \d+ \| {} \|$"
+
+
+class SavedFifth(SavedAgain):
+    """The run that C# ships on: also real merges, with Yonk as git's driver."""
+
+    run_dir = FIFTH
+    before = FOURTH
+    row = r"(?m)^\| {} \| \d+ \| \d+ \| \d+ \| \d+ \| {} \|$"
+
+    def setUp(self):
+        super().setUp()
+        self.key = lambda r: (r["repo"], r["merge"], r["path"])
+        self.driver = {self.key(r): r for r in table("driver.tsv", FIFTH)}
+
+    def test_git_merged_every_file_with_yonk(self):
+        self.assertEqual(self.driver.keys(), {self.key(f) for f in self.files})
+        for r in self.driver.values():
+            self.assertEqual(r["text_as_alone"], "1" if r["conflict"] == "0" else "", r)
+
+    def test_no_clean_merge_of_git_with_yonk_is_wrong(self):
+        for r in table("read.tsv", FIFTH):
+            if r["verdict"] == "wrong":
+                self.assertEqual(self.driver[self.key(r)]["conflict"], "1", r)
+
+    def test_the_readme_has_the_counts_of_the_real_merges(self):
+        count = collections.Counter((f["git"], self.driver[self.key(f)]["conflict"]) for f in self.files)
+        with open(os.path.join(FIFTH, "README.md"), encoding="utf-8") as f:
+            text = f.read()
+        for label, n in [("Git conflicts, Yonk merges clean", count["1", "0"]), ("Both conflict", count["1", "1"]),
+                         ("Git merges clean, Yonk conflicts", count["0", "1"]), ("Both merge clean", count["0", "0"])]:
+            self.assertIn(f"| {label} | {n} |", text)
 
 
 if __name__ == "__main__":

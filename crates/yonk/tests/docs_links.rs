@@ -460,7 +460,7 @@ fn comparison_languages_cell_matches_the_packs() {
 fn shipped_languages() -> impl Iterator<Item = &'static str> {
     yonk_core::Language::all()
         .map(|l| l.name())
-        // Only tests have this pack (feature `csharp`): what ships has not.
+        // Drop this exception when the docs name C#.
         .filter(|name| *name != "csharp")
 }
 

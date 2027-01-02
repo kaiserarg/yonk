@@ -983,7 +983,7 @@ mod tests {
             .map(|l| l.extensions().len())
             .sum();
         assert_eq!(seen, pack_exts, "one line per pack extension\n{b}");
-        for want in ["java", "mts", "cts", "pyi"] {
+        for want in ["java", "mts", "cts", "pyi", "cs"] {
             assert!(b.contains(&format!("\n*.{want} merge=yonk\n")), "{want}");
         }
         for absent in ["kt", "c", "cpp", "rb", "swift", "class"] {
@@ -1002,9 +1002,9 @@ mod tests {
         let start = doc.find("### 0. Git calls the driver").expect("step 0");
         let step0 = &doc[start..];
         let step0 = &step0[..step0[1..].find("\n### ").map_or(step0.len(), |i| i + 1)];
-        // Only tests have the C# pack (feature `csharp`): what ships has not.
-        let shipped = yonk_core::Language::all().filter(|l| l.name() != "csharp");
-        for lang in shipped {
+        // Drop this exception when the docs name C#.
+        let documented = yonk_core::Language::all().filter(|l| l.name() != "csharp");
+        for lang in documented {
             for ext in lang.extensions() {
                 assert!(step0.contains(&format!("`*.{ext}`")), "{lang} {ext}");
             }

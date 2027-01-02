@@ -1,6 +1,6 @@
 //! C# language pack: usings, namespaces, types (classes, structs,
-//! interfaces, enums, records, unions, delegates) and their members. Off
-//! unless the crate feature `csharp` is on.
+//! interfaces, enums, records, unions, delegates) and their members. On
+//! by default, by the crate feature `csharp`.
 //!
 //! # Names
 //!

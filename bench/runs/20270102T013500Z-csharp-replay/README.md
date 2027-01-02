@@ -4,6 +4,8 @@ The [third replay](../20270101T095000Z-csharp-replay/README.md) left C# off: 3 c
 This run repeats it on the same merges after three fixes. Two of the three are conflicts now.
 **C# stays off:** the third is still merged clean, and git leaves a conflict there.
 
+A [later run](../20270102T073500Z-csharp-replay/README.md), after that was fixed, switched C# on.
+
 | | First run | Second run | Third run | This run |
 |---|--:|--:|--:|--:|
 | Merges | 772 | 772 | 772 | 772 |
@@ -52,8 +54,8 @@ Two replays of this build gave the same bytes for every file.
 
 ## Commands
 
-Yonk was built with `cargo build --release -p yonk` from main at d4f1359 with C# switched on by default. On main, where it
-is off, add `--features csharp`. REPOS holds a bare clone of each repo, named as in `replay.py`.
+Yonk was built with `cargo build --release -p yonk` from main at d4f1359 with C# switched on by default. On main of that day, where it
+was off, add `--features csharp`. REPOS holds a bare clone of each repo, named as in `replay.py`.
 
 ```bash
 R=bench/runs/20261231T030000Z-csharp-replay/replay.py

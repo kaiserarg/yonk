@@ -12,9 +12,8 @@ keywords = ["git", "merge", "semantic-merge", "tree-sitter", "ai-agents"]
 categories = ["development-tools", "text-processing"]
 
 [features]
-# The C# language pack (parse/csharp.rs). Off until the wrong clean merge in
-# bench/runs/20270102T013500Z-csharp-replay is fixed: without it a `.cs` file
-# merges by lines. Tests always have it.
+default = ["csharp"]
+# The C# language pack (parse/csharp.rs). Without it a `.cs` file merges by lines.
 csharp = ["dep:tree-sitter-c-sharp"]
 
 [dependencies]
@@ -39,9 +38,6 @@ rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
-tree-sitter-c-sharp = "0.25.1"
-# This crate, so that the integration tests see the C# pack too.
-yonk-core = { path = ".", features = ["csharp"] }
 
 [[bench]]
 name = "merge"

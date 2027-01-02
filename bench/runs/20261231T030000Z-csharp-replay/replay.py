@@ -7,16 +7,21 @@
                                                  merge each of those files with every tool
     python3 -I replay.py check --work DIR --yonk YONK > findings.tsv
                                                  `yonk check --base ours --head theirs` on each merge
+    python3 -I replay.py driver --work DIR --yonk YONK > driver.tsv
+                                                 a real `git merge` of each with Yonk as its driver, after
+                                                 `files` with the same --work: only there can Yonk read the
+                                                 merge's other files
 
 --work holds one full clone for each repo, <owner>-<name> (bench/run.sh makes the same ones in
 WORK/repos). `files` keeps each file's versions and results in DIR/out for a reading by hand.
-YONK is a build with `cargo build --release -p yonk --features csharp`.
+YONK is a build with `cargo build --release -p yonk`.
 """
 
 import argparse
 import concurrent.futures
 import json
 import os
+import queue
 import subprocess
 import sys
 import tomllib
@@ -129,9 +134,57 @@ def check(work, entry, yonk):
             for f in json.loads(p.stdout)["findings"]]
 
 
+def merge_repo(work, entry, slot, yonk):
+    """An empty repository for the merges of one job: the clone's objects, no files, every .cs to Yonk."""
+    name = entry["repo"].replace("/", "-")
+    repo = os.path.join(work, "driver", f"{name}-{slot}")
+    if not os.path.isdir(repo):
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        for path, text in [("objects/info/alternates", os.path.join(work, name, "objects")),
+                           ("info/attributes", "*.cs merge=yonk"), ("info/sparse-checkout", "/.none")]:
+            os.makedirs(os.path.dirname(os.path.join(repo, ".git", path)), exist_ok=True)
+            with open(os.path.join(repo, ".git", path), "w") as f:
+                f.write(text + "\n")
+        for key, value in [("core.sparseCheckout", "true"), ("core.autocrlf", "false"), ("gc.auto", "0"),
+                           ("merge.conflictStyle", "diff3"), ("user.name", "replay"), ("user.email", "replay@example.invalid"),
+                           ("merge.yonk.driver", f"'{yonk}' merge --marker-size %L %O %A %B %P --theirs-label=%Y")]:
+            git(repo, "config", key, value)
+    return repo
+
+
+def merge_with_driver(work, entry, slot, yonk):
+    """The rows of driver.tsv for one merge."""
+    repo = merge_repo(work, entry, slot, yonk)
+    ours, theirs = entry["parents"]
+    base, merge = entry["base"], entry["merge"][:12]
+    git(repo, "checkout", "-q", "-f", "--detach", ours)
+    p = subprocess.run(["git", "-C", repo, "merge", "--no-commit", "--no-ff", theirs], capture_output=True, env=ENV)
+    if p.returncode not in (0, 1):
+        raise SystemExit(f"git merge {entry['repo']} {merge}: {p.stderr.decode(errors='replace')[-500:]}")
+    unmerged = {line.split("\t", 1)[1] for line in git(repo, "ls-files", "-u", "-z").stdout.decode().split("\0") if line}
+    rows = []
+    for i, (path, *_) in enumerate(both_changed(changed(repo, base, ours), changed(repo, base, theirs))):
+        out = os.path.join(work, "out", entry["repo"].replace("/", "-"), f"{merge}-{i}")
+        conflict = path in unmerged
+        if conflict:
+            try:
+                with open(os.path.join(repo, path), "rb") as f:
+                    text = f.read()
+            except FileNotFoundError:
+                text = b""
+        else:
+            text = git(repo, "cat-file", "blob", f":{path}", ok=(0, 128)).stdout
+        with open(os.path.join(out, "driver"), "wb") as f:
+            f.write(text)
+        with open(os.path.join(out, "yonk"), "rb") as f:
+            alone = f.read()
+        rows.append((entry["repo"], merge, path, int(conflict), int(text == alone) if not conflict else ""))
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("pick", "files", "check"))
+    ap.add_argument("command", choices=("pick", "files", "check", "driver"))
     ap.add_argument("args", nargs="*")
     ap.add_argument("--work")
     ap.add_argument("--yonk")
@@ -148,6 +201,18 @@ def main():
         print("repo", "merge", "path", "git", "yonk", "mergiraf", "weave", "kind", "yonk_as_committed", "git_as_committed",
               sep="\t")
         job = lambda e: merge_files(work, e, yonk, a.mergiraf, a.weave)
+    elif a.command == "driver":
+        print("repo", "merge", "path", "conflict", "text_as_alone", sep="\t")
+        slots = queue.SimpleQueue()
+        for slot in range(a.jobs):
+            slots.put(slot)
+
+        def job(entry):
+            slot = slots.get()
+            try:
+                return merge_with_driver(work, entry, slot, yonk)
+            finally:
+                slots.put(slot)
     else:
         print("repo", "merge", "path", "line", "kind", "symbol", sep="\t")
         job = lambda e: check(work, e, yonk)

@@ -45,8 +45,6 @@ required-features = ["pypi-alias"]
 [features]
 # Also build `yonk-cli`, the launcher `uvx yonk-cli` needs.
 pypi-alias = []
-# Merge C# by type and member (see yonk-core, which says why it is off).
-csharp = ["yonk-core/csharp"]
 
 [dependencies]
 anyhow.workspace = true
@@ -67,7 +65,6 @@ signal-hook = { version = "0.4", default-features = false, features = ["iterator
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
-yonk-core = { workspace = true, features = ["csharp"] }
 
 # Integration tests are modules of one program, `suite` (see suite_gen.rs). The
 # others are named on their own by a workflow or a doc, or build sources that
