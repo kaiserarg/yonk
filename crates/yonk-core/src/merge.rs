@@ -3787,7 +3787,8 @@ fn delete_against_move(
 /// any path when the sides renamed two definitions to one name
 /// ([`doubled_definitions::renamed_together`]), which needs the same matching.
 /// A statement outside every definition has no entity to match:
-/// [`deleted_statement`] looks for it.
+/// [`deleted_statement`] looks for it, and [`added_below`] for one that came
+/// out above a definition it was written below.
 fn refuse_by_changes(
     lang: Language,
     src: Sources,
@@ -3804,6 +3805,9 @@ fn refuse_by_changes(
     }
     let [b, o, t] = parses.map(|p| p.entities.as_slice());
     if misplaced_edit::misplaced_edit(lang, src, parses, &[], [b, o, t], text) {
+        return refused(src, opts, r, trace);
+    }
+    if added_below::came_above(lang, src, parses, text) {
         return refused(src, opts, r, trace);
     }
     // Most merges delete and rename nothing: skip matching when both sides kept every name.
@@ -7613,6 +7617,7 @@ fn whole_conflict(
 
 mod header;
 
+mod added_below;
 mod array_fields;
 mod beside_statement; // bead yonk-cw5k9.2
 mod both_added_statements; // bead yonk-bmcju
