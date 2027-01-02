@@ -22,6 +22,11 @@
 //! does the rest of the file say nothing: a new function may well end with the
 //! same `return x`. What a side edited counts as deleted, for its old
 //! text may not come back either.
+//!
+//! The moved copy may be edited too. For a call, what it calls then tells that
+//! it is the deleted one, if nothing else in one of these places calls the same.
+//! Of a call with a block in it, such as a test, half of the block must be the
+//! same too: most tests call `it`.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -29,7 +34,7 @@ use std::ops::Range;
 
 use tree_sitter::{Node, Tree};
 
-use super::{code_line, Sources};
+use super::{call, callee_text, code_line, Sources};
 use crate::parse::{parse_with_tree, Parsed};
 use crate::Language;
 
@@ -99,7 +104,8 @@ pub(super) struct Place {
 }
 
 /// A statement in a function.
-struct Statement {
+struct Statement<'t> {
+    node: Node<'t>,
     place: Place,
     /// Its text without the blocks in it, hashed.
     text: u64,
@@ -107,24 +113,44 @@ struct Statement {
     header: Range<usize>,
 }
 
-impl Statement {
+impl Statement<'_> {
     /// Its text in the narrowest place it is counted in. Gone from a wider
     /// place, it is gone from this one too.
     fn key(&self) -> (u64, u64) {
         (self.place.block, self.text)
     }
 
-    /// Its text in every place it is counted in.
-    fn keys(&self) -> [(u64, u64); 4] {
+    /// The places it is counted in. Right in a function, some are the same.
+    fn places(&self) -> impl Iterator<Item = u64> {
         let Place { named, block, .. } = self.place;
         let function = self.place.function.unwrap_or_default();
-        [0, function, named, block].map(|place| (place, self.text))
+        let places = [0, function, named, block];
+        (0..places.len())
+            .filter(move |i| !places[..*i].contains(&places[*i]))
+            .map(move |i| places[i])
+    }
+
+    /// Its blocks and what follows them: nothing for most statements.
+    fn code<'s>(&self, src: &'s str) -> &'s str {
+        let code = self.header.end..self.node.end_byte();
+        src.get(code).unwrap_or_default()
+    }
+
+    /// What it calls, if it is a call: as it is written, and without what an
+    /// edit can change in the same call. Each finds calls that the other doesn't.
+    fn callees(&self, src: &str) -> Option<[u64; 2]> {
+        let callee = call(self.node)?;
+        Some([true, false].map(|whole| {
+            let mut hash = DefaultHasher::new();
+            (whole, callee_text(callee, src, whole)).hash(&mut hash);
+            hash.finish()
+        }))
     }
 }
 
 /// Whether `merged`, a clean text, has a statement in a function that stood
 /// there once in base, and that one side deleted or edited while the other kept
-/// it once.
+/// it once. Or a call there that one side deleted and the other edited.
 pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
     let [base, ours, theirs] = parses;
     let was = functions(&base.tree, src.base);
@@ -139,9 +165,10 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
     let was = statements(was, &same, src.base);
     let ours = statements(ours, &same, src.ours);
     let theirs = statements(theirs, &same, src.theirs);
+    let keys = [&ours, &theirs].map(|v| v.iter().map(Statement::key).collect::<HashSet<_>>());
+    let edited = edited_and_deleted([&was, &ours, &theirs], &keys, src);
     let gone: HashSet<u64> = {
-        let [in_ours, in_theirs] =
-            [&ours, &theirs].map(|v| v.iter().map(Statement::key).collect::<HashSet<_>>());
+        let [in_ours, in_theirs] = &keys;
         was.iter()
             .filter(|s| !in_ours.contains(&s.key()) || !in_theirs.contains(&s.key()))
             .filter(|s| {
@@ -151,18 +178,10 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
             .map(|s| s.text)
             .collect()
     };
-    if gone.is_empty() {
+    if gone.is_empty() && edited.is_empty() {
         return false;
     }
-    // The statements whose function neither side has any more.
-    let orphans: HashSet<u64> = {
-        let names = |v: &[Statement]| v.iter().map(|s| s.place.named).collect::<HashSet<_>>();
-        let (in_ours, in_theirs) = (names(&ours), names(&theirs));
-        was.iter()
-            .filter(|s| !in_ours.contains(&s.place.named) && !in_theirs.contains(&s.place.named))
-            .map(|s| s.text)
-            .collect()
-    };
+    let orphans: HashSet<u64> = orphans([&was, &ours, &theirs]).map(|s| s.text).collect();
     let headers: HashMap<u64, Range<usize>> =
         was.iter().map(|s| (s.text, s.header.clone())).collect();
     let count = |v: &[Statement]| counts(v.iter().filter(|s| gone.contains(&s.text)));
@@ -176,18 +195,24 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
         })
         .map(|(at, _)| at)
         .collect();
-    if deleted.is_empty() {
+    if deleted.is_empty() && edited.is_empty() {
         return false;
     }
     // Nearly every delete stays one: only a text that is still there is worth
     // a parse of the result.
     let one_line = |text: &str| text.split_whitespace().collect::<String>();
     let text = one_line(merged);
+    let is_there = |header: &str| text.contains(one_line(header).trim_end_matches(';'));
     deleted.retain(|(_, s)| {
         let header = headers.get(s).and_then(|h| src.base.get(h.clone()));
-        header.is_some_and(|h| text.contains(one_line(h).trim_end_matches(';')))
+        header.is_some_and(is_there)
     });
-    if deleted.is_empty() {
+    let edited: HashSet<(u64, u64)> = edited
+        .into_iter()
+        .filter(|(_, header)| is_there(header))
+        .map(|(at, _)| at)
+        .collect();
+    if deleted.is_empty() && edited.is_empty() {
         return false;
     }
     // A copy in a function that is the same everywhere counts too: then the
@@ -195,26 +220,101 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
     let all = statements(functions(&base.tree, src.base), &HashSet::new(), src.base);
     let all = count(&all);
     deleted.retain(|at| all.get(at) == Some(&1));
-    if deleted.is_empty() {
+    if deleted.is_empty() && edited.is_empty() {
         return false;
     }
     let Ok(result) = parse_with_tree(lang, merged) else {
         return false;
     };
-    let result = count(&statements(functions(&result.tree, merged), &same, merged));
-    deleted.iter().any(|at| result.contains_key(at))
+    let result = statements(functions(&result.tree, merged), &same, merged);
+    let has_edited = || calls(&result, merged).keys().any(|at| edited.contains(at));
+    let texts = count(&result);
+    deleted.iter().any(|at| texts.contains_key(at)) || (!edited.is_empty() && has_edited())
+}
+
+/// The statements of `was` whose function neither side has any more.
+fn orphans<'v, 't>(
+    [was, ours, theirs]: [&'v [Statement<'t>]; 3],
+) -> impl Iterator<Item = &'v Statement<'t>> {
+    let [in_ours, in_theirs] =
+        [ours, theirs].map(|v| v.iter().map(|s| s.place.named).collect::<HashSet<_>>());
+    was.iter()
+        .filter(move |s| !in_ours.contains(&s.place.named) && !in_theirs.contains(&s.place.named))
+}
+
+/// The calls that stood once in a place in base, that one side deleted there,
+/// and that the other still has there once with another text: the place and
+/// what is called, and where the edited text begins. `keys` has what stands in
+/// each side.
+fn edited_and_deleted<'s>(
+    versions: [&[Statement]; 3],
+    keys: &[HashSet<(u64, u64)>; 2],
+    src: Sources<'s>,
+) -> Vec<((u64, u64), &'s str)> {
+    let [was, ours, theirs] = versions;
+    let base = src.base;
+    // Gone from both sides: one deleted it, the other edited it.
+    let gone = |s: &Statement| keys.iter().all(|side| !side.contains(&s.key()));
+    if !was.iter().any(|s| gone(s) && call(s.node).is_some()) {
+        return Vec::new();
+    }
+    let orphans: HashSet<u64> = orphans(versions)
+        .filter_map(|s| s.callees(src.base))
+        .flatten()
+        .collect();
+    let [ours, theirs] = [(ours, src.ours), (theirs, src.theirs)].map(|(v, s)| (calls(v, s), s));
+    calls(was, src.base)
+        .into_iter()
+        .filter(|((place, callee), _)| *place != 0 || !orphans.contains(callee))
+        .filter_map(|(at, was)| {
+            let (kept, src) = match (ours.0.get(&at), theirs.0.get(&at)) {
+                (Some(Some(kept)), None) => (kept, ours.1),
+                (None, Some(Some(kept))) => (kept, theirs.1),
+                _ => return None,
+            };
+            let was = was?;
+            let header = src.get(kept.header.clone())?;
+            (kept.text != was.text && alike(was.code(base), kept.code(src))).then_some((at, header))
+        })
+        .collect()
+}
+
+/// Whether the shorter of two blocks has half of its lines in the other one.
+fn alike(a: &str, b: &str) -> bool {
+    let lines = |text| -> HashSet<&str> {
+        let code = str::lines(text).filter_map(code_line);
+        code.filter(|l| l.contains(char::is_alphanumeric)).collect()
+    };
+    let (a, b) = (lines(a), lines(b));
+    a.intersection(&b).count() * 2 >= a.len().min(b.len())
+}
+
+/// The calls by their place and what they call; `None` where several call the
+/// same.
+fn calls<'v, 't>(
+    statements: &'v [Statement<'t>],
+    src: &str,
+) -> HashMap<(u64, u64), Option<&'v Statement<'t>>> {
+    let mut found = HashMap::new();
+    for s in statements {
+        for callee in s.callees(src).into_iter().flatten() {
+            for place in s.places() {
+                found
+                    .entry((place, callee))
+                    .and_modify(|one| *one = None)
+                    .or_insert(Some(s));
+            }
+        }
+    }
+    found
 }
 
 /// How often each text occurs in each place.
-fn counts<'a>(statements: impl Iterator<Item = &'a Statement>) -> HashMap<(u64, u64), usize> {
+fn counts<'a>(statements: impl Iterator<Item = &'a Statement<'a>>) -> HashMap<(u64, u64), usize> {
     let mut n = HashMap::new();
     for s in statements {
-        let keys = s.keys();
-        for (i, key) in keys.iter().enumerate() {
-            // Right in a function, its places are one and the same.
-            if !keys[..i].contains(key) {
-                *n.entry(*key).or_default() += 1;
-            }
+        for place in s.places() {
+            *n.entry((place, s.text)).or_default() += 1;
         }
     }
     n
@@ -279,7 +379,11 @@ fn once<'s>(functions: &[Function<'_, 's>]) -> HashSet<&'s str> {
 /// Every statement in `functions`, without those whose text is in `same`. What
 /// stands in a block is a statement of its own, not a part of the one around
 /// the block.
-fn statements(functions: Vec<Function>, same: &HashSet<&str>, src: &str) -> Vec<Statement> {
+fn statements<'t>(
+    functions: Vec<Function<'t, '_>>,
+    same: &HashSet<&str>,
+    src: &str,
+) -> Vec<Statement<'t>> {
     let mut found = Vec::new();
     // A stack of its own: code can nest as deep as the file is long.
     let mut open: Vec<(Node, Place)> = functions
@@ -311,6 +415,7 @@ fn statements(functions: Vec<Function>, same: &HashSet<&str>, src: &str) -> Vec<
                 .is_some_and(|b| b.span.start == node.start_byte());
             if !in_block && node.kind() != "pass_statement" {
                 found.push(Statement {
+                    node,
                     place,
                     text: hash.finish(),
                     header: node.start_byte()

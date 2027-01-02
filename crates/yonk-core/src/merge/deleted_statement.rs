@@ -183,7 +183,9 @@ fn unkeyed_call<'t>(lang: Language, node: Node<'t>, src: &str) -> Option<Node<'t
     call(node).filter(|_| lang.pack().and_then(|p| p.call_key(node, src)).is_none())
 }
 
-/// What the statement `node` calls: `a.b` for `await a.b(1);`.
+/// What the statement `node` calls: `a.b` for `await a.b(1);`. In Java no node
+/// has just that, so it is the whole call, and [`callee_text`] leaves out what it
+/// is given.
 fn call(mut node: Node) -> Option<Node> {
     loop {
         node = match node.kind() {
@@ -193,13 +195,19 @@ fn call(mut node: Node) -> Option<Node> {
             "new_expression" => return node.child_by_field_name("constructor"),
             "object_creation_expression" => return node.child_by_field_name("type"),
             "macro_invocation" => return node.child_by_field_name("macro"),
+            "method_invocation" => return Some(node),
             // `void main()` and `!function () { ... }()`.
             "unary_expression" => node.child_by_field_name("argument")?,
             // `debug && log(1)`.
             "binary_expression" => node.child_by_field_name("right")?,
-            "await" | "await_expression" | "expression_statement" | "global_statement" => {
-                node.named_child(0)?
-            }
+            // `defer` and `go` are Go's, and `stop()?` is Rust's.
+            "await"
+            | "await_expression"
+            | "defer_statement"
+            | "expression_statement"
+            | "global_statement"
+            | "go_statement"
+            | "try_expression" => node.named_child(0)?,
             _ => return None,
         };
     }
@@ -209,10 +217,17 @@ fn call(mut node: Node) -> Option<Node> {
 /// [`INNER`] parts unless it is `whole`.
 fn callee_text(callee: Node, src: &str, whole: bool) -> String {
     let mut out = String::new();
+    let given = match callee.kind() {
+        "method_invocation" => callee.child_by_field_name("arguments"),
+        _ => None,
+    };
     // A stack of its own: a chain of calls can be as deep as the file is long.
     let mut open = vec![callee];
     while let Some(node) = open.pop() {
-        if node.kind().contains("comment") || (!whole && INNER.contains(&node.kind())) {
+        if node.kind().contains("comment")
+            || Some(node) == given
+            || (!whole && INNER.contains(&node.kind()))
+        {
             continue;
         }
         if node.child_count() == 0 {

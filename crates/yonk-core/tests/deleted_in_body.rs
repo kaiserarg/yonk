@@ -32,7 +32,7 @@ const PLACES: &[(&str, &str, &str)] = &[
     ("A.cs", "class A {\n  void M(int n) {\n    switch (n) {\n      case 1:\n", "    }\n  }\n}\n"),
 ];
 
-/// The body made of `blocks`: words are calls, `I` is an `if` with a call in
+/// The body made of `blocks`: words are calls, `stop:2` is `stop(2)`, `I` is an `if` with a call in
 /// it, and `E` that `if` with another condition.
 fn body(path: &str, before: &str, blocks: &str) -> String {
     let (py, go) = (path.ends_with(".py"), path.ends_with(".go"));
@@ -55,7 +55,10 @@ fn body(path: &str, before: &str, blocks: &str) -> String {
                 format!("{pad}if {condition} {{\n{pad}{step}wait(){end}\n{pad}}}\n")
             }
             "I" | "E" => format!("{pad}if ({condition}) {{\n{pad}{step}wait(){end}\n{pad}}}\n"),
-            call => format!("{pad}{call}(){end}\n"),
+            call => {
+                let (name, given) = call.split_once(':').unwrap_or((call, ""));
+                format!("{pad}{name}({given}){end}\n")
+            }
         };
     }
     out
@@ -246,4 +249,123 @@ fn a_call_that_one_side_only_laid_out_anew_is_not_deleted() {
             clean("a.js", &file("  ", old, 1), &file("  ", new, 1), &edited, &edited);
         }
     }
+}
+
+#[test]
+fn a_call_moved_and_edited_that_the_other_side_deleted_conflicts() {
+    for blocks in [
+        ["stop:1 run last end", "run last end", "run last stop:2 end"],
+        ["run last stop:1", "run last", "stop:2 run last"],
+        ["stop:1 run last", "run last", "run last stop"],
+        // The same call in a block below it is another one.
+        ["stop:1 I run last end wait:3", "I run last end wait:3", "I run last stop:2 end wait:3"],
+    ] {
+        each(blocks, |place, _, got| {
+            assert!(
+                matches!(got, MergeOutcome::Conflict { .. }),
+                "{place}: {blocks:?} merged\n{}",
+                got.text()
+            );
+        });
+    }
+}
+
+#[test]
+fn a_call_that_only_one_side_changed_merges_clean() {
+    for (blocks, want) in [
+        // Moved and edited, and the other side has work of its own.
+        (["stop:1 a b c", "a b stop:2 c", "stop:1 a b c new"], "a b stop:2 c new"),
+        // Deleted, while the other side adds the same call as another one.
+        (["stop:1 stop:5 a b c", "stop:5 a b c", "stop:1 stop:5 a b c stop:2"], "stop:5 a b c stop:2"),
+        // Both deleted it, or both edited it alike.
+        (["stop:1 a b", "a b", "a b"], "a b"),
+        (["stop:1 a b", "a b stop:2", "a b stop:2"], "a b stop:2"),
+        // Put into a block and edited there.
+        (["wait:1 a b c", "I a b c", "wait:1 a b c new"], "I a b c new"),
+    ] {
+        each(blocks, |place, file, got| {
+            let want = MergeOutcome::Clean(file(want));
+            assert_eq!(got, want, "{place}: {blocks:?}");
+        });
+    }
+}
+
+#[test]
+fn every_spelling_of_a_call_is_found() {
+    for (path, before, after, was, now) in [
+        ("a.py", "async def f():\n", "", "await a.stop(1)", "await a.stop(2)"),
+        ("a.py", "def f():\n", "", "g(1).stop()", "g(2).stop()"),
+        ("a.ts", "async function f() {\n", "}\n", "await a.stop(1);", "await a.stop(2);"),
+        ("a.ts", "function f() {\n", "}\n", "new Stop(1);", "new Stop(2);"),
+        ("a.ts", "function f() {\n", "}\n", "a?.stop<A>(1);", "a?.stop<B>(1);"),
+        ("a.js", "function f() {\n", "}\n", "$('#a').click(g);", "$('#a').click(h);"),
+        ("a.js", "function f() {\n", "}\n", "later(() => {\n  go();\n}, 1);", "later(() => {\n  go();\n}, 2);"),
+        ("a.go", "package a\n\nfunc f() {\n", "}\n", "defer a.stop(1)", "defer a.stop(2)"),
+        ("a.go", "package a\n\nfunc f() {\n", "}\n", "go stop(1)", "go stop(2)"),
+        ("a.rs", "fn f() {\n", "}\n", "println!(\"{}\", 1);", "println!(\"{}\", 2);"),
+        ("a.rs", "fn f() {\n", "}\n", "a.stop(1)?;", "a.stop(2)?;"),
+        ("a.rs", "async fn f() {\n", "}\n", "stop(1).await;", "stop(2).await;"),
+        ("A.java", "class A {\n  void m() {\n", "  }\n}\n", "a.b().stop(1);", "a.b().stop(2);"),
+        ("A.java", "class A {\n  void m() {\n", "  }\n}\n", "a.b(1).stop();", "a.b(2).stop();"),
+        ("A.java", "class A {\n  void m() {\n", "  }\n}\n", "new Stop(1);", "new Stop(2);"),
+        ("A.cs", "class A {\n  void M() {\n", "  }\n}\n", "a.Stop(1);", "a.Stop(2);"),
+    ] {
+        let end = if was.ends_with(';') { ";" } else { "" };
+        let file = |lines: &[&str]| {
+            let lines: String = lines.iter().map(|l| format!("    {l}\n")).collect();
+            format!("{before}{lines}{after}")
+        };
+        let [a, b, c] = ["one", "two", "three"].map(|name| format!("{name}(){end}"));
+        conflicts(
+            path,
+            &file(&[was, &a, &b, &c]),
+            &file(&[&a, &b, &c]),
+            &file(&[&a, &b, now, &c]),
+        );
+    }
+}
+
+#[test]
+fn an_edited_call_in_a_function_or_block_with_a_new_name_conflicts() {
+    let base = "def f(a):\n    stop(1)\n    one()\n    two()\n    three()\n    return a\n";
+    let deleted = base.replace("    stop(1)\n", "");
+    let moved = deleted.replace("    three()\n", "    three()\n    stop(2)\n");
+    let renamed = |text: &str| text.replace("def f(", "def g(");
+    conflicts("a.py", base, &deleted, &renamed(&moved));
+    conflicts("a.py", base, &renamed(&deleted), &moved);
+    // The same function called in another function hides nothing.
+    let other = "def other():\n    stop(7)\n\n\n";
+    conflicts("a.py", &format!("{other}{base}"), &format!("{other}{deleted}"), &format!("{other}{moved}"));
+}
+
+#[test]
+fn a_call_in_a_block_whose_condition_the_other_side_edited_merges_clean() {
+    let file = |condition: &str, n: u8| {
+        format!("def f():\n    if {condition}:\n        one()\n        two()\n        three()\n        stop({n})\n    return 1\n")
+    };
+    for (ours, theirs) in [(file("b", 1), file("a", 2)), (file("a", 2), file("b", 1))] {
+        let got = merge("a.py", &file("a", 1), &ours, &theirs);
+        assert_eq!(got, MergeOutcome::Clean(file("b", 2)));
+    }
+}
+
+#[test]
+fn a_new_test_is_no_edit_of_one_that_both_sides_deleted() {
+    let test = |name: &str, lines: [&str; 2]| {
+        let [a, b] = lines;
+        format!("  it('{name}', () => {{\n    {a}();\n    {b}();\n  }});\n")
+    };
+    let rest = "  function u() {\n    y();\n  }\n  k = 3;\n";
+    let file = |before: &str, after: &str| {
+        format!("describe('s', () => {{\n{before}{rest}{after}}});\n")
+    };
+    let base = file(&test("a", ["x1", "x2"]), "");
+    let deleted = file("", "");
+    let new = file("", &test("b", ["z1", "z2"]));
+    for (ours, theirs) in [(&deleted, &new), (&new, &deleted)] {
+        let got = merge("a.js", &base, ours, theirs);
+        assert_eq!(got, MergeOutcome::Clean(new.clone()));
+    }
+    // The deleted test, with another name and one other line.
+    conflicts("a.js", &base, &deleted, &file("", &test("b", ["x1", "z2"])));
 }
