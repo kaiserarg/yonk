@@ -492,6 +492,7 @@ fn merge_code(
     let r = refuse_misplaced(lang, src, &opts.line, r, trace.as_deref_mut());
     let r = refuse_between_copies(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_lost_using(lang, src, parses, &opts.line, r, trace.as_deref_mut());
+    let r = refuse_rival_starts(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_renamed_member(lang, src, parses, &opts.line, r, trace);
     Ok(refuse_revived_comment(lang, src, &opts.line, r))
 }
@@ -3635,9 +3636,49 @@ fn refuse_lost_using(
             e.decision = crate::provenance::Decision::Conflict;
         }
     }
+    with_conflicts(src, opts, r, merged, conflicts)
+}
+
+/// `r`, or its clean text with a conflict for each Rust enum in which both
+/// sides make one variant count from another place ([`enum_starts_rust`]).
+/// Every path that parsed the versions ends here: git merges it clean too.
+fn refuse_rival_starts(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    let MergeOutcome::Clean(text) = &r.outcome else {
+        return r;
+    };
+    let texts = [src.base, src.ours, src.theirs];
+    let found = match enum_starts_rust::check(lang, texts, parses, text, opts) {
+        None => return r,
+        Some(enum_starts_rust::Rival::Unplaced) => return refused(src, opts, r, trace),
+        Some(enum_starts_rust::Rival::Conflict(found)) => found,
+    };
+    if let Some(trace) = trace {
+        for e in trace.entities.iter_mut().filter(|e| found.holds(&e.name)) {
+            e.decision = crate::provenance::Decision::Conflict;
+        }
+    }
+    with_conflicts(src, opts, r, found.text, found.conflicts)
+}
+
+/// The clean result `r` with `merged` for its text, which has `conflicts` of
+/// Yonk's own.
+fn with_conflicts(
+    src: Sources,
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    merged: String,
+    conflicts: usize,
+) -> MergeReport {
     let line_conflicts = r
         .line_conflicts
-        .unwrap_or_else(|| line_merge(base, ours, theirs, opts).conflicts);
+        .unwrap_or_else(|| line_merge(src.base, src.ours, src.theirs, opts).conflicts);
     MergeReport {
         outcome: MergeOutcome::Conflict { merged, conflicts },
         // Not git's text any more.
@@ -7592,6 +7633,7 @@ mod doubled_members_java; // bead yonk-t1d6n
 mod doubled_members_python; // bead yonk-t1d6n
 mod doubled_members_rust; // bead yonk-t1d6n
 mod doubled_methods;
+mod enum_starts_rust;
 pub(crate) mod git_text;
 mod go_interface_methods; // bead yonk-iwa9h
 mod go_list_items; // bead yonk-cw5k9.66
