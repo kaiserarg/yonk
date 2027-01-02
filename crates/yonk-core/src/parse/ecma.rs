@@ -33,6 +33,9 @@ impl LanguagePack for TypeScript {
     fn collect(&self, root: Node, src: &str, items: &mut Vec<Item>) {
         collect(root, src, items);
     }
+    fn call_key(&self, stmt: Node, src: &str) -> Option<String> {
+        call_key(stmt, src)
+    }
     fn container_changed(&self, versions: &[&[Entity]]) -> bool {
         kind_changed(versions)
     }
@@ -70,6 +73,9 @@ impl LanguagePack for Tsx {
     fn collect(&self, root: Node, src: &str, items: &mut Vec<Item>) {
         collect(root, src, items);
     }
+    fn call_key(&self, stmt: Node, src: &str) -> Option<String> {
+        call_key(stmt, src)
+    }
     fn container_changed(&self, versions: &[&[Entity]]) -> bool {
         kind_changed(versions)
     }
@@ -105,6 +111,9 @@ impl LanguagePack for JavaScript {
     }
     fn collect(&self, root: Node, src: &str, items: &mut Vec<Item>) {
         collect(root, src, items);
+    }
+    fn call_key(&self, stmt: Node, src: &str) -> Option<String> {
+        call_key(stmt, src)
     }
     fn container_changed(&self, versions: &[&[Entity]]) -> bool {
         kind_changed(versions)
@@ -1520,6 +1529,12 @@ fn statement_name(stmt: Node, src: &str) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// [`statement_name`] of a call that has a key of its own.
+fn call_key(stmt: Node, src: &str) -> Option<String> {
+    stmt.named_child(0).filter(|e| e.kind() == "call_expression")?;
+    statement_name(stmt, src).filter(|key| !key.ends_with(CALLEE_GROUP))
 }
 
 /// Test-framework calls whose cases merge one by one (bead yonk-slg.63):

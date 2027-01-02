@@ -1,7 +1,8 @@
 //! A top-level statement or definition that one side deletes and the other
 //! moves never merges clean with the moved copy in it: the delete would be
 //! lost. Nor does a constant that the other side renamed, whatever statement
-//! it added or removed next to it.
+//! it added or removed next to it, or a call that the other side moved and
+//! edited.
 
 use std::path::Path;
 use yonk_core::merge::{merge_files, MergeOptions, MergeOutcome};
@@ -86,6 +87,186 @@ fn a_moved_statement_the_other_side_deleted_conflicts() {
                 "{path}, {gap} blank lines: {blocks:?} merged {:?}",
                 got.text()
             );
+        });
+    }
+}
+
+/// Merges `base`, `moved` and `without`, a statement a line, in both side
+/// orders, and calls `check`.
+fn both_ways(path: &str, versions: [&[&str]; 3], check: impl Fn(&str, MergeOutcome)) {
+    let [b, m, w] = versions.map(|v| format!("{}\n", v.join("\n")));
+    for sides in [[&*b, &m, &w], [&*b, &w, &m]] {
+        check(&format!("{path}\n{b}--- moved\n{m}"), merge(path, sides));
+    }
+}
+
+#[test]
+fn a_call_one_side_deletes_and_the_other_moves_and_edits_conflicts() {
+    for (path, call, edited) in [
+        ("a.ts", "stop(1);", "stop(2);"),
+        ("a.ts", "await a.stop(1);", "await a.stop(2);"),
+        ("a.ts", "stop(1);", "await stop(1);"),
+        ("a.ts", "stop<A>(1);", "stop<B>(1);"),
+        ("a.js", "a?.stop(1);", "a?.stop(2);"),
+        ("a.js", "new Stop(1);", "new Stop(2);"),
+        ("a.js", "void stop(1);", "void stop(2);"),
+        ("a.js", "debug && stop(1);", "debug && stop(2);"),
+        ("a.js", "f(1).stop(1);", "f(1).stop(2);"),
+        // Edited before what is called last.
+        ("a.js", "f(1).stop(1);", "f(2).stop(1);"),
+        ("a.js", "f(1).stop(1);", "f(1) // why\n  .stop(2);"),
+        ("a.js", "(() => { a(); })();", "(() => { b(); })();"),
+        (
+            "a.js",
+            "(function () { a(); })();",
+            "(function () { b(); })();",
+        ),
+        ("a.py", "stop(1)", "stop(2)"),
+        ("a.py", "await a.stop(1)", "await a.stop(2)"),
+        ("a.rs", "stop!(1);", "stop!(2);"),
+        #[cfg(feature = "csharp")]
+        ("a.cs", "stop(1);", "stop(2);"),
+        #[cfg(feature = "csharp")]
+        ("a.cs", "await a.stop(1);", "await a.stop(2);"),
+        #[cfg(feature = "csharp")]
+        ("a.cs", "new Stop(1);", "new Stop(2);"),
+    ] {
+        let [go, last] = match path {
+            "a.py" => ["go()", "last()"],
+            "a.rs" => ["go!();", "last!();"],
+            _ => ["go();", "last();"],
+        };
+        for versions in [
+            [&[call, go, last][..], &[go, edited, last], &[go, last]],
+            [&[go, last, call], &[edited, go, last], &[go, last]],
+            [&[call, go], &[go, edited], &[go]],
+        ] {
+            both_ways(path, versions, |case, got| {
+                assert!(
+                    matches!(got, MergeOutcome::Conflict { .. }),
+                    "{case}--- merged\n{}",
+                    got.text()
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn a_call_that_is_told_from_others_by_what_it_is_called_on_conflicts_too() {
+    let [a, b] = ["$('#a').click(f);", "$('#b').click(f);"];
+    let versions = [
+        &[a, "go();", b][..],
+        &["go();", "$('#a').click(g);", b],
+        &["go();", b],
+    ];
+    both_ways("a.js", versions, |case, got| {
+        assert!(matches!(got, MergeOutcome::Conflict { .. }), "{case}");
+    });
+}
+
+#[test]
+fn a_deleted_call_and_an_added_call_of_something_else_merge_clean() {
+    for (call, other) in [
+        ("a.stop(1);", "b.stop(1);"),
+        ("stop(1);", "start(1);"),
+        ("stop(1);", "new stop.Stop(1);"),
+    ] {
+        let want = ["go();", other, "last();"];
+        let versions = [
+            &[call, "go();", "last();"][..],
+            &want,
+            &["go();", "last();"],
+        ];
+        both_ways("a.ts", versions, |case, got| {
+            let want = MergeOutcome::Clean(format!("{}\n", want.join("\n")));
+            assert_eq!(got, want, "{case}");
+        });
+    }
+}
+
+/// A call is known by its first string too, where it has one.
+#[test]
+fn a_deleted_call_and_an_added_call_with_another_string_merge_clean() {
+    for (path, call, other) in [
+        ("a.js", "on('x', f);", "on('y', f);"),
+        ("a.ts", "on(`x`, f);", "on(`y`, f);"),
+        ("a.js", "on('x');", "on('y');"),
+        (
+            "a.js",
+            "describe('x', () => {\n  it('runs', f);\n});",
+            "describe('y', () => {\n  it('stops', g);\n});",
+        ),
+        ("a.py", "on('x', f)", "on('y', f)"),
+        ("a.py", "a.on(\"x\", f)", "a.on(\"y\", f)"),
+    ] {
+        let [go, last] = match path {
+            "a.py" => ["go()", "last()"],
+            _ => ["go();", "last();"],
+        };
+        let want = [go, other, last];
+        both_ways(
+            path,
+            [&[call, go, last], &want, &[go, last]],
+            |case, got| {
+                let want = MergeOutcome::Clean(format!("{}\n", want.join("\n")));
+                assert_eq!(got, want, "{case}");
+            },
+        );
+    }
+}
+
+#[test]
+fn a_call_that_keeps_its_string_conflicts_when_moved_and_edited() {
+    for (path, call, edited) in [
+        ("a.js", "on('x', 1);", "on('x', 2);"),
+        ("a.ts", "on(`x`, 1);", "on(`x`, 2);"),
+        ("a.py", "on('x', 1)", "on('x', 2)"),
+    ] {
+        let [go, last] = match path {
+            "a.py" => ["go()", "last()"],
+            _ => ["go();", "last();"],
+        };
+        for versions in [
+            [&[call, go, last][..], &[go, edited, last], &[go, last]],
+            [&[go, last, call], &[edited, go, last], &[go, last]],
+            [&[call, go], &[go, edited], &[go]],
+        ] {
+            both_ways(path, versions, |case, got| {
+                assert!(
+                    matches!(got, MergeOutcome::Conflict { .. }),
+                    "{case}--- merged\n{}",
+                    got.text()
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn a_call_edited_by_one_side_or_deleted_by_one_side_merges_clean() {
+    for (versions, want) in [
+        // Moved and edited, and the other side kept it.
+        (
+            [
+                &["stop(1);", "go();", "last();"][..],
+                &["go();", "stop(2);", "last();"],
+                &["stop(1);", "go();", "last();", "more();"],
+            ],
+            "go();\nstop(2);\nlast();\nmore();\n",
+        ),
+        // Deleted, and another call of the function stays.
+        (
+            [
+                &["stop(1);", "go();", "stop(3);", "last();"],
+                &["go();", "stop(3);", "last();"],
+                &["stop(1);", "go();", "stop(3);", "last();", "more();"],
+            ],
+            "go();\nstop(3);\nlast();\nmore();\n",
+        ),
+    ] {
+        both_ways("a.ts", versions, |case, got| {
+            assert_eq!(got, MergeOutcome::Clean(want.into()), "{case}");
         });
     }
 }

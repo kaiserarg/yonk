@@ -180,6 +180,15 @@ pub(crate) trait LanguagePack: Sync {
         false
     }
 
+    /// The key of the top-level statement `stmt` when it is a call with one
+    /// of its own, its callee and first string (`app.get('/users')`, see
+    /// [`EntityKind::Statement`]). Calls keyed by their callee alone
+    /// ([`CALLEE_GROUP`]) have none. Defaults to none.
+    fn call_key(&self, stmt: Node, src: &str) -> Option<String> {
+        let _ = (stmt, src);
+        None
+    }
+
     /// Safety net for flat containers the merge engine can't see (Go's
     /// `const ( ... )` groups, whose specs are top-level entities between
     /// an opener and a closer entity): whether any entity sits in a

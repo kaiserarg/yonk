@@ -29,6 +29,9 @@ impl LanguagePack for Python {
     fn collect(&self, root: Node, src: &str, items: &mut Vec<Item>) {
         collect(root, src, items);
     }
+    fn call_key(&self, stmt: Node, src: &str) -> Option<String> {
+        call_key(stmt, src)
+    }
 }
 
 /// Whether the tree has a suite that Python rejects but the grammar takes:
@@ -386,6 +389,12 @@ fn nested_members(member: Node) -> Option<Vec<Node>> {
     (def.kind() == "class_definition")
         .then(|| def.child_by_field_name("body").map(named_children))
         .flatten()
+}
+
+/// [`statement_name`] of a call that has a key of its own.
+fn call_key(stmt: Node, src: &str) -> Option<String> {
+    stmt.named_child(0).filter(|e| e.kind() == "call")?;
+    statement_name(stmt, src).filter(|key| !key.ends_with(CALLEE_GROUP))
 }
 
 /// The key of a module-level expression statement that merges as its own

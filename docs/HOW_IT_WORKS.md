@@ -291,6 +291,13 @@ For each matched unit ([`merge.rs`](../crates/yonk-core/src/merge.rs)):
 | added | added with the same name, different text | conflict |
 | deleted | changed, moved, renamed or wrapped | conflict |
 
+A top-level call has no name, so what it calls tells whether the other side kept
+it: `stop(1)` deleted by one side, and moved and edited to `stop(2)` by the
+other, is a conflict when nothing else at the top level calls `stop`. A
+JavaScript, TypeScript or Python call whose first argument is a plain string is
+known by that string too: `describe('y', ...)` is another call than
+`describe('x', ...)`.
+
 The file is then assembled in ours' layout, or in theirs' layout when only
 theirs moved units, so a move is kept whichever side made it. Units only one
 side added follow their nearest anchor; where both sides added after the same

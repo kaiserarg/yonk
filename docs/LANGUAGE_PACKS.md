@@ -26,6 +26,7 @@ One file, `crates/yonk-core/src/parse/<lang>.rs`, implementing the
 | `fallback()` | no | Another `Language` to retry with on a syntax error (TypeScript retries as TSX). One retry only. |
 | `nests_members()` | no (`true`) | `true` if methods live inside a class entity (`Class.method`), `false` if they stand at top level (Go's `Recv.method`). |
 | `may_repeat(name)` | no (`false`) | Names a scope may define several times (Go's `init`, `_`); the duplicate-definition check skips them. |
+| `call_key(stmt, src)` | no (none) | The key of a top-level call with one of its own, callee and first string (`app.get('/users')`). A deleted call without one is matched to its edited copy by what it calls. |
 | `match_options()` | no (default) | Entity-matching tuning, today the rename threshold (`0.0 < t <= 1.0`, default `0.8`): how similar a body under a new name must be to count as a rename. Raise it for terse languages whose short bodies look alike; out-of-range values fall back to the default. |
 | `container_changed(versions)` | no (`false`) | Safety net for flat containers the engine can't see (Go's `const ( ... )` groups): `true` if an entity sits in a different container in two of base, ours, theirs and the merged result. A clean entity merge then falls back to lines. |
 | `is_identifier(kind)` | no | Node kinds counted as identifiers by the semantic checks. The default covers the common tree-sitter names. |
