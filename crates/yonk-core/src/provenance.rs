@@ -16,10 +16,11 @@
 //!    When `HEAD` is now a merge commit, the pending records stamped with its
 //!    first parent become a [`Note`] ([`Note::from_pending`]), written as a
 //!    git note under [`NOTES_REF`]. The pending file is then cleared. `HEAD`'s
-//!    reflog tells the records of a run that was undone (`git merge --abort`).
+//!    reflog tells the records of a run that was undone (`git merge --abort`);
+//!    where git logs no undo, the commit does ([`Note::without_undone`]).
 //! 4. `yonk explain <commit> [--json]` reads the note back ([`render`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -288,6 +289,9 @@ pub struct FileProvenance {
     /// The commit `HEAD` pointed at during the merge (pending records only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
+    /// The merge came to ours' version of the file (pending records only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept_ours: bool,
     /// How many bytes `HEAD`'s reflog had during the merge (pending records
     /// only). `None` when git keeps no such file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,6 +336,7 @@ pub fn file_provenance(
         conflicts,
         entities,
         head: None,
+        kept_ours: false,
         head_log: None,
     }
 }
@@ -371,6 +376,27 @@ impl Note {
             version: NOTE_VERSION,
             files: files.into_values().collect(),
         })
+    }
+
+    /// The note without the files whose merge was undone before the commit
+    /// (`git merge --abort`, `git checkout -f`), as when `git merge -s ours`
+    /// then merges the same branch and runs no driver. Git doesn't
+    /// always log the undo (`undone`), so the commit has to show it: it has ours' version of the file
+    /// (`same_as_ours`), though the merge came to another one and nobody
+    /// resolved a conflict there (`resolved`). A file that someone put back to
+    /// ours by hand after a clean merge looks the same and is left out too.
+    /// `None` when no file is left.
+    pub fn without_undone(
+        mut self,
+        same_as_ours: impl Fn(&str) -> bool,
+        resolved: &HashSet<String>,
+    ) -> Option<Note> {
+        self.files
+            .retain(|f| f.kept_ours || resolved.contains(&f.path) || !same_as_ours(&f.path));
+        for f in &mut self.files {
+            f.kept_ours = false;
+        }
+        (!self.files.is_empty()).then_some(self)
     }
 
     /// Parse a note's text.
@@ -824,6 +850,7 @@ mod tests {
                 conflicts: 0,
                 entities: vec![],
                 head: head.map(str::to_owned),
+                kept_ours: false,
                 head_log: None,
             };
             if d == Decision::Conflict {
@@ -949,6 +976,40 @@ mod tests {
     }
 
     #[test]
+    fn a_note_leaves_out_what_was_undone() {
+        // (path, kept ours, resolved, same as ours in the commit, in the note)
+        let cases = [
+            ("merged.py", false, false, false, true),
+            ("undone.py", false, false, true, false),
+            ("kept.py", true, false, true, true),
+            ("resolved.py", false, true, true, true),
+        ];
+        let note = |cases: &[(&str, bool, bool, bool, bool)]| Note {
+            version: NOTE_VERSION,
+            files: cases
+                .iter()
+                .map(|c| FileProvenance {
+                    kept_ours: c.1,
+                    ..traced(c.0, "", "a = 1\n", "b = 1\n")
+                })
+                .collect(),
+        };
+        let run = |cases: &[(&str, bool, bool, bool, bool)]| {
+            let resolved = cases.iter().filter(|c| c.2).map(|c| c.0.to_owned());
+            note(cases).without_undone(
+                |path| cases.iter().any(|c| c.0 == path && c.3),
+                &resolved.collect(),
+            )
+        };
+        let got = run(&cases).expect("files are left");
+        assert!(got.files.iter().all(|f| !f.kept_ours));
+        let got: Vec<&str> = got.files.iter().map(|f| f.path.as_str()).collect();
+        let want: Vec<&str> = cases.iter().filter(|c| c.4).map(|c| c.0).collect();
+        assert_eq!(got, want);
+        assert!(run(&cases[1..2]).is_none());
+    }
+
+    #[test]
     fn pending_file_appends_and_caps() {
         let root = std::env::temp_dir().join(format!("yonk-prov-pend-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -961,6 +1022,7 @@ mod tests {
             conflicts: 0,
             entities: vec![],
             head: None,
+            kept_ours: false,
             head_log: None,
         };
         append_pending(&path, &f).unwrap();

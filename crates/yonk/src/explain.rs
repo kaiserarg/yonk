@@ -11,6 +11,7 @@
 //!
 //! Notes are not pushed by default: `git push origin refs/notes/yonk`.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -78,8 +79,15 @@ pub fn run(args: ExplainArgs) -> Result<ExitCode> {
 /// Driver side: append this file's provenance to the pending file. Best
 /// effort: every failure is ignored, so provenance never changes or fails a
 /// merge, and nothing is written unless the repo opted in. Not for a merge
-/// that git keeps in memory: no commit concludes it.
-pub fn record_merge(logical: &Path, report: &MergeReport, trace: Trace, ours_unchanged: bool) {
+/// that git keeps in memory: no commit concludes it. `kept_ours` says whether
+/// the merge came to ours' version of the file.
+pub fn record_merge(
+    logical: &Path,
+    report: &MergeReport,
+    trace: Trace,
+    ours_unchanged: bool,
+    kept_ours: bool,
+) {
     if !provenance::enabled(std::env::var(provenance::ENV_DISABLE).ok().as_deref()) {
         return;
     }
@@ -107,6 +115,7 @@ pub fn record_merge(logical: &Path, report: &MergeReport, trace: Trace, ours_unc
     let path = logical.to_string_lossy().replace('\\', "/");
     let mut rec = provenance::file_provenance(&path, report, trace, ours_unchanged);
     rec.head = head;
+    rec.kept_ours = kept_ours;
     rec.head_log = head_log;
     let _ = provenance::append_pending(&provenance::pending_path(&common), &rec);
 }
@@ -139,7 +148,8 @@ fn record() -> Result<ExitCode> {
         // Without a reflog, every record of a merge into the parent counts.
         let log = std::fs::read(log).unwrap_or_default();
         let note = Note::from_pending(&text, first_parent, &log)
-            .filter(|_| !provenance::kept_ours_whole(&log, head));
+            .filter(|_| !provenance::kept_ours_whole(&log, head))
+            .and_then(|note| leave_out_undone(note, first_parent, head));
         if let Some(note) = note {
             git_stdin(
                 &[
@@ -158,6 +168,36 @@ fn record() -> Result<ExitCode> {
     // Consumed, or stale (an aborted merge, a rebase or cherry-pick).
     std::fs::remove_file(&pending).with_context(|| format!("removing {}", pending.display()))?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// `note` without the files of a merge that was undone before the merge commit
+/// `head` was made, also where git logged no undo ([`Note::without_undone`]).
+/// The index remembers which conflicts were resolved, also after the commit,
+/// and forgets them when the merge is undone. The whole note when git can't
+/// say.
+fn leave_out_undone(note: Note, first_parent: &str, head: &str) -> Option<Note> {
+    let changed = [
+        "diff-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        first_parent,
+        head,
+    ];
+    let resolved = ["ls-files", "-z", "--full-name", "--resolve-undo"];
+    let (Ok(changed), Ok(resolved)) = (git(&changed), git(&resolved)) else {
+        return note.without_undone(|_| false, &HashSet::new());
+    };
+    // Paths as `record_merge` writes them.
+    let path = |name: &str| name.replace('\\', "/");
+    let changed: HashSet<String> = changed.split('\0').map(path).collect();
+    // `<mode> <id> <stage>`, a tab, the path.
+    let resolved: HashSet<String> = resolved
+        .split('\0')
+        .filter_map(|entry| Some(path(entry.split_once('\t')?.1)))
+        .collect();
+    note.without_undone(|path| !changed.contains(path), &resolved)
 }
 
 /// Marks the hook line yonk owns, so a rerun does not add it twice.

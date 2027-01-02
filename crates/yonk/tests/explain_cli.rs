@@ -369,6 +369,81 @@ fn a_merge_commit_that_a_rebase_makes_again_gets_its_note() {
     assert!(shown.contains("kept theirs     function div"), "{shown}");
 }
 
+/// A merge of feature that was undone is not in the note of `git merge -s
+/// ours feature`, which merges no file: same parents, and no hook runs at the
+/// undo. Git logs none of these undos.
+#[test]
+fn an_undone_merge_is_not_in_the_note_of_a_merge_that_keeps_ours() {
+    let ours = BASE.replace("return 1", "return 10");
+    let clean = format!("{BASE}{THEIRS_ADD}");
+    let conflict = BASE.replace("return 1", "return 11");
+    for (name, theirs, resolve, undo) in [
+        ("undone-abort", &clean, false, &["merge", "--abort"][..]),
+        ("undone-checkout", &clean, false, &["checkout", "-q", "-f"]),
+        (
+            "undone-conflict",
+            &conflict,
+            false,
+            &["checkout", "-q", "-f"],
+        ),
+        // What was resolved in the merge that was undone doesn't count.
+        ("undone-resolved", &conflict, true, &["merge", "--abort"]),
+    ] {
+        let dir = repo(name, true, &ours, theirs);
+        let d = dir.0.as_path();
+        if undo[0] == "merge" {
+            ok(d, &["checkout", "-q", "--detach"]);
+        }
+        let out = git(d, &["merge", "--no-commit", "feature"]);
+        assert_eq!(out.status.success(), *theirs == clean, "{}", text(&out));
+        if resolve {
+            std::fs::write(d.join("m.py"), BASE.replace("return 1", "return 12")).unwrap();
+            ok(d, &["add", "m.py"]);
+        }
+        ok(d, undo);
+        ok(d, &["merge", "--no-commit", "-s", "ours", "feature"]);
+        ok(d, &["commit", "-q", "-m", "merge"]);
+        ok(d, &["rev-parse", "--verify", "HEAD^2"]);
+        let out = yonk(d, &["explain", "HEAD"]);
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+        assert!(text(&out).contains("no yonk provenance"), "{}", text(&out));
+    }
+}
+
+/// A merge commit that has our version of a file keeps the file in its note
+/// when yonk's merge, or the person who resolved it, came to that version.
+#[test]
+fn a_merge_that_ends_in_our_version_still_has_its_note() {
+    let ours = BASE
+        .replace("return 1", "return 10")
+        .replace("return 2", "return 20");
+    // ours has all of theirs, and more.
+    let subset = BASE.replace("return 1", "return 10");
+    let conflict = BASE.replace("return 1", "return 11");
+    for (name, theirs, resolve) in [
+        ("ours-subset", &subset, None),
+        ("ours-checkout", &conflict, Some("--ours")),
+        ("ours-head", &conflict, Some("HEAD")),
+    ] {
+        let dir = repo(name, true, &ours, theirs);
+        let d = dir.0.as_path();
+        let out = git(d, &["merge", "--no-commit", "feature"]);
+        assert_eq!(out.status.success(), resolve.is_none(), "{}", text(&out));
+        if let Some(from) = resolve {
+            ok(d, &["checkout", "-q", from, "--", "m.py"]);
+            ok(d, &["add", "m.py"]);
+        }
+        ok(d, &["commit", "-q", "-m", "merge"]);
+        ok(d, &["rev-parse", "--verify", "HEAD^2"]);
+        ok(d, &["diff", "--exit-code", "HEAD^1", "HEAD"]);
+        let out = yonk(d, &["explain"]);
+        assert!(out.status.success(), "{name}: {}", text(&out));
+        assert!(text(&out).contains("m.py"), "{name}: {}", text(&out));
+        let note = ok(d, &["notes", "--ref=refs/notes/yonk", "show", "HEAD"]);
+        assert!(!note.contains("kept_ours"), "{note}");
+    }
+}
+
 /// Git leaves the id of an annotated tag in `MERGE_HEAD`, and the commit it
 /// names becomes the parent. The merge gets its note all the same, and one
 /// still in progress keeps its records for the commit that concludes it.

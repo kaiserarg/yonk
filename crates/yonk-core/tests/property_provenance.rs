@@ -536,6 +536,7 @@ fn record(
                 conflicts,
                 entities,
                 head,
+                kept_ours: false,
                 head_log,
             },
         )

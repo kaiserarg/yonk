@@ -308,7 +308,7 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
         conflicts_cmd::after_merge(path, result, conflicted, &trace, marker_size);
     }
     if !keeps_result_in_memory(&args.ours) {
-        explain::record_merge(logical, &report, trace, o == b);
+        explain::record_merge(logical, &report, trace, o == b, text == o);
     }
     log_rejection(logical, &report);
     if args.json {
