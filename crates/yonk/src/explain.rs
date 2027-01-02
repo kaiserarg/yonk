@@ -107,23 +107,22 @@ pub fn record_merge(
     if !provenance::enabled_marker(&common).exists() {
         return;
     }
-    let git_dir = provenance::find_git_dir(&cwd, git_dir_env.as_deref());
-    let theirs = merged_commits(git_dir.as_deref());
+    let Some(git_dir) = provenance::find_git_dir(&cwd, git_dir_env.as_deref()) else {
+        return;
+    };
+    let theirs = merged_commits(&git_dir);
     if theirs.is_empty() {
         return;
     }
-    let head_log = git_dir
-        .as_deref()
-        .and_then(|gd| std::fs::metadata(provenance::head_log_path(gd)).ok())
-        .map(|log| log.len());
-    let head = git_dir.and_then(|gd| provenance::read_head(&gd, &common));
     let path = logical.to_string_lossy().replace('\\', "/");
     let mut rec = provenance::file_provenance(&path, report, trace, ours_unchanged);
-    rec.head = head;
+    rec.head = provenance::read_head(&git_dir, &common);
     rec.theirs = theirs;
     rec.kept_ours = kept_ours;
-    rec.head_log = head_log;
-    let _ = provenance::append_pending(&provenance::pending_path(&common), &rec);
+    rec.head_log = std::fs::metadata(provenance::head_log_path(&git_dir))
+        .ok()
+        .map(|log| log.len());
+    let _ = provenance::append_pending(&provenance::pending_path(&git_dir), &rec);
 }
 
 /// The commits that the merge commit in the making merges: those `git merge`
@@ -134,14 +133,15 @@ pub fn record_merge(
 /// commit. While a rebase is stopped at a merge, the answer is that merge for
 /// every run: `keeps_result_in_memory` in `merge_cmd.rs` tells a `git
 /// merge-tree` apart, but a stash popped then is counted to the merge.
-fn merged_commits(git_dir: Option<&Path>) -> Vec<String> {
+fn merged_commits(git_dir: &Path) -> Vec<String> {
     let named: Vec<String> = crate::merge_cmd::git_heads().collect();
     if !named.is_empty() {
         return named;
     }
-    git_dir
-        .filter(|d| d.join("rebase-merge").is_dir())
-        .and_then(|d| std::fs::read_to_string(d.join("MERGE_HEAD")).ok())
+    if !git_dir.join("rebase-merge").is_dir() {
+        return Vec::new();
+    }
+    std::fs::read_to_string(git_dir.join("MERGE_HEAD"))
         .map(|heads| heads.lines().map(|l| l.trim().to_owned()).collect())
         .unwrap_or_default()
 }
@@ -160,8 +160,10 @@ fn record() -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
     }
-    let common = common_dir()?;
-    let pending = provenance::pending_path(&common);
+    // This worktree's own git dir: another worktree's merge may still wait
+    // for its commit.
+    let git_dir = PathBuf::from(git(&["rev-parse", "--absolute-git-dir"])?.trim());
+    let pending = provenance::pending_path(&git_dir);
     let text = match std::fs::read_to_string(&pending) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ExitCode::SUCCESS),
@@ -169,10 +171,8 @@ fn record() -> Result<ExitCode> {
     };
     // A merge commit: its own id, then two or more parents.
     if let [head, first_parent, _, ..] = ids.as_slice() {
-        let git_dir = git(&["rev-parse", "--absolute-git-dir"])?;
-        let log = provenance::head_log_path(Path::new(git_dir.trim()));
         // Without a reflog, every record of a merge of these parents counts.
-        let log = std::fs::read(log).unwrap_or_default();
+        let log = std::fs::read(provenance::head_log_path(&git_dir)).unwrap_or_default();
         let note = Note::from_pending(&text, first_parent, &ids[2..], &log)
             .filter(|_| !provenance::kept_ours_whole(&log, head))
             .and_then(|note| leave_out_undone(note, first_parent, head));

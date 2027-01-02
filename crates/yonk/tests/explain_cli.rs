@@ -603,3 +603,41 @@ fn a_merge_of_an_annotated_tag_gets_its_note() {
         );
     }
 }
+
+/// Worktrees share the hooks and the common git dir, but each has a merge of
+/// its own in progress: a commit in one leaves the other's records alone, and
+/// takes none of them.
+#[test]
+fn a_commit_in_another_worktree_keeps_the_note_of_a_waiting_merge() {
+    for (name, merge_in_linked) in [("worktree-main", false), ("worktree-linked", true)] {
+        let dir = repo(
+            name,
+            true,
+            &format!("{BASE}{OURS_ADD}"),
+            &format!("{BASE}{THEIRS_ADD}"),
+        );
+        let d = dir.0.as_path();
+        other_branch(d);
+        // Both at the same commit, so only the worktree tells them apart.
+        ok(d, &["worktree", "add", "-q", "-b", "w", "linked", "main"]);
+        let linked = d.join("linked");
+        let (waiting, busy) = if merge_in_linked {
+            (linked.as_path(), d)
+        } else {
+            (d, linked.as_path())
+        };
+        ok(waiting, &["merge", "--no-commit", "--no-ff", "feature"]);
+
+        // A merge commit that no driver took part in, then a plain commit.
+        ok(busy, &["merge", "--no-edit", "other"]);
+        let out = yonk(busy, &["explain"]);
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+        ok(busy, &["commit", "-q", "--allow-empty", "-m", "plain"]);
+
+        ok(waiting, &["commit", "-q", "--no-edit"]);
+        let out = yonk(waiting, &["explain"]);
+        assert!(out.status.success(), "{name}: {}", text(&out));
+        let shown = String::from_utf8_lossy(&out.stdout);
+        assert!(shown.starts_with("m.py: combined"), "{name}: {shown}");
+    }
+}

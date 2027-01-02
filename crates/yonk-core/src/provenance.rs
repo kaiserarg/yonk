@@ -9,10 +9,11 @@
 //! 2. The driver turns it into a [`FileProvenance`] ([`file_provenance`]),
 //!    stamps it with the commit `HEAD` pointed at during the merge (read from
 //!    the git dir, no `git` spawned; see [`read_head`]) and the commit being
-//!    merged, and appends it to
-//!    `<git-common-dir>/yonk/provenance-pending.jsonl` ([`append_pending`]).
+//!    merged, and appends it to `<git-dir>/yonk/provenance-pending.jsonl`
+//!    ([`append_pending`]).
 //!    It does so only when the repo opted in ([`enabled_marker`] exists), so
-//!    repos without the hooks never grow a pending file.
+//!    repos without the hooks never grow a pending file. The git dir is the
+//!    worktree's own, as each worktree can have a merge in progress.
 //! 3. The `post-merge` and `post-commit` hooks run `yonk explain --record`.
 //!    When `HEAD` is now a merge commit, the pending records stamped with its
 //!    parents become a [`Note`] ([`Note::from_pending`]), written as a
@@ -495,9 +496,10 @@ pub fn enabled(env_value: Option<&str>) -> bool {
     crate::stats::enabled(env_value)
 }
 
-/// The pending file in a repo's common git dir.
-pub fn pending_path(git_common_dir: &Path) -> PathBuf {
-    git_common_dir.join("yonk").join("provenance-pending.jsonl")
+/// The pending file in a worktree's own git dir ([`find_git_dir`]), not the
+/// common one: a commit in one worktree clears only its own records.
+pub fn pending_path(git_dir: &Path) -> PathBuf {
+    git_dir.join("yonk").join("provenance-pending.jsonl")
 }
 
 /// The opt-in marker: the driver records provenance only when it exists.
