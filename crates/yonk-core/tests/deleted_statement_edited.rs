@@ -1,7 +1,8 @@
 //! A statement without a name (an assert, a one-line `if`, an export list) that
 //! one side deletes and the other moves and edits never merges clean with the
-//! edited copy in it: the delete would be lost. So at the top level of a file,
-//! and in functions and classes.
+//! edited copy in it: the delete would be lost. Nor with two edits of it, when
+//! both sides move it. So at the top level of a file, and in functions and
+//! classes.
 
 use std::path::Path;
 use yonk_core::merge::{merge_files, MergeOptions, MergeOutcome};
@@ -312,8 +313,7 @@ fn the_same_statement_in_another_types_method_hides_nothing() {
 #[test]
 fn a_statement_that_stands_twice_conflicts_too() {
     let mut lost = Vec::new();
-    let top = [("a.py", "", "", ""), ("a.js", "", "", ""), ("a.ts", "", "", "")];
-    for place in top.iter().chain(PLACES) {
+    for place in places() {
         for (old, new) in edited_in_body(place.0) {
             for [base, edited, deleted] in [
                 // The copy moved and edited is the one deleted.
@@ -377,6 +377,129 @@ fn an_edit_and_a_delete_of_two_copies_still_merge() {
                     assert_eq!(got.expect("merge"), want, "{}: {base}", place.0);
                 }
             }
+        }
+    }
+}
+
+/// Every place in a file for the statements of [`edited_in_body`].
+fn places() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str, &'static str)>
+{
+    const TOP: &[(&str, &str, &str, &str)] = &[
+        ("a.py", "", "", ""),
+        ("a.js", "", "", ""),
+        ("a.ts", "", "", ""),
+    ];
+    TOP.iter().chain(PLACES)
+}
+
+/// Another edit of the statement that `new` is an edit of.
+fn other_edit(new: &str) -> String {
+    let other = [
+        ("2", "3"),
+        ("b(", "c("),
+        ("B(", "C("),
+        ("j", "x"),
+        ("'no k'", "'none'"),
+    ]
+    .iter()
+    .fold(new.to_string(), |s, (from, to)| s.replace(from, to));
+    assert_ne!(other, new);
+    other
+}
+
+#[test]
+fn two_edits_of_one_statement_that_both_sides_moved_conflict() {
+    let mut kept = Vec::new();
+    for place in places() {
+        for (old, new) in edited_in_body(place.0) {
+            let other = &other_edit(new);
+            for versions in [
+                // Both moved it down, and both moved it up.
+                [
+                    format!("{old} | run() | more() | last()"),
+                    format!("run() | {new} | more() | last()"),
+                    format!("run() | more() | {other} | last()"),
+                ],
+                [
+                    format!("run() | more() | last() | {old}"),
+                    format!("run() | {new} | more() | last()"),
+                    format!("run() | more() | {other} | last()"),
+                ],
+                // One of two copies.
+                [
+                    format!("{old} | run() | more() | last() | {old}"),
+                    format!("run() | {new} | more() | last() | {old}"),
+                    format!("run() | more() | {other} | last() | {old}"),
+                ],
+            ] {
+                let [b, o, t] = versions.each_ref().map(|v| placed(*place, v));
+                for [ours, theirs] in [[&o, &t], [&t, &o]] {
+                    let opts = MergeOptions::default();
+                    let got = merge_files(Path::new(place.0), &b, ours, theirs, &opts);
+                    if let MergeOutcome::Clean(text) = got.expect("merge") {
+                        kept.push(format!("{}: {}\n{text}", place.0, versions[0]));
+                    }
+                }
+            }
+        }
+    }
+    let first = kept.first().map_or("", String::as_str);
+    assert!(kept.is_empty(), "{} keep both, as {first}", kept.len());
+}
+
+#[test]
+fn edits_of_two_copies_or_the_same_edit_still_merge() {
+    for place in places() {
+        for (old, new) in edited_in_body(place.0) {
+            let other = &other_edit(new);
+            for [base, ours, theirs, want] in [
+                // Each side edits another copy.
+                [
+                    format!("{old} | run() | more() | {old} | last()"),
+                    format!("{new} | run() | more() | {old} | last()"),
+                    format!("{old} | run() | more() | {other} | last()"),
+                    format!("{new} | run() | more() | {other} | last()"),
+                ],
+                // Both make the same edit, and one adds a statement like it.
+                [
+                    format!("{old} | run() | more() | last()"),
+                    format!("{new} | run() | more() | last()"),
+                    format!("{new} | run() | more() | {other} | last()"),
+                    format!("{new} | run() | more() | {other} | last()"),
+                ],
+            ] {
+                let [b, o, t, w] = [&base, &ours, &theirs, &want].map(|v| placed(*place, v));
+                for [ours, theirs] in [[&o, &t], [&t, &o]] {
+                    let opts = MergeOptions::default();
+                    let got = merge_files(Path::new(place.0), &b, ours, theirs, &opts);
+                    let want = MergeOutcome::Clean(w.clone());
+                    assert_eq!(got.expect("merge"), want, "{}: {base}", place.0);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_edit_that_both_sides_made_of_one_copy_hides_nothing() {
+    let place = PLACES[0];
+    for (ours, theirs) in [
+        // Both made the first `assert k == 2`, and then edited the second.
+        ("run() | assert k == 3 | more()", "run() | more() | assert k == 4"),
+        // Or one deleted it.
+        ("run() | assert k == 3 | more()", "run() | more()"),
+    ] {
+        let base = "assert k == 1 | then() | assert k == 1 | run() | more() | last()";
+        let [b, o, t] = [
+            base.to_string(),
+            format!("assert k == 2 | then() | {ours} | last()"),
+            format!("assert k == 2 | then() | {theirs} | last()"),
+        ]
+        .map(|v| placed(place, &v));
+        for [ours, theirs] in [[&o, &t], [&t, &o]] {
+            let opts = MergeOptions::default();
+            let got = merge_files(Path::new(place.0), &b, ours, theirs, &opts).expect("merge");
+            assert!(matches!(got, MergeOutcome::Conflict { .. }), "{got:?}");
         }
     }
 }

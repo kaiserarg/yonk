@@ -16,6 +16,10 @@
 //!
 //! Nothing tells copies of one statement apart, so they are counted: when one
 //! side deleted a copy, all but one may be left, edited or not.
+//!
+//! When both sides moved the statement and edited it differently, the line merge
+//! keeps both edits in the same way. The count tells that too: one statement
+//! never becomes two.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -85,8 +89,8 @@ struct Parts<'s> {
 }
 
 /// Whether `merged`, a clean text, has a statement that one side edited and
-/// the other deleted. A 3-way merge never does, unless it mistook the edited
-/// copy for an addition.
+/// the other deleted, or two edits of one statement. A 3-way merge never does,
+/// unless it mistook an edited copy for an addition.
 pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
     let [base, ours, theirs] = parses;
     let same = unchanged([
@@ -119,23 +123,31 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
         // Too many to compare: don't trust the clean merge.
         return true;
     };
-    // The statements that one side edited and the other deleted, with the edits
-    // of them and how many of it all a right merge has at most.
+    // The statements that one side edited and the other deleted or edited too,
+    // with the edits of them, and how many of it all a right merge has at most.
     let none = Vec::new();
-    let mut doubted: Vec<(Key, Vec<Key>, usize)> = Vec::new();
+    let mut doubted: Vec<(Key, Counts, usize)> = Vec::new();
     for (key, n) in gone {
-        let [ours, theirs] = [&ours, &theirs].map(|side| side.get(&key).unwrap_or(&none));
-        let deleted = [
-            n - count(&has[0], &key) - ours.len(),
-            n - count(&has[1], &key) - theirs.len(),
-        ];
-        // An edit that both sides have is no news to either.
-        let ours = ours.iter().filter(|e| !has[1].contains_key(e));
-        let theirs = theirs.iter().filter(|e| !has[0].contains_key(e));
-        let edits = [ours.copied().collect::<Vec<_>>(), theirs.copied().collect()];
-        if (0..2).any(|i| !edits[i].is_empty() && deleted[1 - i] > 0) {
-            doubted.push((key, edits.concat(), n - deleted[0].max(deleted[1])));
+        let sides = [&ours, &theirs].map(|side| side.get(&key).unwrap_or(&none));
+        let deleted = [0, 1].map(|i| n - count(&has[i], &key) - sides[i].len());
+        // An edit that the other side has too is no news to it.
+        let news = [0, 1].map(|i| sides[i].iter().any(|e| !has[1 - i].contains_key(e)));
+        if !(0..2).any(|i| news[i] && (deleted[1 - i] > 0 || news[1 - i])) {
+            continue;
         }
+        let mut edits = Counts::new();
+        for i in [0, 1] {
+            for e in sides[i] {
+                // What the other side has, but not as an edit of this statement,
+                // may be one that it added.
+                if !has[1 - i].contains_key(e) || sides[1 - i].contains(e) {
+                    let times = sides[i].iter().filter(|other| *other == e).count();
+                    let most = edits.entry(*e).or_default();
+                    *most = times.max(*most);
+                }
+            }
+        }
+        doubted.push((key, edits, n - deleted[0].max(deleted[1])));
     }
     if doubted.is_empty() {
         return false;
@@ -144,10 +156,8 @@ pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merg
         return false;
     };
     let result = counts(&nameless(&result.tree, merged, &same));
-    doubted.into_iter().any(|(key, mut edits, most)| {
-        edits.sort_unstable();
-        let edited = edits.chunk_by(|a, b| a == b);
-        let edited = edited.map(|e| e.len().min(count(&result, &e[0])));
+    doubted.into_iter().any(|(key, edits, most)| {
+        let edited = edits.iter().map(|(e, n)| count(&result, e).min(*n));
         count(&result, &key) + edited.sum::<usize>() > most
     })
 }
