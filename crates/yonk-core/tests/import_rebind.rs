@@ -969,3 +969,166 @@ fn a_definition_that_gains_a_read_conflicts() {
         check(name, &[path], [&base, &code, &import], None);
     }
 }
+
+/// Code of base and of ours, which has the import `c` of base on a changed line.
+struct Reflow {
+    name: &'static str,
+    path: &'static str,
+    base: &'static str,
+    ours: &'static str,
+}
+
+/// Ours only wraps or joins lines.
+const REFLOWED: &[Reflow] = &[
+    Reflow {
+        name: "JSX attributes joined, as in cal.com's insights-call-history-view",
+        path: "x.tsx",
+        base: "function g() {\n  return (\n    <P\n      id={1}\n      c={c}\n      size={25}\n    >\n      <T />\n    </P>\n  );\n}\n",
+        ours: "function g() {\n  return (\n    <P id={1} c={c} size={25}>\n      <T />\n    </P>\n  );\n}\n",
+    },
+    Reflow {
+        name: "arguments wrapped, with the formatter's comma",
+        path: "x.ts",
+        base: "function g() {\n  return f(c, [1, 2]);\n}\n",
+        ours: "function g() {\n  return f(\n    c,\n    [1, 2],\n  );\n}\n",
+    },
+    Reflow {
+        name: "another line of the function says something else",
+        path: "x.ts",
+        base: "function g() {\n  const x = 1;\n  log(x);\n  return f(c, x);\n}\n",
+        ours: "function g() {\n  const x = 2;\n  log(x);\n  return f(\n    c,\n    x\n  );\n}\n",
+    },
+    Reflow {
+        name: "a statement outside of every function",
+        path: "x.js",
+        base: "f(c, 1);\n",
+        ours: "f(\n  c,\n  1\n);\n",
+    },
+    Reflow {
+        name: "arguments wrapped",
+        path: "x.py",
+        base: "def g():\n    return f(c, 1)\n",
+        ours: "def g():\n    return f(\n        c,\n        1,\n    )\n",
+    },
+    Reflow {
+        name: "a backslash",
+        path: "x.py",
+        base: "def g():\n    return c.x and f(1)\n",
+        ours: "def g():\n    return c.x \\\n        and f(1)\n",
+    },
+    Reflow {
+        name: "arguments wrapped",
+        path: "x.go",
+        base: "func g() int {\n\treturn f(c.X, 1)\n}\n",
+        ours: "func g() int {\n\treturn f(\n\t\tc.X,\n\t\t1,\n\t)\n}\n",
+    },
+];
+
+/// Ours changes what the line says, however little.
+const REWORDED: &[Reflow] = &[
+    Reflow {
+        name: "a comment's second half becomes code",
+        path: "x.ts",
+        base: "function g() {\n  // see c.run();\n  return 1;\n}\n",
+        ours: "function g() {\n  // see\n  c.run();\n  return 1;\n}\n",
+    },
+    Reflow {
+        name: "a call behind a return is reached",
+        path: "x.js",
+        base: "function g() {\n  return\n  c(1);\n}\n",
+        ours: "function g() {\n  return c(1);\n}\n",
+    },
+    Reflow {
+        name: "a statement leaves its block",
+        path: "x.py",
+        base: "def g(a):\n    if a:\n        f(1)\n        c(1)\n",
+        ours: "def g(a):\n    if a:\n        f(1)\n    c(1)\n",
+    },
+    Reflow {
+        name: "an argument is gone",
+        path: "x.ts",
+        base: "function g() {\n  return c(\n    1,\n    2\n  );\n}\n",
+        ours: "function g() {\n  return c(1);\n}\n",
+    },
+    Reflow {
+        name: "a tuple of one",
+        path: "x.py",
+        base: "def g():\n    return (c)\n",
+        ours: "def g():\n    return (\n        c,\n    )\n",
+    },
+    Reflow {
+        name: "a hole in an array",
+        path: "x.js",
+        base: "function g() {\n  return [c,];\n}\n",
+        ours: "function g() {\n  return [\n    c,\n    ,\n  ];\n}\n",
+    },
+    Reflow {
+        name: "text in a template",
+        path: "x.ts",
+        base: "function g() {\n  return `${c} a`;\n}\n",
+        ours: "function g() {\n  return `${c}\n a`;\n}\n",
+    },
+    Reflow {
+        name: "reflowed, and there twice",
+        path: "x.ts",
+        base: "function g() {\n  f(c, 1);\n}\n",
+        ours: "function g() {\n  f(\n    c,\n    1\n  );\n  f(c, 1);\n}\n",
+    },
+    Reflow {
+        name: "reflowed, and the parameter that hid the import is gone",
+        path: "x.ts",
+        base: "function g(c: F) {\n  return f(c, 1);\n}\n",
+        ours: "function g() {\n  return f(\n    c,\n    1\n  );\n}\n",
+    },
+    Reflow {
+        name: "reflowed in a function of another name",
+        path: "x.ts",
+        base: "function g() {\n  return f(c, 1);\n}\n",
+        ours: "function h() {\n  return f(\n    c,\n    1\n  );\n}\n",
+    },
+];
+
+fn reflow(r: &Reflow) -> [String; 3] {
+    let [base, ours, theirs] = rebound_c(r.path);
+    [
+        format!("{base}{}", r.base),
+        format!("{ours}{}", r.ours),
+        format!("{theirs}{}", r.base),
+    ]
+}
+
+/// A line that says the same in another layout is not new code.
+#[test]
+fn a_reflowed_use_of_the_rebound_import_merges() {
+    for r in REFLOWED {
+        let [base, ours, theirs] = reflow(r);
+        let import = if r.path == "x.go" { "m/z" } else { "other" };
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let text = merge(r.path, &base, o, t)
+                .unwrap_or_else(|| panic!("{}: {}: a conflict", r.name, r.path));
+            assert!(text.contains(r.ours), "{}: {text}", r.name);
+            assert!(text.contains(import), "{}: {text}", r.name);
+        }
+    }
+}
+
+#[test]
+fn a_reworded_use_of_the_rebound_import_conflicts() {
+    for r in REWORDED {
+        let [base, ours, theirs] = reflow(r);
+        check(r.name, &[r.path], [&base, &ours, &theirs], None);
+    }
+}
+
+/// The names merge inside one statement asks the same of edited functions.
+#[test]
+fn a_reflowed_use_beside_a_changed_name_list_merges() {
+    let r = &REBINDS[0];
+    let [base, ours, theirs] = [
+        js(r.base, "f(X, 1)", None),
+        js(r.ours, "f(X, 1)", None),
+        js(r.theirs, "f(\n    X,\n    1\n  )", None),
+    ];
+    let want = js(r.merged, "f(\n    X,\n    1\n  )", None);
+    check(r.name, r.paths, [&base, &ours, &theirs], Some(&want));
+}

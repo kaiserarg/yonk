@@ -63,6 +63,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) mod captured;
+mod layout;
 
 /// Merge three versions of one import block (the text of an
 /// [`EntityKind::Import`] unit, which may carry a
@@ -754,6 +755,10 @@ struct SideCode<'a> {
     files: [&'a str; 2],
     /// See [`SideCode::parsed`].
     parsed: OnceCell<Option<[Parsed; 2]>>,
+    /// See [`SideCode::code`].
+    code: OnceCell<Option<layout::Compared>>,
+    /// See [`SideCode::rewritten`].
+    rewritten: OnceCell<Option<Vec<&'a str>>>,
     /// See [`SideCode::changed`].
     changed: OnceCell<Option<Vec<Changed<'a>>>>,
 }
@@ -769,7 +774,7 @@ fn side_codes<'a>(
     [(o, ours), (t, theirs)].map(|(side, file)| SideCode::new(syntax, side, [base, file], &lines))
 }
 
-/// An entity of one side's file that base does not have with the same text.
+/// An entity of one side's file that base does not have, layout aside.
 struct Changed<'a> {
     text: &'a str,
     /// Base has an entity of this kind and name: edited, not new. Never set
@@ -800,6 +805,8 @@ impl<'a> SideCode<'a> {
             syn,
             files,
             parsed: OnceCell::new(),
+            code: OnceCell::new(),
+            rewritten: OnceCell::new(),
             changed: OnceCell::new(),
         }
     }
@@ -814,6 +821,27 @@ impl<'a> SideCode<'a> {
             })
             .as_ref()
             .map(|both| both.each_ref())
+    }
+
+    /// Base's code and this side's without their layout. `None` when one does
+    /// not parse.
+    fn code(&self) -> Option<&layout::Compared> {
+        self.code
+            .get_or_init(|| Some(layout::Compared::new(self.files, self.parsed()?)))
+            .as_ref()
+    }
+
+    /// The lines of this side's file that say something base does not say
+    /// there, in whatever layout. `None` when a version does not parse.
+    fn rewritten(&self) -> Option<&[&'a str]> {
+        self.rewritten
+            .get_or_init(|| {
+                let code = self.code()?;
+                let lines: Vec<&str> = self.files[1].split('\n').collect();
+                let rows = code.new_rows().iter();
+                rows.map(|&row| lines.get(row).copied()).collect()
+            })
+            .as_deref()
     }
 
     /// The entities this side added or edited, imports aside. `None` when a
@@ -836,10 +864,32 @@ impl<'a> SideCode<'a> {
                     let text = self.files[0].get(e.span.clone())?.trim();
                     *same.entry((e.kind, name(e), text)).or_insert(0) += 1;
                 }
-                let mut changed = Vec::new();
+                let mut left = Vec::new();
                 for e in side.iter().filter(|e| e.kind != EntityKind::Import) {
                     let text = self.files[1].get(e.span.clone())?.trim();
                     match same.get_mut(&(e.kind, name(e), text)) {
+                        Some(n) if *n > 0 => *n -= 1,
+                        _ => left.push((e, text)),
+                    }
+                }
+                if left.is_empty() {
+                    return Some(Vec::new());
+                }
+                // What has no pair with the same text may have one that only
+                // the layout tells apart.
+                let code = self.code()?;
+                let mut reflowed: HashMap<_, usize> = HashMap::new();
+                for e in base {
+                    let text = self.files[0].get(e.span.clone())?.trim();
+                    if let Some(n) = same.get_mut(&(e.kind, name(e), text)).filter(|n| **n > 0) {
+                        *n -= 1;
+                        let text = code.in_base(&e.span);
+                        *reflowed.entry((e.kind, name(e), text)).or_insert(0) += 1;
+                    }
+                }
+                let mut changed = Vec::new();
+                for (e, text) in left {
+                    match reflowed.get_mut(&(e.kind, name(e), code.in_side(&e.span))) {
                         Some(n) if *n > 0 => *n -= 1,
                         _ => changed.push(Changed {
                             text,
@@ -862,12 +912,17 @@ impl<'a> SideCode<'a> {
     /// line of an entity it added, even one that a line diff matches to a
     /// line of the entity it replaced. So does a line it kept, when it took
     /// away the parameter or local that `name` was there. With `edits`, any
-    /// line of an entity it edited counts too.
+    /// line of an entity it edited counts too. Code that only has another
+    /// layout is not new (see [`layout`]).
     fn new_use(&self, name: &str, edits: bool) -> bool {
         if !self.uses(name) {
             return false;
         }
-        used(self.syn, &self.added, name)
+        let added = used(self.syn, &self.added, name)
+            && self
+                .rewritten()
+                .map_or(true, |lines| used(self.syn, lines, name));
+        added
             || self.changed().map_or(true, |changed| {
                 changed
                     .iter()
@@ -886,7 +941,9 @@ impl<'a> SideCode<'a> {
     /// version does not parse.
     fn uncovers(&self, name: &str) -> bool {
         self.parsed().map_or(true, |parsed| {
-            uncovered(self.lang, self.files, parsed, name)
+            uncovered(self.lang, self.files, parsed, name, |at| {
+                self.code()?.kept(at)
+            })
         })
     }
 }
