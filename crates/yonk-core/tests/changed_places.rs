@@ -369,3 +369,86 @@ fn a_renamed_constant_that_moved_past_moved_code_is_no_measure() {
         "call100 call2 new3 if1 const200",
     ]);
 }
+
+/// Merge both ways: a clean result has the lines of `side` in `side`'s order,
+/// without those that are there more than once.
+fn keeps_order(path: &str, base: &str, side: &str, other: &str) {
+    for sides in [[base, side, other], [base, other, side]] {
+        if let Some(text) = merge(path, sides) {
+            let once = |line: &&str| {
+                let twice = |text: &str| text.lines().filter(|l| l == line).count() > 1;
+                !twice(side) && !twice(&text)
+            };
+            let at = |line: &str| text.lines().position(|l| l == line);
+            let places: Vec<_> = side.lines().filter(once).filter_map(at).collect();
+            let ordered = places.windows(2).all(|w| w[0] <= w[1]);
+            assert!(ordered, "{path}:\n{text}");
+        }
+    }
+}
+
+#[test]
+fn a_member_one_side_adds_is_not_carried_off_by_a_member_the_other_adds() {
+    // The ticket, as in celery's 0dfc2f509634: the other side deletes `state`
+    // and adds a property of that name last, which took `pool` along.
+    let base = "\
+class Worker:
+    app = None
+    state = None
+    running = 0
+
+    def init(self, app):
+        self.app = app
+
+    def start(self):
+        self.app.start()
+
+    def stop(self):
+        self.app.halt()
+";
+    let side = base.replace("running = 0\n", "running = 0\n    pool = None\n");
+    let other = base.replace("    state = None\n    running = 0\n", "    pidlock = None\n")
+        + "\n    @property\n    def state(self):\n        return self.app.state\n";
+    keeps_order("a.py", base, &side, &other);
+
+    let base = "\
+class Worker {
+  app = null;
+  state = null;
+  running = 0;
+
+  start() {
+    this.app.start();
+  }
+
+  stop() {
+    this.app.halt();
+  }
+}
+";
+    let side = base.replace("running = 0;\n", "running = 0;\n  pool = null;\n");
+    let other = base
+        .replace("  state = null;\n  running = 0;\n", "  pidlock = null;\n")
+        .replace(
+            "halt();\n  }\n",
+            "halt();\n  }\n\n  get state() {\n    return this.app.state;\n  }\n",
+        );
+    keeps_order("a.ts", base, &side, &other);
+}
+
+#[test]
+fn a_changed_member_goes_where_the_other_side_moved_it() {
+    let method = |n: u32, params: &str| {
+        format!("    def m{n}({params}):\n        a = q{n}()\n        return a + r{n}()\n")
+    };
+    let class = |methods: [String; 3]| format!("class A:\n{}", methods.join("\n"));
+    let [m1, m2, m3] = [1, 2, 3].map(|n| method(n, "self"));
+    let base = class([m1.clone(), m2.clone(), m3.clone()]);
+    let edited = class([m1.clone(), method(2, "self, x"), m3.clone()]);
+    let moved = class([m2, m1.clone(), m3.clone()]);
+    let want = class([method(2, "self, x"), m1, m3]);
+    for sides in [[&base, &edited, &moved], [&base, &moved, &edited]] {
+        let text = merge("a.py", sides.map(|v| v.as_str()));
+        assert_eq!(text.as_ref(), Some(&want), "{sides:?}");
+    }
+}

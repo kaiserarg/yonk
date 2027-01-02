@@ -16,6 +16,10 @@
 //! the side that also adds code below it, the units say that `J` is new and
 //! `K` is deleted, and what the other side adds above `K` has nothing else to
 //! stand before.
+//!
+//! [`indented`] looks at the code in classes and other blocks.
+
+mod indented;
 
 use super::{replace_word, short_name};
 use crate::matching::{EntityChange, Sources};
@@ -171,14 +175,27 @@ impl<'a> Units<'a> {
     }
 }
 
-/// Whether a top-level line that one side added stands in `merged` between
-/// other kept lines than on that side. A kept line is one that all four texts
+/// Whether a line that one side added, at top level or [in a block](indented),
+/// stands in `merged` between other kept lines than on that side. A kept line is one that all four texts
 /// hold once, or the line of a definition that a side renamed or edited, and
 /// that neither side moved past another such line. Import lines are left out,
 /// as imports merge as a set, and the changed lines of definitions that all
 /// three versions hold are no additions (see [`Units::paired`]). `cores` are the
 /// spans of the code in `units`, without what is folded into them.
 pub(super) fn changed_places(
+    src: Sources,
+    parses: [&Parsed; 3],
+    changes: &[EntityChange],
+    units: [&[Entity]; 3],
+    cores: &[Vec<Range<usize>>; 3],
+    merged: &str,
+) -> bool {
+    at_top_level(src, parses, changes, units, cores, merged)
+        || indented::changed_places(src, parses, merged)
+}
+
+/// [`changed_places`] for the lines that are not indented.
+fn at_top_level(
     src: Sources,
     parses: [&Parsed; 3],
     changes: &[EntityChange],
