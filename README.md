@@ -145,15 +145,17 @@ than any other merge tool we ran.** These are the 493 files git left conflicted
 in agent pull requests from 18 repositories, VS Code, Next.js, Sentry, Grafana
 and Supabase among them, replayed on December 30, 2026:
 
-| Tool | Conflicts cleared | Source code only | Found wrong, of those read |
-| --- | ---: | ---: | ---: |
-| **Yonk** | **237 of 493 (48%)** | **168 of 330 (51%)** | **0 of 237** |
-| Mergiraf 0.20.0 | 178 (36%) | 155 (47%) | 20 of 155 |
-| weave 0.7.1 | 133 (27%) | 110 (33%) | 4 of 122 |
+| Tool | Conflicts cleared | Source code only | Found wrong, of those read | Unclear |
+| --- | ---: | ---: | ---: | ---: |
+| **Yonk** | **237 of 493 (48%)** | **168 of 330 (51%)** | **0 of 237** | 2 |
+| Mergiraf 0.20.0 | 178 (36%) | 155 (47%) | 20 of 155 | 5 |
+| weave 0.7.1 | 133 (27%) | 110 (33%) | 4 of 122 | 0 |
+| Git | 0 | 0 | | |
 
 That is a third more conflicts cleared than Mergiraf, and 78% more than weave.
-Claude, working for Yonk, read the results: 2 of Yonk's 237 are unclear, and
-every verdict is public.
+Claude, working for Yonk, read the results, and every verdict is public. Yonk's 2
+unclear merges are an airbyte changelog that lists one version twice, because both
+sides took the same number, and an mlflow workflow that runs the same lint twice.
 
 **On merges people made, Yonk clears a third of git's conflicts.** We replayed the
 newest 300 merges each of 20 popular repositories, such as Express, Nest, Flask,

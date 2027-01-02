@@ -412,27 +412,44 @@ def kind_bars(data: dict) -> str:
 
 def agent_bars() -> str:
     """Yonk, weave and Mergiraf on the same agent pull requests, with the
-    merges found wrong by hand as the orange part of each bar."""
+    merges found wrong and those left unclear each in a color of their own, and
+    Yonk's unclear ones named. Git is last: it left every one of these files."""
     d = json.loads((SITE / "data" / "agent-prs.json").read_text(encoding="utf-8"))
     most = max(t["removed"] for t in d["tools"])
     rows = []
     for t in d["tools"]:
         cls = "bar" if t["name"] == "Yonk" else "bar other"
-        parts = [("", t["removed"] - t["wrong"]), ("wrong", t["wrong"])]
+        parts = [("", t["removed"] - t["wrong"] - t["unsure"]), ("wrong", t["wrong"]), ("unclear", t["unsure"])]
         wrong = f'{t["wrong"]} wrong' if t["wrong"] else "none found wrong"
+        if t["unsure"]:
+            wrong += f', {t["unsure"]} unclear'
         rows.append(f'<li><div class="label"><strong>{esc(t["name"])}</strong>'
                     f'<span>{t["removed"]} merged, {wrong}</span></div>'
                     f'<div class="{cls}">{bar(parts, most)}</div></li>')
+    rows.append(git_row(d["files"]))
     yonk = next(t for t in d["tools"] if t["name"] == "Yonk")
+    if len(d["unclear"]) != yonk["unsure"]:
+        raise BuildError("agent-prs.json: name each of Yonk's unclear merges under `unclear`")
+    named = "".join(f'<li><strong>{esc(u["repo"])}</strong> <code>{esc(u["file"])}</code>: {esc(u["why"])}</li>'
+                    for u in d["unclear"])
+    raised = (f'<div class="raised"><strong>{yonk["unsure"]} of Yonk\u2019s {yonk["removed"]} are unclear</strong>'
+              f"<ul>{named}</ul></div>") if named else ""
     others = " and ".join(f'{t["checked"]} of {t["removed"]} for {esc(t["name"].split()[0])}'
                           for t in d["tools"] if t is not yonk)
     return (f'<p class="figure"><strong>{yonk["removed"]}</strong> of {d["files"]} conflicted files merged, '
             "on agents\u2019 own pull requests</p>"
             f'<ul class="bars">{"".join(rows)}</ul>'
+            '<ul class="key"><li><i class="wrong"></i>Found wrong</li><li><i class="unclear"></i>Unclear</li></ul>'
+            f"{raised}"
             f'<p class="small">Files that Git left in conflict, from pull requests in {d["repos"]} '
             f"repositories, run on {d['date']}. All {yonk['checked']} of Yonk\u2019s results were read and "
-            f"{yonk['wrong'] or 'none'} found wrong; {yonk['unsure']} are unclear. Also read: {others}. "
+            f"{yonk['wrong'] or 'none'} found wrong. Also read: {others}. "
             f'<a href="{REPO_URL}/blob/main/{esc(d["source"])}">Method and verdicts</a></p>')
+
+
+def git_row(files: int) -> str:
+    return (f'<li><div class="label"><strong>Git</strong><span>0 merged, all {fmt(files)} left in conflict</span></div>'
+            '<div class="bar other"></div></li>')
 
 
 def human_bars() -> str:
@@ -442,7 +459,7 @@ def human_bars() -> str:
     rows = "".join(
         f'<li><div class="label"><strong>{esc(t["name"])}</strong><span>{t["removed"]} merged, {t["added"]} added</span></div>'
         f'<div class="{"bar" if t["name"] == "Yonk" else "bar other"}">{bar([("", t["removed"])], most)}</div></li>'
-        for t in d["tools"])
+        for t in d["tools"]) + git_row(d["files"])
     yonk = next(t for t in d["tools"] if t["name"] == "Yonk")
     return (f'<p class="figure"><strong>{yonk["removed"]}</strong> of {d["files"]} conflicted files merged, '
             "on merges people made</p>"

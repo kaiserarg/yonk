@@ -686,11 +686,30 @@ class SiteTest(unittest.TestCase):
             row = f"| {t['name']} | {t['removed']} | {t['share']} | {t['checked']} | {t['wrong']} | {t['unsure']} |"
             self.assertIn(row, doc)
             wrong = f"{t['wrong']} wrong" if t["wrong"] else "none found wrong"
-            self.assertIn(f"{t['removed']} merged, {wrong}", self.html)
+            wrong += f", {t['unsure']} unclear" if t["unsure"] else ""
+            self.assertIn(f"<span>{t['removed']} merged, {wrong}</span>", self.html)
             if t["name"] == "Yonk":
                 self.assertEqual(t["checked"], t["removed"])
             else:
                 self.assertIn(f"{t['checked']} of {t['removed']} for {t['name'].split()[0]}", self.html)
+
+    def test_unclear_merges_are_colored_and_named_and_git_is_last(self):
+        d = json.loads((SITE / "data" / "agent-prs.json").read_text())
+        runs = ROOT / "bench/runs"
+        checks = [c for r in ("20261225T164533Z-agent-prs-19-repos", "20261230T043347Z-agent-conflicts-19-repos")
+                  for c in json.loads((runs / r / "checks.json").read_text())]
+        unsure = {(c["repo"].split("+")[0], c["merge"][:12], c["path"].rsplit("/", 1)[-1])
+                  for c in checks if c["tool"] == "yonk" and c["verdict"] == "unsure"}
+        self.assertEqual({(u["repo"], u["merge"], u["file"]) for u in d["unclear"]}, unsure)
+        for html in (self.html, self.bench):
+            chart = html.split("own pull requests</p>", 1)[1].split("Method and verdicts", 1)[0]
+            bars = chart.split('<ul class="key">', 1)[0]
+            self.assertEqual(bars.count('<i class="unclear"'), sum(t["unsure"] > 0 for t in d["tools"]))
+            self.assertEqual(re.findall(r"<strong>(\w+)", bars)[-1], "Git")
+            self.assertIn(f"0 merged, all {d['files']} left in conflict", bars)
+            for u in d["unclear"]:
+                self.assertIn(u["repo"], chart)
+        self.assertIn("0 merged, all 598 left in conflict", self.bench)
 
     def test_demo_board_is_what_yonk_demo_prints(self):
         saved = (SITE / "data" / "demo.txt").read_text()
