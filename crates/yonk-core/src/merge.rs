@@ -7425,7 +7425,10 @@ fn renamed_in_place(
     if a.kind != b.kind || scope(&a.name) != scope(&b.name) {
         return false;
     }
-    let (Some(a), Some(b)) = (nameless_code(a_text, a_name), nameless_code(b_text, b_name)) else {
+    let code = |text, name| {
+        nameless_code(text, name).or_else(|| renamed_type::nameless_code(a.kind, text, name))
+    };
+    let (Some(a), Some(b)) = (code(a_text, a_name), code(b_text, b_name)) else {
         return false;
     };
     extends_name(a_name, b_name)
@@ -7809,6 +7812,7 @@ mod renamed_lines;
 pub(crate) mod renamed_member;
 mod renamed_override;
 mod renamed_statement;
+mod renamed_type;
 mod repeated_places;
 mod returned;
 mod revived_comment;
