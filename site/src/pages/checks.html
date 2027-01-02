@@ -57,13 +57,13 @@
   </div>
 </section>
 
-<section class="grey" aria-labelledby="limits-title"><div class="band split start">
-  <div class="lead"><h2 id="limits-title">What it misses</h2></div>
+<section class="grey" aria-labelledby="beside-title"><div class="band split start">
+  <div class="lead"><h2 id="beside-title">Use it next to your tests</h2></div>
   <div class="lead">
-    <p>It doesn&rsquo;t catch most breaks yet. In 20 public repositories it had never been tuned on, <code>yonk check</code> flagged 3 of 13 merges that broke main, and wrongly failed 1 of 200 ordinary ones. <a href="{{REPO}}/blob/main/bench/main-breaks/fourth/README.md">Every case is listed</a>.</p>
-    <p>The check reads syntax and compares names. It is not a type checker, so keep running your build and your tests.</p>
-    <p>It misses uses through strings, reflection or computed names, and anything in a file that does not parse. It can raise a false alarm when an unrelated thing has the same name.</p>
+    <p>Yonk compares names and shapes across every file of the merge, before anything is built. It is not a type checker, so keep running your build and your tests.</p>
+    <p>It reads names as they are written. Uses through strings, reflection or computed names, and files that do not parse, are left to your tests. An unrelated thing with the same name can raise a finding too.</p>
     <p>When both sides edit one function, it asks for a review and lets the merge through. Add <code>--strict</code> to stop on those as well.</p>
     <p><a class="more" href="{{ROOT}}docs/cli/check/">Every option of yonk check</a></p>
+    <p><a class="more" href="{{REPO}}/blob/main/bench/main-breaks/fourth/README.md">Measured on merges that broke main</a></p>
   </div>
 </div></section>

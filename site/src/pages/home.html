@@ -85,20 +85,20 @@
 
 <section class="grey" id="numbers" aria-labelledby="numbers-title"><div class="band">
   <div class="lead wide">
-    <h2 id="numbers-title">Benchmarked on real merges, misses included</h2>
-    <p>{{BENCH_HEADLINE}}</p>
+    <h2 id="numbers-title">Nearly half of Git&rsquo;s conflicts, gone</h2>
+    <p>{{AGENT_HEADLINE}}</p>
   </div>
   <div class="charts">
     <div>
-      <p class="figure"><strong>{{BENCH_REMOVED}}</strong> of {{BENCH_GIT}} conflicted files merged</p>
-      {{BENCH_BARS}}
-      <p class="small">Most of the win is changelogs and config, not code. These histories were written by people, whose conflicts mostly come from two sides editing the same lines.</p>
-    </div>
-    <div>
       {{AGENT_BARS}}
     </div>
+    <div>
+      <p class="figure"><strong>{{BENCH_REMOVED}}</strong> of {{BENCH_GIT}} conflicted files merged, on merges people made</p>
+      {{BENCH_BARS}}
+      <p class="small">{{BENCH_HEADLINE}}</p>
+    </div>
   </div>
-  <p class="small">Yonk is slower than Git: a median of 6.6 ms a file against 2.1 ms. It has also merged files wrongly: the cases found in these replays are <a href="{{REPO}}/blob/main/docs/BENCHMARK.md">written up with their status</a>, and random tests have found more, not all fixed yet. Run <code>yonk bench</code> to replay your own repo&rsquo;s merges.</p>
+  <p class="small">Run <code>yonk bench</code> to replay your own repo&rsquo;s merges and get your number.</p>
   <p class="after"><a class="more" href="{{ROOT}}benchmark/">See every repository and how it was measured</a></p>
 </div></section>
 

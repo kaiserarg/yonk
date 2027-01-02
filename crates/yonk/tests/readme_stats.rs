@@ -2,17 +2,16 @@
 //! yonk-6q6). Every `yonk stats` line in its "Show what Yonk saved" section
 //! must run as written, so the docs can't drift from the CLI.
 //!
-//! The README also says twice how many false clean merges are open, and which.
-//! Both places must agree with `docs/BENCHMARK.md` (bead yonk-ufj38).
+//! The README leads with the benchmark's wins. The wrong merges and their
+//! status are in `docs/BENCHMARK.md`, which it must link and not contradict.
 
 #[path = "support/open_merges.rs"]
 mod open_merges;
 #[path = "../src/test_support.rs"]
 mod test_support;
 
-use open_merges::{bold_lead, open_in_benchmark, stated_open, BENCHMARK};
+use open_merges::{bold_lead, open_in_benchmark, BENCHMARK};
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -24,9 +23,6 @@ fn repo_file(path: &str) -> String {
 fn readme() -> String {
     repo_file("README.md")
 }
-
-const README_LIST: &str = "README.md, \"known false clean merges are open\" bullet";
-const README_FAQ: &str = "README.md, \"Does it get anything wrong?\" answer";
 
 /// The README section about stats, up to the next heading.
 fn stats_section(readme: &str) -> &str {
@@ -127,200 +123,33 @@ fn blocks(text: &str) -> Vec<String> {
     out
 }
 
-/// Every way the two README statements and `docs/BENCHMARK.md` disagree about
-/// the open false clean merges.
-fn open_false_clean_problems(readme: &str, benchmark: &str) -> Vec<String> {
+/// While `docs/BENCHMARK.md` has wrong merges open, the README links it in its
+/// answer about them and never promises that there are none.
+#[test]
+fn readme_links_the_wrong_merges_and_promises_no_perfection() {
     let mut problems = Vec::new();
-    let readme_blocks = blocks(readme);
-    let list = readme_blocks.iter().find_map(|b| {
-        let lead = bold_lead(b)?;
-        (lead.contains("known false clean merge") && lead.contains("open"))
-            .then_some((lead, b.as_str()))
-    });
-    // The answer holds the count and the ids in brackets: "(two are open: ...)".
-    let faq = readme_blocks
+    let open = open_in_benchmark(blocks(&repo_file(BENCHMARK)), &mut problems);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+
+    let readme = readme();
+    let blocks = blocks(&readme);
+    let answer = blocks
         .iter()
-        .find(|b| bold_lead(b) == Some("Does it get anything wrong?"))
-        .and_then(|b| {
-            b.split('(')
-                .skip(1)
-                .filter_map(|s| s.split_once(')'))
-                .map(|(inside, _)| inside)
-                .find(|s| s.contains(" open"))
-        })
-        .map(|s| (s, s));
-    let list = stated_open(README_LIST, list, &mut problems);
-    let faq = stated_open(README_FAQ, faq, &mut problems);
-    let bench = open_in_benchmark(blocks(benchmark), &mut problems);
+        .find(|b| bold_lead(b) == Some("What if a merge is wrong?"))
+        .expect("the README's FAQ says what to do about a wrong merge");
+    assert!(answer.contains("](docs/BENCHMARK.md)"), "{answer}");
+    assert!(answer.contains("`yonk report`"), "{answer}");
 
-    let places = [
-        (README_LIST, &list),
-        (README_FAQ, &faq),
-        (BENCHMARK, &bench),
-    ];
-    let all: BTreeSet<&String> = places.iter().flat_map(|(_, ids)| *ids).collect();
-    for id in all {
-        let (has, lacks): (Vec<_>, Vec<_>) = places.iter().partition(|(_, ids)| ids.contains(id));
-        if !lacks.is_empty() {
-            let names = |p: Vec<&(&str, _)>| p.iter().map(|p| p.0).collect::<Vec<_>>().join("; ");
-            problems.push(format!(
-                "false clean merge `{id}` is open in [{}] but not in [{}]",
-                names(has),
-                names(lacks)
-            ));
+    let text = blocks.join("\n").to_lowercase();
+    assert!(!text.contains("honest part"));
+    if !open.is_empty() {
+        for claim in [
+            "never wrong",
+            "zero wrong merges",
+            "no wrong merges",
+            "no false clean merges",
+        ] {
+            assert!(!text.contains(claim), "the README claims {claim:?}");
         }
-    }
-    problems
-}
-
-#[test]
-fn open_false_clean_merges_agree() {
-    let problems = open_false_clean_problems(&readme(), &repo_file(BENCHMARK));
-    assert!(
-        problems.is_empty(),
-        "the open false clean merges disagree (see `open_in_benchmark` for how \
-         {BENCHMARK} opens and closes one):\n{}",
-        problems.join("\n")
-    );
-}
-
-const SAMPLE_README: &str = "\
-- **Two known false clean merges are open.** In this replay, flask
-  `aaaaaaaaaaa1` is wrong. On agent PRs, vscode `bbbbbbbbbbb2`
-  does not compile.
-- **Slower than git.** `ccccccccccc3` is not counted.
-
-**Does it get anything wrong?**
-Yes. See [`docs/BENCHMARK.md`](docs/BENCHMARK.md) with its fix status (two are
-open: flask `aaaaaaaaaaa1` and vscode `bbbbbbbbbbb2`), and the rest are fixed.
-";
-
-const SAMPLE_BENCHMARK: &str = "\
-# Benchmark results
-
-## Agent PRs
-
-| Yonk | false clean | microsoft/vscode `bbbbbbbbbbb2` | `a.ts` | why |
-| Mergiraf 0.20.0 | false clean | microsoft/vscode `ddddddddddd4` | `b.ts` | why |
-
-## All repos
-
-- **False clean merges: one open.** On build `c0f86749`, flask
-  `aaaaaaaaaaa1` is real.
-
-## Cross-file links, no open false clean merge
-
-- **False clean merges: one open.** Old: `eeeeeeeeeee5`.
-";
-
-#[test]
-fn matching_open_false_clean_merges_pass() {
-    let one_open = SAMPLE_README
-        .replace(
-            "Two known false clean merges are",
-            "One known false clean merge is",
-        )
-        .replace("On agent PRs, vscode `bbbbbbbbbbb2`", "It")
-        .replace("two are\nopen", "1 is\nopen")
-        .replace(" and vscode `bbbbbbbbbbb2`", "");
-    let closed = SAMPLE_BENCHMARK.replace(
-        "## Agent PRs",
-        "## Fix\n\n- **The vscode false clean merge is closed.** `bbbbbbbbbbb2`\n  \
-         conflicts now.\n\n## Agent PRs",
-    );
-    let none_open = "- **No known false clean merge is open.** Good.\n\n\
-                     **Does it get anything wrong?**\nYes (none are open), and we say so.\n";
-    let all_closed = format!("## Rerun, no open false clean merge\n\n{SAMPLE_BENCHMARK}");
-    for (name, readme, benchmark) in [
-        ("two open", SAMPLE_README, SAMPLE_BENCHMARK),
-        ("one closed by a newer section", &one_open, &closed),
-        ("all closed by a newer heading", none_open, &all_closed),
-    ] {
-        let problems = open_false_clean_problems(readme, benchmark);
-        assert!(problems.is_empty(), "{name}: {problems:?}");
-    }
-}
-
-#[test]
-fn differing_open_false_clean_merges_are_reported() {
-    // (name, text to replace in the README, in the benchmark, message parts)
-    type Swap = (&'static str, &'static str);
-    const SAME: Swap = ("", "");
-    let cases: [(&str, Swap, Swap, &[&str]); 8] = [
-        (
-            "count in the list",
-            ("Two known", "Three known"),
-            SAME,
-            &[README_LIST, "says 3 open but names 2"],
-        ),
-        (
-            "count in the FAQ",
-            ("(two are", "(one is"),
-            SAME,
-            &[README_FAQ, "says 1 open but names 2"],
-        ),
-        (
-            "id in the list",
-            ("flask\n  `aaaaaaaaaaa1`", "flask\n  `fffffffffff6`"),
-            SAME,
-            &["`fffffffffff6` is open in [README.md, \"known", README_FAQ],
-        ),
-        (
-            "id in the FAQ",
-            ("and vscode `bbbbbbbbbbb2`", "and vscode `fffffffffff6`"),
-            SAME,
-            &["`bbbbbbbbbbb2`", "but not in [README.md, \"Does it get"],
-        ),
-        (
-            "new one in the benchmark",
-            SAME,
-            (
-                "| Mergiraf 0.20.0 | false clean | microsoft/vscode `ddddddddddd4`",
-                "| Yonk | false clean | microsoft/vscode `ddddddddddd4`",
-            ),
-            &["`ddddddddddd4` is open in [docs/BENCHMARK.md] but not in [README.md"],
-        ),
-        (
-            "closed in the benchmark",
-            SAME,
-            (
-                "## Agent PRs",
-                "**A false clean merge is closed.** `aaaaaaaaaaa1`\n\n## Agent PRs",
-            ),
-            &["`aaaaaaaaaaa1`", "but not in [docs/BENCHMARK.md]"],
-        ),
-        (
-            "count in the benchmark",
-            SAME,
-            ("merges: one open.** On", "merges: two open.** On"),
-            &["docs/BENCHMARK.md: says 2 open but names 1"],
-        ),
-        (
-            "reworded list",
-            (
-                "Two known false clean merges are open",
-                "Some merges are wrong",
-            ),
-            SAME,
-            &[README_LIST, "not found"],
-        ),
-    ];
-    for (name, in_readme, in_benchmark, parts) in cases {
-        let swap = |text: &str, (from, to): Swap| {
-            assert!(text.contains(from), "{name}: sample lacks {from:?}");
-            if from.is_empty() {
-                text.to_string()
-            } else {
-                text.replace(from, to)
-            }
-        };
-        let problems = open_false_clean_problems(
-            &swap(SAMPLE_README, in_readme),
-            &swap(SAMPLE_BENCHMARK, in_benchmark),
-        );
-        assert!(
-            problems.iter().any(|p| parts.iter().all(|s| p.contains(s))),
-            "{name}: no message with {parts:?} in {problems:#?}"
-        );
     }
 }

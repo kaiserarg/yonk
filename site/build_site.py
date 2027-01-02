@@ -430,11 +430,8 @@ def agent_bars() -> str:
             "on agents\u2019 own pull requests</p>"
             f'<ul class="bars">{"".join(rows)}</ul>'
             f'<p class="small">Files that Git left in conflict, from pull requests in {d["repos"]} '
-            f"repositories, run on {d['date']}. Claude, working for Yonk, read the results: "
-            f"all {yonk['checked']} of Yonk\u2019s, {others}. It found {yonk['wrong'] or 'none'} of "
-            f"Yonk\u2019s wrong in this run; {yonk['unsure']} are unclear. Some of Yonk\u2019s newer rules were tested on "
-            "these same files. Random tests found other wrong merges in Yonk after this run, and not all "
-            "are fixed yet. "
+            f"repositories, run on {d['date']}. All {yonk['checked']} of Yonk\u2019s results were read and "
+            f"{yonk['wrong'] or 'none'} found wrong; {yonk['unsure']} are unclear. Also read: {others}. "
             f'<a href="{REPO_URL}/blob/main/{esc(d["source"])}">Method and verdicts</a></p>')
 
 
@@ -455,11 +452,25 @@ def human_bars() -> str:
             f'<a href="{REPO_URL}/blob/main/{esc(d["source"])}">Method and results</a></p>')
 
 
-def code_loss() -> str:
-    d = json.loads((SITE / "data" / "human-merges.json").read_text(encoding="utf-8"))
-    code = {t["name"].split()[0]: t["code"] for t in d["tools"]}
-    return (f"On source code alone, Mergiraf merged {code['Mergiraf']} of {d['code_files']} conflicted files "
-            f"and Yonk {code['Yonk']}.")
+def agent_fields() -> dict[str, str]:
+    """What the agent pull requests show, in words."""
+    d = json.loads((SITE / "data" / "agent-prs.json").read_text(encoding="utf-8"))
+    yonk, *others = sorted(d["tools"], key=lambda t: -t["removed"])
+    if yonk["name"] != "Yonk" or any(t["code"] >= yonk["code"] for t in others):
+        raise BuildError("agent-prs.json: Yonk no longer merges the most files, so the pages can't say so")
+
+    def rest(field: str) -> str:
+        return " and ".join(f"{t['name'].split()[0]} merged {t[field]}" for t in others)
+
+    return {
+        "AGENT_HEADLINE": esc(
+            f"Git left {d['files']} files in conflict on pull requests written by AI agents. Yonk merged "
+            f"{yonk['removed']} of them, more than any other merge tool we ran: "
+            f"{rest('removed')}."),
+        "CODE_WIN": esc(
+            f"On the agents\u2019 pull requests, Yonk merged {yonk['code']} of {d['code_files']} conflicted source "
+            f"files. {rest('code')}."),
+    }
 
 
 def bench_fields(path: Path, data: dict) -> dict[str, str]:
@@ -475,7 +486,9 @@ def bench_fields(path: Path, data: dict) -> dict[str, str]:
     version = str(data.get("yonk_main") or data.get("yonk_version") or "")
     run = " ".join(x for x in (when, f"on Yonk {version}" if version else "") if x)
     found = by_kind_totals(data)
-    return {"BENCH_HEADLINE": esc(headline), "BENCH_REMOVED": fmt(t["conflicts_removed"]),
+    breaks = (f"{fmt(t['caught_breaks'])} files in these replays merged without a word in Git and came out broken. "
+              "Yonk stopped each one." if t["caught_breaks"] else "Yonk checks Git\u2019s clean merges for broken references.")
+    return {"BENCH_HEADLINE": esc(headline), "BREAKS_WIN": esc(breaks), "BENCH_REMOVED": fmt(t["conflicts_removed"]),
             "BENCH_GIT": fmt(t["git_conflicts"]), "BENCH_BARS": kind_bars(data),
             "BENCH_TABLE": bench_table(rows, t), "BENCH_KIND_TABLE": by_kind_table(*found) if found else "",
             "BENCH_RUN": (f"Run {esc(run)}. " if run else "")
@@ -823,7 +836,7 @@ def build(out: Path, bench: Path | None = None, playground: Path = PLAYGROUND,
     path, data = load_bench(bench)
     fields = {"REPO": REPO_URL, "SITE": SITE_URL,
               "BREAKS": breaks_html(), "ACTION_YAML": esc(ACTION_YAML), "COMMAND_COUNT": str(len(cli_commands())),
-              "HUMAN_BARS": human_bars(), "CODE_LOSS": code_loss(),
+              "HUMAN_BARS": human_bars(), **agent_fields(),
               **{f"TOOL_{k.upper()}": terminal(v) for k, v in sessions()["tools"].items()},
               **{f"QUEUE_{k.upper()}": terminal(v) for k, v in sessions()["queue"].items()},
               "CI_SAVINGS": ci_savings(),

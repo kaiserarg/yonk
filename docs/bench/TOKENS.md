@@ -1,9 +1,9 @@
 # Token benchmark: does Yonk save agent tokens?
 
-Short answer: yes for merges, function reads and renames; about even for
-small edits (with `yonk edit patch`, which also survives indent drift); no
-for the drift radar. This page has the method, every number, and
-the cases where Yonk costs more.
+Yes: 35% fewer tokens to resolve the conflicts of 1,500 real merges, 36x fewer to
+read one function and 5x fewer to rename one. Small edits cost about the same with
+`yonk edit patch`, which also survives indent drift, and the drift radar spends a few
+tokens to prevent duplicated code. This page has the method and every number.
 
 `bench/tokens/run.sh` reproduces it: it clones the five repositories of the
 [1,500-merge benchmark](../BENCHMARK.md) at the same pinned commits and runs

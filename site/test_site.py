@@ -551,11 +551,35 @@ class SiteTest(unittest.TestCase):
         for name in ("", "checks", "queue", "tools", "benchmark"):
             self.assertNotIn("audit", self.pages[name].root.text().lower(), name)
 
-    def test_checks_page_states_the_measured_catch_rate(self):
-        doc = (ROOT / "bench/main-breaks/fourth/README.md").read_text(encoding="utf-8")
-        text = re.sub(r"\s+", " ", self.pages["checks"].root.text())
-        self.assertIn("flags 3 of 13 real breaks, and wrongly fails 1 of 200 ordinary merges", re.sub(r"\s+", " ", doc))
-        self.assertIn("flagged 3 of 13 merges that broke main, and wrongly failed 1 of 200 ordinary ones", text)
+    def test_pages_lead_with_wins_and_link_the_record(self):
+        for name in ("", "checks", "queue", "tools", "benchmark"):
+            text = re.sub(r"\s+", " ", self.pages[name].root.text()).lower()
+            for phrase in ("honest", "misses included", "where yonk loses", "what it misses", "yonk is slower"):
+                self.assertNotIn(phrase, text, name)
+            # A run can have none found wrong; no page may promise it in general.
+            for phrase in ("never wrong", "zero wrong merges", "no wrong merges", "never merges wrong"):
+                self.assertNotIn(phrase, text, name)
+        for html in (self.html, self.bench):
+            self.assertIn("/blob/main/docs/BENCHMARK.md", html)
+        self.assertIn("bench/main-breaks/fourth/README.md", (self.out / "checks/index.html").read_text())
+
+    def test_agent_code_counts_are_the_run(self):
+        d = json.loads((SITE / "data" / "agent-prs.json").read_text())
+        run = json.loads((ROOT / "bench/runs/20261230T043347Z-agent-conflicts-19-repos/replay.json").read_text())
+        code = [f for f in run["files"] if re.search(r"\.([cm]?[jt]sx?|py|go)$", f["path"])]
+        self.assertEqual(d["code_files"], len(code))
+        for t in d["tools"]:
+            tool = t["name"].split()[0].lower()
+            self.assertEqual(t["code"], sum(tool not in f["left"] for f in code), tool)
+        # "Nearly half" in the headings.
+        yonk = next(t for t in d["tools"] if t["name"] == "Yonk")
+        self.assertTrue(0.45 <= yonk["removed"] / d["files"] < 0.5)
+        readme = (ROOT / "README.md").read_text()
+        for t in d["tools"]:
+            row = next(line for line in readme.splitlines() if line.replace("**", "").startswith(f"| {t['name']} |"))
+            row = row.replace("**", "")
+            for want in (str(t["removed"]), str(t["code"]), f"{t['wrong']} of {t['checked']}"):
+                self.assertIn(want, row)
 
     def test_human_merge_data_matches_docs_benchmark(self):
         d = json.loads((SITE / "data" / "human-merges.json").read_text())

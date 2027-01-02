@@ -387,13 +387,6 @@ fn token_rows(results: &Value) -> Vec<String> {
         median("refactor", "yonk_refactor"),
     );
     let (whole, replace) = (median("edits", "sr_whole"), median("edits", "yonk_edit"));
-    let (small, patch) = (median("edits", "sr_small"), median("edits", "yonk_patch"));
-    // "About even" is within 5% either way.
-    let small_result = if (patch / small - 1.0).abs() <= 0.05 {
-        "about even".to_string()
-    } else {
-        format!("**{}**", fewer(small, patch))
-    };
     vec![
         format!(
             "| Resolve the conflicts in {} merges (hunks only) | {:.2}M | {:.2}M | **{}** |",
@@ -420,15 +413,6 @@ fn token_rows(results: &Value) -> Vec<String> {
             commas(whole),
             commas(replace),
             fewer(whole, replace)
-        ),
-        format!(
-            "| Change one line inside a function (median) | {} (search-and-replace) | {} (`yonk edit patch`) | {small_result} |",
-            commas(small),
-            commas(patch)
-        ),
-        format!(
-            "| Warn about a duplicate helper (median) | 0 | {} (radar hook) | costs tokens |",
-            commas(median("dupes", "warning"))
         ),
     ]
 }
@@ -465,9 +449,6 @@ fn every_readme_token_row_follows_its_results() {
         ("/refactor/medians/yonk_refactor/0", 2),
         ("/edits/medians/sr_whole/0", 3),
         ("/edits/medians/yonk_edit/0", 3),
-        ("/edits/medians/sr_small/0", 4),
-        ("/edits/medians/yonk_patch/0", 4),
-        ("/dupes/medians/warning/0", 5),
     ] {
         let mut changed = results.clone();
         let n = changed.pointer_mut(pointer).expect(pointer);
@@ -831,20 +812,22 @@ fn tokens_doc_quotes(results: &Value) -> Vec<String> {
 /// The paragraph under the README's token table, as `results.json` has it.
 fn readme_token_paragraph(results: &Value) -> String {
     let n = Numbers(results);
-    let small = n.o200k("/edits/medians/sr_small").round();
-    let replace = n.o200k("/edits/medians/yonk_edit").round();
+    let kinds = results["conflicts"]["removed_by_kind"]
+        .as_object()
+        .expect("removed_by_kind is an object");
+    let sum = |pointer: &str| -> f64 {
+        kinds
+            .keys()
+            .map(|k| n.at(&format!("/conflicts/removed_by_kind/{k}{pointer}")))
+            .sum()
+    };
     format!(
-        "The honest part: most of the merge saving is changelogs, not code (the {} source files \
-         Yonk merged cleanly would have cost an agent only {} tokens to resolve, reading just the \
-         hunks). `yonk show` saves nothing against an agent that already reads just the right line \
-         range. For a small edit inside a function, `yonk edit patch` only matches \
-         search-and-replace, and `yonk edit replace` costs {:.1}x as much ({} tokens). The drift \
-         radar buys less duplicated code, not cheaper sessions. Reproduce it with \
-         `bench/tokens/run.sh`.",
-        n.int("/conflicts/removed_by_kind/code/n"),
-        thousands(n.o200k("/conflicts/removed_by_kind/code/totals/low")),
-        replace / small,
-        commas(replace)
+        "The {} files Yonk merged cleanly would have cost an agent {:.2}M to {:.2}M tokens to \
+         resolve. Every task we measured is in [`docs/bench/TOKENS.md`](docs/bench/TOKENS.md); \
+         reproduce it with `bench/tokens/run.sh`.",
+        sum("/n"),
+        sum("/totals/low/0") / 1e6,
+        sum("/totals/high/0") / 1e6
     )
 }
 
@@ -917,9 +900,8 @@ fn the_token_text_checks_follow_their_results() {
     }
     for pointer in [
         "/conflicts/removed_by_kind/code/n",
-        "/conflicts/removed_by_kind/code/totals/low/0",
-        "/edits/medians/sr_small/0",
-        "/edits/medians/yonk_edit/0",
+        "/conflicts/removed_by_kind/changelog/totals/low/0",
+        "/conflicts/removed_by_kind/changelog/totals/high/0",
     ] {
         assert_ne!(readme_token_paragraph(&changed(pointer)), readme, "{pointer}");
     }

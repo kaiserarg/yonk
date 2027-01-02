@@ -40,8 +40,10 @@ python3 site/test_site.py       # build, HTML validity, accessibility, data chec
   header switches to light and the browser remembers it.
 - **Type.** Instrument Sans at medium weight, Commit Mono for code. Both are
   served from `src/fonts/` (SIL Open Font License).
-- **Voice.** Plain and short. Say what Git does, then what Yonk does. Publish
-  the misses with the wins, and describe only what has shipped.
+- **Voice.** Plain and short. Say what Git does, then what Yonk does. Lead
+  with the strongest real number and name its run. No self-criticism on a page:
+  known wrong merges and losses go in `docs/BENCHMARK.md`, which the page links.
+  Never claim zero wrong merges beyond a run, and describe only what has shipped.
 
 `test_site.py` checks the palette, WCAG AA contrast and the fonts. The README
 banner and link preview, `docs/social/social-preview.svg`, uses the same brand, and

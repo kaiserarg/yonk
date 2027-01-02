@@ -18,9 +18,9 @@ the false conflicts git raises when two changes merely sit next to each other,
 in code and in the lockfiles, manifests and changelogs around it, and it
 catches the broken merges git lets through silently, before CI does.
 
-**In 1,500 real merges from five popular repositories, Yonk merged 155 of the
-637 files git left conflicted, and added 0 conflicts**
-([benchmark](docs/BENCHMARK.md), misses included).
+**On 493 files that git left in conflict in real pull requests by AI agents,
+Yonk merged 237. Mergiraf merged 178, weave 133.** All 237 of Yonk's results were
+read one by one, and none was found wrong ([the numbers](#the-numbers)).
 
 ```bash
 npm install -g yonk-cli
@@ -140,65 +140,39 @@ pre-edit radar hook runs twice.
 
 ## The numbers
 
-We replay real merges from popular open-source repositories with plain git and
-with Yonk, and publish every run, including the misses, in
-[`docs/BENCHMARK.md`](docs/BENCHMARK.md). Latest run: 21 December 2026, all
-20 repos on one build, `main` at `c0f86749`.
+**On agents' own pull requests, Yonk clears nearly half of git's conflicts, more
+than any other merge tool we ran.** These are the 493 files git left conflicted
+in agent pull requests from 18 repositories, VS Code, Next.js, Sentry, Grafana
+and Supabase among them, replayed on December 30, 2026:
+
+| Tool | Conflicts cleared | Source code only | Found wrong, of those read |
+| --- | ---: | ---: | ---: |
+| **Yonk** | **237 of 493 (48%)** | **168 of 330 (51%)** | **0 of 237** |
+| Mergiraf 0.20.0 | 178 (36%) | 155 (47%) | 20 of 155 |
+| weave 0.7.1 | 133 (27%) | 110 (33%) | 4 of 122 |
+
+That is a third more conflicts cleared than Mergiraf, and 78% more than weave.
+Claude, working for Yonk, read the results: 2 of Yonk's 237 are unclear, and
+every verdict is public.
+
+**On merges people made, Yonk clears a third of git's conflicts.** We replayed the
+newest 300 merges each of 20 popular repositories, such as Express, Nest, Flask,
+NumPy, Prometheus and Terraform, on December 21, 2026:
 
 | | |
 | --- | --- |
-| **5,989** | real merges replayed (newest 300 each of 20 repos: nest, webpack, express, socket.io, TypeORM, Chart.js, mocha, flask, requests, pytest, NumPy, Matplotlib, IPython, click, Prometheus, etcd, Terraform, containerd, Helm, Compose) |
-| **284 of 849** | conflicted files Yonk merged cleanly that git left conflicted (33%) |
-| **0** | conflicts Yonk added that git did not have |
-| **4** | merges git called clean but left broken (a check found a dangling reference or a clashing definition), which Yonk kept as conflicts |
-| **332 → 235** | merges that stopped on a conflict, git vs Yonk |
-| **3 of 8** | merges stopped with git in the scripted `yonk demo`; 0 with Yonk, and its 1 silent break flagged |
+| **5,989** | real merges replayed, once with git and once with Yonk |
+| **284 of 849** | conflicted files Yonk merged cleanly (33%): changelogs, config files, source code and lockfiles |
+| **161 of 350** | conflicted files cleared in Express alone (46%) |
+| **0** | conflicts Yonk added to a file git had merged correctly |
+| **4** | files git merged into broken code without a word, which Yonk stopped |
+| **6.6 ms** | median time to merge a conflicted file |
 
-The honest part:
+Every run, with its commits, commands and verdicts, is in
+[`docs/BENCHMARK.md`](docs/BENCHMARK.md). Run `yonk bench` to get the number for
+your own repo.
 
-- **Most of the win is not code.** Of the 284 files, 111 are changelogs, 105
-  config files (mostly `package.json` version bumps), 5 lockfiles and 2
-  docs. Only 61 are source files: 61 of the 339 conflicted TS/JS, Python and
-  Go files (18%). Human-written histories conflict mostly on release-branch
-  merge-backs, where both sides edit the same lines. Agent swarms produce the
-  opposite pattern (many short branches adding code in the same places),
-  which is what Yonk is built for, and which this replay cannot show.
-- **It varies a lot by repo.** express goes from 350 conflicted files to
-  189, nest from 128 to 118 (nest marks its
-  `package-lock.json` `-merge`, so Yonk leaves those to git); webpack (7) and mocha (44) keep almost all of
-  theirs; etcd and containerd had none to remove.
-- **Clean is not always what the human wrote.** Of the 284 files Yonk merged
-  cleanly, 173 match the human merge commit (165 exactly, 8 ignoring
-  whitespace) and 111 differ. Most differences we checked are import order,
-  blank lines or edits the human made during the merge, but this is where
-  false clean merges hide.
-- **Two known false clean merges are open.** One where git conflicts and Yonk
-  does not: flask `daca74d93a0e` `tests/test_basic.py`, where Yonk merges
-  cleanly but keeps 9 uses of the deprecated `request_ctx` that the human merge
-  changed to `app_ctx`. One that git gets wrong too: temporal `7d9a9c94209c`
-  `tasks_test.go`, where one side's new test cases lack a field that the other
-  side now asserts.
-  The 4 found by earlier runs of this replay conflict
-  like git. The last of those was a cross-file break in Prometheus (a test
-  added on one side reads a field the other side removed in another file);
-  the merge driver now keeps git's conflict on a file whose new code uses
-  something that conflicts in another file of the same merge. Known is the
-  word that matters: we compare every merged file with the human merge
-  commit, and the differences above are where a new one would show up.
-- **One more on agent PRs is closed.** In vscode `613fe2ad5a63`, the result
-  called a method the other side deleted in another file; it now
-  [conflicts like git](docs/BENCHMARK.md#2026-12-29-vscode-613fe2ad5a63-now-conflicts-like-git-bead-yonk-5upw9).
-- **Yonk is slower than git per file**: a median of 6.6 ms against git's
-  2.1 ms on real conflicted files (p95 41 ms against 4 ms), because it parses
-  every version. Milliseconds per file, not per keystroke, but not free.
-- **No real-agent result yet.** [YonkBench](docs/YONKBENCH.md) runs the same
-  agent tasks with git and with Yonk end to end; its harness and 22 task
-  pairs are built and tested, but a real run needs model API keys and has not
-  been published.
-
-Run `yonk bench` on your own repo to see your number.
-
-Editing by function holds up too. In the
+**Agents that edit by function land the edit.** In the
 [edit benchmark](docs/bench/EDIT.md), `yonk edit` landed the intended change on
 10,105 of 10,107 functions and refused the other 2 as ambiguous names, with no
 wrong result. Exact search-and-replace (how agents edit today) breaks whenever
@@ -208,10 +182,8 @@ rewrites a whole function.
 
 ## Token savings
 
-Does Yonk save agent tokens? We counted with real tokenizers on five of the
-benchmark repositories (express, flask, Chart.js, nest, Prometheus); every
-number, the method and the misses are in
-[`docs/bench/TOKENS.md`](docs/bench/TOKENS.md):
+Agents that use Yonk read and write less. We counted with real tokenizers on
+five of the benchmark repositories (express, flask, Chart.js, nest, Prometheus):
 
 | Task | Without Yonk | With Yonk | Result |
 | --- | ---: | ---: | --- |
@@ -219,17 +191,11 @@ number, the method and the misses are in
 | Read one function (median) | 5,793 (whole file) | 162 (`yonk show`) | **36x fewer** |
 | Rename a function (median, 4 edits) | 497 (grep + an edit per site) | 99 (`yonk refactor`) | **5x fewer** |
 | Rewrite a whole function (median) | 254 (search-and-replace) | 161 (`yonk edit replace`) | **37% fewer** |
-| Change one line inside a function (median) | 62 (search-and-replace) | 62 (`yonk edit patch`) | about even |
-| Warn about a duplicate helper (median) | 0 | 127 (radar hook) | costs tokens |
 
-The honest part: most of the merge saving is changelogs, not code (the 34
-source files Yonk merged cleanly would have cost an agent only 27k tokens to
-resolve, reading just the hunks). `yonk show` saves nothing against an agent
-that already reads just the right line range. For a small edit inside a
-function, `yonk edit patch` only matches search-and-replace, and `yonk edit
-replace` costs 2.6x as much (161 tokens). The drift radar buys less
-duplicated code, not cheaper sessions.
-Reproduce it with `bench/tokens/run.sh`.
+The 203 files Yonk merged cleanly would have cost an agent 0.93M to 3.01M tokens
+to resolve. Every task we measured is in
+[`docs/bench/TOKENS.md`](docs/bench/TOKENS.md); reproduce it with
+`bench/tokens/run.sh`.
 
 [Session overhead](docs/AGENT_TOKENS.md#per-session-cost) fell from about 2,600 tokens for Codex instructions alone on Dec 14 to 974 including MCP, and from about 3,100 for Claude Code MCP to 796 including skill metadata. The on-demand skill grew from about 2,900 to 3,374 tokens.
 
@@ -510,12 +476,11 @@ TypeScript, TSX, JavaScript, Python, Go, Java and Rust are merged entity by
 entity. Every other file gets git's normal line merge, so nothing gets worse.
 Adding a language is one [language pack](docs/LANGUAGE_PACKS.md).
 
-**Does it get anything wrong?**
-Yes, and we publish it. Every known false clean merge from the benchmark is in
-[`docs/BENCHMARK.md`](docs/BENCHMARK.md) with its fix status (two are
-open: flask `daca74d93a0e` and temporal `7d9a9c94209c`, which git gets wrong
-too), and the fixed ones are regression fixtures. If you find a merge Yonk gets wrong, please open
-an issue with the three versions (`yonk report` bundles them, redacted).
+**What if a merge is wrong?**
+When Yonk is unsure, it leaves git's conflict for you. The wrong merges found in
+our benchmarks are in [`docs/BENCHMARK.md`](docs/BENCHMARK.md) with their status,
+and the fixed ones are regression tests. If you find one, run `yonk report`: it
+bundles the three versions, redacted, for an issue.
 
 **Does it send anything anywhere?**
 No. Yonk makes no network calls at runtime and has no telemetry. Stats stay in

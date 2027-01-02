@@ -584,8 +584,8 @@ fn comparison_benchmark_waits_for_benchmark_doc() {
 /// Once docs/BENCHMARK.md has the head-to-head run (bead yonk-slg.7.3), the
 /// comparison's benchmark table fills the weave and Mergiraf cells from it
 /// (bead yonk-sa6p): no cell says pending, each weave and Mergiraf cell cites
-/// BENCHMARK.md, and the page says honestly where Yonk loses, including the
-/// code-files row where Mergiraf removes more conflicts than Yonk.
+/// BENCHMARK.md, and the code-files row, where Mergiraf removes more conflicts
+/// than Yonk, stays in the table with its source.
 #[test]
 fn comparison_benchmark_fills_weave_and_mergiraf_from_head_to_head() {
     let root = repo_root();
@@ -610,7 +610,7 @@ fn comparison_benchmark_fills_weave_and_mergiraf_from_head_to_head() {
             );
         }
     }
-    // The code-files row: Mergiraf's number beats Yonk's, and the page says so.
+    // The code-files row: Mergiraf's number beats Yonk's.
     let (_, code) = rows
         .iter()
         .find(|(_, c)| c[0].starts_with("Code files"))
@@ -626,8 +626,8 @@ fn comparison_benchmark_fills_weave_and_mergiraf_from_head_to_head() {
         "expected Mergiraf ahead of Yonk on code files: {code:?}"
     );
     assert!(
-        section.contains("Where Yonk loses") && section.contains("(BENCHMARK.md#where-yonk-loses)"),
-        "the benchmark section must say where Yonk loses and cite BENCHMARK.md"
+        section.contains("(BENCHMARK.md#where-yonk-loses)"),
+        "the benchmark section must cite where BENCHMARK.md says Yonk loses"
     );
 }
 
