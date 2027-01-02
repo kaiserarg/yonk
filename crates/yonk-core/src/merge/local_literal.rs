@@ -37,7 +37,7 @@
 //! A language needs [`Rules`]: a module like [`ecma`], [`jsx`], [`python`],
 //! [`go`], [`java`] or [`csharp`] and an arm in [`rules`].
 
-use super::doubled_members_csharp::in_any_branch;
+use super::doubled_csharp::{self, Rule};
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
 use std::borrow::Cow;
@@ -131,12 +131,22 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
         return false;
     }
     if lang.name() == "csharp" {
-        return csharp::may_repeat(merged)
-            && in_any_branch(texts, merged, |texts, merged| {
-                unexplained(rules, lang, texts, merged)
-            });
+        return doubled_csharp::doubled(lang, &[Rule::Literal], texts, merged);
     }
     unexplained(rules, lang, texts, merged)
+}
+
+/// Whether the C# code `text` may hold a literal with a key twice.
+pub(super) fn csharp_may_repeat(text: &str) -> bool {
+    text.contains(csharp::RULES.open) && csharp::may_repeat(text)
+}
+
+/// The keys that `node` sets more than once, if it is a literal of `src`, which
+/// is C#.
+pub(super) fn csharp_repeated(node: Node, src: &str) -> Vec<(&'static str, String)> {
+    let keys = (csharp::RULES.entries)(node, src).map_or_else(Vec::new, repeated);
+    let keys = keys.into_iter();
+    keys.map(|(sort, key)| (sort, key.into_owned())).collect()
 }
 
 /// [`doubled`] for a text that may hold a literal.

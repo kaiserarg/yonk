@@ -425,6 +425,16 @@ pub(crate) fn parse_with_tree_many<const N: usize>(
     parse_many(lang, srcs, parse_with_tree, false)
 }
 
+/// Parse `srcs`, whose trees are needed soon one after the other, at once: on
+/// helper threads like [`parse_entities_many`]. Does nothing where trees are not
+/// kept ([`reuse_trees`]).
+pub(crate) fn parse_ahead<const N: usize>(lang: Language, srcs: [&str; N]) {
+    if Kept::here().is_on() {
+        // A text that doesn't parse is parsed again when it is asked for.
+        drop(parse_many(lang, srcs, parse_items, false));
+    }
+}
+
 /// `parse` on every source in `srcs`, on helper threads when they are big
 /// enough (see [`parse_entities_many`]).
 ///

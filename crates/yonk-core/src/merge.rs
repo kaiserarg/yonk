@@ -6768,6 +6768,10 @@ fn doubled_entry(lang: Language, texts: [&str; 3], merged: &str) -> bool {
 
 /// [`doubled_entry`] without the items of lists.
 fn repeated_entry(lang: Language, texts: [&str; 3], merged: &str) -> bool {
+    if lang.name() == "csharp" {
+        return doubled_csharp::doubled(lang, &doubled_csharp::ALL, texts, merged)
+            || git_text::imports_clash(lang, texts, merged);
+    }
     local_literal::doubled(lang, texts, merged)
         || local_cases::doubled(lang, texts, merged)
         || go_interface_methods::doubled(lang, texts, merged)
@@ -6781,11 +6785,14 @@ fn repeated_entry(lang: Language, texts: [&str; 3], merged: &str) -> bool {
 /// asked of a whole file in which no unit changed on both sides: a type's
 /// first and last members can belong to different units.
 fn doubled_name(lang: Language, texts: [&str; 3], merged: &str) -> bool {
+    if lang.name() == "csharp" {
+        return doubled_csharp::doubled(lang, &doubled_csharp::NAMES, texts, merged)
+            || git_text::imports_clash(lang, texts, merged);
+    }
     doubled_members_rust::doubled(lang, texts, merged)
         || doubled_members_ecma::doubled(lang, texts, merged)
         || doubled_bindings_ecma::doubled(lang, texts, merged)
         || doubled_members_java::doubled(lang, texts, merged)
-        || doubled_members_csharp::doubled(lang, texts, merged)
         || doubled_methods::doubled(lang, texts, merged)
         || doubled_members_python::doubled(lang, texts, merged)
         || doubled_decls_go::doubled(lang, texts, merged)
@@ -7798,6 +7805,7 @@ mod deleted_parent; // bead yonk-89pk
 mod deleted_statement;
 mod detached_comments;
 mod doubled_bindings_ecma; // bead yonk-t1d6n
+mod doubled_csharp;
 mod doubled_decls_go; // bead yonk-t1d6n
 mod doubled_definitions; // bead yonk-cw5k9
 pub(crate) mod doubled_members_csharp;

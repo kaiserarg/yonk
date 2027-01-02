@@ -25,7 +25,8 @@
 //! the `?` of a `string`. Two spellings of one type that take an import to see
 //! through (`Entry` and `Map.Entry`, `string` and `String`) still pass for two.
 
-use super::doubled_members_csharp::{self as csharp, in_any_branch, plain, together, Tokens};
+use super::doubled_csharp::{self, Rule};
+use super::doubled_members_csharp::{self as csharp, plain, together, Tokens};
 use super::{doubled_members_java as java, local_cases_java};
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
@@ -44,12 +45,7 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
     }
     match lang.name() {
         "java" => may_repeat(true, merged) && unexplained(lang, texts, merged),
-        "csharp" => {
-            may_repeat(false, merged)
-                && in_any_branch(texts, merged, |texts, merged| {
-                    unexplained(lang, texts, merged)
-                })
-        }
+        "csharp" => doubled_csharp::doubled(lang, &[Rule::Method], texts, merged),
         _ => false,
     }
 }
@@ -71,44 +67,52 @@ fn unexplained(lang: Language, texts: [&str; 3], merged: &str) -> bool {
 /// For each signature that a type of `text` repeats, how many types do. `None`
 /// if `text` parses in none of the wraps.
 fn repeats(lang: Language, text: &str) -> Option<Repeats> {
-    let is_java = lang.name() == "java";
-    let wraps = if is_java {
-        local_cases_java::RULES.wraps
-    } else {
-        csharp::WRAPS
-    };
     // A unit can start with the end of the block above it.
     let text = text.trim_start_matches(|c: char| c.is_whitespace() || "})];,".contains(c));
-    wraps.iter().find_map(|(before, after)| {
-        let wrapped = [before, text, after].concat();
-        let parsed = parse_with_tree(lang, &wrapped).ok()?;
-        let mut out = Repeats::new();
-        let mut work = vec![parsed.tree.root_node()];
-        while let Some(node) = work.pop() {
-            let children = named_children(node);
-            let signatures = match node.kind() {
-                "class_body" | "interface_body" | "enum_body_declarations" if is_java => children
-                    .iter()
-                    .filter_map(|&item| Some((java_signature(item, &wrapped)?, item.start_byte())))
-                    .collect(),
-                "declaration_list" if !is_java => children
-                    .iter()
-                    .filter_map(|&item| {
-                        Some((csharp_signature(item, &wrapped)?, item.start_byte()))
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            };
-            let mut seen = HashSet::new();
-            for key in together(node, &wrapped, signatures) {
-                if !seen.insert(key.clone()) {
+    local_cases_java::RULES
+        .wraps
+        .iter()
+        .find_map(|(before, after)| {
+            let wrapped = [before, text, after].concat();
+            let parsed = parse_with_tree(lang, &wrapped).ok()?;
+            let mut out = Repeats::new();
+            let mut work = vec![parsed.tree.root_node()];
+            while let Some(node) = work.pop() {
+                let children = named_children(node);
+                let signatures = match node.kind() {
+                    "class_body" | "interface_body" | "enum_body_declarations" => children
+                        .iter()
+                        .filter_map(|&item| {
+                            Some((java_signature(item, &wrapped)?, item.start_byte()))
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for key in csharp::twice(together(node, &wrapped, signatures)) {
                     *out.entry(key).or_insert(0) += 1;
                 }
+                work.extend(children);
             }
-            work.extend(children);
-        }
-        Some(out)
-    })
+            Some(out)
+        })
+}
+
+/// Whether a type of the C# code `text` may have two methods of one name.
+pub(super) fn csharp_may_repeat(text: &str) -> bool {
+    may_repeat(false, text)
+}
+
+/// The signatures that `node` has more than once, if it is the body of a type of
+/// `src`, which is C#.
+pub(super) fn csharp_repeated(node: Node, src: &str) -> Vec<(&'static str, String)> {
+    if node.kind() != "declaration_list" {
+        return Vec::new();
+    }
+    let items = named_children(node).into_iter();
+    let signatures =
+        items.filter_map(|item| Some((csharp_signature(item, src)?, item.start_byte())));
+    let twice = csharp::twice(together(node, src, signatures.collect()));
+    twice.into_iter().map(|key| ("method", key)).collect()
 }
 
 /// The type parameters that `item` declares: their names, and in Java the
@@ -564,10 +568,12 @@ mod tests {
     /// Whether two members of one type are the same method.
     fn same(lang: &str, first: &str, last: &str) -> bool {
         let text = format!("class S {{\n{first}\nint z;\n{last}\n}}\n");
-        assert!(repeats(language(lang), &text).is_some(), "{text}");
+        let found = match lang {
+            "java" => repeats(language(lang), &text).map(|f| !f.is_empty()),
+            _ => doubled_csharp::finds(language(lang), Rule::Method, &text),
+        };
         let got = doubled(language(lang), [""; 3], &text);
-        let found = repeats(language(lang), &text).unwrap();
-        assert_eq!(got, !found.is_empty(), "missed by its tokens: {text}");
+        assert_eq!(Some(got), found, "missed by its tokens: {text}");
         got
     }
 

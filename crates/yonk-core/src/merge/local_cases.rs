@@ -26,8 +26,8 @@
 //! A language needs [`Rules`]: a module like [`ecma`] and an arm in [`rules`].
 
 use super::{
-    doubled_members_csharp, local_cases_csharp, local_cases_go, local_cases_java,
-    local_cases_python, local_cases_rust,
+    doubled_csharp::{self, Rule},
+    local_cases_csharp, local_cases_go, local_cases_java, local_cases_python, local_cases_rust,
 };
 use crate::parse::{named_children, parse_with_tree};
 use crate::Language;
@@ -74,11 +74,22 @@ pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
         return false;
     }
     if lang.name() == "csharp" {
-        return doubled_members_csharp::in_any_branch(texts, merged, |texts, merged| {
-            unexplained(rules, lang, texts, merged)
-        });
+        return doubled_csharp::doubled(lang, &[Rule::Case], texts, merged);
     }
     unexplained(rules, lang, texts, merged)
+}
+
+/// Whether the C# code `text` may hold a switch.
+pub(super) fn csharp_may_repeat(text: &str) -> bool {
+    text.contains(local_cases_csharp::RULES.keyword)
+}
+
+/// The cases that `node` has more than once, if it is a switch of `src`, which
+/// is C#.
+pub(super) fn csharp_repeated(node: Node, src: &str) -> Vec<(&'static str, String)> {
+    let cases = (local_cases_csharp::RULES.cases)(node, src);
+    let cases = cases.map_or_else(HashSet::new, repeated);
+    cases.into_iter().map(|case| ("case", case)).collect()
 }
 
 /// [`doubled`] for a text that may hold a switch.

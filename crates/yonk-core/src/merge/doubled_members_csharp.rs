@@ -13,8 +13,8 @@
 //! of a type once the merge falls back to lines (a side renamed the type). C#
 //! compiles none of the results.
 //!
-//! Like `doubled_members_java`, [`doubled`] matches no lists between versions:
-//! it asks whether more lists of a clean result repeat a name than the inputs
+//! Like `doubled_members_java`, this matches no lists between versions:
+//! [`doubled_csharp`](super::doubled_csharp) asks whether more lists of a clean result repeat a name than the inputs
 //! explain. It can only refuse a clean result, never make one, and text that
 //! doesn't parse is not judged.
 //!
@@ -30,16 +30,10 @@
 //! ([`together`]). The grammar reads the first branch of an `#if` and keeps the
 //! others as text, so [`in_any_branch`] asks about each branch in turn.
 
-use crate::parse::{named_children, parse_with_tree};
-use crate::Language;
+use super::doubled_csharp::Key;
+use crate::parse::named_children;
 use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
-
-/// What a name is in its list (names of two sorts never clash), and the name.
-type Key = (&'static str, String);
-
-/// How many lists hold each name more than once.
-type Repeats = HashMap<Key, usize>;
 
 /// Code to put before and after a unit so that it parses, tried in order.
 pub(super) const WRAPS: &[(&str, &str)] = &[
@@ -55,55 +49,19 @@ pub(super) const WRAPS: &[(&str, &str)] = &[
     ("class Y {\n", ""),
 ];
 
-/// Whether the clean merge `merged` of `texts` (`[base, ours, theirs]`: one
-/// unit or whole files) has a name twice in a list where no input does.
-pub(super) fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
-    #[cfg(test)]
-    if super::stand_in("doubled_members_csharp", merged) {
-        return true;
+/// The names that `node` repeats, if it is a list whose names must differ.
+pub(super) fn repeated(node: Node, src: &str) -> Vec<Key> {
+    twice(together(node, src, names(node, src)))
+}
+
+/// What `names` has more than once, each of it once.
+pub(super) fn twice<K: Eq + std::hash::Hash>(names: Vec<K>) -> Vec<K> {
+    let mut count: HashMap<K, usize> = HashMap::new();
+    for name in names {
+        *count.entry(name).or_insert(0) += 1;
     }
-    lang.name() == "csharp"
-        && may_repeat(merged)
-        && in_any_branch(texts, merged, |texts, merged| {
-            unexplained(lang, texts, merged)
-        })
-}
-
-fn unexplained(lang: Language, texts: [&str; 3], merged: &str) -> bool {
-    // The inputs are parsed only when there is a repeat to explain.
-    let Some(found) = repeats(lang, merged).filter(|f| !f.is_empty()) else {
-        return false;
-    };
-    let [Some(base), Some(ours), Some(theirs)] = texts.map(|t| repeats(lang, t)) else {
-        return false;
-    };
-    found.iter().any(|(key, &n)| {
-        let count = |m: &Repeats| m.get(key).copied().unwrap_or(0);
-        n > (count(&ours) + count(&theirs)).saturating_sub(count(&base))
-    })
-}
-
-/// For each name that a list of `text` repeats, how many lists do. `None` if
-/// `text` parses in none of the wraps.
-fn repeats(lang: Language, text: &str) -> Option<Repeats> {
-    // A unit can start with the end of the block above it.
-    let text = text.trim_start_matches(|c: char| c.is_whitespace() || "})];,".contains(c));
-    WRAPS.iter().find_map(|(before, after)| {
-        let wrapped = [before, text, after].concat();
-        let parsed = parse_with_tree(lang, &wrapped).ok()?;
-        let mut out = Repeats::new();
-        let mut work = vec![parsed.tree.root_node()];
-        while let Some(node) = work.pop() {
-            let mut seen = HashSet::new();
-            for key in together(node, &wrapped, names(node, &wrapped)) {
-                if !seen.insert(key.clone()) {
-                    *out.entry(key).or_insert(0) += 1;
-                }
-            }
-            work.extend(named_children(node));
-        }
-        Some(out)
-    })
+    count.retain(|_, n| *n > 1);
+    count.into_keys().collect()
 }
 
 /// The names that `node` declares, if it is a list whose names must differ,
@@ -323,7 +281,7 @@ pub(super) fn in_any_branch(
 
 /// `text` with only branch `n` of each `#if`, counted from 0. `None` if no
 /// `#if` has that many.
-fn branch(text: &str, n: usize) -> Option<String> {
+pub(super) fn branch(text: &str, n: usize) -> Option<String> {
     let (out, most) = keep_branch(text, n);
     (n <= most).then_some(out)
 }
@@ -391,7 +349,7 @@ struct Open<'a> {
 /// Whether one bracket of `text` declares a name twice, as far as its tokens
 /// tell: if not, `text` is not parsed. A name too many costs a parse, one too
 /// few a wrong clean merge.
-fn may_repeat(text: &str) -> bool {
+pub(super) fn may_repeat(text: &str) -> bool {
     // A unit can close brackets it didn't open, so the first is never popped.
     let mut outer: Vec<Open> = Vec::new();
     let mut open = Open::default();
@@ -570,7 +528,13 @@ pub(super) fn is_name(token: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::assert_asked;
+    use super::super::doubled_csharp::{self, Rule};
     use super::*;
+    use crate::Language;
+
+    fn doubled(lang: Language, texts: [&str; 3], merged: &str) -> bool {
+        doubled_csharp::doubled(lang, &[Rule::Member], texts, merged)
+    }
 
     fn csharp() -> Language {
         Language::from_name("csharp").unwrap()

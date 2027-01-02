@@ -70,6 +70,11 @@ pub fn trees_reused() -> usize {
 }
 
 impl Kept {
+    /// Whether trees are kept: inside [`reuse_trees`].
+    pub(super) fn is_on(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Those of this thread, for a helper thread it starts.
     pub(crate) fn here() -> Self {
         KEPT.try_with(|k| k.borrow().clone()).unwrap_or_default()
@@ -196,6 +201,27 @@ mod tests {
             };
             assert_eq!(parses(again), 0);
         });
+    }
+
+    #[test]
+    fn trees_parsed_ahead_are_there_when_asked_for() {
+        let srcs = ["a = 1\n", "b = 1\n"];
+        let ahead = || {
+            with_parse_threads(ParseThreads::Always, || {
+                super::super::parse_ahead(Language::Python, srcs)
+            })
+        };
+        let ask = || {
+            for src in srcs {
+                assert!(parse_entities(Language::Python, src).is_ok());
+            }
+        };
+        reuse_trees(|| {
+            // This thread parses the first one itself.
+            assert_eq!(parses(ahead), 1);
+            assert_eq!(parses(ask), 0);
+        });
+        assert_eq!(parses(ahead), 0, "nothing would be kept");
     }
 
     #[test]
