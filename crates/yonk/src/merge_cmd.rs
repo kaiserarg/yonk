@@ -55,7 +55,8 @@
 //! that packet (loose lines keep git's plain markers):
 //! `<<<<<<< ours (yonk: total, .git/yonk/conflicts/src/app.py.json)`. The
 //! annotation depends only on the merge's inputs, never on whether the
-//! packet could be written, and only marker lines change.
+//! packet could be written, and only marker lines change. A merge git keeps
+//! in memory (`git merge-tree`) gets neither ([`in_memory`]).
 //!
 //! A conflict in a generated file (a header on both sides, or
 //! `linguist-generated`, see [`generated`]) also says on stderr to regenerate the
@@ -87,6 +88,7 @@ use crate::{conflicts_cmd, explain, json_out, stats_cmd};
 
 #[path = "generated.rs"]
 pub(crate) mod generated;
+pub(crate) mod in_memory;
 mod other_files;
 
 use other_files::OtherFiles;
@@ -255,8 +257,10 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
     }
     // A git merge that conflicts: name each conflict's entity and its
     // packet in the opening markers (bead yonk-dff.25).
+    // Not for a merge git keeps in memory, which leaves no file to resolve.
+    let in_memory = in_memory::is_in_memory(&args.ours);
     let (text, core_packet): (Cow<'_, str>, _) = match (&args.path, &args.output) {
-        (Some(path), None) if report.outcome.conflicts() > 0 => {
+        (Some(path), None) if report.outcome.conflicts() > 0 && !in_memory => {
             annotate(path, [&b, &o, &t, text], marker_size)
         }
         // The packet names the conflicts for the record below; the markers
@@ -289,7 +293,7 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
     // Conflict packets (`yonk conflicts`): only for a git merge (the repo
     // path given, OURS overwritten). Runs after the result is written and
     // can neither fail the merge nor change its text or exit code.
-    if let (Some(path), None) = (&args.path, &args.output) {
+    if let (Some(path), None, false) = (&args.path, &args.output, in_memory) {
         let conflicted = report.outcome.conflicts() > 0;
         let result = conflicts_cmd::MergeResult {
             base: &b,
@@ -680,12 +684,7 @@ fn git_process_id() -> Option<u32> {
 /// [`git_process_id`] finds none. `$GIT_INDEX_FILE` names the index when
 /// set; `None` without a lock or a modification time.
 fn index_lock_stamp(git_dir: &Path) -> Option<u128> {
-    let index = std::env::var_os("GIT_INDEX_FILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| git_dir.join("index"));
-    let mut lock = index.into_os_string();
-    lock.push(".lock");
-    file_stamp(Path::new(&lock))
+    file_stamp(&in_memory::lock_of(&in_memory::index_file(git_dir)))
 }
 
 /// `file`'s modification time in nanoseconds since the epoch, if it has one.

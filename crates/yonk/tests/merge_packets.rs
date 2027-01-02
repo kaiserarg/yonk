@@ -283,6 +283,99 @@ fn jj_output_and_bare_merges_keep_plain_markers() {
     assert!(r.packet().is_none());
 }
 
+/// `git <args>` must conflict or not as `clean` says, and prints this.
+fn git_text(r: &Repo, args: &[&str], clean: bool) -> String {
+    let out = r.git_out(args);
+    let code = if clean { 0 } else { 1 };
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(code), "git {args:?}: {stderr}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// `git merge-tree` keeps its result in memory: no file of the work tree
+/// conflicts, so no packet may say so, and no marker may name one.
+#[test]
+fn a_merge_tree_leaves_no_packet() {
+    let r = Repo::new();
+    let (ours, theirs) = conflicting();
+    assert!(!r.merge(&ours, &theirs));
+    r.git(&["merge", "--abort"]);
+    r.yonk(&["conflicts"]);
+    assert!(r.packet().is_none());
+
+    let out = git_text(&r, &["merge-tree", "--write-tree", "main", "other"], false);
+    assert!(r.packet().is_none(), "merge-tree left a packet");
+    let blob = format!("{}:src/app.py", out.lines().next().unwrap());
+    let merged = git_text(&r, &["show", &blob], true);
+    assert_eq!(opening_markers(&merged), ["<<<<<<< ours"], "{merged}");
+
+    // Nor does showing a merge commit as a diff against its merge.
+    r.git_out(&["merge", "-q", "other"]);
+    r.write("src/app.py", &PY.replace("sum(xs)", "sum(xs) + 3"));
+    r.commit("merged");
+    r.yonk(&["conflicts"]);
+    assert!(r.packet().is_none());
+    let diff = git_text(&r, &["show", "--remerge-diff", "HEAD"], true);
+    assert!(diff.contains("-<<<<<<<"), "{diff}");
+    assert!(!diff.contains("yonk:"), "{diff}");
+    assert!(r.packet().is_none());
+}
+
+/// The packet of a merge in progress survives a `git merge-tree` that merges
+/// the same file, whether that one conflicts or not.
+#[test]
+fn a_merge_tree_keeps_the_packet_of_the_merge_in_progress() {
+    let r = Repo::new();
+    let (ours, theirs) = conflicting();
+    r.git(&["checkout", "-q", "-b", "clean"]);
+    r.write("src/app.py", &PY.replace("'hi '", "'hey '"));
+    r.commit("another function");
+    r.git(&["checkout", "-q", "-b", "clash", "main"]);
+    r.write("src/app.py", &PY.replace("'hi '", "'yo '"));
+    r.commit("the same function");
+    r.git(&["checkout", "-q", "main"]);
+    assert!(!r.merge(&ours, &theirs));
+    let before = r.packet().expect("a packet");
+
+    git_text(&r, &["merge-tree", "--write-tree", "main", "clean"], true);
+    assert_eq!(r.packet().as_ref(), Some(&before), "after a clean one");
+    git_text(&r, &["merge-tree", "--write-tree", "clean", "clash"], false);
+    assert_eq!(r.packet().as_ref(), Some(&before), "after a conflict");
+}
+
+/// The other git commands that merge into the work tree set no `GITHEAD_*`
+/// for the driver, like `merge-tree`, and still write the packet.
+#[test]
+fn every_merge_into_the_work_tree_writes_the_packet() {
+    let (ours, theirs) = conflicting();
+    for args in [
+        &["cherry-pick", "other"][..],
+        &["rebase", "other"],
+        &["rebase", "--apply", "other"],
+        &["stash", "apply"],
+        &["checkout", "-q", "-m", "other"],
+        &["checkout", "-q", "-m", "src/app.py"],
+    ] {
+        let r = Repo::new();
+        assert!(!r.merge(&ours, &theirs));
+        if args.last() != Some(&"src/app.py") {
+            r.git(&["merge", "--abort"]);
+        }
+        if args[0] == "stash" {
+            r.write("src/app.py", &PY.replace("sum(xs)", "sum(xs) + 4"));
+            r.git(&["stash", "-q"]);
+            r.git(&["checkout", "-q", "other"]);
+        } else if args.contains(&"other") && args[0] == "checkout" {
+            r.write("src/app.py", &PY.replace("sum(xs)", "sum(xs) + 5"));
+        }
+        let _ = std::fs::remove_file(r.path().join(PACKET));
+        r.git_out(args);
+        assert!(r.packet().is_some(), "git {args:?}");
+        let file = r.read("src/app.py");
+        assert!(file.contains(&format!("(yonk: total, {PACKET})")), "{file}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // bead yonk-vqca: packets are built from yonk-core (callers, findings,
 // `--max-bytes`), as packet version 2.

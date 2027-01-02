@@ -38,6 +38,8 @@ use anyhow::Result;
 use clap::Args;
 use serde_json::{json, Value};
 
+use crate::merge_cmd::in_memory::KEEP_PACKETS_ENV;
+
 /// Attribute lines that route the MVP languages to the driver, given to git
 /// with the lowest priority (the repo's `.gitattributes` still wins). Same
 /// list as `yonk setup` writes.
@@ -578,13 +580,16 @@ pub(crate) fn merge_over(
         ours,
         theirs,
     ]);
-    let out = Command::new("git")
-        .current_dir(dir)
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
         .args(&args)
         .stdin(Stdio::null())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .map_err(|e| format!("running git: {e}"))?;
+        .env("GIT_TERMINAL_PROMPT", "0");
+    if !config.is_empty() {
+        // sync-pr checks a conflicted tree out and reports its packets.
+        cmd.env(KEEP_PACKETS_ENV, "1");
+    }
+    let out = cmd.output().map_err(|e| format!("running git: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     parse_merge_tree(out.status.code(), &stdout).ok_or_else(|| {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
