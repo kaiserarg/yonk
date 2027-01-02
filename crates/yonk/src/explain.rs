@@ -78,9 +78,10 @@ pub fn run(args: ExplainArgs) -> Result<ExitCode> {
 
 /// Driver side: append this file's provenance to the pending file. Best
 /// effort: every failure is ignored, so provenance never changes or fails a
-/// merge, and nothing is written unless the repo opted in. Not for a merge
-/// that git keeps in memory: no commit concludes it. `kept_ours` says whether
-/// the merge came to ours' version of the file.
+/// merge, and nothing is written unless the repo opted in. Writes nothing
+/// either when [`merged_commits`] is empty: no merge commit concludes the run.
+/// The caller leaves out the merges that git keeps in memory. `kept_ours` says
+/// whether the merge came to ours' version of the file.
 pub fn record_merge(
     logical: &Path,
     report: &MergeReport,
@@ -107,6 +108,10 @@ pub fn record_merge(
         return;
     }
     let git_dir = provenance::find_git_dir(&cwd, git_dir_env.as_deref());
+    let theirs = merged_commits(git_dir.as_deref());
+    if theirs.is_empty() {
+        return;
+    }
     let head_log = git_dir
         .as_deref()
         .and_then(|gd| std::fs::metadata(provenance::head_log_path(gd)).ok())
@@ -115,9 +120,30 @@ pub fn record_merge(
     let path = logical.to_string_lossy().replace('\\', "/");
     let mut rec = provenance::file_provenance(&path, report, trace, ours_unchanged);
     rec.head = head;
+    rec.theirs = theirs;
     rec.kept_ours = kept_ours;
     rec.head_log = head_log;
     let _ = provenance::append_pending(&provenance::pending_path(&common), &rec);
+}
+
+/// The commits that the merge commit in the making merges: those `git merge`
+/// names, or the one in `MERGE_HEAD` when `git rebase --rebase-merges` redoes
+/// a merge (it writes the file first and names nothing). Empty for a stash
+/// applied or a pick, which no merge commit concludes. A `MERGE_HEAD` outside
+/// a rebase says nothing: a stash can be applied while a merge waits for its
+/// commit. While a rebase is stopped at a merge, the answer is that merge for
+/// every run: `keeps_result_in_memory` in `merge_cmd.rs` tells a `git
+/// merge-tree` apart, but a stash popped then is counted to the merge.
+fn merged_commits(git_dir: Option<&Path>) -> Vec<String> {
+    let named: Vec<String> = crate::merge_cmd::git_heads().collect();
+    if !named.is_empty() {
+        return named;
+    }
+    git_dir
+        .filter(|d| d.join("rebase-merge").is_dir())
+        .and_then(|d| std::fs::read_to_string(d.join("MERGE_HEAD")).ok())
+        .map(|heads| heads.lines().map(|l| l.trim().to_owned()).collect())
+        .unwrap_or_default()
 }
 
 /// Hook side: write the pending records as a note on HEAD when HEAD is a
@@ -145,9 +171,9 @@ fn record() -> Result<ExitCode> {
     if let [head, first_parent, _, ..] = ids.as_slice() {
         let git_dir = git(&["rev-parse", "--absolute-git-dir"])?;
         let log = provenance::head_log_path(Path::new(git_dir.trim()));
-        // Without a reflog, every record of a merge into the parent counts.
+        // Without a reflog, every record of a merge of these parents counts.
         let log = std::fs::read(log).unwrap_or_default();
-        let note = Note::from_pending(&text, first_parent, &log)
+        let note = Note::from_pending(&text, first_parent, &ids[2..], &log)
             .filter(|_| !provenance::kept_ours_whole(&log, head))
             .and_then(|note| leave_out_undone(note, first_parent, head));
         if let Some(note) = note {

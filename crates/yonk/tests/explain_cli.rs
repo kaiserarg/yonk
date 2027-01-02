@@ -233,6 +233,79 @@ fn other_branch(d: &Path) {
     ok(d, &["checkout", "-q", "main"]);
 }
 
+/// A driver run that belongs to no commit (a merge aborted or undone, a
+/// stash applied) leaves nothing in the note of the next merge commit.
+#[test]
+fn a_merge_commit_lists_only_the_files_it_merged() {
+    type Steps = &'static [&'static [&'static str]];
+    let cases: [(&str, Steps); 5] = [
+        // Git logs nothing for an undo on no branch, or by `checkout -f`, so
+        // HEAD's reflog can't tell these runs.
+        (
+            "abort-detached",
+            &[
+                &["checkout", "-q", "--detach"],
+                &["merge", "--no-commit", "feature"],
+                &["merge", "--abort"],
+                &["merge", "--no-edit", "other"],
+            ],
+        ),
+        (
+            "checkout",
+            &[
+                &["merge", "--no-commit", "feature"],
+                &["checkout", "-q", "-f"],
+                &["merge", "--no-edit", "other"],
+            ],
+        ),
+        (
+            "stash",
+            &[
+                &["stash", "pop", "-q"],
+                &["checkout", "-q", "-f"],
+                &["merge", "--no-edit", "other"],
+            ],
+        ),
+        (
+            "stash-in-merge",
+            &[
+                &["merge", "--no-commit", "other"],
+                &["stash", "pop", "-q"],
+                &["commit", "-q", "-m", "merge"],
+            ],
+        ),
+        (
+            "pick",
+            &[
+                &["cherry-pick", "--no-commit", "feature"],
+                &["checkout", "-q", "-f"],
+                &["merge", "--no-edit", "other"],
+            ],
+        ),
+    ];
+    for (name, steps) in cases {
+        let ours = format!("{}{OURS_ADD}", BASE.replace("return 1", "return 10"));
+        let dir = repo(name, true, &ours, &format!("{BASE}{THEIRS_ADD}"));
+        let d = dir.0.as_path();
+        other_branch(d);
+        if name.starts_with("stash") {
+            // A change to the base's m.py, popped onto main's.
+            ok(d, &["checkout", "-q", "main~1"]);
+            std::fs::write(d.join("m.py"), format!("{BASE}{THEIRS_ADD}")).unwrap();
+            ok(d, &["stash", "-q"]);
+            ok(d, &["checkout", "-q", "main"]);
+        }
+        for step in steps {
+            ok(d, step);
+        }
+        let parents = ok(d, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+        assert_eq!(parents.split_whitespace().count(), 3, "{name}: no merge");
+        let out = yonk(d, &["explain", "HEAD"]);
+        assert!(!text(&out).contains("m.py"), "{name}:\n{}", text(&out));
+        assert_eq!(out.status.code(), Some(1), "{name}:\n{}", text(&out));
+    }
+}
+
 /// `git merge -s ours` merges no file. A run of the same merge that was undone
 /// before has the same two parents, and is not in the note either.
 #[test]
@@ -340,6 +413,52 @@ fn a_merge_in_memory_is_not_in_the_next_merge_commits_note() {
         assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
         assert!(text(&out).contains("no yonk provenance"), "{}", text(&out));
     }
+}
+
+/// While a rebase is stopped at a merge, `MERGE_HEAD` names that merge for
+/// every driver run, also for one in memory.
+#[test]
+fn a_merge_in_memory_is_not_in_the_note_of_a_stopped_rebase() {
+    let ours = BASE.replace("return 1", "return 10");
+    let theirs = BASE.replace("return 1", "return 11");
+    let dir = repo("memory-rebase", true, &ours, &theirs);
+    let d = dir.0.as_path();
+    // `left` and `right` both change h.py, which the rebased merge lacks.
+    ok(d, &["checkout", "-q", "-b", "left", "main~1"]);
+    std::fs::write(d.join("h.py"), BASE).unwrap();
+    ok(d, &["add", "h.py"]);
+    ok(d, &["commit", "-q", "-m", "h"]);
+    ok(d, &["checkout", "-q", "-b", "right"]);
+    std::fs::write(d.join("h.py"), &theirs).unwrap();
+    ok(d, &["commit", "-q", "-am", "right"]);
+    ok(d, &["checkout", "-q", "left"]);
+    std::fs::write(d.join("h.py"), format!("{BASE}{OURS_ADD}")).unwrap();
+    ok(d, &["commit", "-q", "-am", "left"]);
+    other_branch(d);
+
+    let resolve = || {
+        std::fs::write(d.join("m.py"), BASE.replace("return 1", "return 12")).unwrap();
+        ok(d, &["add", "m.py"]);
+    };
+    assert!(!git(d, &["merge", "feature"]).status.success());
+    resolve();
+    ok(d, &["commit", "-q", "-m", "merge"]);
+    let out = git(d, &["rebase", "-q", "--rebase-merges", "other"]);
+    assert!(!out.status.success(), "{}", text(&out));
+    ok(d, &["rev-parse", "--verify", "MERGE_HEAD"]);
+    let out = git(d, &["merge-tree", "--write-tree", "left", "right"]);
+    // 129: a git before 2.38, which has no `--write-tree`.
+    if out.status.code() == Some(129) {
+        return;
+    }
+    assert!(out.status.success(), "{}", text(&out));
+    resolve();
+    ok(d, &["-c", "core.editor=true", "rebase", "--continue"]);
+    ok(d, &["rev-parse", "--verify", "HEAD^2"]);
+    let out = yonk(d, &["explain"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("m.py"), "{}", text(&out));
+    assert!(!text(&out).contains("h.py"), "{}", text(&out));
 }
 
 /// A rebase makes its merge commits without `git merge`; they keep their

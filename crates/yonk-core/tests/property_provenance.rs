@@ -508,6 +508,7 @@ fn decision() -> impl Strategy<Value = Decision> {
 fn record(
     path: impl Strategy<Value = String>,
     head: impl Strategy<Value = Option<String>>,
+    theirs: impl Strategy<Value = Vec<String>>,
     head_log: impl Strategy<Value = Option<u64>>,
 ) -> impl Strategy<Value = FileProvenance> {
     let entity = (text(), text(), decision(), text(), text()).prop_map(
@@ -526,24 +527,30 @@ fn record(
         0usize..4,
         prop::collection::vec(entity, 0..4),
         head,
-        head_log,
+        (theirs, head_log),
     )
         .prop_map(
-            |(path, strategy, decision, conflicts, entities, head, head_log)| FileProvenance {
+            |(path, strategy, decision, conflicts, entities, head, (theirs, head_log))| {
+                FileProvenance {
                 path,
                 strategy,
                 decision,
                 conflicts,
                 entities,
                 head,
+                theirs,
                 kept_ours: false,
                 head_log,
-            },
+            }},
         )
 }
 
 const PARENT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const MERGED: [&str; 2] = [
+    "cccccccccccccccccccccccccccccccccccccccc",
+    "dddddddddddddddddddddddddddddddddddddddd",
+];
 /// `HEAD`'s reflog: a merge that ran after its first entry was undone by the
 /// second, and one that ran after that is concluded by the third.
 const LOG: &[u8] = b"old\nreset\ncommit\n";
@@ -565,6 +572,8 @@ fn pending() -> impl Strategy<Value = Vec<Line>> {
             prop::sample::select(vec!["a.py", "b \"q\".ts", "é\n.go"]).prop_map(str::to_owned),
             prop::sample::select(vec![Some(PARENT), Some(OTHER), None])
                 .prop_map(|h| h.map(str::to_owned)),
+            prop::sample::subsequence(vec![MERGED[0], MERGED[1], OTHER], 0..=3)
+                .prop_map(|t| t.into_iter().map(str::to_owned).collect()),
             prop::sample::select(vec![Some(UNDONE), Some(CONCLUDED), None]),
         )
     };
@@ -619,7 +628,12 @@ proptest! {
 
     #[test]
     fn notes_round_trip(files in prop::collection::vec(
-        record(text(), prop::option::of(text()), prop::option::of(any::<u64>())),
+        record(
+            text(),
+            prop::option::of(text()),
+            prop::collection::vec(text(), 0..3),
+            prop::option::of(any::<u64>()),
+        ),
         0..5,
     )) {
         round_trip(files)?;
@@ -633,8 +647,15 @@ proptest! {
             match line {
                 Line::Whole(r) => {
                     text += &serde_json::to_string(r).unwrap();
-                    if r.head.as_deref() != Some(OTHER) && r.head_log != Some(UNDONE) {
-                        let bare = FileProvenance { head: None, head_log: None, ..r.clone() };
+                    let aborted = r.theirs.iter().any(|t| t == OTHER);
+                    let undone = r.head_log == Some(UNDONE);
+                    if r.head.as_deref() != Some(OTHER) && !aborted && !undone {
+                        let bare = FileProvenance {
+                            head: None,
+                            theirs: vec![],
+                            head_log: None,
+                            ..r.clone()
+                        };
                         want.insert(r.path.clone(), bare);
                     }
                 }
@@ -654,7 +675,8 @@ proptest! {
             version: NOTE_VERSION,
             files: want.into_values().collect(),
         });
-        prop_assert_eq!(Note::from_pending(&text, PARENT, LOG), want, "{}", text);
+        let got = Note::from_pending(&text, PARENT, &MERGED, LOG);
+        prop_assert_eq!(got, want, "{}", text);
     }
 }
 

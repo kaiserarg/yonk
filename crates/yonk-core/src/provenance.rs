@@ -8,16 +8,18 @@
 //!    [`EntityProvenance`] per entity either side touched.
 //! 2. The driver turns it into a [`FileProvenance`] ([`file_provenance`]),
 //!    stamps it with the commit `HEAD` pointed at during the merge (read from
-//!    the git dir, no `git` spawned; see [`read_head`]) and appends it to
+//!    the git dir, no `git` spawned; see [`read_head`]) and the commit being
+//!    merged, and appends it to
 //!    `<git-common-dir>/yonk/provenance-pending.jsonl` ([`append_pending`]).
 //!    It does so only when the repo opted in ([`enabled_marker`] exists), so
 //!    repos without the hooks never grow a pending file.
 //! 3. The `post-merge` and `post-commit` hooks run `yonk explain --record`.
 //!    When `HEAD` is now a merge commit, the pending records stamped with its
-//!    first parent become a [`Note`] ([`Note::from_pending`]), written as a
+//!    parents become a [`Note`] ([`Note::from_pending`]), written as a
 //!    git note under [`NOTES_REF`]. The pending file is then cleared. `HEAD`'s
-//!    reflog tells the records of a run that was undone (`git merge --abort`);
-//!    where git logs no undo, the commit does ([`Note::without_undone`]).
+//!    reflog tells the records of a run that was undone (`git merge --abort`)
+//!    before a merge with the same parents; where git logs no undo, the commit
+//!    does ([`Note::without_undone`]).
 //! 4. `yonk explain <commit> [--json]` reads the note back ([`render`]).
 
 use std::collections::{BTreeMap, HashSet};
@@ -289,6 +291,10 @@ pub struct FileProvenance {
     /// The commit `HEAD` pointed at during the merge (pending records only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
+    /// The commits being merged into `head` (pending records only). Empty in
+    /// a record of a yonk that did not write them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub theirs: Vec<String>,
     /// The merge came to ours' version of the file (pending records only).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kept_ours: bool,
@@ -336,6 +342,7 @@ pub fn file_provenance(
         conflicts,
         entities,
         head: None,
+        theirs: Vec::new(),
         kept_ours: false,
         head_log: None,
     }
@@ -350,13 +357,19 @@ pub struct Note {
 }
 
 impl Note {
-    /// The note for a merge commit whose first parent is `first_parent`,
-    /// from the pending file's text. Keeps records stamped with that parent
-    /// (or unstamped ones), the last record for each path wins (a merge
-    /// redone after an abort), and malformed lines are skipped. `None` when
-    /// no record applies. `head_log` is `HEAD`'s reflog, empty if there is
-    /// none: it tells which records are of a run that was undone.
-    pub fn from_pending(text: &str, first_parent: &str, head_log: &[u8]) -> Option<Note> {
+    /// The note for a merge commit whose first parent is `first_parent` and
+    /// whose other parents are `merged`, from the pending file's text. Keeps
+    /// records stamped with those parents (or unstamped ones), the last record
+    /// for each path wins (a merge redone after an abort), and malformed lines
+    /// are skipped. `None` when no record applies. `head_log` is `HEAD`'s
+    /// reflog, empty if there is none: it tells which records are of a run
+    /// that was undone.
+    pub fn from_pending(
+        text: &str,
+        first_parent: &str,
+        merged: &[&str],
+        head_log: &[u8],
+    ) -> Option<Note> {
         let mut files: BTreeMap<String, FileProvenance> = BTreeMap::new();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let Ok(mut f) = serde_json::from_str::<FileProvenance>(line) else {
@@ -365,10 +378,17 @@ impl Note {
             if f.head.as_deref().is_some_and(|h| h != first_parent) {
                 continue;
             }
+            // An aborted merge of another commit into the same one, also where
+            // the reflog has no entry for the abort.
+            if f.theirs.iter().any(|t| !merged.contains(&t.as_str())) {
+                continue;
+            }
+            // An undone run, also one of the same commits.
             if f.head_log.is_some_and(|len| undone(head_log, len)) {
                 continue;
             }
             f.head = None;
+            f.theirs.clear();
             f.head_log = None;
             files.insert(f.path.clone(), f);
         }
@@ -842,7 +862,7 @@ mod tests {
 
     #[test]
     fn note_from_pending_filters_dedupes_and_skips_junk() {
-        let rec = |path: &str, head: Option<&str>, d: Decision| {
+        let rec = |path: &str, head: Option<&str>, theirs: &[&str], d: Decision| {
             let mut f = FileProvenance {
                 path: path.to_owned(),
                 strategy: "entity".to_owned(),
@@ -850,6 +870,7 @@ mod tests {
                 conflicts: 0,
                 entities: vec![],
                 head: head.map(str::to_owned),
+                theirs: theirs.iter().map(|&t| t.to_owned()).collect(),
                 kept_ours: false,
                 head_log: None,
             };
@@ -860,19 +881,27 @@ mod tests {
         };
         let p = "a".repeat(40);
         let other = "b".repeat(40);
+        let t = "d".repeat(40);
         let text = [
-            rec("z.py", Some(&p), Decision::Conflict),
-            rec("old.py", Some(&other), Decision::Ours),
+            rec("z.py", Some(&p), &[&t], Decision::Conflict),
+            rec("old.py", Some(&other), &[&t], Decision::Ours),
             "not json".to_owned(),
-            rec("a.go", None, Decision::Theirs),
-            rec("z.py", Some(&p), Decision::Combined),
+            rec("a.go", None, &[], Decision::Theirs),
+            rec("z.py", Some(&p), &[&t], Decision::Combined),
+            // Aborted merges of another commit into the same one.
+            rec("z.py", Some(&p), &[&other], Decision::Ours),
+            rec("aborted.py", Some(&p), &[&other], Decision::Ours),
+            rec("octopus.py", Some(&p), &[&t, &other], Decision::Ours),
         ]
         .join("\n");
-        let note = Note::from_pending(&text, &p, b"").expect("records apply");
+        let note = Note::from_pending(&text, &p, &[&t], b"").expect("records apply");
         let got: Vec<_> = note
             .files
             .iter()
-            .map(|f| (f.path.as_str(), f.decision, f.head.is_none()))
+            .map(|f| {
+                let bare = f.head.is_none() && f.theirs.is_empty();
+                (f.path.as_str(), f.decision, bare)
+            })
             .collect();
         assert_eq!(
             got,
@@ -882,8 +911,8 @@ mod tests {
             ]
         );
         assert_eq!(Note::parse(&note.to_json()).unwrap(), note);
-        assert!(Note::from_pending(&text, &"c".repeat(40), b"").is_some()); // a.go is unstamped
-        assert!(Note::from_pending("", &p, b"").is_none());
+        assert!(Note::from_pending(&text, &"c".repeat(40), &[&t], b"").is_some()); // a.go is unstamped
+        assert!(Note::from_pending("", &p, &[&t], b"").is_none());
     }
 
     #[test]
@@ -1022,6 +1051,7 @@ mod tests {
             conflicts: 0,
             entities: vec![],
             head: None,
+            theirs: Vec::new(),
             kept_ours: false,
             head_log: None,
         };

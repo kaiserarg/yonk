@@ -1687,7 +1687,7 @@ fn merge_context(label: Option<&str>) -> Option<MergeContext> {
 
 /// The commits `git merge` merges, from the `GITHEAD_<commit>` variables
 /// git sets for a driver: the key names each head's full commit id.
-fn git_heads() -> impl Iterator<Item = String> {
+pub(crate) fn git_heads() -> impl Iterator<Item = String> {
     std::env::vars_os().filter_map(|(k, _)| {
         let id = k.to_str()?.strip_prefix("GITHEAD_")?.to_owned();
         let hex = matches!(id.len(), 40 | 64) && id.bytes().all(|c| c.is_ascii_hexdigit());
@@ -1747,10 +1747,13 @@ fn apply_rebase_pick() -> Option<String> {
 }
 
 /// Whether git runs this driver for a merge it keeps in memory (`git
-/// merge-tree`, `git show --remerge-diff`), which no commit concludes, so that
-/// `yonk explain` must not count it to the next merge commit. Git doesn't
-/// tell a driver, but every command that merges into the work tree holds the
-/// index lock while its drivers run, and `git merge` also names its heads.
+/// merge-tree`, `git show --remerge-diff`), which no commit concludes. It
+/// matters while a rebase is stopped at a merge: `yonk explain` would count
+/// the run to that merge, whose `MERGE_HEAD` is there. At other times
+/// `explain::record_merge` skips such a run by itself, as git names no heads.
+/// Git doesn't tell a driver, but every command that merges into the work tree
+/// holds the index lock while its drivers run, and `git merge` also names its
+/// heads.
 /// A run by hand holds no lock either: only git names OURS `.merge_file_*`.
 fn keeps_result_in_memory(ours: &Path) -> bool {
     let gits_own = ours
