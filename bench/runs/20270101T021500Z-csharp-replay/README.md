@@ -4,6 +4,9 @@ The first replay ([20261231T030000Z](../20261231T030000Z-csharp-replay/README.md
 10 merges that Yonk made clean were read as wrong. This run repeats it on the same merges after the fixes.
 **C# still can't go on:** 2 clean merges are wrong, and git leaves a conflict in both.
 
+A [later run](../20270101T095000Z-csharp-replay/README.md), after both were fixed, found 3 more wrong merges
+among those read as right here.
+
 | | First run | This run |
 |---|--:|--:|
 | Merges | 772 | 772 |

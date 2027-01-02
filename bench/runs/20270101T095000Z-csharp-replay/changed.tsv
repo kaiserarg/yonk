@@ -1,0 +1,3 @@
+repo	merge	path	was	now	verdict	note
+dotnet/efcore	c9bfc1dc5983	test/EFCore.Specification.Tests/Query/Associations/OwnedNavigations/OwnedNavigationsProjectionTestBase.cs	removed	both	fixed	was wrong: the only conflict is the override that theirs adds under a name that ours renamed
+dotnet/efcore	c9bfc1dc5983	test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonBulkUpdateSqlServerTest.cs	removed	both	fixed	was wrong: the only conflict is the override that theirs adds under a name that ours renamed

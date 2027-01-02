@@ -1,0 +1,88 @@
+repo	merge	path	kind	verdict	as_committed	note
+dotnet/efcore	46a6dca7e82d	test/EFCore.Relational.Specification.Tests/Query/AdHocMiscellaneousQueryRelationalTestBase.cs	removed	right	1	
+dotnet/efcore	46a6dca7e82d	test/EFCore.Relational.Specification.Tests/Query/AdHocQuerySplittingQueryTestBase.cs	removed	right	1	
+dotnet/efcore	46a6dca7e82d	test/EFCore.Relational.Specification.Tests/Query/Associations/ComplexJson/ComplexJsonMiscellaneousRelationalTestBase.cs	removed	right	1	
+dotnet/efcore	46a6dca7e82d	test/EFCore.Relational.Tests/Query/Internal/QuerySqlGeneratorTest.cs	removed	right	0	
+dotnet/efcore	46a6dca7e82d	test/EFCore.SqlServer.FunctionalTests/Query/AdHocQuerySplittingQuerySqlServerTest.cs	clean-diff	right	1	git defines two methods twice
+dotnet/efcore	46a6dca7e82d	test/EFCore.SqlServer.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonMiscellaneousSqlServerTest.cs	removed	right	1	
+dotnet/efcore	46a6dca7e82d	test/EFCore.SqlServer.FunctionalTests/Update/ComplexCollectionJsonUpdateSqlServerTest.cs	removed	right	1	
+dotnet/efcore	46a6dca7e82d	test/EFCore.Sqlite.FunctionalTests/Query/AdHocMiscellaneousQuerySqliteTest.cs	clean-diff	right	1	git defines a method twice
+dotnet/efcore	46a6dca7e82d	test/EFCore.Sqlite.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonMiscellaneousSqliteTest.cs	removed	right	1	
+dotnet/efcore	46a6dca7e82d	test/EFCore.Sqlite.FunctionalTests/Update/ComplexCollectionJsonUpdateSqliteTest.cs	removed	right	1	
+dotnet/efcore	928c2945812b	test/EFCore.SqlServer.FunctionalTests/Query/AdHocQuerySplittingQuerySqlServerTest.cs	removed	right	0	doubtful: the project changed the expected SQL of the added tests a day later
+dotnet/efcore	4068e2451306	test/EFCore.Sqlite.FunctionalTests/Query/Associations/ComplexJson/ComplexJsonProjectionSqliteTest.cs	removed	right	1	
+dotnet/efcore	f1941f9cf733	src/EFCore.SqlServer/Query/Internal/SqlServerQuerySqlGenerator.cs	removed	right	1	
+dotnet/efcore	c28b5d45b32d	test/EFCore.Relational.Specification.Tests/Update/ComplexCollectionJsonUpdateTestBase.cs	removed	right	0	
+dotnet/efcore	655f102fc981	test/EFCore.Relational.Specification.Tests/Query/NorthwindGroupByQueryRelationalTestBase.cs	removed	right	0	
+dotnet/efcore	655f102fc981	test/EFCore.Sqlite.FunctionalTests/Query/NorthwindGroupByQuerySqliteTest.cs	removed	right	0	
+dotnet/efcore	61075e98d502	test/EFCore.Relational.Specification.Tests/Query/AdHocQueryFiltersQueryRelationalTestBase.cs	removed	right	0	
+dotnet/efcore	61075e98d502	test/EFCore.SqlServer.FunctionalTests/Query/AdHocQueryFiltersQuerySqlServerTest.cs	removed	right	0	
+dotnet/efcore	b6afc5172726	test/EFCore.SqlServer.FunctionalTests/Query/AdHocJsonQuerySqlServerTestBase.cs	removed	wrong	1	ours adds a test that uses TestEnvironment; theirs renamed that class. The project committed the same text and repaired it in b265ffc8a3
+dotnet/efcore	0895e669b137	src/EFCore/ChangeTracking/Internal/InternalEntryBase.InternalComplexCollectionEntry.cs	removed	right	0	
+dotnet/efcore	e5143c60a342	test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs	removed	right	1	
+dotnet/efcore	63f2f8ea4f1e	test/EFCore.Specification.Tests/ComplexTypesTrackingTestBase.cs	clean-diff	right	0	git defines a method twice
+dotnet/efcore	71468823ff53	src/EFCore/Query/Internal/StructuralTypeMaterializerSource.cs	removed	right	0	
+dotnet/efcore	71468823ff53	test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs	removed	right	1	
+dotnet/efcore	984471ecd575	test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs	removed	right	0	
+dotnet/efcore	80af57a84a53	test/EFCore.Relational.Tests/Metadata/RelationalModelTest.cs	removed	right	1	
+dotnet/efcore	dff237c82bec	src/EFCore.SqlServer/Query/Internal/SqlServerSqlNullabilityProcessor.cs	removed	right	0	
+dotnet/efcore	5c32bd5346ed	src/EFCore.Relational/Query/SqlNullabilityProcessor.cs	removed	right	0	
+dotnet/efcore	fea7d0a3ed45	test/EFCore.Cosmos.FunctionalTests/Query/PrimitiveCollectionsQueryCosmosTest.cs	removed	right	1	
+dotnet/efcore	fea7d0a3ed45	test/EFCore.Specification.Tests/Query/PrimitiveCollectionsQueryTestBase.cs	removed	right	1	
+dotnet/efcore	fea7d0a3ed45	test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQueryOldSqlServerTest.cs	removed	right	1	
+dotnet/efcore	fea7d0a3ed45	test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServer160Test.cs	removed	right	1	
+dotnet/efcore	fea7d0a3ed45	test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerJsonTypeTest.cs	removed	right	1	
+dotnet/efcore	fea7d0a3ed45	test/EFCore.SqlServer.FunctionalTests/Query/PrimitiveCollectionsQuerySqlServerTest.cs	removed	right	1	
+dotnet/efcore	fea7d0a3ed45	test/EFCore.Sqlite.FunctionalTests/Query/PrimitiveCollectionsQuerySqliteTest.cs	removed	right	1	
+dotnet/efcore	0c929dd2c412	test/EFCore.SqlServer.Tests/Migrations/SqlServerModelDifferTest.cs	removed	right	1	
+dotnet/efcore	55e609c1d583	src/EFCore.Relational/Query/QuerySqlGenerator.cs	clean-diff	right	0	git defines a field twice
+jellyfin/jellyfin	7ad5ff6aa780	src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs	removed	right	1	
+jellyfin/jellyfin	b2485af6e9b2	Jellyfin.Server.Implementations/Item/BaseItemRepository.cs	removed	right	1	
+jellyfin/jellyfin	27db9c886735	tests/Jellyfin.Model.Tests/Dlna/StreamBuilderTests.cs	removed	right	1	
+jellyfin/jellyfin	705368ee495c	src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs	removed	right	1	
+jellyfin/jellyfin	e816870f679f	src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs	removed	right	1	
+jellyfin/jellyfin	a479e145dc1b	Emby.Server.Implementations/Library/LibraryManager.cs	removed	right	0	
+jellyfin/jellyfin	a479e145dc1b	Jellyfin.Server.Implementations/Item/PeopleRepository.cs	removed	right	0	
+jellyfin/jellyfin	a479e145dc1b	MediaBrowser.Controller/Library/ILibraryManager.cs	removed	right	0	
+jellyfin/jellyfin	a479e145dc1b	MediaBrowser.Controller/Persistence/IPeopleRepository.cs	removed	right	0	
+AvaloniaUI/Avalonia	e360abdd5504	src/Avalonia.Native/AvaloniaNativePlatformExtensions.cs	removed	right	0	
+AvaloniaUI/Avalonia	3ec3c0efd623	tests/Avalonia.Controls.UnitTests/VirtualizingStackPanelTests.cs	removed	wrong	0	theirs adds a call to CreateUnrootedTarget without a type; ours made it generic. The project committed the same and repaired it in 8e68fe910
+AvaloniaUI/Avalonia	4782e1bc1179	src/Avalonia.Base/Platform/IDrawingContextImpl.cs	removed	right	0	
+AvaloniaUI/Avalonia	4782e1bc1179	src/Avalonia.Base/Rendering/Composition/Server/DrawingContextProxy.cs	removed	right	1	
+AvaloniaUI/Avalonia	da409f6857c4	src/Avalonia.Base/Platform/Storage/FileIO/BclStorageFolder.cs	removed	right	0	doubtful: both sides add the same methods, one with the suffix Async; all are kept
+AvaloniaUI/Avalonia	da409f6857c4	src/Avalonia.Base/Platform/Storage/IStorageFolder.cs	removed	right	0	doubtful: both sides add the same methods, one with the suffix Async; all are kept
+AvaloniaUI/Avalonia	93c02747306f	src/Avalonia.Controls/TopLevel.cs	removed	right	1	
+AvaloniaUI/Avalonia	e3719ed5fe61	src/Avalonia.Controls/ItemsControl.cs	removed	right	0	
+AvaloniaUI/Avalonia	e3719ed5fe61	tests/Avalonia.Controls.UnitTests/VirtualizingStackPanelTests.cs	removed	right	0	
+AvaloniaUI/Avalonia	f5e0869e481a	tests/Avalonia.Markup.Xaml.UnitTests/Xaml/StyleIncludeTests.cs	removed	right	0	
+ppy/osu	b15b4e70a59b	osu.Game/Localisation/NotificationsStrings.cs	removed	right	1	
+ppy/osu	40d8fb6316c4	osu.Game/Localisation/NotificationsStrings.cs	removed	right	1	
+ppy/osu	43ca046f9b9a	osu.Game/Screens/OnlinePlay/Matchmaking/Match/PlayerPanel.cs	removed	right	0	
+ppy/osu	e8db35a5c9fd	osu.Game/Online/Multiplayer/MultiplayerClient.cs	removed	right	1	
+ppy/osu	fadcb9882c8c	osu.Game/Screens/OnlinePlay/Matchmaking/Match/PlayerPanel.cs	removed	right	0	
+ppy/osu	763739e877b1	osu.Game/Screens/SelectV2/BeatmapCarousel.cs	removed	right	1	
+ppy/osu	d062c9966644	osu.Game/Screens/OnlinePlay/Matchmaking/Match/ScreenMatchmaking.cs	removed	right	1	
+ppy/osu	8a450563fd8f	osu.Game/Screens/SelectV2/BeatmapCarousel.cs	removed	right	1	
+ppy/osu	368850967bd6	osu.Game/Localisation/EditorStrings.cs	clean-diff	right	0	git defines two properties twice
+ppy/osu	bbeb1be29537	osu.Game.Tests/Visual/SongSelectV2/BeatmapCarouselTestScene.cs	removed	right	1	
+ppy/osu	0b527ce14ba2	osu.Game.Tests/Visual/SongSelectV2/BeatmapCarouselTestScene.cs	removed	right	1	
+ppy/osu	c631e7a1c5c0	osu.Game.Tests/Visual/Ranking/TestSceneOverallRanking.cs	removed	right	1	
+ppy/osu	4709ebd59303	osu.Game/Screens/OnlinePlay/Lounge/LoungeSubScreen.cs	removed	right	1	
+ppy/osu	cf3664349d1c	osu.Game.Tests/Visual/Multiplayer/TestSceneLoungeRoomsContainer.cs	removed	right	0	
+ppy/osu	74eae3cda352	osu.iOS/OsuGameIOS.cs	removed	right	1	
+ppy/osu	d8f3dbf9885a	osu.Game/Screens/SelectV2/BeatmapCarousel.cs	removed	right	0	doubtful: a test file that only ours changed still calls the old GroupDefinition(string)
+ppy/osu	42e5cb58b747	osu.Android/OsuGameActivity.cs	removed	right	1	
+ppy/osu	92cc45dc05cb	osu.Game/Graphics/UserInterface/OsuPasswordTextBox.cs	removed	right	1	
+ppy/osu	09d55ed3069f	osu.Game/Localisation/EditorStrings.cs	removed	right	0	
+ppy/osu	086a34f5c054	osu.Game.Rulesets.Osu.Tests/Editor/TestSceneOsuEditorGrids.cs	removed	right	1	
+dotnet/roslyn	d8a3c5e89f3e	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.FormattingShared.UnitTests/DocumentFormattingTest.cs	removed	right	1	
+dotnet/roslyn	cfa484cd82fa	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Razor.Workspaces/Formatting/RazorFormattingOptions.cs	removed	right	1	
+dotnet/roslyn	42c3a118da51	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/Formatting/FormattingLogTest.cs	removed	right	0	
+dotnet/roslyn	c702796f664d	src/Razor/src/Compiler/perf/Microsoft.AspNetCore.Razor.Microbenchmarks.Generator/RazorBenchmarks.cs	removed	wrong	0	ours adds a call with the path \\0.razor; theirs now compares whole file names and wrote 0.razor in the other calls. Repaired in 93ef4e4d0fb
+dotnet/roslyn	8f17639c870c	src/Razor/src/Razor/test/Microsoft.VisualStudio.LanguageServices.Razor.UnitTests/Cohost/Formatting/OnTypeFormattingTest.cs	removed	right	1	
+dotnet/roslyn	d97fe4ecaefa	src/Razor/src/Razor/test/Microsoft.CodeAnalysis.Razor.CohostingShared.UnitTests/Formatting/DocumentFormattingTest.cs	removed	right	1	
+dotnet/roslyn	1eed42fe9dda	src/Razor/src/Compiler/Microsoft.AspNetCore.Razor.Language/test/IntegrationTests/ComponentCodeGenerationTestBase.cs	removed	right	1	
+dotnet/roslyn	edc984993431	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/Diagnostics/RazorTranslateDiagnosticsService.cs	removed	right	0	
+dotnet/roslyn	16af15851f03	src/Razor/src/Razor/src/Microsoft.CodeAnalysis.Remote.Razor/ProjectSystem/RemoteProjectSnapshot.cs	removed	right	1	
+dotnet/roslyn	616a8f1a2c62	src/Compilers/CSharp/Portable/Errors/MessageID.cs	removed	right	1	
+dotnet/roslyn	e54a51f60922	src/Compilers/CSharp/Portable/Symbols/Source/SourceMemberContainerSymbol.cs	removed	right	0	

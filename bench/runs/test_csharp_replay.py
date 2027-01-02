@@ -11,6 +11,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN = os.path.join(HERE, "20261231T030000Z-csharp-replay")
 AGAIN = os.path.join(HERE, "20270101T021500Z-csharp-replay")
+THIRD = os.path.join(HERE, "20270101T095000Z-csharp-replay")
+FOURTH = os.path.join(HERE, "20270102T013500Z-csharp-replay")
 spec = importlib.util.spec_from_file_location("csharp_replay", os.path.join(RUN, "replay.py"))
 replay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(replay)
@@ -45,6 +47,7 @@ class Rules(unittest.TestCase):
 
 class Saved(unittest.TestCase):
     run_dir = RUN
+    verdicts = {"right", "wrong"}
 
     def setUp(self):
         with open(os.path.join(HERE, "..", "csharp.toml"), "rb") as f:
@@ -68,7 +71,7 @@ class Saved(unittest.TestCase):
         read = table("read.tsv", self.run_dir)
         self.assertEqual({key(r) for r in read}, want)
         self.assertEqual(len(read), len(want))
-        self.assertEqual({r["verdict"] for r in read}, {"right", "wrong"})
+        self.assertEqual({r["verdict"] for r in read}, self.verdicts)
         for r in read:
             if r["verdict"] == "wrong":
                 self.assertTrue(r["note"], r)
@@ -89,30 +92,44 @@ class Saved(unittest.TestCase):
 
 class SavedAgain(Saved):
     run_dir = AGAIN
+    before = RUN
+    row = r"(?m)^\| {} \| \d+ \| {} \|$"
 
     def test_the_readme_has_the_counts(self):
-        with open(os.path.join(AGAIN, "README.md"), encoding="utf-8") as f:
+        with open(os.path.join(self.run_dir, "README.md"), encoding="utf-8") as f:
             text = f.read()
         kinds = collections.Counter(f["kind"] for f in self.files)
-        verdicts = collections.Counter(r["verdict"] for r in table("read.tsv", AGAIN))
+        verdicts = collections.Counter(r["verdict"] for r in table("read.tsv", self.run_dir))
         for label, n in [("Merges", len(self.merges)), ("Files both sides changed", len(self.files)),
                          ("Conflicts with git", kinds["removed"] + kinds["both"]),
                          ("of which Yonk merges clean", kinds["removed"]),
                          ("Clean with both, other text", kinds["clean-diff"]),
                          ("Yonk conflicts, git doesn't", kinds["added"]),
                          ("Clean merges with a verdict", sum(verdicts.values())), ("of which wrong", verdicts["wrong"])]:
-            self.assertRegex(text, rf"(?m)^\| {label} \| \d+ \| {n} \|$")
+            self.assertRegex(text, self.row.format(label, n))
 
     def test_every_changed_result_was_read(self):
         key = lambda r: (r["repo"], r["merge"], r["path"])
         result = lambda r: (r["kind"], r["yonk"], r["yonk_as_committed"])
-        before = {key(r): r for r in table("files.tsv")}
+        before = {key(r): r for r in table("files.tsv", self.before)}
         want = {(*key(r), before[key(r)]["kind"], r["kind"]) for r in self.files if result(r) != result(before[key(r)])}
-        changed = table("changed.tsv", AGAIN)
+        changed = table("changed.tsv", self.run_dir)
         self.assertEqual({(*key(r), r["was"], r["now"]) for r in changed}, want)
         self.assertEqual(len(changed), len(want))
         for r in changed:
             self.assertTrue(r["verdict"] and r["note"], r)
+
+
+class SavedThird(SavedAgain):
+    run_dir = THIRD
+    before = AGAIN
+    row = r"(?m)^\| {} \| \d+ \| \d+ \| {} \|$"
+
+
+class SavedFourth(SavedAgain):
+    run_dir = FOURTH
+    before = THIRD
+    row = r"(?m)^\| {} \| \d+ \| \d+ \| \d+ \| {} \|$"
 
 
 if __name__ == "__main__":
