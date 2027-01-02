@@ -457,3 +457,144 @@ fn a_change_cannot_drop_a_gate_to_land_on_the_remote() {
     let landed = f.git(&["--git-dir", &bare, "rev-parse", "main"]);
     assert_eq!(landed.trim(), before);
 }
+
+// ------------------------------------------------------------------- a pause
+
+/// A pipeline of the queue step alone, `feature` checked out with a good change,
+/// and a `pytest` that first runs `first` and logs each run in `runs`.
+fn counted(first: &str) -> Fixture {
+    let f = Fixture::new(&pipeline(&[QUEUE]));
+    let runs = f.path().join("runs");
+    f.pytest(&format!("{first}\necho run >> '{}'", runs.display()));
+    f.feature(&[("calc.py", GOOD)]);
+    f
+}
+
+/// How often the tests ran.
+fn test_runs(f: &Fixture) -> usize {
+    let runs = fs::read_to_string(f.path().join("runs")).unwrap_or_default();
+    runs.lines().count()
+}
+
+const PAUSE: [&str; 6] = ["queue", "pause", "--by", "alice", "--reason", "freeze"];
+
+fn pause(f: &Fixture, extra: &[&str]) {
+    let out = f.yonk(&[&PAUSE[..], extra].concat());
+    assert!(out.status.success(), "{}", text(&out));
+}
+
+fn resume(f: &Fixture) {
+    let out = f.yonk(&["queue", "resume"]);
+    assert!(out.status.success(), "{}", text(&out));
+}
+
+/// The run ended for the pause, and says so.
+#[track_caller]
+fn assert_paused((code, report): (i32, Value)) {
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["passed"], false, "{report}");
+    assert_eq!(statuses(&report), ["not-run"], "{report}");
+    let why = detail(&report, 0);
+    assert!(why.contains(" by alice since "), "{why}");
+    assert!(why.contains(": freeze; the change is not queued"), "{why}");
+}
+
+/// A shell line that pauses the queue during the first test run.
+fn pause_in_test(extra: &str) -> String {
+    format!(
+        "if mkdir \"$HOME/paused\" 2>/dev/null; then\n  '{}' {} {extra} >&2 || exit 9\nfi",
+        env!("CARGO_BIN_EXE_yonk"),
+        PAUSE.join(" ")
+    )
+}
+
+#[test]
+fn a_paused_queue_tests_nothing_until_the_resume() {
+    let f = counted("");
+    let pr = queue_pr(&f, 1, "other.py", &[]);
+    let (head, main) = (f.rev("feature"), f.rev("main"));
+    pause(&f, &[]);
+    let queue = f.rev("refs/yonk/queue");
+
+    assert_paused(f.run(&[]));
+    let out = f.yonk(&["ci", "run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let last = text(&out);
+    let said = "yonk ci: not landed: the queue is paused by alice since ";
+    assert!(last.contains(said), "{last}");
+    assert_eq!(test_runs(&f), 0);
+    assert_eq!(f.rev("main"), main);
+    // Nobody joined, left or was sent back.
+    assert_eq!(f.rev("refs/yonk/queue"), queue);
+
+    resume(&f);
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["passed"], true, "{report}");
+    assert_eq!(test_runs(&f), 1);
+    assert!(f.is_on_main(&pr) && f.is_on_main(&head), "{report}");
+    f.assert_clean();
+}
+
+#[test]
+fn a_draining_queue_lands_only_what_was_queued_before() {
+    let f = counted("");
+    let before = queue_pr(&f, 1, "other.py", &[]);
+    pause(&f, &["--drain"]);
+    let after = queue_pr(&f, 2, "later.py", &[]);
+    let head = f.rev("feature");
+
+    assert_paused(f.run(&[]));
+    assert_eq!(test_runs(&f), 1);
+    assert!(f.is_on_main(&before));
+    assert!(!f.is_on_main(&after) && !f.is_on_main(&head));
+    assert_eq!(f.queued(), [2]);
+
+    // All that may land has landed.
+    assert_paused(f.run(&[]));
+    assert_eq!(test_runs(&f), 1);
+    assert_eq!(f.queued(), [2]);
+
+    resume(&f);
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 0, "{report}");
+    assert!(f.is_on_main(&after) && f.is_on_main(&head), "{report}");
+    f.assert_clean();
+}
+
+#[test]
+fn a_pause_during_the_test_stops_the_landing() {
+    let f = counted(&pause_in_test(""));
+    let (head, main) = (f.rev("feature"), f.rev("main"));
+
+    assert_paused(f.run(&[]));
+    assert_eq!(test_runs(&f), 1);
+    assert_eq!(f.rev("main"), main);
+    f.assert_clean();
+
+    resume(&f);
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 0, "{report}");
+    assert!(f.is_on_main(&head), "{report}");
+}
+
+#[test]
+fn a_drain_during_the_test_lets_the_batch_land() {
+    let f = counted(&pause_in_test("--drain"));
+    let head = f.rev("feature");
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["passed"], true, "{report}");
+    assert_eq!(test_runs(&f), 1);
+    assert!(f.is_on_main(&head), "{report}");
+}
+
+#[test]
+fn a_failed_gate_still_fails_in_a_pause() {
+    let f = Fixture::new(&pipeline(&[FAIL, QUEUE]));
+    f.feature(&[("calc.py", GOOD)]);
+    pause(&f, &[]);
+    let (code, report) = f.run(&[]);
+    assert_eq!(code, 1, "{report}");
+    assert_eq!(statuses(&report), ["failed", "not-run"], "{report}");
+}

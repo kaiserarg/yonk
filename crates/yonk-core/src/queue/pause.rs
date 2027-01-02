@@ -13,6 +13,9 @@
 //!   *before* the queue was read. A pause is saved first and then moves that ref
 //!   too. A landing that read the queue before the pause thus loses its lease.
 //!
+//! Who steps the queue asks [`left_out`] before each batch, so that none is tested
+//! that could not land.
+//!
 //! An embedder whose queue isn't in the ref has nothing to pause there, and
 //! lands as it always did.
 
@@ -22,7 +25,7 @@ use std::process::Stdio;
 use super::engine::{Entry, State};
 use super::error::{bail, Context, Error, Result};
 use super::git::{one_line, Git, GitBackend};
-use super::state::{self, exact_ref, QUEUE_REF};
+use super::state::{self, exact_ref, Stored, QUEUE_REF};
 
 /// Moved by every landing on a remote and by every pause, to order the two. It
 /// points at whatever moved it last, and only its moving means anything.
@@ -83,6 +86,17 @@ impl Pause {
         let waits = |e: &&Entry| !self.lets_land(e.pr, &e.head);
         let waiting = state.entries.iter().filter(waits);
         waiting.map(|e| (e.pr, e.head.clone())).collect()
+    }
+}
+
+/// The PRs of `stored`, at these heads, that no batch may hold now: none without
+/// a pause, and those that joined later while the queue drains. An error if no
+/// batch may start at all. Ask it again before every batch.
+pub fn left_out(stored: &Stored) -> std::result::Result<Vec<(u64, String)>, &Pause> {
+    match &stored.pause {
+        None => Ok(Vec::new()),
+        Some(pause) if pause.drain.is_some() => Ok(pause.waiting(&stored.state)),
+        Some(pause) => Err(pause),
     }
 }
 
@@ -226,5 +240,39 @@ pub(super) fn stop_landings(git: &Git, remote: &str, at: &str) -> Result<()> {
     match last {
         Some(e) => Err(e).context(why),
         None => bail!("{why}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pause_says_who_may_be_built() {
+        let entry = |pr: u64, head: &str| Entry {
+            pr,
+            head: head.into(),
+            touches: Vec::new(),
+        };
+        let mut stored = Stored {
+            state: State::default(),
+            commit: None,
+            pause: None,
+        };
+        stored.state.enqueue(entry(1, "a"));
+        stored.state.enqueue(entry(2, "b"));
+        assert_eq!(left_out(&stored), Ok(Vec::new()));
+
+        let pause = Pause::new("alice", 1, "freeze");
+        let draining = pause.clone().draining(&stored.state);
+        stored.pause = Some(pause.clone());
+        assert_eq!(left_out(&stored), Err(&pause));
+
+        // A new head and a new pull request both came later.
+        stored.pause = Some(draining);
+        stored.state.enqueue(entry(2, "c"));
+        stored.state.enqueue(entry(3, "d"));
+        let later = vec![(2, "c".to_string()), (3, "d".to_string())];
+        assert_eq!(left_out(&stored), Ok(later));
     }
 }

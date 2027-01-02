@@ -981,7 +981,7 @@
       "writes": null
     },
     {
-      "about": "Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails",
+      "about": "Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails, and 0 without landing the change when the queue is paused",
       "changes_files": true,
       "dry_run": "refused",
       "dry_run_note": "refused: `yonk ci plan` shows the steps without running them",

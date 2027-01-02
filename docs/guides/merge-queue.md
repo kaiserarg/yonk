@@ -1123,6 +1123,10 @@ While the queue is paused, pull requests can join and leave it and keep their
 order, but no batch starts and nothing lands. `yonk queue run` ends at once with
 exit code 0. It, `yonk queue status`, `yonk queue wait` and the comments on the
 pull requests say who paused the queue and why.
+The `queue` step of `yonk ci run` tests and lands nothing either. If the steps
+before it pass, the run says the same and ends with exit code 0, and `--json`
+has `"passed": false`. The change is not left in the queue: run it again after
+the resume.
 
 - **A batch that is being tested** may finish its test. If it fails, that counts
   as usual. If it passes, it does not land: it is tested again after the resume.

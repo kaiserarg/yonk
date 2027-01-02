@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "yonk ci run --json",
-  "description": "Pretty-printed JSON on stdout after `yonk ci run --json`: what each step did. Exit code 1 when a required step did not pass.",
+  "description": "Pretty-printed JSON on stdout after `yonk ci run --json`: what each step did. Exit code 1 when a required step did not pass, but 0 when that is only because the queue is paused: the queue step is then `not-run`, and its `detail` says who paused it.",
   "schema_version": 1,
   "type": "object",
   "required": ["schema", "schema_version", "base", "head", "branch", "agent", "passed", "steps"],

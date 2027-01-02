@@ -28,9 +28,15 @@
 //! commit: in the repository when it is checked out and clean, else in a
 //! temporary worktree of it.
 //!
-//! Exit codes of `run`: 0 every required step passed, 1 one did not, 2 error
-//! (no or bad config, bad revision).
+//! While the queue is paused, the queue step starts no batch. If the steps before
+//! it passed, `run` then ends like `yonk queue run`: it says who paused the queue
+//! and exits with 0. The change has not landed and is not left in the queue, and
+//! the report's `passed` is false.
+//!
+//! Exit codes of `run`: 0 every required step passed or the queue is paused, 1
+//! one did not pass, 2 error (no or bad config, bad revision).
 
+use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -40,18 +46,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{bail, Context as _, Result};
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
-use yonk_core::ci::{self, Config, Outcome, Registry, RunReport, Status, Step, StepConfig};
+use yonk_core::ci::{
+    self, Config, Outcome, Registry, RunReport, Status, Step, StepConfig, StepReport,
+};
 use yonk_core::ci::{config::CONFIG_PATH, StepKind};
 use yonk_core::claims::{self, Board, Intent, Target};
 use yonk_core::policy::{Action, ActorKind, Policy, Request};
 use yonk_core::queue::engine::{self, Backend as _, Entry, Step as QueueStep};
 use yonk_core::queue::git::{self as qgit, Git, GitBackend};
+use yonk_core::queue::pause::{left_out, Pause};
 use yonk_core::queue::policy::{Actors, PolicyBackend};
 use yonk_core::queue::state;
+use yonk_core::queue::Error as QueueError;
 
 use crate::env_cmd::{Ctx as EnvCtx, DockerCli, DownArgs, UpArgs};
 use crate::gitread::{commit, git};
 use crate::policy_cmd::{Actor, POLICY_PATH};
+use crate::queue::pause::describe as describe_pause;
 
 /// Exit code when a required step did not pass.
 const EXIT_FAILED: u8 = 1;
@@ -135,7 +146,7 @@ pub enum CiCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails.
+    /// Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails, and 0 without landing the change when the queue is paused.
     Run(RunArgs),
     /// From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, what running them less often saves, and how many runs and minutes each landed pull request took. Changes nothing; needs `gh`.
     Savings(crate::ci_savings::SavingsArgs),
@@ -285,6 +296,8 @@ struct Change {
     agent: String,
     actor: ActorKind,
     strict: bool,
+    /// The pause that kept the queue step from landing the change.
+    paused: RefCell<Option<Pause>>,
 }
 
 fn run_pipeline(root: &Path, args: &RunArgs) -> Result<ExitCode> {
@@ -312,22 +325,27 @@ fn run_pipeline(root: &Path, args: &RunArgs) -> Result<ExitCode> {
         agent,
         actor: args.actor.into(),
         strict: args.strict,
+        paused: RefCell::default(),
     };
     // Cleanup runs inside `ci::run`, while the checkout still exists.
     let report = ci::run(&config, &registry(&change), None);
     drop(checkout);
+    let paused = change.paused.borrow();
+    let paused = paused.as_ref();
 
     if args.json {
-        let doc = crate::json_out::stamp("ci-run", report_json(&change, &report));
+        let doc = crate::json_out::stamp("ci-run", report_json(&change, &report, paused));
         println!("{}", serde_json::to_string_pretty(&doc)?);
     } else {
-        print_report(&report);
+        print_report(&report, paused);
     }
-    Ok(if report.passed() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(EXIT_FAILED)
-    })
+    Ok(
+        if report.passed() || stopped_by(&report, paused).is_some() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(EXIT_FAILED)
+        },
+    )
 }
 
 /// Main's tip, fetched from the configured remote when there is one.
@@ -484,8 +502,23 @@ impl Drop for Checkout {
 
 // ------------------------------------------------------------------- report
 
-fn status_of(status: &Status) -> (&'static str, Option<&str>) {
-    match status {
+/// The first required step that did not pass.
+fn first_failed(report: &RunReport) -> Option<&StepReport> {
+    let mut steps = report.steps.iter();
+    steps.find(|s| s.required && s.status != Status::Passed)
+}
+
+/// The pause, if nothing else kept the run from passing.
+fn stopped_by<'a>(report: &RunReport, paused: Option<&'a Pause>) -> Option<&'a Pause> {
+    paused.filter(|_| first_failed(report).is_some_and(|s| s.kind == StepKind::Queue))
+}
+
+fn status_of<'a>(step: &'a StepReport, paused: Option<&Pause>) -> (&'static str, Option<&'a str>) {
+    match &step.status {
+        // Nobody judged the change.
+        Status::Failed(why) if step.kind == StepKind::Queue && paused.is_some() => {
+            ("not-run", Some(why))
+        }
         Status::Passed => ("passed", None),
         Status::Failed(why) => ("failed", Some(why)),
         Status::Errored(why) => ("errored", Some(why)),
@@ -494,12 +527,12 @@ fn status_of(status: &Status) -> (&'static str, Option<&str>) {
     }
 }
 
-fn report_json(change: &Change, report: &RunReport) -> Value {
+fn report_json(change: &Change, report: &RunReport, paused: Option<&Pause>) -> Value {
     let steps: Vec<Value> = report
         .steps
         .iter()
         .map(|s| {
-            let (status, detail) = status_of(&s.status);
+            let (status, detail) = status_of(s, paused);
             json!({
                 "name": s.name,
                 "kind": s.kind.as_str(),
@@ -521,9 +554,9 @@ fn report_json(change: &Change, report: &RunReport) -> Value {
     })
 }
 
-fn print_report(report: &RunReport) {
+fn print_report(report: &RunReport, paused: Option<&Pause>) {
     for s in &report.steps {
-        let (status, detail) = status_of(&s.status);
+        let (status, detail) = status_of(s, paused);
         let optional = if s.required { "" } else { " (optional)" };
         let detail = detail.map(|d| format!("  {d}")).unwrap_or_default();
         println!("{status:<9} {}{optional}{detail}", s.name);
@@ -531,13 +564,10 @@ fn print_report(report: &RunReport) {
             println!("warning: cleanup of {} failed: {e}", s.name);
         }
     }
-    let failed = report
-        .steps
-        .iter()
-        .find(|s| s.required && s.status != Status::Passed);
-    match failed {
-        Some(s) => println!("yonk ci: failed at {}", s.name),
-        None => println!("yonk ci: passed"),
+    match (stopped_by(report, paused), first_failed(report)) {
+        (Some(pause), _) => println!("yonk ci: not landed: {}", describe_pause(pause)),
+        (None, Some(s)) => println!("yonk ci: failed at {}", s.name),
+        (None, None) => println!("yonk ci: passed"),
     }
 }
 
@@ -902,6 +932,10 @@ impl QueueStepImpl<'_> {
         if is_on(&git, &c.head, &tip) {
             return Ok(Outcome::Passed);
         }
+        // Before the change joins: it could only leave again.
+        if let Err(pause) = left_out(&state::load(&git, remote)?) {
+            return Ok(self.paused(pause.clone()));
+        }
         let touches = qgit::touches(&git, &tip, &c.head)?;
         let mut id = 0;
         update(&git, remote, "enqueue (yonk ci)", |s| {
@@ -942,8 +976,11 @@ impl QueueStepImpl<'_> {
                 eprintln!("yonk ci: warning: #{id} may still be queued: {e:#}");
             }
         }
-        driven?;
+        let paused = driven?;
         landed?;
+        if let Some(pause) = paused {
+            return Ok(self.paused(pause));
+        }
         let stored = stored?;
         let ejected = stored.log.iter().rev().find_map(|ev| match ev {
             engine::Event::Ejected { pr, reason } if *pr == id => Some(reason.clone()),
@@ -957,6 +994,16 @@ impl QueueStepImpl<'_> {
             None => "the change left the queue without landing".into(),
         }))
     }
+
+    /// The change neither landed nor failed: see the module docs.
+    fn paused(&self, pause: Pause) -> Outcome {
+        let why = format!(
+            "{}; the change is not queued: run this again after `yonk queue resume`",
+            describe_pause(&pause)
+        );
+        *self.0.paused.borrow_mut() = Some(pause);
+        Outcome::Failed(why)
+    }
 }
 
 impl Step for QueueStepImpl<'_> {
@@ -966,7 +1013,8 @@ impl Step for QueueStepImpl<'_> {
 }
 
 /// Run the queue until the entry `id` at `head` has left it. `actors` are
-/// those that `backend` judges by.
+/// those that `backend` judges by. Returns the pause that the entry has to wait
+/// for, if the run ended for one.
 fn drive(
     git: &Git,
     remote: Option<&str>,
@@ -974,18 +1022,37 @@ fn drive(
     actors: &Actors,
     id: u64,
     head: &str,
-) -> Result<()> {
+) -> Result<Option<Pause>> {
     for _ in 0..MAX_QUEUE_STEPS {
         let stored = state::load(git, remote)?;
-        let mut st = stored.state;
+        let mut st = stored.state.clone();
         if !st.entries.iter().any(|e| e.pr == id && e.head == head) {
             break; // ours landed or left; don't drain the rest of the queue
         }
+        let left_out = match left_out(&stored) {
+            Ok(left_out) => left_out,
+            Err(pause) => return Ok(Some(pause.clone())),
+        };
         actors.set(&st.actors);
-        let outcome = engine::step(&mut st, backend, MAX_BATCH)?;
+        let mut view = st.clone();
+        for (pr, _) in left_out {
+            view.remove(pr);
+        }
+        let outcome = match engine::step(&mut view, backend, MAX_BATCH) {
+            Ok(outcome) => outcome,
+            // Set during the test: the next round looks at it.
+            Err(QueueError::Paused(pause)) => {
+                eprintln!("yonk ci: queue: not landed: {}", describe_pause(&pause));
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
         eprintln!("yonk ci: queue: {}", describe(&outcome));
+        // Those left out keep their places.
+        engine::apply(&mut st, &outcome);
         match outcome {
-            QueueStep::Idle => break,
+            // While the queue drains, ours is one of those left out.
+            QueueStep::Idle => return Ok(stored.pause),
             QueueStep::MainMoved => continue,
             _ => {}
         }
@@ -994,7 +1061,7 @@ fn drive(
             update(git, remote, why, |s| engine::apply(s, &outcome))?;
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Load, change and save the queue, retrying when another process saved in

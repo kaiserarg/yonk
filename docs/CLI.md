@@ -115,7 +115,7 @@ Options:
 - [`yonk ci`](#yonk-ci): Run the .yonk/ci.toml pipeline on a change: claim, env, check, verify, policy, run
 - [`yonk ci init`](#yonk-ci-init): Write a starting pipeline to .yonk/ci.toml
 - [`yonk ci plan`](#yonk-ci-plan): Print the pipeline of .yonk/ci.toml
-- [`yonk ci run`](#yonk-ci-run): Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
+- [`yonk ci run`](#yonk-ci-run): Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails, and 0 without landing the change when the queue is paused
 - [`yonk ci savings`](#yonk-ci-savings): From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, what running them less often saves, and how many runs and minutes each landed pull request took. Changes nothing; needs `gh`
 - [`yonk queue`](#yonk-queue): Merge queue: batch non-overlapping PRs, test the merge, land it
 - [`yonk queue init`](#yonk-queue-init): Write the GitHub workflow that runs the queue, .github/workflows/yonk-queue.yml. The main branch, the toolchains and the test command come from this repository; without tests to run it stops
@@ -1300,7 +1300,7 @@ Usage: yonk ci [OPTIONS] <COMMAND>
 Commands:
   init     Write a starting pipeline to .yonk/ci.toml
   plan     Print the pipeline of .yonk/ci.toml
-  run      Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
+  run      Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails, and 0 without landing the change when the queue is paused
   savings  From GitHub's run history: which workflows cost a lot and catch almost nothing by themselves, what running them less often saves, and how many runs and minutes each landed pull request took. Changes nothing; needs `gh`
   help     Print this message or the help of the given subcommand(s)
 
@@ -1368,7 +1368,7 @@ yonk ci plan --help
 
 ## `yonk ci run`
 
-Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails
+Run the pipeline on the change `--head` made since it forked from main. Exits 1 when a required step fails, and 0 without landing the change when the queue is paused
 
 ```text
 Usage: yonk ci run [OPTIONS]

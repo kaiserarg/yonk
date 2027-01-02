@@ -74,7 +74,7 @@ use yonk_core::queue::engine::{
     self, apply, BrokenMain, Entry, Event, MainWatch, Options, Outcome, Progress, Step, Waiting,
 };
 use yonk_core::queue::git::{self, Check, Git, GitBackend, QuickBackend};
-use yonk_core::queue::pause::Pause;
+use yonk_core::queue::pause::{left_out, Pause};
 use yonk_core::queue::policy::{Actors, GitQueue, PolicyBackend};
 use yonk_core::queue::record::{Record, RecordBackend};
 use yonk_core::queue::reviews::Reviews;
@@ -93,7 +93,7 @@ mod from_mergify;
 pub mod init;
 pub mod mine;
 mod outage;
-mod pause;
+pub(crate) mod pause;
 mod recheck;
 pub mod send;
 pub use send::{Note, Told};
@@ -807,18 +807,18 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
                     },
                 };
                 let mut sizes_now = None;
-                if let Some(pause) = stored.pause.as_ref().filter(|p| p.drain.is_none()) {
-                    // Only the batch that would land next may end its test.
-                    let ending = |train: &mut Train| train.finish_head(&mut *backend);
-                    if !train.as_mut().is_some_and(ending) {
-                        paused = Some(pause.clone());
-                        break;
+                let left_out = match left_out(&stored) {
+                    Ok(left_out) => left_out,
+                    Err(pause) => {
+                        // Only the batch that would land next may end its test.
+                        let ending = |train: &mut Train| train.finish_head(&mut *backend);
+                        if !train.as_mut().is_some_and(ending) {
+                            paused = Some(pause.clone());
+                            break;
+                        }
+                        sizes_now = Some(Sizes { batch: 1, train: 1 });
+                        pause.waiting(&stored.state)
                     }
-                    sizes_now = Some(Sizes { batch: 1, train: 1 });
-                }
-                let left_out = match &stored.pause {
-                    Some(pause) => pause.waiting(&stored.state),
-                    None => Vec::new(),
                 };
                 if std::mem::take(&mut first) {
                     let at = stored.commit.as_deref();
