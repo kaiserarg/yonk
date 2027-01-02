@@ -7784,7 +7784,7 @@ mod reindent;
 mod renamed_beside; // bead yonk-cw5k9.43
 mod renamed_edit;
 mod renamed_lines;
-mod renamed_member;
+pub(crate) mod renamed_member;
 mod renamed_override;
 mod renamed_statement;
 mod repeated_places;

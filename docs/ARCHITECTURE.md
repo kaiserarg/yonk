@@ -32,9 +32,10 @@ entity, and conflicts between whole entities.
    function. The merge driver does not run these; `yonk check` runs them after
    a merge (or, with `--base`/`--head`, on a PR) and exits 2 on a broken
    reference or duplicate definition. `yonk check --strict` also exits 2 on a
-   function both sides edited. Findings never change the merged file. The
-   merge check hooks (below) run `yonk check` on every merge before it is
-   committed.
+   function both sides edited, and on a new use of a member that the other side
+   renamed all over the file (`checks/renamed_member.rs`). Findings never
+   change the merged file. The merge check hooks (below) run `yonk check` on
+   every merge before it is committed.
 
 Invariant: any failure in steps 2 to 5 falls back to the line merge. A wrong
 "clean" merge is the worst possible outcome; a conflict is always acceptable.

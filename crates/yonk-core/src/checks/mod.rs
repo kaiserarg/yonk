@@ -29,6 +29,8 @@
 //! 3. [`FindingKind::BothEdited`]: both sides edited the same function, method
 //!    or other definition differently. The merge may be clean, but the
 //!    combined change was never seen by either author, so it needs review.
+//!    Also a member that one side renamed on every use in a file, while the
+//!    other added a use of the old name (see the `renamed_member` module).
 //! 4. [`FindingKind::ArityMismatch`]: one side changed a function's
 //!    parameters, the other side added calls with the old argument count,
 //!    and the merge kept them (see the `arity` module).
@@ -256,6 +258,7 @@ mod receiver_go;
 mod record_ecma;
 mod record_java;
 mod reexport_dups_ecma;
+mod renamed_member;
 mod renamed_type_csharp;
 mod results_go;
 mod results_java;
@@ -297,7 +300,8 @@ pub enum FindingKind {
     BrokenReference,
     /// The same name defined differently by both sides.
     DuplicateDefinition,
-    /// Both sides edited the same definition.
+    /// Both sides edited the same definition, or one added a use of a member
+    /// that the other renamed on every use in the file.
     BothEdited,
     /// A call whose argument count a signature changed by the other side
     /// no longer accepts.
@@ -760,6 +764,8 @@ fn check_merge_budget(
     openapi_refs::run(files, repo, &mut out);
     pyproject_scripts::run(files, &analyses, repo, &mut out);
     terraform_refs::run(files, repo, &mut out);
+    // Last: it skips a name that another check reported.
+    renamed_member::run(&analyses, &mut out);
     out.sort();
     out.dedup();
     out

@@ -441,7 +441,10 @@ either side changed. It reports:
 - **both-edited definitions**: both sides edited one function differently,
   or added different versions of it and the merge kept one.
   The merge may be clean, but nobody has seen the combined code. This is a
-  review hint, reported as a failure only with `--strict`.
+  review hint, reported as a failure only with `--strict`. So is a member
+  (`x.old`) that one side renamed on every use in a file while the other added
+  a use of the old name: its type is often out of sight, and the old name may
+  still work.
 
 The checks compare tree-sitter identifiers by name. They are a heuristic, not
 a type checker: uses through strings or reflection are invisible, and a name

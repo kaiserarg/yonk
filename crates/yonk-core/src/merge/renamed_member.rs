@@ -62,7 +62,8 @@
 //!
 //! # What it doesn't see
 //!
-//! The same mistake where git is clean, a file that conflicts elsewhere (it
+//! The same mistake where git is clean ([`outdated_uses`] finds it for `yonk
+//! check`, which asks for a review), a file that conflicts elsewhere (it
 //! has no clean text to look at), a member the side also deleted uses of in
 //! most places, a column without quotes (`r.related`) whose name the side still
 //! has behind a dot in code, other words in strings, and comments.
@@ -75,8 +76,8 @@ use crate::parse::{parse_with_tree, Parsed};
 use crate::Language;
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
-use tree_sitter::Node;
+use std::ops::{Deref, Range};
+use tree_sitter::{Node, Tree};
 
 mod changed_signature;
 
@@ -134,13 +135,13 @@ fn old_names<'g>(
         false => leaves(parses[0].tree.root_node(), base),
     };
     let names = [0, 1].map(|side| match gone[side].is_empty() {
-        true => HashSet::new(),
+        true => HashMap::new(),
         false => {
             let after = leaves(parses[side + 1].tree.root_node(), texts[side + 1]);
             renamed(&before, &after, &gone[side])
         }
     });
-    if names.iter().all(HashSet::is_empty) && !others {
+    if names.iter().all(HashMap::is_empty) && !others {
         return None;
     }
     let git = git()?;
@@ -159,7 +160,8 @@ fn old_names<'g>(
     });
     let uses = [0, 1].map(|side| {
         let used = after.iter().filter(|l| {
-            l.member.is_some_and(|m| names[side].contains(&(m, l.text)))
+            l.member
+                .is_some_and(|m| names[side].contains_key(&(m, l.text)))
                 || places[side].contains(&l.at)
         });
         used.map(|l| (l.line, l.at)).collect()
@@ -242,6 +244,61 @@ fn conflicts_around(
     })
 }
 
+/// Uses in a merge of a member that one side renamed all over the file.
+pub(crate) struct OutdatedUses<'a> {
+    /// Ours renamed the member, theirs uses it.
+    pub(crate) by_ours: bool,
+    pub(crate) old: &'a str,
+    pub(crate) new: &'a str,
+    pub(crate) uses: usize,
+}
+
+/// The uses in `merged` of members that one side renamed, by the rule of this
+/// module but for its last part: git may be clean. `texts` is `[base, ours,
+/// theirs, merged]`, and `tree` gives the syntax tree of each. Nothing for a
+/// rename that the merge dropped.
+pub(crate) fn outdated_uses<'a, T: Deref<Target = Tree>>(
+    texts: [&'a str; 4],
+    tree: impl Fn(usize) -> Option<T>,
+) -> Vec<OutdatedUses<'a>> {
+    let [base, ours, theirs, merged] = texts;
+    if ours == base || theirs == base || ours == theirs {
+        return Vec::new();
+    }
+    // Most merges stop here, before any tree is walked.
+    let [had, has] = [base, merged].map(Words::of);
+    let gone = [ours, theirs].map(|side| had.lost(&Words::of(side), &has));
+    if gone.iter().all(Words::is_empty) {
+        return Vec::new();
+    }
+    let leaves = |v: usize| Some(leaves(tree(v)?.root_node(), texts[v]));
+    let (Some(before), Some(result)) = (leaves(0), leaves(3)) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (side, gone) in gone.iter().enumerate().filter(|(_, g)| !g.is_empty()) {
+        let Some(after) = leaves(side + 1) else {
+            continue;
+        };
+        for ((member, old), new) in renamed(&before, &after, gone) {
+            let count = |name: &str| {
+                let same = |l: &&Leaf| l.member == Some(member) && l.text == name;
+                result.iter().filter(same).count()
+            };
+            let uses = count(old);
+            if uses > 0 && count(new) > 0 {
+                out.push(OutdatedUses {
+                    by_ours: side == 0,
+                    old,
+                    new,
+                    uses,
+                });
+            }
+        }
+    }
+    out
+}
+
 /// For each side, the overrides that the other side added under a word that
 /// this side replaced in its own ([`renamed_override`](super::renamed_override)).
 fn outdated_overrides<'a>(
@@ -270,13 +327,13 @@ struct Block<'a> {
     was: &'a str,
 }
 
-/// The members among `gone` that a side renamed, by its tokens (`after`) and
-/// those of base (`before`).
-fn renamed<'a>(
+/// The members among `gone` that a side renamed, each with its new name, by the
+/// side's tokens (`after`) and those of base (`before`).
+fn renamed<'a, 'b>(
     before: &[Leaf<'a>],
-    after: &[Leaf],
+    after: &[Leaf<'b>],
     gone: &Words,
-) -> HashSet<(Member<'a>, &'a str)> {
+) -> HashMap<(Member<'a>, &'a str), &'b str> {
     // The names in code, and the words in strings.
     let [known, left] = [before, after].map(|v| {
         let pick = |strings: bool| {
@@ -287,7 +344,7 @@ fn renamed<'a>(
     });
     let [was, is] = [before, after].map(|v| v.iter().map(|l| l.text).collect::<Vec<_>>());
     // The new names, each with its number of places.
-    let mut to: HashMap<(Member<'a>, &'a str), HashMap<&str, usize>> = HashMap::new();
+    let mut to: HashMap<(Member<'a>, &'a str), HashMap<&'b str, usize>> = HashMap::new();
     for (a, b) in token_hunks(&was, &is) {
         if a.len() != 1 || b.len() != 1 {
             continue;
@@ -304,16 +361,18 @@ fn renamed<'a>(
             *names.entry(new.text).or_default() += 1;
         }
     }
-    to.retain(|(member, old), new| {
-        let same = |l: &&Leaf| l.member == Some(*member) && l.text == *old;
+    let name = |((member, old), new): (_, HashMap<&'b str, usize>)| {
+        let same = |l: &&Leaf| l.member == Some(member) && l.text == old;
         let uses = before.iter().filter(same).count();
         let known = &known[member.in_string() as usize];
         // One name in most places. In a list that the side also reordered, the
         // diff pairs some of the names wrong.
-        new.iter()
-            .any(|(n, places)| places * 2 > uses && !known.contains(n))
-    });
-    to.into_keys().collect()
+        let (new, _) = new
+            .into_iter()
+            .find(|(n, places)| places * 2 > uses && !known.contains(n))?;
+        Some(((member, old), new))
+    };
+    to.into_iter().filter_map(name).collect()
 }
 
 /// The token before the dot of the member `v[i]`.

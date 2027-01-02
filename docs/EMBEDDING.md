@@ -453,7 +453,8 @@ break (any kind but `both-edited`, or any finding with `--strict`).
 Each finding's `kind` is `broken-reference` (a use of a symbol that `side`
 renamed or deleted), `duplicate-definition` (the same name defined
 differently by both sides), `both-edited` (both sides edited the same
-definition; review it), `arity-mismatch`, `missing-field` or
+definition, or `side` renamed a member all over the file and the other side
+added a use of the old name; review it), `arity-mismatch`, `missing-field` or
 `lockfile-mismatch` (a merged npm lockfile that no longer matches the
 merged `package.json`, so `npm ci` rejects it; only from `yonk check`) or
 `pin-mismatch` (a Python `name==version` pin that the merge left at different
