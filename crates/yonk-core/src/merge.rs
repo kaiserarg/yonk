@@ -38,6 +38,10 @@
 //! to the whole-file line merge.
 //! [`MergeReport::strategy`] says which path was taken.
 //!
+//! Whether a merge is clean doesn't depend on which side is ours: a merge
+//! that can't place its units in one side's layout asks the same merge with
+//! the sides swapped, which decides if it can (`either_way`).
+//!
 //! Yonk never adds a conflict git would not have: when the entity merge
 //! leaves conflicts but git's whole-file line merge is clean, git's result is
 //! returned (reported as [`FallbackReason::EntityConflict`]). "Git" is
@@ -477,9 +481,8 @@ fn merge_code(
             });
         }
     }
-    let grouped = Some([gb, go, gt]);
     let traced = trace.as_deref_mut();
-    let r = merge_with_empty_ends(lang, src, parses, grouped, opts, traced)?;
+    let r = either_way::merge(lang, src, parses, [gb, go, gt], opts, traced)?;
     let r = whole_file_rules(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_by_changes(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let mut r = refuse_hidden(path, lang, src, parses, opts, r, trace.as_deref_mut());
@@ -7705,6 +7708,7 @@ mod doubled_members_java; // bead yonk-t1d6n
 mod doubled_members_python; // bead yonk-t1d6n
 mod doubled_members_rust; // bead yonk-t1d6n
 mod doubled_methods;
+mod either_way;
 mod enum_starts_rust;
 pub(crate) mod git_text;
 mod go_interface_methods; // bead yonk-iwa9h

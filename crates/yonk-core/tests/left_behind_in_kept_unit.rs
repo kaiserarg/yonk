@@ -217,8 +217,8 @@ fn both_sides_add() {
     let x = file(&["call1()", P, "call4()", "M = 1", K5]);
     let y = file(&["call1()", P, K, F3, "call4()", K5]);
     let want = file(&["call1()", P, K, "call4()", "M = 1", K5]);
-    assert_eq!(merge("a.py", [&base, &x, &y]), Some(want));
-    assert_eq!(merge("a.py", [&base, &y, &x]), None);
+    assert_eq!(merge("a.py", [&base, &x, &y]).as_ref(), Some(&want));
+    assert_eq!(merge("a.py", [&base, &y, &x]), Some(want));
 }
 
 #[test]

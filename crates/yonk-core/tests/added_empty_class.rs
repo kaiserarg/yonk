@@ -467,15 +467,14 @@ fn a_class_with_members_added_beside_a_delete_stays_whole() {
     let method = |n: u32, head: &str, sig: &str| {
         format!("{head}{n} {{\n  {sig}{n}() {{\n    return {n};\n  }}\n}}")
     };
-    // (path, how a class starts, how its method does, whether the merge is
-    // clean with the delete in ours and in theirs)
+    // (path, how a class starts, how its method does)
     let cases = [
-        ("a.ts", "class C", "m", [true, true]),
-        ("a.js", "export class C", "m", [true, true]),
-        ("A.java", "class C", "int m", [true, true]),
-        ("a.rs", "impl C", "fn m", [true, true]),
+        ("a.ts", "class C", "m"),
+        ("a.js", "export class C", "m"),
+        ("A.java", "class C", "int m"),
+        ("a.rs", "impl C", "fn m"),
     ];
-    for (path, head, sig, clean) in cases {
+    for (path, head, sig) in cases {
         let [c100, c200, c3] = [100, 200, 3].map(|n| method(n, head, sig));
         let [e1, e2] = [1, 2].map(|n| format!("{head}{n} {{\n}}"));
         for gone in [&e2, &c3] {
@@ -485,10 +484,8 @@ fn a_class_with_members_added_beside_a_delete_stays_whole() {
             let want = [[&c200, &c100], [&c100, &c200]].map(|[x, y]| file(&[x, y, &e1]));
             for (i, got) in merge(path, &base, &a, &b).into_iter().enumerate() {
                 let what = format!("{path}, order {i}, without {gone:?}");
-                assert_eq!(got.is_some(), clean[i], "{what}: {got:?}");
-                if let Some(got) = got {
-                    assert!(want.contains(&got), "{what}\n{got}");
-                }
+                let got = got.unwrap_or_else(|| panic!("{what}: a conflict"));
+                assert!(want.contains(&got), "{what}\n{got}");
             }
         }
     }

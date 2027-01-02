@@ -76,10 +76,8 @@ fn a_change_follows_a_class_that_kept_code_of_its_own() {
     let theirs = [o1.clone(), o3.clone(), class("O100", &[META, kept])].concat();
     let want = [o1, o3, class("O100", &[X, META, kept])].concat();
     let got = merge("a.py", [&base, &ours, &theirs]);
-    // Git conflicts here, and so does the merge with the sides swapped.
-    for diff in got.chunks(2) {
-        assert_eq!(diff, [Some(want.clone()), None]);
-    }
+    // Git conflicts here.
+    assert_eq!(got, vec![Some(want); 4]);
 }
 
 /// Renamed in place, with a new class above that has a member like one of the
