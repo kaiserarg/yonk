@@ -6,8 +6,8 @@
   "code_files": 330,
   "repos": 18,
   "unclear": [
-    {"repo": "airbytehq/airbyte", "merge": "6e07803ba696", "file": "changelog.md", "why": "Both sides took version 1.0.5. Yonk kept both entries, so that version is listed twice."},
-    {"repo": "mlflow/mlflow", "merge": "20e6e109ed68", "file": "docs.yml", "why": "Both sides added this workflow. The merged one is valid, but runs the same lint twice."}
+    {"repo": "airbytehq/airbyte", "merge": "6e07803ba696", "file": "changelog.md", "why": "an airbyte changelog lists version 1.0.5 twice, because both sides took that number,"},
+    {"repo": "mlflow/mlflow", "merge": "20e6e109ed68", "file": "docs.yml", "why": "and an mlflow workflow that both sides added runs the same lint twice."}
   ],
   "tools": [
     {"name": "Yonk", "removed": 237, "code": 168, "share": "48%", "checked": 237, "wrong": 0, "unsure": 2},

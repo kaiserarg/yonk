@@ -413,7 +413,7 @@ def kind_bars(data: dict) -> str:
 def agent_bars() -> str:
     """Yonk, weave and Mergiraf on the same agent pull requests, with the
     merges found wrong and those left unclear each in a color of their own, and
-    Yonk's unclear ones named. Git is last: it left every one of these files."""
+    Yonk's unclear ones named in the note. Git is last: it left every one of these files."""
     d = json.loads((SITE / "data" / "agent-prs.json").read_text(encoding="utf-8"))
     most = max(t["removed"] for t in d["tools"])
     rows = []
@@ -430,20 +430,17 @@ def agent_bars() -> str:
     yonk = next(t for t in d["tools"] if t["name"] == "Yonk")
     if len(d["unclear"]) != yonk["unsure"]:
         raise BuildError("agent-prs.json: name each of Yonk's unclear merges under `unclear`")
-    named = "".join(f'<li><strong>{esc(u["repo"])}</strong> <code>{esc(u["file"])}</code>: {esc(u["why"])}</li>'
-                    for u in d["unclear"])
-    raised = (f'<div class="raised"><strong>{yonk["unsure"]} of Yonk\u2019s {yonk["removed"]} are unclear</strong>'
-              f"<ul>{named}</ul></div>") if named else ""
+    unclear = " ".join(esc(u["why"]) for u in d["unclear"])
+    if unclear:
+        unclear = f"{yonk['unsure']} are unclear: {unclear} "
     others = " and ".join(f'{t["checked"]} of {t["removed"]} for {esc(t["name"].split()[0])}'
                           for t in d["tools"] if t is not yonk)
     return (f'<p class="figure"><strong>{yonk["removed"]}</strong> of {d["files"]} conflicted files merged, '
             "on agents\u2019 own pull requests</p>"
             f'<ul class="bars">{"".join(rows)}</ul>'
-            '<ul class="key"><li><i class="wrong"></i>Found wrong</li><li><i class="unclear"></i>Unclear</li></ul>'
-            f"{raised}"
             f'<p class="small">Files that Git left in conflict, from pull requests in {d["repos"]} '
             f"repositories, run on {d['date']}. All {yonk['checked']} of Yonk\u2019s results were read and "
-            f"{yonk['wrong'] or 'none'} found wrong. Also read: {others}. "
+            f"{yonk['wrong'] or 'none'} found wrong. {unclear}Also read: {others}. On the bars, orange is wrong and teal is unclear. "
             f'<a href="{REPO_URL}/blob/main/{esc(d["source"])}">Method and verdicts</a></p>')
 
 

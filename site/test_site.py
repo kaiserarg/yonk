@@ -703,12 +703,13 @@ class SiteTest(unittest.TestCase):
         self.assertEqual({(u["repo"], u["merge"], u["file"]) for u in d["unclear"]}, unsure)
         for html in (self.html, self.bench):
             chart = html.split("own pull requests</p>", 1)[1].split("Method and verdicts", 1)[0]
-            bars = chart.split('<ul class="key">', 1)[0]
+            bars, note = chart.split('<p class="small">', 1)
             self.assertEqual(bars.count('<i class="unclear"'), sum(t["unsure"] > 0 for t in d["tools"]))
             self.assertEqual(re.findall(r"<strong>(\w+)", bars)[-1], "Git")
             self.assertIn(f"0 merged, all {d['files']} left in conflict", bars)
             for u in d["unclear"]:
-                self.assertIn(u["repo"], chart)
+                self.assertIn(u["why"], note)
+            self.assertIn("orange is wrong and teal is unclear", note)
         self.assertIn("0 merged, all 598 left in conflict", self.bench)
 
     def test_demo_board_is_what_yonk_demo_prints(self):

@@ -211,13 +211,6 @@ dd { margin: 0; }
 .bar i.wrong, .bar.other i.wrong { background: var(--bill); }
 /* Two files of 237 would be a hairline: keep the color visible. */
 .bar i.unclear, .bar.other i.unclear { flex-shrink: 0; min-width: 8px; border-left: 2px solid var(--paper); background: var(--unclear); }
-.key { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 20px; padding: 0; list-style: none; color: var(--soft); font-size: 15px; }
-.key i { display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 3px; }
-.key .wrong { background: var(--bill); }
-.key .unclear { background: var(--unclear); }
-.raised { margin-bottom: 20px; padding-left: 16px; border-left: 4px solid var(--unclear); font-size: 15px; }
-.raised ul { margin: 8px 0 0; padding-left: 18px; }
-.raised li { margin-top: 6px; overflow-wrap: anywhere; }
 details { margin-top: 24px; border-top: 1px solid var(--line); }
 summary { padding: 16px 0; font-weight: 600; cursor: pointer; }
 .table-scroll { margin: 0 0 24px; overflow-x: auto; }
