@@ -176,6 +176,7 @@ that both sides changed.
 ### Fixed
 
 - The merge driver no longer takes minutes on a file in a wide merge.
+- The merge driver is faster on large files: it parses each text once.
 - `yonk edit rename` renames getters, setters and Rust fields.
 - `yonk explain` leaves out the files of a merge that was undone when `git merge -s ours` then merges the same branch.
 - `yonk explain` has the note of a merge of an annotated tag.

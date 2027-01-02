@@ -121,7 +121,7 @@
 //! renamed or deleted symbol (the common case) walks no tree at all.
 
 use crate::matching::{match_entities_with, Change, MatchOptions, Sources};
-use crate::parse::{parse_with_tree, Parsed};
+use crate::parse::{parse_with_tree, Kept, Parsed};
 use crate::{Entity, EntityKind, Language};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -1071,13 +1071,14 @@ fn analyze_files<'a>(
         }
     };
     let work = &work;
+    let kept = &Kept::here();
     let parts: Option<Vec<Vec<Analyzed<'a>>>> = std::thread::scope(|s| {
         let helpers: Vec<_> = (1..threads)
             .filter_map(|_| {
                 std::thread::Builder::new()
                     .name("yonk-check".into())
                     .stack_size(THREAD_STACK_BYTES)
-                    .spawn_scoped(s, work)
+                    .spawn_scoped(s, || kept.with(work))
                     .ok()
             })
             .collect();

@@ -72,6 +72,7 @@ mod computed_name;
 mod escaped_adds;
 mod import_type;
 mod jsx_text;
+mod kept;
 mod member_spelling;
 
 #[cfg(test)]
@@ -88,6 +89,8 @@ pub(crate) use ecma::{
 };
 pub(crate) use escaped_adds::{beside_changed, only_spellings};
 pub(crate) use import_type::is_import;
+pub(crate) use kept::Kept;
+pub use kept::{reuse_trees, trees_reused};
 pub(crate) use member_spelling::written_key;
 pub use member_spelling::{
     canonical, is_ecma, last_part, member_key, member_keys, member_patterns, names_key, same_name,
@@ -474,6 +477,7 @@ fn parse_many<T: Send, const N: usize>(
         return srcs.map(one);
     }
     let one = &one;
+    let kept = &Kept::here();
     std::thread::scope(|scope| {
         let helpers: Vec<_> = srcs[1..]
             .iter()
@@ -481,7 +485,7 @@ fn parse_many<T: Send, const N: usize>(
                 std::thread::Builder::new()
                     .name("yonk-parse".into())
                     .stack_size(HELPER_STACK_BYTES)
-                    .spawn_scoped(scope, move || one(s))
+                    .spawn_scoped(scope, move || kept.with(|| one(s)))
                     .ok()
             })
             .collect();
@@ -844,6 +848,15 @@ fn with_parser<T>(
 /// Parse `src` with `grammar` and hand the root node to its pack's
 /// [`collect`](LanguagePack::collect). Returns the tree with the items.
 fn with_tree(lang: Language, grammar: Grammar, src: &str) -> Result<(Tree, Vec<Item>), ParseError> {
+    let tree = kept::tree(grammar.slot, src, || fresh_tree(lang, grammar, src))?;
+    let root = tree.root_node();
+    let mut items = Vec::new();
+    grammar.pack.collect(root, src, &mut items);
+    Ok((tree, items))
+}
+
+/// Parse `src` with `grammar`. The tree has no error or missing node.
+fn fresh_tree(lang: Language, grammar: Grammar, src: &str) -> Result<Tree, ParseError> {
     #[cfg(test)]
     tests::record_attempt(&grammar.language());
     let padded = (grammar.pack.needs_final_newline() && !src.is_empty() && !src.ends_with('\n'))
@@ -876,10 +889,7 @@ fn with_tree(lang: Language, grammar: Grammar, src: &str) -> Result<(Tree, Vec<I
     if let Some(masked) = &masked {
         masked.restore(&mut tree);
     }
-    let root = tree.root_node();
-    let mut items = Vec::new();
-    grammar.pack.collect(root, src, &mut items);
-    Ok((tree, items))
+    Ok(tree)
 }
 
 /// Shrink a tree parsed from `src` plus a newline (see

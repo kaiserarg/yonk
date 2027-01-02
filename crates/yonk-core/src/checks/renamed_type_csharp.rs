@@ -45,7 +45,7 @@
 //! written in part (`Testing.TestEnvironment`); attributes, `nameof(C)` and
 //! comments; code in an `#if`; and a file with a syntax error that has the name.
 
-use super::crossfile_conflicts::added_identifiers;
+use super::crossfile_conflicts::{added_identifiers, without_common_ends};
 use super::csharp::{is_csharp, TypeInfo};
 use super::{
     analysis_threads, analyze_file, analyze_files, kept_trees, mentions, walk, FileAnalysis,
@@ -184,18 +184,13 @@ pub fn use_of_renamed_type(
         // The types of these names whose declaration is gone.
         let mut lost: BTreeSet<(String, String)> = BTreeSet::new();
         for (path, texts) in all().filter(|(_, texts)| texts[x] != texts[BASE]) {
-            let before = may_declare(texts[BASE], &names);
-            if before.is_empty() {
-                continue;
-            }
-            let after = may_declare(texts[x], &names);
-            if before.is_subset(&after) {
+            let gone = no_longer_declared(texts[BASE], texts[x], &names);
+            if gone.is_empty() {
                 continue;
             }
             let types = top_types(path, texts[BASE]).unwrap_or_default();
-            lost.extend(types.into_iter().filter(|(name, _)| {
-                before.contains(name.as_str()) && !after.contains(name.as_str())
-            }));
+            let types = types.into_iter();
+            lost.extend(types.filter(|(name, _)| gone.contains(name.as_str())));
         }
         if lost.is_empty() {
             continue;
@@ -274,9 +269,29 @@ pub fn use_of_renamed_type(
     Ok(None)
 }
 
+/// Those of `names` that `base` may declare as a type and `side` doesn't. In a
+/// wide merge this runs on thousands of texts, and most of each is the same on
+/// both sides: only the lines between are read, unless one of them matters.
+fn no_longer_declared<'t>(
+    base: &'t str,
+    side: &'t str,
+    names: &BTreeSet<String>,
+) -> BTreeSet<&'t str> {
+    let (old, new) = without_common_ends(base, side);
+    let mut gone = may_declare(old, names);
+    for text in [new, side] {
+        if gone.is_empty() {
+            break;
+        }
+        let kept = may_declare(text, names);
+        gone.retain(|name| !kept.contains(name));
+    }
+    gone
+}
+
 /// Those of `names` that `text` may declare as a type: a test without a parse
-/// that reads the text once, however many names there are. It misses a name on
-/// another line than the word before it.
+/// that reads the text once for each kind of type, however many names there
+/// are. It misses a name on another line than the word before it.
 fn may_declare<'t>(text: &'t str, names: &BTreeSet<String>) -> BTreeSet<&'t str> {
     const KINDS: [&str; 7] = [
         "class",
@@ -289,15 +304,24 @@ fn may_declare<'t>(text: &'t str, names: &BTreeSet<String>) -> BTreeSet<&'t str>
     ];
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut out = BTreeSet::new();
-    for line in text.lines().map(str::trim_start) {
-        if line.starts_with("//") {
-            continue;
-        }
-        for kind in KINDS {
-            let Some((before, after)) = line.split_once(kind) else {
-                continue;
-            };
+    if names.is_empty() {
+        return out;
+    }
+    for kind in KINDS {
+        // `rest` begins at the start of a line; only the first `kind` of a line
+        // counts.
+        let mut rest = text;
+        let find = memchr::memmem::Finder::new(kind);
+        while let Some(at) = find.find(rest.as_bytes()) {
+            let (before, after) = (&rest[..at], &rest[at + kind.len()..]);
+            let end = memchr::memchr(b'\n', after.as_bytes()).unwrap_or(after.len());
+            let after = &after[..end];
+            rest = rest.get(at + kind.len() + end + 1..).unwrap_or_default();
             if before.ends_with(is_word) || !after.starts_with(char::is_whitespace) {
+                continue;
+            }
+            let line = before.rfind('\n').map_or(0, |at| at + 1);
+            if before[line..].trim_start().starts_with("//") {
                 continue;
             }
             // `class Name`, but `delegate Task<int> Name(`.
@@ -741,6 +765,74 @@ fn types_named(path: &str, text: &str, name: &str) -> Option<Vec<(String, bool)>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`may_declare`] as its comment says it, line by line.
+    fn declared_by_line<'t>(text: &'t str, names: &BTreeSet<String>) -> BTreeSet<&'t str> {
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut out = BTreeSet::new();
+        for line in text.lines().map(str::trim_start) {
+            if line.starts_with("//") {
+                continue;
+            }
+            for kind in [
+                "class",
+                "struct",
+                "interface",
+                "enum",
+                "record",
+                "union",
+                "delegate",
+            ] {
+                let Some((before, after)) = line.split_once(kind) else {
+                    continue;
+                };
+                if before.ends_with(is_word) || !after.starts_with(char::is_whitespace) {
+                    continue;
+                }
+                let name = if kind == "delegate" {
+                    let head = after.split('(').next().unwrap_or(after).trim_end();
+                    head.rsplit(|c| !is_word(c)).next()
+                } else {
+                    after.trim_start().split(|c| !is_word(c)).next()
+                };
+                out.extend(name.filter(|name| names.contains(*name)));
+            }
+        }
+        out
+    }
+
+    proptest::proptest! {
+        /// Finding the kinds in the whole text, and reading only the lines
+        /// between the common ends of two, answers as reading every line does.
+        #[test]
+        fn declarations_are_those_of_every_line(
+            [start, old, new, end] in proptest::array::uniform4(
+                "(class|record|enum|delegate|subclass|//|A|B|é| |\\(|;|\n|\r\n){0,12}"
+            ),
+        ) {
+            let names = ["A", "B", "class"].map(String::from).into();
+            let [base, side] = [&old, &new].map(|mid| format!("{start}{mid}{end}"));
+            let [before, after] = [&base, &side].map(|text| declared_by_line(text, &names));
+            proptest::prop_assert_eq!(&may_declare(&base, &names), &before);
+            let gone: BTreeSet<&str> = before.difference(&after).copied().collect();
+            proptest::prop_assert_eq!(no_longer_declared(&base, &side, &names), gone);
+        }
+    }
+
+    #[test]
+    fn a_declaration_that_moved_is_not_gone() {
+        let names = ["A", "B"].map(String::from).into();
+        for (base, side, gone) in [
+            ("class A;\nclass B;\n", "class B;\nclass A;\n", vec![]),
+            ("class A;\nx\nclass A;\n", "class A;\nx\ny\n", vec![]),
+            ("class A;\nclass B;\n", "class C;\nclass B;\n", vec!["A"]),
+            ("class A;\n", "", vec!["A"]),
+            ("", "class A;\n", vec![]),
+        ] {
+            let found = no_longer_declared(base, side, &names);
+            assert_eq!(found.into_iter().collect::<Vec<_>>(), gone, "{base:?}");
+        }
+    }
 
     #[test]
     fn a_declaration_is_seen_without_a_parse() {

@@ -522,7 +522,7 @@ pub fn lost_names(base: &str, side: &str, names: &BTreeSet<String>) -> BTreeSet<
 /// with. In a wide merge most of each file is the same on both sides.
 /// Equal bytes can start or stop inside a character, so the texts are only cut
 /// right after a line end, right before one, or not at all.
-fn without_common_ends<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
+pub(super) fn without_common_ends<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
     const CHUNK: usize = 64;
     let (x, y) = (a.as_bytes(), b.as_bytes());
     let same = |(x, y): &(&[u8], &[u8])| x == y;

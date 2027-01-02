@@ -144,6 +144,11 @@ pub struct MergeArgs {
 }
 
 pub fn run(args: MergeArgs) -> Result<ExitCode> {
+    // The merge, its rules and its packets all read the trees of a few texts.
+    yonk_core::parse::reuse_trees(|| merge_file(args))
+}
+
+fn merge_file(args: MergeArgs) -> Result<ExitCode> {
     let read = |p: &Path| std::fs::read(p).with_context(|| format!("reading {}", p.display()));
     let bytes = [read(&args.base)?, read(&args.ours)?, read(&args.theirs)?];
     let [b, o, t] = match bytes.each_ref().map(|v| std::str::from_utf8(v)) {
@@ -3000,6 +3005,24 @@ mod driver_property {
             "theirs changed"
         );
         (clean, std::fs::read(FILES[1]).unwrap())
+    }
+
+    /// The rules and the packet of a conflict read the texts the merge parsed.
+    /// Parsing each again took most of the time of a large C# merge.
+    #[test]
+    fn one_run_parses_a_text_once() {
+        let _ = isolated("one_run_parses_a_text_once", || {
+            let text = |body: &str| {
+                format!("class A {{\n  f() {{\n    return {body};\n  }}\n}}\n").into_bytes()
+            };
+            let before = yonk_core::parse::trees_reused();
+            let versions = [text("1"), text("2"), text("3")];
+            let (clean, _) = drive(&versions, driver_args("a.ts", None, None));
+            assert!(!clean);
+            // At least the three versions, for the packet.
+            let reused = yonk_core::parse::trees_reused() - before;
+            assert!(reused >= 3, "{reused} parses saved");
+        });
     }
 
     const EXTS: [&str; 5] = ["ts", "py", "go", "json", "xyz"];
