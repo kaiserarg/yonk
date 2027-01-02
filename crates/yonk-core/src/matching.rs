@@ -35,7 +35,10 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
+mod rename_scores;
 mod renamed_lifetimes;
+
+use rename_scores::Candidate;
 
 /// The source text of the three versions, which entity spans index into.
 #[derive(Debug, Clone, Copy)]
@@ -946,46 +949,34 @@ fn match_side(
         return out;
     }
     // Each candidate's text, as written and with its own name replaced.
-    let texts = |src: &str, e: &Entity| -> (String, String) {
-        let body = opts.normalize_body(text(src, e));
-        let norm = normalize(&body, &e.name);
-        let norm = match e.kind {
-            EntityKind::Class | EntityKind::Method => normalize_test_call(norm, &e.name),
-            _ => norm,
-        };
-        (body.into_owned(), norm)
-    };
-    let base_texts: Vec<_> = free_base
-        .iter()
-        .map(|&bi| texts(base_src, &base[bi]))
-        .collect();
-    let side_texts: Vec<_> = free_side
-        .iter()
-        .map(|&si| texts(side_src, &side[si]))
-        .collect();
-    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
-    for (a, &bi) in free_base.iter().enumerate() {
-        for (b, &si) in free_side.iter().enumerate() {
-            if base[bi].kind != side[si].kind {
-                continue;
-            }
-            let ((was, was_norm), (is, is_norm)) = (&base_texts[a], &side_texts[b]);
-            let mut score = similarity(was_norm, is_norm, opts.rename_threshold);
-            if score < opts.rename_threshold {
-                score =
-                    similarity_as_written([was, was_norm], [is, is_norm], opts.rename_threshold);
-            }
-            if score < opts.rename_threshold && rescoped(&base[bi], &side[si]) {
-                score = similarity(
-                    &definition(was_norm),
-                    &definition(is_norm),
-                    opts.rename_threshold,
-                );
-            }
-            if score >= opts.rename_threshold {
-                pairs.push((score, bi, si));
-            }
-        }
+    fn candidates<'a>(
+        free: &[usize],
+        entities: &'a [Entity],
+        src: &str,
+        opts: &MatchOptions,
+    ) -> Vec<Candidate<'a>> {
+        free.iter()
+            .map(|&i| {
+                let entity = &entities[i];
+                let raw = opts.normalize_body(text(src, entity)).into_owned();
+                let norm = normalize(&raw, &entity.name);
+                let norm = match entity.kind {
+                    EntityKind::Class | EntityKind::Method => {
+                        normalize_test_call(norm, &entity.name)
+                    }
+                    _ => norm,
+                };
+                Candidate { entity, raw, norm }
+            })
+            .collect()
+    }
+    let mut pairs = rename_scores::pairs(
+        &candidates(&free_base, base, base_src, opts),
+        &candidates(&free_side, side, side_src, opts),
+        opts.rename_threshold,
+    );
+    for (_, b, s) in &mut pairs {
+        (*b, *s) = (free_base[*b], free_side[*s]);
     }
     // Best score first; ties in source order so the result is deterministic.
     pairs.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
@@ -1259,44 +1250,21 @@ pub(crate) fn similarity(a: &str, b: &str, threshold: f64) -> f64 {
     2.0 * lcs_len(&la, &lb) as f64 / total as f64
 }
 
-/// [`similarity`] of two entities, each given as written and normalised (see
-/// [`normalize`]), where a line that is the same as written counts too. A
-/// rename may leave the old name in a line (`/** A. */` above what is now
-/// `class B`): normalising replaces it on the old side only, so the line
-/// nobody touched would read as edited. Returns 0.0 when no line could differ
-/// that way, or the two forms don't line up.
-fn similarity_as_written(a: [&str; 2], b: [&str; 2], threshold: f64) -> f64 {
-    fn lines([raw, norm]: [&str; 2]) -> Option<Vec<(&str, &str)>> {
-        // A test's title can span lines, which its placeholder doesn't.
-        (raw.lines().count() == norm.lines().count()).then(|| {
-            raw.lines()
-                .zip(norm.lines())
-                .map(|(raw, norm)| (raw.trim(), norm.trim()))
-                .filter(|(raw, _)| !raw.is_empty())
-                .collect()
-        })
-    }
-    if a[0] == a[1] && b[0] == b[1] {
-        return 0.0;
-    }
-    let (Some(a), Some(b)) = (lines(a), lines(b)) else {
-        return 0.0;
-    };
-    let total = a.len() + b.len();
-    if total == 0 || 2.0 * a.len().min(b.len()) as f64 / (total as f64) < threshold {
-        return 0.0;
-    }
-    let same = |x: &(&str, &str), y: &(&str, &str)| x.0 == y.0 || x.1 == y.1;
-    2.0 * lcs_len_by(&a, &b, same) as f64 / total as f64
-}
-
 /// Longest common subsequence length.
 fn lcs_len(a: &[&str], b: &[&str]) -> usize {
     lcs_len_by(a, b, |x, y| x == y)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many pairs of lines [`lcs_len_by`] compared.
+    static LINES_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// [`lcs_len`] with `same` as equality, O(n*m) time and O(m) memory.
 fn lcs_len_by<T>(a: &[T], b: &[T], same: impl Fn(&T, &T) -> bool) -> usize {
+    #[cfg(test)]
+    LINES_COMPARED.set(LINES_COMPARED.get() + a.len() * b.len());
     let mut prev = vec![0usize; b.len() + 1];
     let mut cur = vec![0usize; b.len() + 1];
     for x in a {
