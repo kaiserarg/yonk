@@ -222,3 +222,70 @@ fn no_commit_merge_keeps_pending_until_the_commit() {
     let shown = String::from_utf8_lossy(&out.stdout);
     assert!(shown.contains("kept theirs     function div"), "{shown}");
 }
+
+/// A branch `other` of the base that adds only `g.txt`, which no driver
+/// merges.
+fn other_branch(d: &Path) {
+    ok(d, &["checkout", "-q", "-b", "other", "main~1"]);
+    std::fs::write(d.join("g.txt"), "g\n").unwrap();
+    ok(d, &["add", "g.txt"]);
+    ok(d, &["commit", "-q", "-m", "other"]);
+    ok(d, &["checkout", "-q", "main"]);
+}
+
+/// `git merge-tree` runs the driver too, but changes no branch: the next
+/// merge commit's note must not name its files.
+#[test]
+fn a_merge_in_memory_is_not_in_the_next_merge_commits_note() {
+    for (name, theirs) in [
+        ("memory-clean", format!("{BASE}{THEIRS_ADD}")),
+        ("memory-conflict", BASE.replace("return 1", "return 11")),
+    ] {
+        let ours = BASE.replace("return 1", "return 10");
+        let dir = repo(name, true, &ours, &theirs);
+        let d = dir.0.as_path();
+        other_branch(d);
+        let out = git(d, &["merge-tree", "--write-tree", "main", "feature"]);
+        // 129: a git before 2.38, which has no `--write-tree`.
+        if out.status.code() == Some(129) {
+            return;
+        }
+        assert_eq!(
+            out.status.code(),
+            Some(i32::from(name == "memory-conflict")),
+            "{}",
+            text(&out)
+        );
+        ok(d, &["merge", "--no-edit", "other"]);
+        let out = yonk(d, &["explain", "HEAD"]);
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+        assert!(text(&out).contains("no yonk provenance"), "{}", text(&out));
+    }
+}
+
+/// A rebase makes its merge commits without `git merge`; they keep their
+/// notes.
+#[test]
+fn a_merge_commit_that_a_rebase_makes_again_gets_its_note() {
+    let dir = repo(
+        "rebase-merges",
+        true,
+        &format!("{BASE}{OURS_ADD}"),
+        &format!("{BASE}{THEIRS_ADD}"),
+    );
+    let d = dir.0.as_path();
+    other_branch(d);
+    ok(d, &["merge", "--no-edit", "feature"]);
+    // Git then locks the file that the link names.
+    #[cfg(unix)]
+    {
+        std::fs::rename(d.join(".git/index"), d.join(".git/real-index")).unwrap();
+        std::os::unix::fs::symlink("real-index", d.join(".git/index")).unwrap();
+    }
+    ok(d, &["rebase", "-q", "--rebase-merges", "other"]);
+    ok(d, &["rev-parse", "--verify", "HEAD^2"]);
+    let out = yonk(d, &["explain"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(shown.contains("kept theirs     function div"), "{shown}");
+}

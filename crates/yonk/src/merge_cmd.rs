@@ -300,7 +300,9 @@ pub fn run(args: MergeArgs) -> Result<ExitCode> {
         };
         conflicts_cmd::after_merge(path, result, conflicted, &trace, marker_size);
     }
-    explain::record_merge(logical, &report, trace, o == b);
+    if !keeps_result_in_memory(&args.ours) {
+        explain::record_merge(logical, &report, trace, o == b);
+    }
     log_rejection(logical, &report);
     if args.json {
         let versions = [b.as_str(), o.as_str(), t.as_str(), text];
@@ -1638,6 +1640,35 @@ fn apply_rebase_pick() -> Option<String> {
     let git_dir = driver_git_dir()?;
     let rebasing = git_dir.join("rebase-apply").join("rebasing").is_file();
     rebasing.then(|| sequencer_pick_in(&git_dir))?
+}
+
+/// Whether git runs this driver for a merge it keeps in memory (`git
+/// merge-tree`, `git show --remerge-diff`), which no commit concludes, so that
+/// `yonk explain` must not count it to the next merge commit. Git doesn't
+/// tell a driver, but every command that merges into the work tree holds the
+/// index lock while its drivers run, and `git merge` also names its heads.
+/// A run by hand holds no lock either: only git names OURS `.merge_file_*`.
+fn keeps_result_in_memory(ours: &Path) -> bool {
+    let gits_own = ours
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with(".merge_file_"));
+    gits_own
+        && git_heads().next().is_none()
+        && driver_git_dir().is_some_and(|dir| !index_is_locked(&dir))
+}
+
+/// Whether git holds the lock of this run's index. Git locks the file that a
+/// symlinked index names.
+fn index_is_locked(git_dir: &Path) -> bool {
+    let index = std::env::var_os("GIT_INDEX_FILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| git_dir.join("index"));
+    let real = index.canonicalize().ok();
+    [Some(index), real].into_iter().flatten().any(|index| {
+        let mut lock = index.into_os_string();
+        lock.push(".lock");
+        Path::new(&lock).exists()
+    })
 }
 
 fn driver_git_dir() -> Option<PathBuf> {

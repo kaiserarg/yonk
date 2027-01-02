@@ -77,7 +77,8 @@ pub fn run(args: ExplainArgs) -> Result<ExitCode> {
 
 /// Driver side: append this file's provenance to the pending file. Best
 /// effort: every failure is ignored, so provenance never changes or fails a
-/// merge, and nothing is written unless the repo opted in.
+/// merge, and nothing is written unless the repo opted in. Not for a merge
+/// that git keeps in memory: no commit concludes it.
 pub fn record_merge(logical: &Path, report: &MergeReport, trace: Trace, ours_unchanged: bool) {
     if !provenance::enabled(std::env::var(provenance::ENV_DISABLE).ok().as_deref()) {
         return;
