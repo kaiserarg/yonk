@@ -31,10 +31,13 @@
 //!
 //! # Speed
 //!
-//! Reading all signatures and calls takes a fifth of a merge or more, and git's
-//! line merge next to nothing. So git is asked first: most merges are clean
-//! there. Of the others only the names called on the lines in git's conflicts
-//! count, and only the parts of the trees with such a name in them are read.
+//! Reading all signatures and calls takes a fifth of a merge or more. So only
+//! the definitions in the parts of the trees that differ are read first
+//! ([`edited`]): in most merges no signature changed, and nothing else is done.
+//! Of the names whose signatures may have changed only those called on the
+//! lines in git's conflicts count, and only the parts of the trees with such a
+//! name in them are read for calls. The merge is parsed when it may still have
+//! a call the old way.
 //!
 //! # What it doesn't see
 //!
@@ -50,6 +53,10 @@ use crate::parse::{named_children, parse_with_tree, Parsed};
 use crate::Language;
 use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
+
+mod edited;
+#[cfg(test)]
+mod tests;
 
 /// What a name is called as. Java and C# have no free functions.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -116,9 +123,14 @@ pub(super) fn check<'g>(
     opts: &line::MergeOptions,
     git: impl FnOnce() -> Option<&'g [String; 2]>,
 ) -> Option<Found> {
-    // Most merges stop here, before any tree is walked.
+    // Most merges stop here, after a look at what the sides changed.
+    let edited = edited::names(lang, parses.map(|p| p.tree.root_node()), texts);
+    if edited.is_empty() {
+        return None;
+    }
     let git = git()?;
-    let called = contested_calls(merged, git);
+    let mut called = contested_calls(merged, git);
+    called.retain(|name| edited.contains(name));
     if called.is_empty() {
         return None;
     }
@@ -137,43 +149,87 @@ pub(super) fn check<'g>(
             _ => {}
         }
     }
-    // The changer's own calls are not in doubt.
     let sides = [(&ours, &theirs), (&theirs, &ours)];
-    for (keys, (changer, caller)) in changed.iter_mut().zip(sides) {
-        keys.retain(|key| !added(caller, changer, key).is_empty());
+    let mut doubts: [Vec<Doubt>; 2] = Default::default();
+    for (i, (changer, caller)) in sides.into_iter().enumerate() {
+        let keys = changed[i].iter();
+        doubts[i].extend(keys.filter_map(|key| Doubt::of(lang, *key, &base, changer, caller)));
     }
-    if changed.iter().all(Vec::is_empty) {
+    if doubts.iter().all(Vec::is_empty) {
         return None;
     }
     let tree = parse_with_tree(lang, merged).ok()?;
     let after = Names::of(lang, tree.tree.root_node(), merged, &called);
-    let mut uses: [Vec<(usize, usize)>; 2] = Default::default();
-    for (i, (changer, caller)) in sides.into_iter().enumerate() {
-        for key in &changed[i] {
-            let (Some(was), Some(is)) = (base.defined.get(key), changer.defined.get(key)) else {
-                continue;
-            };
-            if after.defined.get(key) != Some(is) {
-                continue;
-            }
-            let takes = |sigs: &HashSet<Signature>, call: &Call| sigs.iter().any(|s| s.takes(call));
-            let [before, now] = [&base, changer].map(|v| v.calls_of(key));
-            let strays = now.iter().any(|c| !takes(is, c));
-            let corrected = !strays && before.iter().any(|c| !takes(is, c));
-            let loose = lang.name() == "javascript";
-            let rewritten = rewrote(was, is, before, now);
-            let new = added(caller, changer, key);
-            let old_way = after.calls_of(key).iter().filter(|c| {
-                let misfit = !strays && (corrected || c.own && !loose) && !takes(is, c);
-                new.contains(c.text.as_str()) && (rewritten || misfit && takes(was, c))
-            });
-            uses[i].extend(old_way.map(|c| (c.line, c.at)));
-        }
-    }
+    let uses = doubts.map(|doubts| {
+        let real = doubts
+            .iter()
+            .filter(|d| after.defined.get(&d.key) == Some(d.is));
+        let calls = real.flat_map(|d| after.calls_of(&d.key).iter().filter(|c| d.hits(c)));
+        calls.map(|c| (c.line, c.at)).collect::<Vec<_>>()
+    });
     if uses.iter().all(Vec::is_empty) {
         return None;
     }
     conflicts_around(texts, merged, &tree, opts, git, uses)
+}
+
+/// A name whose signatures one side changed, and the calls that the other side
+/// may have added the old way.
+struct Doubt<'a> {
+    key: Key<'a>,
+    was: &'a HashSet<Signature>,
+    is: &'a HashSet<Signature>,
+    /// The texts of those calls.
+    new: HashSet<&'a str>,
+    /// The changer rewrote every call in base.
+    rewritten: bool,
+    /// The number of arguments can't tell, as the changer has a call of its
+    /// own that doesn't fit.
+    strays: bool,
+    /// Every call counts, not only those of this file's own methods.
+    any: bool,
+    /// No call counts on its own: the language lets it leave arguments out.
+    loose: bool,
+}
+
+impl<'a> Doubt<'a> {
+    /// `None` when no call can be in the old way, whatever the merge has.
+    fn of(
+        lang: Language,
+        key: Key<'a>,
+        base: &'a Names<'a>,
+        changer: &'a Names<'a>,
+        caller: &'a Names<'a>,
+    ) -> Option<Self> {
+        let (was, is) = (base.defined.get(&key)?, changer.defined.get(&key)?);
+        let [before, now] = [base, changer].map(|v| v.calls_of(&key));
+        let strays = now.iter().any(|c| !takes(is, c));
+        let mut doubt = Self {
+            key,
+            was,
+            is,
+            // The changer's own calls are not in doubt.
+            new: added(caller, changer, &key),
+            rewritten: rewrote(was, is, before, now),
+            strays,
+            any: !strays && before.iter().any(|c| !takes(is, c)),
+            loose: lang.name() == "javascript",
+        };
+        let hits = caller.calls_of(&key).iter().filter(|c| doubt.hits(c));
+        doubt.new = texts_of(hits).collect();
+        (!doubt.new.is_empty()).then_some(doubt)
+    }
+
+    /// Whether `call` is a new one the old way.
+    fn hits(&self, call: &Call) -> bool {
+        let counts = !self.strays && (self.any || call.own && !self.loose);
+        let misfit = counts && !takes(self.is, call) && takes(self.was, call);
+        self.new.contains(call.text.as_str()) && (self.rewritten || misfit)
+    }
+}
+
+fn takes(signatures: &HashSet<Signature>, call: &Call) -> bool {
+    signatures.iter().any(|s| s.takes(call))
 }
 
 /// The names that may be called on the lines of `merged` that git didn't settle,
@@ -228,8 +284,8 @@ fn added<'c>(caller: &'c Names, changer: &'c Names, key: &Key<'c>) -> HashSet<&'
     calls.filter(|text| !known.contains(text)).collect()
 }
 
-fn texts_of(calls: &[Call]) -> impl Iterator<Item = &str> {
-    calls.iter().map(|c| c.text.as_str())
+fn texts_of<'c>(calls: impl IntoIterator<Item = &'c Call>) -> impl Iterator<Item = &'c str> {
+    calls.into_iter().map(|c| c.text.as_str())
 }
 
 /// Whether a side that changed the signature from `was` to `is` changed each
@@ -274,6 +330,8 @@ impl<'a> Names<'a> {
             if places.get(next).map_or(true, |at| *at >= node.end_byte()) {
                 continue;
             }
+            #[cfg(test)]
+            tests::count();
             if let Some((key, signature)) = definition(lang, node, src) {
                 if wanted(&key) {
                     out.defined.entry(key).or_default().insert(signature);
