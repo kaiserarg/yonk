@@ -1211,9 +1211,11 @@ impl BothRuns<'_> {
             Ok(r) => return Ok(r),
             Err(e) => e,
         };
-        // A merge git refuses leaves the worktree as it found it, so a dirty
-        // worktree here was dirty before the merge: a checkout artifact, not
-        // a property of the merge. Anything else stays an error.
+        // A merge git refuses puts HEAD, the index and the worktree's files
+        // back (at most with normalized line ends, which still look
+        // modified), so a dirty worktree here was dirty before the merge: a
+        // checkout artifact, not a property of the merge. Anything else
+        // stays an error.
         if !worktree_dirty(self.wt, self.hooks, None)? {
             return Err(err);
         }
@@ -2162,6 +2164,34 @@ mod tests {
         (head, index, files)
     }
 
+    /// Assert a refused merge left `wt` in the state `before`, but for the
+    /// line ends of `a.txt`, which are git's to choose. Since git 2.38 a
+    /// refused `git merge` stashes the local changes, resets, and applies the
+    /// stash. The stash holds `a.txt` normalized to LF. Whether applying it
+    /// writes that, or is refused and leaves the CRLF blob the reset checked
+    /// out, depends on whether the clock reached a new second between the
+    /// reset's write of `a.txt` and its write of the index (git compares
+    /// whole seconds to tell a racy entry).
+    fn assert_refused_merge_kept(wt: &Path, before: &TrackedState) {
+        let lf = |state: &TrackedState| {
+            let mut state = state.clone();
+            for (path, bytes) in &mut state.2 {
+                if path == "a.txt" {
+                    *bytes = String::from_utf8_lossy(bytes)
+                        .replace("\r\n", "\n")
+                        .into_bytes();
+                }
+            }
+            state
+        };
+        assert_eq!(
+            lf(&tracked_state(wt)),
+            lf(before),
+            "refused merge changed tracked state"
+        );
+        assert_no_merge(wt);
+    }
+
     fn assert_no_merge(wt: &Path) {
         let out = git_cmd(wt, None)
             .args(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
@@ -2188,10 +2218,8 @@ mod tests {
         let before = tracked_state(&wt.path);
         let err = merge_in(&wt.path, &scratch.hooks, &plain, None, &m.parent2, None).unwrap_err();
         assert!(format!("{err:#}").contains("without conflicts"), "{err:#}");
-        let after = tracked_state(&wt.path);
-        assert_eq!(after, before, "refused merge changed tracked state");
-        assert_no_merge(&wt.path);
-        for entry in after.1.lines() {
+        assert_refused_merge_kept(&wt.path, &before);
+        for entry in before.1.lines() {
             assert_eq!(entry.split_whitespace().nth(2), Some("0"), "{entry}");
         }
 
@@ -2253,11 +2281,50 @@ mod tests {
                 "{err:#}"
             );
             assert!(seen.is_empty(), "{seen:?}");
-            assert_eq!(tracked_state(&wt.path), before);
-            assert_no_merge(&wt.path);
+            assert_refused_merge_kept(&wt.path, &before);
         }
         drop(wt);
         assert!(!git(&repo, &["worktree", "list"]).contains("wt"));
+    }
+
+    /// The clock reaches a new second while git puts a refused merge back, so
+    /// `a.txt` comes back with LF line ends (see
+    /// [`assert_refused_merge_kept`]). Made certain here by a slow filter on
+    /// `b.txt`, which the reset writes after `a.txt` and before the index. The
+    /// worktree must still look modified, or the replay would not retry, and
+    /// the retry's reset must clean it.
+    #[test]
+    fn refused_crlf_merge_put_back_across_a_second_can_still_be_retried() {
+        let tmp = TempDir::new("crlf-slow");
+        let repo = tmp.0.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let m = crlf_repo_with(&repo, "b.txt filter=slow\n", false);
+        let scratch = Scratch::new().unwrap();
+        let wt = crlf_worktree(&repo, &scratch, &m);
+        make_a_txt_look_modified(&wt.path, &scratch.hooks);
+        // The reset only writes files that differ from the index.
+        std::fs::write(wt.path.join("b.txt"), "local\n").unwrap();
+
+        let config = [
+            format!("merge.yonk.driver={PLAIN_GIT_DRIVER}"),
+            "filter.slow.smudge=sleep 1.1 && cat".to_owned(),
+        ];
+        let before = tracked_state(&wt.path);
+        let err = merge_in(&wt.path, &scratch.hooks, &config, None, &m.parent2, None).unwrap_err();
+        assert!(format!("{err:#}").contains("without conflicts"), "{err:#}");
+        assert_refused_merge_kept(&wt.path, &before);
+        let changed = git(&wt.path, &["diff", "--name-only"]);
+        assert_eq!(changed, "a.txt\nb.txt");
+
+        if git_supports_attr_source() {
+            reset_worktree(&wt.path, &scratch.hooks, Some(EMPTY_TREE)).unwrap();
+            assert_clean_under(
+                &wt.path,
+                &scratch.hooks,
+                EMPTY_TREE,
+                &format!("the retry tree, after the slow refused merge: {err:#}"),
+            );
+        }
     }
 
     /// Bead yonk-1u56: the CRLF retry switches off content conversion only,
