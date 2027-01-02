@@ -790,19 +790,25 @@ pub fn run(args: ConflictsArgs) -> Result<ExitCode> {
 
 /// The cross-file record of the merge in progress (`<git-dir>/yonk/merge-run`,
 /// written by `yonk merge`), or `None` when there is none or it belongs to
-/// another merge: its key must name the current `HEAD` and a commit in
-/// `MERGE_HEAD` (only `git merge` sets the `GITHEAD_` variables the record
-/// is keyed on). Any read error is `None`: links are a hint, never a failure.
+/// another merge: its key must name the current `HEAD` and a commit that
+/// `MERGE_HEAD` names (only `git merge` sets the `GITHEAD_` variables the
+/// record is keyed on). For an annotated tag `MERGE_HEAD` holds the tag's own
+/// id, and `GITHEAD_` the commit's. Any read error is `None`: links are a
+/// hint, never a failure.
 fn current_run_log(git_dir: &Path) -> Option<RunLog> {
     let text = std::fs::read_to_string(git_dir.join("yonk").join("merge-run")).ok()?;
     let log = RunLog::parse(&text)?;
-    let head = git(&["rev-parse", "HEAD"])?;
-    let merging: Vec<String> = std::fs::read_to_string(git_dir.join("MERGE_HEAD"))
-        .ok()?
-        .lines()
-        .map(|l| l.trim().to_owned())
-        .filter(|sha| !sha.is_empty())
+    let merge_head = std::fs::read_to_string(git_dir.join("MERGE_HEAD")).ok()?;
+    let merged: Vec<String> = merge_head
+        .split_whitespace()
+        .map(|id| format!("{id}^{{commit}}"))
         .collect();
+    let mut args = vec!["rev-parse", "HEAD"];
+    args.extend(merged.iter().map(String::as_str));
+    let commits = git(&args)?;
+    let mut commits = commits.lines().map(str::to_owned);
+    let head = commits.next()?;
+    let merging: Vec<String> = commits.collect();
     log_is_for(&log.key, &head, &merging).then_some(log)
 }
 

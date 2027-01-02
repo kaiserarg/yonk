@@ -378,16 +378,16 @@ fn new_code_using_only_non_conflicted_entities_stays_clean() {
     assert!(linked_to(&r, MAIN_GO).is_empty());
 }
 
-/// git merges paths in reverse order, so a file can merge before the file
-/// whose conflict it depends on: `a.go` (merged second) conflicts in
-/// `Parse`, which `b_test.go` (merged first, cleanly by Yonk where git
-/// conflicts) newly calls. Its result is final by then, so the link is
-/// reported on stderr instead, and the merge still stops on the conflict.
-#[test]
-fn a_later_conflict_reports_an_earlier_clean_file_that_uses_it() {
-    let r = Repo::new("crossfile-order");
+/// `a.go` with `Parse`, whose body is `body`.
+fn parse_go(body: &str) -> String {
+    format!("package p\n\nfunc Parse(s string) int {{\n{body}\n}}\n")
+}
+
+/// On `main`, next to a branch `theirs`: both change `Parse` in `a.go`, which
+/// conflicts, and both add a test that calls it to `b_test.go`, which doesn't.
+fn parse_conflict_repo(name: &str) -> Repo {
+    let r = Repo::new(name);
     r.setup();
-    let lib = |body: &str| format!("package p\n\nfunc Parse(s string) int {{\n{body}\n}}\n");
     let test = |tests: &[&str]| {
         let mut t =
             "package p\n\nimport \"testing\"\n\nfunc TestBase(t *testing.T) {}\n".to_string();
@@ -398,18 +398,28 @@ fn a_later_conflict_reports_an_earlier_clean_file_that_uses_it() {
         }
         t
     };
-    r.write("a.go", &lib("\treturn 0"));
+    r.write("a.go", &parse_go("\treturn 0"));
     r.write("b_test.go", &test(&[]));
     r.commit("base");
     r.git(&["checkout", "-q", "-b", "theirs"]);
-    r.write("a.go", &lib("\treturn 2"));
+    r.write("a.go", &parse_go("\treturn 2"));
     r.write("b_test.go", &test(&["TestTheirs"]));
     r.commit("theirs");
     r.git(&["checkout", "-q", "main"]);
-    r.write("a.go", &lib("\treturn 1"));
+    r.write("a.go", &parse_go("\treturn 1"));
     r.write("b_test.go", &test(&["TestOurs"]));
     r.commit("ours");
+    r
+}
 
+/// git merges paths in reverse order, so a file can merge before the file
+/// whose conflict it depends on: `a.go` (merged second) conflicts in
+/// `Parse`, which `b_test.go` (merged first, cleanly by Yonk where git
+/// conflicts) newly calls. Its result is final by then, so the link is
+/// reported on stderr instead, and the merge still stops on the conflict.
+#[test]
+fn a_later_conflict_reports_an_earlier_clean_file_that_uses_it() {
+    let r = parse_conflict_repo("crossfile-order");
     let out = r.git_out(&["merge", "--no-edit", "theirs"]);
     let err = text(&out.stderr);
     assert!(!out.status.success(), "{err}");
@@ -453,11 +463,43 @@ fn a_later_conflict_reports_an_earlier_clean_file_that_uses_it() {
     // progress: a new conflicted merge of other commits lists no stale link.
     r.git(&["merge", "--abort"]);
     r.git(&["checkout", "-q", "-b", "other", "main~1"]);
-    r.write("a.go", &lib("\treturn 3"));
+    r.write("a.go", &parse_go("\treturn 3"));
     r.commit("other");
     r.git(&["checkout", "-q", "main"]);
     let out = r.git_out(&["merge", "--no-edit", "other"]);
     assert!(!out.status.success(), "{}", text(&out.stderr));
+    assert!(linked_to(&r, "a.go").is_empty());
+}
+
+/// `MERGE_HEAD` holds the id of an annotated tag, and the record of the merge
+/// the commit it points to. The linked file is listed as for the branch.
+#[test]
+fn a_merge_of_an_annotated_tag_lists_the_linked_files() {
+    let r = parse_conflict_repo("crossfile-tag");
+    r.git(&["tag", "-a", "-m", "v1", "v1", "theirs"]);
+    r.git(&["tag", "-a", "-m", "a tag of a tag", "v1-again", "v1"]);
+    for tag in ["v1", "v1-again"] {
+        let out = r.git_out(&["merge", "--no-edit", tag]);
+        assert!(!out.status.success(), "{tag}: {}", text(&out.stderr));
+        let linked = linked_to(&r, "a.go");
+        let listing = text(&r.yonk(&["conflicts"]).stdout);
+        assert_eq!(linked.len(), 1, "{tag}: {listing}");
+        assert!(
+            listing.contains("linked: b_test.go (merged cleanly) uses `Parse`"),
+            "{tag}: {listing}"
+        );
+        r.git(&["merge", "--abort"]);
+    }
+    // The record of the last merge is not one of another tag's merge.
+    let record = r.read(".git/yonk/merge-run");
+    r.git(&["checkout", "-q", "-b", "other", "main~1"]);
+    r.write("a.go", &parse_go("\treturn 3"));
+    r.commit("other");
+    r.git(&["tag", "-a", "-m", "v2", "v2", "other"]);
+    r.git(&["checkout", "-q", "main"]);
+    let out = r.git_out(&["merge", "--no-edit", "v2"]);
+    assert!(!out.status.success(), "{}", text(&out.stderr));
+    r.write(".git/yonk/merge-run", &record);
     assert!(linked_to(&r, "a.go").is_empty());
 }
 
