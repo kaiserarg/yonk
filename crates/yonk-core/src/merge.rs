@@ -6599,7 +6599,8 @@ fn settled_units<'a>(
 /// `texts` of a unit as the rule that settled it read them, if one did. A
 /// version bumped on both sides (see `version`) reads as the one that is taken,
 /// in all three. What a side only laid out anew (see `whitespace`) reads as
-/// base has it, or as the other side does when both made one change.
+/// base has it, or as the other side does when both made one change. Lines that
+/// both sides rewrote in place to the same ones read as rewritten in base too.
 ///
 /// Nothing else reads differently: code that a side moved out of the unit, into
 /// a definition it added, is still gone from it.
@@ -6614,6 +6615,9 @@ fn as_read<'a>(
         return Some([taken; 3].map(Cow::Borrowed));
     }
     let [b, o, t] = texts;
+    if o == t && rewritten_in_place(b, o) {
+        return Some([o; 3].map(Cow::Borrowed));
+    }
     // That a difference in whitespace is only layout is the rule's to say.
     let same = |x: &str, y: &str| {
         let code = |text: &str| text.split_whitespace().collect::<String>();
@@ -6633,6 +6637,24 @@ fn as_read<'a>(
         return Some([Cow::Borrowed(b), Cow::Owned(o), Cow::Owned(t)]);
     };
     Some(read.map(Cow::Borrowed))
+}
+
+/// Whether all that `now` changes in the unit `was` is lines between two that
+/// it kept, each run of them replaced by new lines. Then no line of it went
+/// into a definition that a side added: that would take along every line from
+/// there to the end of the unit, and leave nothing in its place.
+fn rewritten_in_place(was: &str, now: &str) -> bool {
+    let has_code = |lines: &[&str]| lines.concat().contains(char::is_alphanumeric);
+    let (b, n): (Vec<&str>, Vec<&str>) = (was.lines().collect(), now.lines().collect());
+    let hunks = line::diff_ranges(was, now, line::DiffAlgorithm::Myers);
+    let (Some(first), Some(last)) = (hunks.first(), hunks.last()) else {
+        return false;
+    };
+    has_code(&b[..first.0.start])
+        && has_code(&b[last.0.end..])
+        && hunks
+            .iter()
+            .all(|(old, new)| has_code(&b[old.clone()]) && has_code(&n[new.clone()]))
 }
 
 /// The loose lines of base, ours and theirs with each of the `settled` units

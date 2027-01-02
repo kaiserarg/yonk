@@ -35,7 +35,9 @@
 //! - a side's line that base has as another statement of the unit is a copy of
 //!   that one, and a base line that the side still has as often in its file was
 //!   moved, not edited: the other side's edit has no place in such a line
-//!   (`replaced`).
+//!   (`replaced`). A line that the side kept in its place, and only added lines
+//!   of the same statement above or below, did not move: the result is then
+//!   that side's lines with the other side's line in its place (`kept_line`).
 //!
 //! One pair of edits that touch merges all the same: a TypeScript field one
 //! side makes optional (`a?: T`) and the other `readonly`, on the field
@@ -171,6 +173,12 @@ pub(super) fn merge(
         {
             return None;
         }
+        // What a side that only added lines around the base line must give.
+        let around = |side: &[&str], other: &[&str]| {
+            let at = kept_line(pb, side)?;
+            Some([&side[..at], other, &side[at + 1..]].concat().concat())
+        };
+        let wants = [around(po, pt), around(pt, po)];
         let (pb, po, pt) = (pb.concat(), po.concat(), pt.concat());
         // Items both sides inserted into a list in one string (`string_list`).
         let text = merge_tokens(&pb, &po, &pt, lang, &out)
@@ -181,6 +189,9 @@ pub(super) fn merge(
                 fields.push((at + name.start..at + name.end, at..at + text.len()));
                 Some(text)
             })?;
+        if wants.iter().flatten().any(|want| *want != text) {
+            return None;
+        }
         out.push_str(&text);
         merged += 1;
     }
@@ -190,7 +201,7 @@ pub(super) fn merge(
     if !ends[0] {
         out.pop()?;
     }
-    if loses_name(texts, &out, lang) {
+    if loses_name(texts, &out, lang, files) {
         return None;
     }
     if !fields.is_empty() && !are_fields(&out, &fields, lang) {
@@ -203,6 +214,8 @@ pub(super) fn merge(
 /// than edit it: its lines `now` stand in the base `unit` already (a copy of
 /// that statement, or it moved here), or its file has `was` as often as base's
 /// (it moved away). `files`: base's and the side's. Indentation doesn't count.
+/// A side that kept the line here ([`kept_line`]) replaced it only if its file
+/// has more of them now, or a line it added is a copy too.
 fn replaced(was: &[&str], now: &[&str], unit: &str, files: [&str; 2]) -> bool {
     let trim =
         |lines: &[&str]| -> Vec<String> { lines.iter().map(|l| l.trim().to_owned()).collect() };
@@ -216,7 +229,26 @@ fn replaced(was: &[&str], now: &[&str], unit: &str, files: [&str; 2]) -> bool {
         let lines: Vec<&str> = text.lines().map(str::trim).collect();
         lines.windows(run.len()).filter(|w| *w == run).count()
     };
+    if let Some(at) = kept_line(&was, &now) {
+        let copy = |(i, line): (usize, &String)| {
+            let line = std::slice::from_ref(line);
+            i != at && code(line) && count(unit, line) > 0
+        };
+        return count(files[1], &was) > count(files[0], &was) || now.iter().enumerate().any(copy);
+    }
     (code(&now) && count(unit, &now) > 0) || count(files[1], &was) >= count(files[0], &was)
+}
+
+/// Where the lines `now` of a side hold the one line `was` of base, when the
+/// side only added lines above or below it. `None` when it is there twice: then
+/// nothing says which one the other side's edit is for.
+fn kept_line<T: PartialEq>(was: &[T], now: &[T]) -> Option<usize> {
+    let [was] = was else {
+        return None;
+    };
+    let mut at = (0..now.len()).filter(|&i| now[i] == *was);
+    let first = at.next()?;
+    (now.len() > 1 && at.next().is_none()).then_some(first)
 }
 
 /// The line `base` of a TypeScript field that one side only made optional
@@ -386,7 +418,26 @@ enum Role {
 /// doubt yes. Which object a member belongs to is unknown and what sets it may
 /// be elsewhere, so a member is lost when the side has it nowhere. Where in its
 /// scope a name is bound is not looked at.
-fn loses_name(texts: [&str; 3], merged: &str, lang: Language) -> bool {
+///
+/// A name that no version of the file (`files`) binds, such as `require`, can't
+/// be lost by using it less: as long as the side's file still uses it somewhere,
+/// it is there for new code too.
+fn loses_name(texts: [&str; 3], merged: &str, lang: Language, files: [&str; 3]) -> bool {
+    let whole = std::cell::OnceCell::new();
+    let outside = |name: &(Space, &str), side: usize| {
+        name.0 == Space::Name
+            && whole
+                .get_or_init(|| files.map(|text| names(text, lang)))
+                .iter()
+                .all(|file| {
+                    file.as_ref()
+                        .is_some_and(|f| !f.get(name).is_some_and(|u| u.bound))
+                })
+            && whole.get().is_some_and(|files| {
+                let uses = files[side].as_ref().and_then(|f| f.get(name));
+                uses.is_some_and(|u| u.free > 0)
+            })
+    };
     // A unit can be a method without its class.
     let wraps: &[(&str, &str)] = match lang {
         Language::Go => &[("", "")],
@@ -409,7 +460,9 @@ fn loses_name(texts: [&str; 3], merged: &str, lang: Language) -> bool {
             };
             // More places without a binding than the two sides' edits explain.
             let unbound = out.free + was.free > ours.free + theirs.free;
-            lost(ours) || lost(theirs) || (was.bound && unbound)
+            lost(ours) && !outside(name, 1)
+                || lost(theirs) && !outside(name, 2)
+                || (was.bound && unbound)
         });
     }
     // Not parsed: every word counts, those in strings and comments too.

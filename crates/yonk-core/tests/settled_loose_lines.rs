@@ -96,8 +96,7 @@ fn a_top_level_call_laid_out_anew_yields_to_the_edit() {
         }
     }
     // Ours' spacing stands, so each order has its own text.
-    let [b, o, t] =
-        ["run(a);\n", "run(a, b);\n", "run(a,b);\n"].map(|v| format!("{JS_CLASS}{v}"));
+    let [b, o, t] = ["run(a);\n", "run(a, b);\n", "run(a,b);\n"].map(|v| format!("{JS_CLASS}{v}"));
     let [first, second] = merge("a.js", [&b, &o, &t]);
     assert_eq!(first, (o, true));
     assert_eq!(second, (t, true));
@@ -122,7 +121,11 @@ fn other_lines_both_sides_changed_still_conflict() {
     ];
     let rows = [
         ("both rewrote", "setup.py", [&b, &o, &t].map(String::as_str)),
-        ("one deleted", "setup.py", [&b, &o, &gone].map(String::as_str)),
+        (
+            "one deleted",
+            "setup.py",
+            [&b, &o, &gone].map(String::as_str),
+        ),
         ("js", "a.js", [&jb, &jo, &jt].map(String::as_str)),
         (
             "string",
@@ -168,6 +171,65 @@ fn only_a_bump_the_result_holds_is_reported() {
             assert_eq!(matches!(outcome, MergeOutcome::Clean(_)), clean, "{what}");
             assert_eq!(bumps.len(), reported, "{what}");
             assert_eq!(text.contains("'0.10.1'"), reported == 0, "{what}");
+        }
+    }
+}
+
+/// An `if` with an import that both sides rewrite the same way and a class in
+/// its `else`, whose lines are loose code then, and a line at
+/// the end of the file.
+fn cached(import: &str, last: &str) -> String {
+    format!("if sys.version_info >= (3, 8):\n{import}else:\n\n    class cached_property:\n        def get(self):\n            return 1\n\n\n{last}")
+}
+
+const IMPORT: &str =
+    "    # TODO: remove the ignore\n    from functools import cached_property  # type: ignore\n";
+const NEW_IMPORT: &str = "    from functools import cached_property\n";
+
+/// pytest e9d9f7137: both sides also drop a comment in another `if`, so a line
+/// that both removed is no sign that they changed the line below the class.
+#[test]
+fn a_class_added_above_a_line_the_other_side_edits_is_clean() {
+    let file = |import: &str, added: &str, comment: &str| {
+        let guard = format!(
+            "if sys.version_info < (3, 5, 2):{comment}\n\n    def overload(f):\n        return f\n\n\n"
+        );
+        format!(
+            "import sys\n\n\n{PY_F0}{added}{guard}{}",
+            cached(import, "")
+        )
+    };
+    let pragma = "  # pragma: no cover";
+    assert_clean(
+        "class above",
+        "a.py",
+        [
+            &file(IMPORT, "", pragma),
+            &file(NEW_IMPORT, PY_CLASS, pragma),
+            &file(NEW_IMPORT, "", ""),
+        ],
+        &file(NEW_IMPORT, PY_CLASS, ""),
+    );
+}
+
+/// The lines both sides rewrote in place say nothing about the others: a line
+/// that each side rewrote or deleted behind its own new definition conflicts.
+#[test]
+fn a_line_lost_behind_added_definitions_still_conflicts() {
+    let file = |import: &str, rest: &str| format!("import sys\n\n\n{}", cached(import, rest));
+    let base = file(IMPORT, &format!("{PY_F0}y0()\n"));
+    let ours = file(NEW_IMPORT, &format!("{PY_F0}{PY_F100}y0(100)\n"));
+    let rows = [
+        ("rewrote", format!("{PY_F0}{PY_F200}y0(200)\n")),
+        ("deleted", format!("{PY_F0}{PY_F200}")),
+    ];
+    for (what, theirs) in rows {
+        let theirs = file(NEW_IMPORT, &theirs);
+        for (i, (text, clean)) in merge("a.py", [&base, &ours, &theirs])
+            .into_iter()
+            .enumerate()
+        {
+            assert!(!clean, "{what}, order {i}: clean\n{text}");
         }
     }
 }
