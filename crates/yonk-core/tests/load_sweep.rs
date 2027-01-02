@@ -33,6 +33,7 @@
 //! paths give the same merge under load; it measures nothing.
 
 use std::hint::black_box;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -182,12 +183,16 @@ impl LoadKind {
     }
 }
 
+/// What a spinner process prints once it runs.
+const SPINNING: &str = "yonk-sweep-spinning";
+
 #[test]
 #[ignore = "subprocess for load_sweep"]
 fn spinner_child() {
     if std::env::var("YONK_SWEEP_SPINNER").as_deref() != Ok("1") {
         return;
     }
+    println!("{SPINNING}");
     // A closed pipe also stops the load if the parent is killed.
     let reader = std::thread::spawn(|| {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
@@ -219,17 +224,26 @@ impl ProcSpinners {
                 cmd.args(["--exact", "spinner_child", "--ignored", "--nocapture"])
                     .env("YONK_SWEEP_SPINNER", "1")
                     .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
+                    .stdout(Stdio::piped())
                     .spawn()?,
             );
         }
-        // A wrapper can launch successfully but immediately reject the scope.
-        if count > 0 {
-            std::thread::sleep(Duration::from_millis(100));
-            for child in &mut group.0 {
-                if let Some(status) = child.try_wait()? {
-                    return Err(std::io::Error::other(format!("spinner exited: {status}")));
+        // A wrapper can launch successfully but then reject the scope. Its output ends
+        // without the spinner's line, however long the machine takes to get there.
+        for child in &mut group.0 {
+            let mut started = false;
+            if let Some(out) = child.stdout.as_mut() {
+                for line in BufReader::new(out).lines() {
+                    // The test harness may print the test's name on the same line.
+                    if line?.contains(SPINNING) {
+                        started = true;
+                        break;
+                    }
                 }
+            }
+            if !started {
+                let status = child.wait()?;
+                return Err(std::io::Error::other(format!("spinner exited: {status}")));
             }
         }
         Ok(group)
@@ -254,6 +268,15 @@ impl Drop for ProcSpinners {
 #[test]
 fn failed_prefix_does_not_retry_directly() {
     assert!(ProcSpinners::start(1, "false").is_err());
+}
+
+/// `start` splits the prefix at whitespace, so the scripts spell it `${IFS}`.
+#[cfg(unix)]
+#[test]
+fn a_slow_launcher_is_waited_for() {
+    assert!(ProcSpinners::start(1, "sh -c sleep${IFS}1;false").is_err());
+    let works = r#"sh -c sleep${IFS}1;exec${IFS}"$0"${IFS}"$@""#;
+    assert!(ProcSpinners::start(1, works).is_ok());
 }
 
 #[test]
