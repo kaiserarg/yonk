@@ -48,6 +48,11 @@
 //!
 //! [Keep a Changelog]: https://keepachangelog.com/
 //!
+//! The lines of a clean result are not counted here (`line_counts` does that for
+//! the other formats). A release moves the entries under `Unreleased` below its
+//! own heading: where one side did that and the other side cut them, they are
+//! deleted lines that are rightly there (Loki's 1.4.0).
+//!
 //! **Which side first.** Ours first is the default: on the public benchmark
 //! it is what the person who merged wrote in most repos (click, express).
 //! Other repos have no habit: typeorm picks either, about half and half (15

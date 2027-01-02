@@ -7826,7 +7826,7 @@ mod keyword_args_python; // bead yonk-cw5k9.42
 mod left_behind;
 mod left_lines;
 mod line_endings; // bead yonk-cw5k9.2
-mod lines_kept;
+pub(crate) mod lines_kept;
 mod list_append; // bead yonk-slg.24
 mod list_removals; // bead yonk-cw5k9.2
 mod local_cases; // bead yonk-dmeoz

@@ -74,10 +74,67 @@ pub(super) fn kept(
     merged: &str,
 ) -> bool {
     let [base, ours, theirs] = texts;
-    let mut written: HashMap<&str, Counts> = HashMap::with_capacity(base.len() / 32);
-    for (i, text) in [base, ours, theirs, merged].into_iter().enumerate() {
+    let lines = flagged([base, ours, theirs, merged], str::trim);
+    if lines.is_empty() {
+        return true;
+    }
+    let definitions = [0, 1, 2].map(|i| Definitions::new(texts[i], entities[i]));
+    // Parsed only for a line that would refuse the merge.
+    let imports = OnceCell::new();
+    let respelled = |line: &str, counts| {
+        imports
+            .get_or_init(|| Imports::of_all(lang, [base, ours, theirs, merged]))
+            .as_ref()
+            .is_some_and(|all| is_respelled(all, line, counts))
+    };
+    let squashed = [base, ours, theirs, merged].map(squash);
+    allowed(texts, squashed, &definitions, lines, respelled)
+}
+
+/// A part of a file that is not code, such as a table, an object or a list
+/// item: what a definition is for code.
+pub(crate) struct Block {
+    /// The same in each version that has the block.
+    pub name: String,
+    /// The numbers of its lines, and that of the line that names it.
+    pub lines: Range<usize>,
+    pub header: usize,
+}
+
+/// [`kept`] for a file that is not code, with the blocks that `blocks` finds in
+/// a version. `bare` gives the part of a line that is compared, nothing for a
+/// line that says nothing.
+pub(crate) fn kept_in_blocks(
+    texts: [&str; 3],
+    merged: &str,
+    bare: fn(&str) -> &str,
+    blocks: impl Fn(&str) -> Vec<Block>,
+) -> bool {
+    let [base, ours, theirs] = texts;
+    let lines = flagged([base, ours, theirs, merged], bare);
+    if lines.is_empty() {
+        return true;
+    }
+    // A list over several lines may end in a comma, and one on a line has none.
+    let all = [base, ours, theirs, merged].map(squash);
+    let squashed = all.map(|text| text.replace(",]", "]").replace(",}", "}"));
+    let bare = texts.map(|text| {
+        let lines = text.lines().map(bare);
+        lines.flat_map(|l| [l, "\n"]).collect::<String>()
+    });
+    let found = texts.map(blocks);
+    let definitions = [0, 1, 2].map(|i| Definitions::of_blocks(&bare[i], &found[i]));
+    let bare = bare.each_ref().map(String::as_str);
+    allowed(bare, squashed, &definitions, lines, |_, _| false)
+}
+
+/// The lines that stand in `texts` (base, ours, theirs and the result) in a way
+/// that the plain counts don't allow. `bare` gives what of a line is compared.
+fn flagged(texts: [&str; 4], bare: fn(&str) -> &str) -> HashMap<String, Counts> {
+    let mut written: HashMap<&str, Counts> = HashMap::with_capacity(texts[0].len() / 32);
+    for (i, text) in texts.into_iter().enumerate() {
         for line in text.lines() {
-            written.entry(line.trim()).or_default()[i] += 1;
+            written.entry(bare(line)).or_default()[i] += 1;
         }
     }
     // Most lines stand equally often in all four. Such a line adds the same to
@@ -96,23 +153,23 @@ pub(super) fn kept(
         }
     }
     lines.retain(|_, counts| !is_allowed(*counts, [0, 0]));
-    if lines.is_empty() {
-        return true;
-    }
-    let squashed = [base, ours, theirs, merged].map(squash);
-    let [of_base, of_ours, of_theirs] = entities;
+    lines
+}
+
+/// The second look at the lines that [`flagged`] gives: whether each is allowed
+/// after all. `squashed` are base, ours, theirs and the result without whitespace.
+fn allowed(
+    [base, ours, theirs]: [&str; 3],
+    squashed: [String; 4],
+    definitions: &[Definitions; 3],
+    lines: HashMap<String, Counts>,
+    respelled: impl Fn(&str, Counts) -> bool,
+) -> bool {
+    let [of_base, of_ours, of_theirs] = definitions;
     let sides = [
         added([base, ours], [of_base, of_ours], &lines),
         added([base, theirs], [of_base, of_theirs], &lines),
     ];
-    // Parsed only for a line that would refuse the merge.
-    let imports = OnceCell::new();
-    let respelled = |line: &str, counts| {
-        imports
-            .get_or_init(|| Imports::of_all(lang, [base, ours, theirs, merged]))
-            .as_ref()
-            .is_some_and(|all| is_respelled(all, line, counts))
-    };
     lines.into_iter().all(|(line, counts)| {
         let added = [0, 1].map(|i| sides[i].get(&line).copied().unwrap_or(0));
         is_allowed(counts, added)
@@ -229,7 +286,7 @@ fn occurrences(squashed: &str, line: &str) -> usize {
 }
 
 /// For each line in `asked`, how many of a side's copies are not one of base's.
-/// `texts` and `entities` are those of base and of the side.
+/// `texts` and the definitions are those of base and of the side.
 ///
 /// A copy that the diff pairs can be the side's own too: `return x;` stands in
 /// most functions, and the diff pairs that of a new one with any of them. So a
@@ -245,7 +302,7 @@ fn occurrences(squashed: &str, line: &str) -> usize {
 ///   write them in a new one, and no code moved.
 fn added(
     texts: [&str; 2],
-    entities: [&[Entity]; 2],
+    [was, is]: [&Definitions; 2],
     asked: &HashMap<String, Counts>,
 ) -> HashMap<String, usize> {
     // Without closing braces and the like: with them, a line that only a `}`
@@ -259,8 +316,6 @@ fn added(
         .each_ref()
         .map(|l| l.iter().flat_map(|(_, l)| [l, "\n"]).collect::<String>());
     let hunks = line::diff_hunks(&base, &side, line::DiffAlgorithm::Histogram);
-    let definitions = [0, 1].map(|i| Definitions::new(texts[i], entities[i]));
-    let [was, is] = &definitions;
     // Counted only for a side with such a copy.
     let in_base = OnceCell::new();
     // A definition that base has too gained a copy only if it has more.
@@ -367,7 +422,13 @@ impl Definition<'_> {
 }
 
 /// The definitions of one version, the smallest first.
-struct Definitions<'a>(Vec<Definition<'a>>);
+struct Definitions<'a> {
+    all: Vec<Definition<'a>>,
+    /// The first one of each name.
+    names: HashMap<&'a str, usize>,
+    /// For each line, the smallest one that has it.
+    at: Vec<Option<usize>>,
+}
 
 impl<'a> Definitions<'a> {
     fn new(text: &'a str, entities: &'a [Entity]) -> Self {
@@ -388,18 +449,46 @@ impl<'a> Definitions<'a> {
                 header: line_of(e.span.start + above),
             })
         };
-        let mut all: Vec<_> = entities.iter().filter_map(definition).collect();
+        Self::of(entities.iter().filter_map(definition).collect())
+    }
+
+    fn of_blocks(text: &'a str, blocks: &'a [Block]) -> Self {
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        let start = |line: usize| starts.get(line).copied().unwrap_or(text.len());
+        let definition = |b: &'a Block| {
+            Some(Definition {
+                name: &b.name,
+                code: text.get(start(b.lines.start)..start(b.lines.end))?,
+                lines: b.lines.clone(),
+                header: b.header,
+            })
+        };
+        Self::of(blocks.iter().filter_map(definition).collect())
+    }
+
+    fn of(mut all: Vec<Definition<'a>>) -> Self {
         all.sort_by_key(|d| d.code.len());
-        Self(all)
+        let mut names = HashMap::with_capacity(all.len());
+        let end = all.iter().map(|d| d.lines.end).max().unwrap_or(0);
+        let mut at = vec![None; end];
+        for (i, d) in all.iter().enumerate().rev() {
+            names.insert(d.name, i);
+            if let Some(lines) = at.get_mut(d.lines.clone()) {
+                lines.fill(Some(i));
+            }
+        }
+        Self { all, names, at }
     }
 
     /// The smallest one that has the line with this number.
     fn around(&self, line: usize) -> Option<&Definition<'a>> {
-        self.0.iter().find(|d| d.lines.contains(&line))
+        self.all.get((*self.at.get(line)?)?)
     }
 
     fn named(&self, name: &str) -> Option<&Definition<'a>> {
-        self.0.iter().find(|d| d.name == name)
+        self.all.get(*self.names.get(name)?)
     }
 }
 

@@ -381,6 +381,12 @@ don't: a clean line merge is known to be wrong for them, so they keep their own
 merge ([`structured/mod.rs`](../crates/yonk-core/src/structured/mod.rs) gives
 the reason for each).
 
+Where Git conflicts and a structured merge is clean, its lines are counted as for
+code, in lockfiles too, and Git's conflict is used if the count is wrong
+([`structured/line_counts.rs`](../crates/yonk-core/src/structured/line_counts.rs)).
+A comma at the end of a line doesn't count. Changelogs are not checked: a release
+moves entries that the other side may have deleted.
+
 ### 8. Never worse than git
 
 Step 7 covers a clean entity merge; this step covers one with conflicts. When the entity merge leaves conflicts but Git's line merge of the whole file
@@ -515,7 +521,7 @@ to the local stats file `.git/yonk/stats.jsonl` as `strategy`
 | `InvalidResult` | The entity merge was clean but failed validation (step 7): the result does not parse, a statement between entities was lost or doubled, or a definition left its block. |
 | `EntityConflict` | The entity merge conflicted but Git's line merge was clean and not a false clean merge Yonk caught (step 8), so Git's result was used. |
 | `CrossFileConflict` | Yonk merged the file cleanly, but new code uses an entity that conflicts in another file of the same merge, so Yonk kept Git's line conflict. |
-| `LinesNotKept` | The entity merge was clean where Git conflicts, but a line was back, doubled or lost (step 7), so Git's conflict was used. |
+| `LinesNotKept` | The entity merge, or that of a structured driver, was clean where Git conflicts, but a line was back, doubled or lost (step 7), so Git's conflict was used. |
 
 Two more ways a file ends up merged line by line, without a `FallbackReason`:
 

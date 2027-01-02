@@ -196,6 +196,15 @@
 //!   `[[package]]` blocks; git also repeats a block that both sides added at
 //!   different places.
 //!
+//! Lines counted: where a structured merge is clean and git's line merge
+//! conflicts, each line of the result is counted ([`crate::merge`] does so for
+//! code). If a line that a side deleted is back, or a line stands more or less
+//! often than both sides' edits allow, git's conflict is the answer
+//! ([`FallbackReason::LinesNotKept`]). The private `line_counts` module has the
+//! exceptions: a comma at the end of a line, a `go.mod` directive with or without
+//! parentheses, and lines such as `"license": "MIT"` in an npm lockfile.
+//! Changelogs are not counted, as [`changelog`] says.
+//!
 //! Fallback is sacred: every format returns [`Structured::Unsupported`] on
 //! anything it does not fully understand (a parse error, a layout it cannot
 //! reproduce byte for byte, duplicate keys other than the old JSON ones
@@ -234,6 +243,8 @@ mod jsonc;
 // The shared key-level merge core of the TOML (and, next, YAML:
 // yonk-slg.59) config merges.
 mod keyed;
+// The count of every line in a clean merge where git conflicts.
+mod line_counts;
 pub mod line_set;
 pub mod markdown;
 mod markdown_links;
@@ -685,6 +696,23 @@ pub(crate) fn merge_report(
     opts: &MergeOptions,
 ) -> Option<MergeReport> {
     let bumps = resolved_bumps();
+    let r = git_text_report(path, base, ours, theirs, opts)?;
+    let r = refuse_line_counts(path, [base, ours, theirs], opts, r);
+    if matches!(r.outcome, MergeOutcome::Conflict { .. }) {
+        forget_bumps(bumps);
+    }
+    Some(r)
+}
+
+/// [`merge_report`], before the lines of a clean result are counted.
+fn git_text_report(
+    path: &Path,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    opts: &MergeOptions,
+) -> Option<MergeReport> {
+    let bumps = resolved_bumps();
     let r = structured_report(path, base, ours, theirs, opts)?;
     let own = matches!(r.strategy, MergeStrategy::Entity);
     let (MergeOutcome::Clean(text), true, false) = (&r.outcome, own, keeps_own_rule(path)) else {
@@ -855,6 +883,37 @@ fn forget_bumps(keep: usize) {
             v.truncate(keep);
         }
     });
+}
+
+/// `r`, or git's line merge where that conflicts and the clean text of `r` has a
+/// line more or less often than the versions allow ([`line_counts`]).
+fn refuse_line_counts(
+    path: &Path,
+    sides: [&str; 3],
+    opts: &MergeOptions,
+    r: MergeReport,
+) -> MergeReport {
+    let (MergeOutcome::Clean(text), MergeStrategy::Entity) = (&r.outcome, r.strategy) else {
+        return r;
+    };
+    let Some(format) = format_for(path) else {
+        return r;
+    };
+    if line_counts::kept(format, sides, text) {
+        return r;
+    }
+    let [base, ours, theirs] = sides;
+    let lm = whole_lines(base, ours, theirs, &opts.line);
+    let (merged, conflicts) = (lm.text.clone(), lm.conflicts);
+    if !git_texts(lm, base, ours, theirs, &opts.line).is_empty() {
+        return r;
+    }
+    MergeReport {
+        outcome: MergeOutcome::Conflict { merged, conflicts },
+        strategy: MergeStrategy::Line(FallbackReason::LinesNotKept),
+        line_conflicts: Some(conflicts),
+        ..r
+    }
 }
 
 /// [`merge_report`], before git's clean text is compared with a clean result.

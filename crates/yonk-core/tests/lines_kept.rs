@@ -2,6 +2,9 @@
 //! (`merge/lines_kept.rs`): a line that a side deleted stays gone and no line
 //! is doubled, and right merges stay clean.
 
+#[path = "../src/test_support.rs"]
+mod test_support;
+
 use std::path::Path;
 use yonk_core::merge::{merge_files_report, FallbackReason, MergeReport, MergeStrategy};
 use yonk_core::{merge_files, MergeOptions, MergeOutcome};
@@ -101,6 +104,57 @@ fn a_deleted_line_that_is_back_is_a_conflict() {
         }
     }
     assert!(counted > 0, "no case reaches the count");
+}
+
+/// The same for files that are not code: git's conflict, in both orders. Each
+/// edit is the line it starts at (from 0), how many lines go and what comes.
+#[test]
+fn a_deleted_line_that_is_back_in_a_manifest_is_a_conflict() {
+    let fixtures = test_support::manifest_dir().join("../../tests/fixtures/bumps");
+    let read = |file: &str| std::fs::read_to_string(fixtures.join(file)).unwrap();
+    let edit = |base: &str, edits: &[(usize, usize, &str)]| {
+        let mut lines: Vec<&str> = base.split_inclusive('\n').collect();
+        for &(at, gone, text) in edits.iter().rev() {
+            lines.splice(at..at + gone, [text]);
+        }
+        lines.concat()
+    };
+    // Ours deletes the top of `cachetools` 7.0.5, and theirs edits a line of it.
+    let lock = read("locks/uv_lock_split_by_markers_conflicts/theirs");
+    let source = "source = { registryTheirs = \"https://pypi.org/simple\" }\n";
+    // Ours moves the lines above the hooks that theirs deletes.
+    let hooks = read("precommit/both_autoupdate_frozen/ours");
+    let top: String = hooks.split_inclusive('\n').take(6).collect();
+    // Each side deletes the end of a code block, so the heading below is in it.
+    let text = "# Scales\n\n### Linear\n\n```js\n{\n    first: 1\n}\n```\n\n### Time\n\n```js\n{\n    second: 2\n}\n```\n\nThe end.\n";
+    let cases = [
+        (
+            "uv.lock",
+            lock.clone(),
+            edit(&lock, &[(22, 6, "")]),
+            edit(&lock, &[(25, 1, source)]),
+        ),
+        (
+            ".pre-commit-config.yaml",
+            hooks.clone(),
+            edit(&hooks, &[(0, 6, ""), (12, 0, &top)]),
+            edit(&hooks, &[(6, 6, "")]),
+        ),
+        (
+            "scales.md",
+            text.to_owned(),
+            edit(text, &[(7, 2, "")]),
+            edit(text, &[(8, 1, "")]),
+        ),
+    ];
+    for (path, base, ours, theirs) in &cases {
+        for (o, t) in [(ours, theirs), (theirs, ours)] {
+            let r = merge(path, base, o, t);
+            let by_count = MergeStrategy::Line(FallbackReason::LinesNotKept);
+            assert_eq!(r.strategy, by_count, "{path}: {:?}", r.outcome);
+            assert_eq!(r.outcome, git(base, o, t), "{path}");
+        }
+    }
 }
 
 /// Git conflicts on each of these, and the clean merge is right.

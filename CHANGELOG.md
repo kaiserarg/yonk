@@ -68,6 +68,7 @@ merges conflict that beta.1 got right.
 
 - One side raised `major` and the other `minor` of a version written as parts, in a file with comments, CRLF or trailing commas: the result was a version neither wrote.
 - `package-lock.json` or `npm-shrinkwrap.json`: one side deleted a dependency, the other the section or package above it: the dependency came back in another place.
+- TOML, JSON, YAML, Markdown, requirements and lockfiles: where Git conflicts and the merge is clean, a deleted line that is back or a doubled section is now Git's conflict. Seen in `uv.lock`, `.pre-commit-config.yaml` and Markdown.
 
 #### Policy checks
 
