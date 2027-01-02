@@ -138,8 +138,16 @@ fn stopped_in(git_dir: &Path) -> Option<MergeContext> {
     let read = |name: &str| std::fs::read_to_string(git_dir.join(name)).ok();
     if let Some(heads) = read("MERGE_HEAD") {
         // An octopus merge has more than one.
-        let theirs = heads.trim().to_owned();
-        return full_hex(&theirs).then_some(MergeContext::Merge { theirs });
+        let head = heads.trim();
+        if !full_hex(head) {
+            return None;
+        }
+        // For an annotated tag it is the tag's id, where `GITHEAD_<commit>`,
+        // and so the record of the run, has the commit's.
+        let commit = format!("{head}^{{commit}}");
+        let theirs = git(Path::new("."), &["rev-parse", "-q", "--verify", &commit]).ok()?;
+        let theirs = theirs.trim().to_owned();
+        return Some(MergeContext::Merge { theirs });
     }
     ["CHERRY_PICK_HEAD", "REBASE_HEAD"]
         .into_iter()

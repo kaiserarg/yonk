@@ -306,14 +306,20 @@ fn an_import_of_a_removed_package_conflicts_with_output_too() {
     }
 }
 
-/// a.ts conflicts on `total`, which ours' new code in z.ts uses.
+/// a.ts conflicts on `total`, which ours' new code in z.ts uses. For an
+/// annotated tag, git keeps the tag's own id in MERGE_HEAD, not the commit's.
 #[test]
 fn a_use_of_what_conflicts_elsewhere_conflicts_with_output_too() {
     let total = "export function total(n: number) {\n  return n;\n}\n";
     let user = "export function one() {\n  return 1;\n}\n";
     let uses = format!("{user}\nexport function two() {{\n  return total(2);\n}}\n");
     let three = format!("{user}\nexport function three() {{\n  return 3;\n}}\n");
-    for (name, driver) in [("link", IN_PLACE), ("link-output", WITH_OUTPUT)] {
+    for (name, driver, merged) in [
+        ("link", IN_PLACE, "feature"),
+        ("link-output", WITH_OUTPUT, "feature"),
+        ("link-tag", IN_PLACE, "v1"),
+        ("link-tag-of-tag", IN_PLACE, "v1-signed-off"),
+    ] {
         let dir = repo(
             name,
             driver,
@@ -321,7 +327,9 @@ fn a_use_of_what_conflicts_elsewhere_conflicts_with_output_too() {
             &[("a.ts", &total.replace("n;", "n + 1;")), ("z.ts", &uses)],
             &[("a.ts", &total.replace("n;", "n * 2;")), ("z.ts", &three)],
         );
-        let out = git(&dir, &["merge", "feature"]);
+        ok(&dir, &["tag", "-a", "-m", "v1", "v1", "feature"]);
+        ok(&dir, &["tag", "-a", "-m", "again", "v1-signed-off", "v1"]);
+        let out = git(&dir, &["merge", "--no-edit", merged]);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(err.contains("its new code uses `total`"), "{name}: {err}");
         let record = dir.join(".git/yonk/merge-run");
