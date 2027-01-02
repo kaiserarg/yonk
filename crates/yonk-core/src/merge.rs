@@ -9692,13 +9692,15 @@ def g(y):
     #[test]
     fn duplicate_names_that_move_fall_back() {
         // Ours adds a second `init` above the first, so `#n` keys shift and
-        // the matcher would pair theirs' edit with the wrong function.
+        // the matcher would pair theirs' edit with the wrong function. Git's
+        // line merge does too: the old `init` would stay without the edit.
         let base = "package p\n\nfunc init() {\n\ta()\n\tb()\n\tc()\n\td()\n}\n";
         let ours = "package p\n\nfunc init() {\n\ta()\n\tb()\n\tc()\n\tz()\n}\n\nfunc init() {\n\ta()\n\tb()\n\tc()\n\td()\n}\n";
         let theirs = base.replace("\ta()", "\ta2()");
         let r = run("f.go", base, ours, &theirs);
         assert_eq!(r.strategy, MergeStrategy::Line(FallbackReason::Ambiguous));
-        assert_eq!(r.outcome.text(), line_only(base, ours, &theirs).text);
+        assert!(line_only(base, ours, &theirs).is_clean());
+        assert_eq!(r.outcome.conflicts(), 1, "{}", r.outcome.text());
     }
 
     #[test]

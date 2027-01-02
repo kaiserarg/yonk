@@ -1,4 +1,4 @@
-//! A top-level statement that one side deleted and the other moved.
+//! A top-level statement or definition that one side deleted and the other moved.
 //!
 //! ```ts
 //! call1();            // ours deletes this line,
@@ -8,10 +8,11 @@
 //!
 //! Most such statements are folded into the code around them, so no unit says
 //! that they were deleted. Where git's line merge (`git merge-file`'s or `git
-//! merge`'s) is clean, its text has the moved copy: the delete is lost. For
-//! functions and classes, `delete_against_move` in the parent module tells, and
-//! for the members of a class or a block, [`member`]. One that was edited too
-//! is found by [`edited`].
+//! merge`'s) is clean, its text has the moved copy: the delete is lost. A
+//! definition is a unit, and `delete_against_move` in the parent module tells
+//! when it moved past another one. Past a statement it counts as unmoved, so
+//! it is looked for here too. For the members of a class or a block, see
+//! [`member`]. One that was edited too is found by [`edited`].
 
 use std::collections::{HashMap, HashSet};
 
@@ -24,19 +25,12 @@ use crate::{EntityKind, Language};
 mod edited;
 mod member;
 
-/// What a statement can be in: code without a name, a unit with a key of its
-/// own (`if debug:`, `exports.a = 1`) or a constant (`LIMIT = 1`).
-const STATEMENTS: [EntityKind; 3] = [
-    EntityKind::Interstitial,
-    EntityKind::Statement,
-    EntityKind::Constant,
-];
-
-/// Whether `merged`, a clean text, has a statement that stood once in base and
-/// that one side deleted or edited while the other kept it once. A 3-way merge
-/// never does, unless it mistook the other side's move for an addition. The same
-/// for a member of a class or a block ([`member::came_back`]), and for a
-/// statement that the other side edited ([`edited::came_back`]).
+/// Whether `merged`, a clean text, has a statement or definition that stood
+/// once in base and that one side deleted or edited while the other kept it
+/// once. A 3-way merge never does, unless it mistook the other side's move for
+/// an addition. Imports are left out: they merge as a set. The same for a member
+/// of a class or a block ([`member::came_back`]), and for a statement that the
+/// other side edited ([`edited::came_back`]).
 pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
     statement_came_back(lang, src, parses, merged)
         || member::came_back(lang, src, parses, merged)
@@ -54,8 +48,7 @@ fn statement_came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merge
         texts.collect::<HashSet<_>>()
     });
     let was = statements(&base.tree, src.base);
-    // Nearly always empty: the rest runs for few merges only.
-    let gone: Vec<String> = was
+    let mut gone: Vec<String> = was
         .iter()
         .filter(|(node, text)| {
             let entities = &base.entities;
@@ -63,11 +56,18 @@ fn statement_came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merge
             same.iter().any(|side| !side.contains(text))
                 && entities
                     .get(at)
-                    .is_some_and(|e| STATEMENTS.contains(&e.kind))
+                    .is_some_and(|e| e.kind != EntityKind::Import)
                 && text.lines().any(|l| code_line(l).is_some())
         })
         .map(|(_, text)| words(text))
         .collect();
+    if gone.is_empty() {
+        return false;
+    }
+    // An edited function is gone too, but its old text is seldom in the
+    // result: the rest, with its parse, runs for few merges only.
+    let text = words(merged);
+    gone.retain(|s| text.contains(s.as_str()));
     if gone.is_empty() {
         return false;
     }

@@ -1,7 +1,7 @@
-//! A top-level statement that one side deletes and the other moves never
-//! merges clean with the moved copy in it: the delete would be lost. Nor does
-//! a constant that the other side renamed, whatever statement it added or
-//! removed next to it.
+//! A top-level statement or definition that one side deletes and the other
+//! moves never merges clean with the moved copy in it: the delete would be
+//! lost. Nor does a constant that the other side renamed, whatever statement
+//! it added or removed next to it.
 
 use std::path::Path;
 use yonk_core::merge::{merge_files, MergeOptions, MergeOutcome};
@@ -247,4 +247,91 @@ fn the_conflict_on_a_renamed_constant_is_git_s_where_its_own_is_broken() {
             }
         }
     }
+}
+
+/// Definitions on one line: git's line merge takes the moved copy of one for
+/// an addition, where the lines of a longer one make it conflict.
+const ONE_LINERS: [(&str, &str); 14] = [
+    ("x.ts", "class E1 {}"),
+    ("x.ts", "export class E1 {}"),
+    ("x.ts", "class E1 { a = 1 }"),
+    ("x.ts", "interface E1 {}"),
+    ("x.ts", "type E1 = string;"),
+    ("x.ts", "enum E1 { A }"),
+    ("x.ts", "function e1() {}"),
+    ("x.ts", "const e1 = () => {};"),
+    ("x.js", "class E1 {}"),
+    ("x.js", "function e1() {}"),
+    ("x.py", "class E1: pass"),
+    ("x.py", "def e1(): pass"),
+    // Longer ones.
+    ("x.ts", "class E1 {\n  m() {\n    return 1;\n  }\n}"),
+    ("x.py", "def e1():\n    return 1"),
+];
+
+/// `blocks` with the definition `def` for each `X`.
+fn with_def(path: &str, def: &str, blocks: &str, gap: usize) -> String {
+    file(path, blocks, gap)
+        .replace("callX();", def)
+        .replace("callX()", def)
+}
+
+#[test]
+fn a_definition_moved_past_a_statement_and_deleted_on_the_other_side_conflicts() {
+    for (path, def) in ONE_LINERS {
+        for [base, moved, deleted] in [
+            ["X 2 K", "2 X K", "2 K"],
+            ["2 X K", "X 2 K", "2 K"],
+            ["X 2", "2 X", "2"],
+            ["X 1 2", "1 2 X", "1 2"],
+            ["X 1 2 K", "1 2 X K", "1 2 K"],
+            ["f X 1 g", "f 1 X g", "f 1 g"],
+        ] {
+            for gap in [0, 1, 2] {
+                let [b, m, d] = [base, moved, deleted].map(|v| with_def(path, def, v, gap));
+                assert!(m.contains(def) && !d.contains(def));
+                for sides in [[&b, &m, &d], [&b, &d, &m]] {
+                    let got = merge(path, sides.map(String::as_str));
+                    assert!(
+                        matches!(got, MergeOutcome::Conflict { .. }),
+                        "{path}, {gap} blank lines: {def:?} in {base:?} merged {:?}",
+                        got.text()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_definition_deleted_or_edited_and_not_moved_merges_clean() {
+    for (path, def) in ONE_LINERS {
+        for (blocks, want) in [
+            (["f X 2 K", "f 2 K", "f X 2 K 3"], "f 2 K 3"),
+            // The same move or delete on both sides, or only a move.
+            (["X 2 K", "2 K", "2 K"], "2 K"),
+            (["X 2 K", "2 X K", "2 X K"], "2 X K"),
+            (["X 2 K", "2 X K", "X 2 K"], "2 X K"),
+        ] {
+            for gap in [0, 1, 2] {
+                let [b, o, t] = blocks.map(|v| with_def(path, def, v, gap));
+                let want = MergeOutcome::Clean(with_def(path, def, want, gap));
+                for sides in [[&b, &o, &t], [&b, &t, &o]] {
+                    let got = merge(path, sides.map(String::as_str));
+                    assert_eq!(got, want, "{path}, {gap} blank lines: {def:?} in {blocks:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_edit_that_keeps_the_old_text_of_a_definition_in_it_merges_clean() {
+    // The old class is the start of the new one.
+    let base = "class A:\n    x = 1\n\n\ncall1()\n\n\ncall2()\n";
+    let ours = base.replace("x = 1", "x = 1\n    y = 2");
+    let theirs = format!("{base}\n\ncall3()\n");
+    let want = MergeOutcome::Clean(format!("{ours}\n\ncall3()\n"));
+    assert_eq!(merge("x.py", [base, &ours, &theirs]), want);
+    assert_eq!(merge("x.py", [base, &theirs, &ours]), want);
 }
