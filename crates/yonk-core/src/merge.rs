@@ -503,6 +503,7 @@ fn merge_code(
     let r = refuse_strayed(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_misplaced(lang, src, &opts.line, r, trace.as_deref_mut());
     let r = refuse_between_copies(lang, src, parses, &opts.line, r, trace.as_deref_mut());
+    let r = refuse_rival_constants(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_lost_using(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_rewrapped_enum(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_rival_starts(lang, src, parses, &opts.line, r, trace.as_deref_mut());
@@ -994,7 +995,8 @@ fn entity_merge(
     };
     // The units git must not merge clean: versions both sides bumped in part,
     // Go maps both sides added one key to under two names, and members of a
-    // container the other side replaced.
+    // container the other side replaced. And Go constants both sides give
+    // another expression to repeat.
     let mixed_units = |changes: &[EntityChange]| {
         let units: [&[Entity]; 3] = [&b, &o, &t];
         let mut mixed = mixed_version(changes, units, src, &cores);
@@ -1005,6 +1007,7 @@ fn entity_merge(
             mixed.extend(replaced_members(changes, units, src, &line_clean));
         }
         mixed.extend(rival_whole_types(lang, changes, parses, src));
+        mixed.extend(go_const_repeats::units(lang, changes, units, src, parses));
         mixed.extend(nested_enums::rivals(lang, changes, units, parses, src));
         mixed
     };
@@ -3598,6 +3601,24 @@ fn refuse_between_copies(
         }
         _ => r,
     }
+}
+
+/// `r`, or a whole-file conflict when it is clean and both sides give a Go
+/// constant another expression to repeat ([`go_const_repeats`]). Mostly the
+/// block is one unit, which conflicts alone: this is for the other paths.
+fn refuse_rival_constants(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    let clean = matches!(r.outcome, MergeOutcome::Clean(_));
+    if clean && go_const_repeats::at_top_level(lang, src, parses) {
+        return refused(src, opts, r, trace);
+    }
+    r
 }
 
 /// `r`, with a conflict around each stand-alone comment that one side deleted
@@ -7715,6 +7736,7 @@ mod doubled_methods;
 mod either_way;
 mod enum_starts_rust;
 pub(crate) mod git_text;
+mod go_const_repeats;
 mod go_interface_methods; // bead yonk-iwa9h
 mod go_list_items; // bead yonk-cw5k9.66
 mod go_map_keys; // bead yonk-ww9aa
