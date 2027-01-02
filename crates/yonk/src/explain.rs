@@ -126,24 +126,42 @@ pub fn record_merge(
 }
 
 /// The commits that the merge commit in the making merges: those `git merge`
-/// names, or the one in `MERGE_HEAD` when `git rebase --rebase-merges` redoes
+/// names, or the one in `MERGE_HEAD` while `git rebase --rebase-merges` redoes
 /// a merge (it writes the file first and names nothing). Empty for a stash
-/// applied or a pick, which no merge commit concludes. A `MERGE_HEAD` outside
-/// a rebase says nothing: a stash can be applied while a merge waits for its
-/// commit. While a rebase is stopped at a merge, the answer is that merge for
-/// every run: `keeps_result_in_memory` in `merge_cmd.rs` tells a `git
-/// merge-tree` apart, but a stash popped then is counted to the merge.
+/// applied or a pick, which no merge commit concludes. At any other time
+/// `MERGE_HEAD` says nothing: a stash can be applied while a merge waits for
+/// its commit, also one that a rebase stopped at.
 fn merged_commits(git_dir: &Path) -> Vec<String> {
     let named: Vec<String> = crate::merge_cmd::git_heads().collect();
     if !named.is_empty() {
         return named;
     }
-    if !git_dir.join("rebase-merge").is_dir() {
+    if !rebase_is_merging(git_dir) {
         return Vec::new();
     }
     std::fs::read_to_string(git_dir.join("MERGE_HEAD"))
         .map(|heads| heads.lines().map(|l| l.trim().to_owned()).collect())
         .unwrap_or_default()
+}
+
+/// Whether a rebase is at a `merge` line of its todo list and still runs it.
+/// When it stops there, git leaves `rebase-merge/message` (conflicts, or a
+/// commit that failed) or `REBASE_HEAD` (a merge it will try again), and it
+/// removes both before it runs the next line. A stop at a `break` or an `exec`
+/// leaves neither, but then the last line of `done` is no merge.
+fn rebase_is_merging(git_dir: &Path) -> bool {
+    let state = git_dir.join("rebase-merge");
+    let Ok(done) = std::fs::read(state.join("done")) else {
+        return false;
+    };
+    let done = String::from_utf8_lossy(&done);
+    let command = done
+        .lines()
+        .last()
+        .and_then(|l| l.split_whitespace().next());
+    matches!(command, Some("merge" | "m"))
+        && !state.join("message").exists()
+        && !git_dir.join("REBASE_HEAD").exists()
 }
 
 /// Hook side: write the pending records as a note on HEAD when HEAD is a

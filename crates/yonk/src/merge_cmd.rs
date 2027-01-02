@@ -1748,8 +1748,8 @@ fn apply_rebase_pick() -> Option<String> {
 
 /// Whether git runs this driver for a merge it keeps in memory (`git
 /// merge-tree`, `git show --remerge-diff`), which no commit concludes. It
-/// matters while a rebase is stopped at a merge: `yonk explain` would count
-/// the run to that merge, whose `MERGE_HEAD` is there. At other times
+/// matters while a rebase makes a merge commit again: `yonk explain` would
+/// count a run by one of its commit hooks to that merge. At other times
 /// `explain::record_merge` skips such a run by itself, as git names no heads.
 /// Git doesn't tell a driver, but every command that merges into the work tree
 /// holds the index lock while its drivers run, and `git merge` also names its

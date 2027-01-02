@@ -461,6 +461,125 @@ fn a_merge_in_memory_is_not_in_the_note_of_a_stopped_rebase() {
     assert!(!text(&out).contains("h.py"), "{}", text(&out));
 }
 
+/// A stash popped while a rebase is stopped with a `MERGE_HEAD` is not in the
+/// note of the merge commit, whatever git stopped for.
+#[test]
+fn a_stash_popped_in_a_stopped_rebase_is_not_in_the_merge_commits_note() {
+    // How the rebase gets to the stop: its todo list edited with `sed`.
+    // A backslash before a real newline adds a line in GNU's and macOS's sed.
+    for (name, edit) in [
+        ("stash-rebase", ""),
+        // A merge line that names no commit to take the message from.
+        ("stash-rebase-new", "s/^merge -C [0-9a-f]* /merge /"),
+        ("stash-rebase-short", "s/^merge -C/m -C/"),
+        // `git merge` by hand at a stop that is no merge.
+        ("stash-rebase-break", "s/^merge/break\\\n&/"),
+        // u.txt is in the way: git keeps the merge for the next try.
+        (
+            "stash-rebase-again",
+            "s/^merge/exec echo x > u.txt\\\n&/",
+        ),
+    ] {
+        let by_hand = name.ends_with("break");
+        let again = name.ends_with("again");
+        let ours = BASE.replace("return 1", "return 10");
+        let theirs = BASE.replace("return 1", "return 11");
+        let dir = repo(name, true, &ours, &theirs);
+        let d = dir.0.as_path();
+        // main and the stash change h.py in two functions.
+        ok(d, &["checkout", "-q", "feature"]);
+        std::fs::write(d.join("u.txt"), "u\n").unwrap();
+        ok(d, &["add", "u.txt"]);
+        ok(d, &["commit", "-q", "-m", "u"]);
+        ok(d, &["checkout", "-q", "main"]);
+        std::fs::write(d.join("h.py"), BASE).unwrap();
+        ok(d, &["add", "h.py"]);
+        ok(d, &["commit", "-q", "-m", "h"]);
+        std::fs::write(d.join("h.py"), format!("{BASE}{THEIRS_ADD}")).unwrap();
+        ok(d, &["stash", "-q"]);
+        std::fs::write(d.join("h.py"), &ours).unwrap();
+        ok(d, &["commit", "-q", "-am", "h2"]);
+        ok(d, &["checkout", "-q", "-b", "other", "main~3"]);
+        std::fs::write(d.join("g.txt"), "g\n").unwrap();
+        ok(d, &["add", "g.txt"]);
+        ok(d, &["commit", "-q", "-m", "other"]);
+        ok(d, &["checkout", "-q", "main"]);
+
+        let resolve = || {
+            std::fs::write(d.join("m.py"), BASE.replace("return 1", "return 12")).unwrap();
+            ok(d, &["add", "m.py"]);
+        };
+        assert!(!git(d, &["merge", "feature"]).status.success());
+        resolve();
+        ok(d, &["commit", "-q", "-m", "merge"]);
+
+        let editor = format!("sequence.editor=sed -i.bak -e '{edit}'");
+        let rebase = ["rebase", "-q", "-i", "--rebase-merges", "other"];
+        let out = git(d, &[&["-c", &editor][..], &rebase].concat());
+        if by_hand {
+            assert!(!git(d, &["merge", "feature"]).status.success());
+        } else {
+            assert!(!out.status.success(), "{name}: {}", text(&out));
+        }
+        ok(d, &["rev-parse", "--verify", "MERGE_HEAD"]);
+        if !again {
+            resolve();
+        }
+        ok(d, &["stash", "pop", "-q"]);
+        // The merge commit gets the stash's h.py: a file that is ours' there
+        // would be left out of the note anyway.
+        let popped = std::fs::read(d.join("h.py")).unwrap();
+        if again {
+            ok(d, &["checkout", "-q", "HEAD", "--", "h.py"]);
+            std::fs::remove_file(d.join("u.txt")).unwrap();
+            let out = git(d, &["rebase", "--continue"]);
+            assert!(!out.status.success(), "{name}: {}", text(&out));
+            resolve();
+        }
+        std::fs::write(d.join("h.py"), popped).unwrap();
+        ok(d, &["add", "h.py"]);
+        if by_hand {
+            ok(d, &["commit", "-q", "-m", "merge"]);
+        } else {
+            ok(d, &["-c", "core.editor=true", "rebase", "--continue"]);
+        }
+        ok(d, &["rev-parse", "--verify", "HEAD^2"]);
+        assert!(!git(d, &["diff", "--quiet", "HEAD^1", "HEAD", "--", "h.py"]).status.success());
+        let out = yonk(d, &["explain"]);
+        assert!(out.status.success(), "{name}: {}", text(&out));
+        assert!(text(&out).contains("m.py"), "{name}: {}", text(&out));
+        assert!(!text(&out).contains("h.py"), "{name}: {}", text(&out));
+    }
+}
+
+/// A conflict in an earlier commit of the rebase leaves nothing behind that
+/// costs the merge commit its note.
+#[test]
+fn a_rebase_that_stopped_before_the_merge_still_writes_its_note() {
+    let dir = repo(
+        "rebase-earlier-stop",
+        true,
+        &BASE.replace("return 1", "return 10"),
+        &format!("{BASE}{THEIRS_ADD}"),
+    );
+    let d = dir.0.as_path();
+    ok(d, &["merge", "--no-edit", "feature"]);
+    ok(d, &["checkout", "-q", "-b", "other", "main~1^"]);
+    std::fs::write(d.join("m.py"), BASE.replace("return 1", "return 13")).unwrap();
+    ok(d, &["commit", "-q", "-am", "other"]);
+    ok(d, &["checkout", "-q", "main"]);
+    let out = git(d, &["rebase", "-q", "--rebase-merges", "other"]);
+    assert!(!out.status.success(), "{}", text(&out));
+    std::fs::write(d.join("m.py"), BASE.replace("return 1", "return 14")).unwrap();
+    ok(d, &["add", "m.py"]);
+    ok(d, &["-c", "core.editor=true", "rebase", "--continue"]);
+    ok(d, &["rev-parse", "--verify", "HEAD^2"]);
+    let out = yonk(d, &["explain"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(shown.contains("kept theirs     function div"), "{shown}");
+}
+
 /// A rebase makes its merge commits without `git merge`; they keep their
 /// notes.
 #[test]
