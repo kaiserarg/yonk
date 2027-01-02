@@ -31,6 +31,7 @@ use crate::{EntityKind, Language};
 
 mod edited;
 mod in_body;
+mod lost_copy;
 mod member;
 mod twice;
 
@@ -52,29 +53,40 @@ const INNER: [&str; 6] = [
 /// of a class or a block ([`member::came_back`]), and for a statement that the
 /// other side edited ([`edited::came_back`]). And for a statement in a function
 /// ([`in_body::came_back`]). For members, the top level and functions, also
-/// whether one that both sides moved is there in both places ([`twice`]).
+/// whether one that both sides moved is there in both places ([`twice`]), and
+/// whether `merged` lost a copy of a statement that stands several times
+/// ([`lost_copy::lost_copy`]).
 pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
     let lines = twice::Lines::new(src, merged);
-    statement_came_back(lang, src, parses, merged)
-        || member::came_back(lang, src, parses, merged, &lines)
-        || edited::came_back(lang, src, parses, merged)
-        || in_body::came_back(lang, src, parses, merged, &lines)
-}
-
-/// [`came_back`] for the statements at the top level. Also whether `merged` has
-/// a call that one side deleted and the other edited.
-fn statement_came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
     let [base, ours, theirs] = parses;
-    let now = [
+    let tops = [
+        statements(&base.tree, src.base),
         statements(&ours.tree, src.ours),
         statements(&theirs.tree, src.theirs),
     ];
-    let same = now.each_ref().map(|v| {
+    statement_came_back(lang, src, base, &tops, merged)
+        || member::came_back(lang, src, parses, merged, &lines)
+        || edited::came_back(lang, src, parses, merged)
+        || in_body::came_back(lang, src, parses, merged, &lines)
+        || lost_copy::lost_copy(lang, src, parses, &tops, merged)
+}
+
+/// [`came_back`] for the statements at the top level. Also whether `merged` has
+/// a call that one side deleted and the other edited. `tops` has the statements
+/// of the three versions.
+fn statement_came_back(
+    lang: Language,
+    src: Sources,
+    base: &Parsed,
+    tops: &[Vec<(Node, &str)>; 3],
+    merged: &str,
+) -> bool {
+    let [was, ours, theirs] = tops;
+    let same = [ours, theirs].map(|v| {
         let texts = v.iter().map(|(_, text)| *text);
         texts.collect::<HashSet<_>>()
     });
-    let was = statements(&base.tree, src.base);
-    let edited = edited_and_deleted(lang, [&was, &now[0], &now[1]], &same, src);
+    let edited = edited_and_deleted(lang, [was, ours, theirs], &same, src);
     let mut gone: Vec<String> = was
         .iter()
         .filter(|(node, text)| {
@@ -98,7 +110,7 @@ fn statement_came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merge
     if gone.is_empty() && edited.is_empty() {
         return false;
     }
-    let [was, ours, theirs] = [&was, &now[0], &now[1]].map(|v| counts(v));
+    let [was, ours, theirs] = [was, ours, theirs].map(|v| counts(v));
     let count = |m: &HashMap<String, usize>, s: &str| m.get(s).copied().unwrap_or(0);
     let deleted: Vec<String> = gone
         .into_iter()

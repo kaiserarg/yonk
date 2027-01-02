@@ -104,13 +104,13 @@ pub(super) struct Place {
 }
 
 /// A statement in a function.
-struct Statement<'t> {
+pub(super) struct Statement<'t> {
     node: Node<'t>,
     place: Place,
     /// Its text without the blocks in it, hashed.
     text: u64,
     /// Where its text begins, up to the first block in it.
-    header: Range<usize>,
+    pub(super) header: Range<usize>,
     /// Whether it is [`is_plain`].
     plain: bool,
 }
@@ -118,8 +118,13 @@ struct Statement<'t> {
 impl Statement<'_> {
     /// Its text in the narrowest place it is counted in. Gone from a wider
     /// place, it is gone from this one too.
-    fn key(&self) -> (u64, u64) {
+    pub(super) fn key(&self) -> (u64, u64) {
         (self.place.block, self.text)
+    }
+
+    /// The function or class around it: 0 is the file itself.
+    pub(super) fn named(&self) -> u64 {
+        self.place.named
     }
 
     /// The places it is counted in. Right in a function, some are the same.
@@ -393,10 +398,21 @@ pub(super) struct Body<'t> {
 }
 
 /// The block of a function that is in no other function.
-struct Function<'t, 's> {
-    pub(super) node: Node<'t>,
+pub(super) struct Function<'t, 's> {
+    node: Node<'t>,
     place: Place,
     text: &'s str,
+}
+
+impl<'t, 's> Function<'t, 's> {
+    /// The whole file, as if it were one.
+    pub(super) fn file(tree: &'t Tree, text: &'s str) -> Self {
+        Function {
+            node: tree.root_node(),
+            place: Place::default(),
+            text,
+        }
+    }
 }
 
 /// The outermost functions of a file.
@@ -439,11 +455,24 @@ fn once<'s>(functions: &[Function<'_, 's>]) -> HashSet<&'s str> {
 
 /// Every statement in `functions`, without those whose text is in `same`. What
 /// stands in a block is a statement of its own, not a part of the one around
-/// the block.
+/// the block. Of a whole file ([`Function::file`]), also without what stands at
+/// its top level with a text in `same`.
 fn statements<'t>(
     functions: Vec<Function<'t, '_>>,
     same: &HashSet<&str>,
     src: &str,
+) -> Vec<Statement<'t>> {
+    statements_and_text(functions, same, src, |_, _| {})
+}
+
+/// [`statements`], which also gives `own` the text of each function or class
+/// that it reads ([`Statement::named`]), in pieces: all of it, with the space and
+/// the comments between the statements, but without the functions and classes in it.
+pub(super) fn statements_and_text<'t>(
+    functions: Vec<Function<'t, '_>>,
+    same: &HashSet<&str>,
+    src: &str,
+    mut own: impl FnMut(u64, &str),
 ) -> Vec<Statement<'t>> {
     let mut found = Vec::new();
     // A stack of its own: code can nest as deep as the file is long.
@@ -455,14 +484,21 @@ fn statements<'t>(
     while let Some((body, place)) = open.pop() {
         let mut cursor = body.walk();
         let is_case = CASES.contains(&body.kind());
+        let mut read = body.start_byte();
         for node in body.named_children(&mut cursor) {
             if is_comment(node) || is_case && !is_statement(node) {
+                continue;
+            }
+            let at_top = place.block == 0;
+            if at_top && same.contains(src.get(node.byte_range()).unwrap_or_default()) {
                 continue;
             }
             let inner = bodies(node, body.kind());
             let mut hash = DefaultHasher::new();
             let mut start = node.start_byte();
             for b in &inner {
+                own(place.named, src.get(read..b.span.start).unwrap_or_default());
+                read = b.span.end;
                 let header = src.get(start..b.span.start).unwrap_or_default();
                 words(header, &mut hash);
                 start = b.span.end;
@@ -486,6 +522,10 @@ fn statements<'t>(
                 });
             }
         }
+        own(
+            place.named,
+            src.get(read..body.end_byte()).unwrap_or_default(),
+        );
     }
     found
 }
