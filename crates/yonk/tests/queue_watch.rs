@@ -257,6 +257,27 @@ fn a_pr_that_repairs_main_and_a_limit_of_steps() {
 }
 
 #[test]
+fn a_trial_with_a_time_limit() {
+    let q = Queue::new("time-limit", &[]);
+    q.queued(1, add("A"));
+    let cmd = q.logging("true");
+    let (out, code) = q.compare(&["--test-cmd", &cmd, "--stop-after", "600"]);
+    assert!(out.contains("landed #1 as "), "{out}");
+    assert_eq!(code, 0);
+
+    // The first test outlasts the limit, so no second batch starts.
+    let q = Queue::new("time-limit-passes", &[]);
+    q.queued(1, add("A"));
+    q.queued(2, add("B"));
+    let cmd = q.logging("sleep 5");
+    let args = ["--test-cmd", &cmd, "--max-batch", "1", "--stop-after", "4"];
+    let (out, code) = q.compare(&args);
+    assert!(out.contains("landed #1 as "), "{out}");
+    assert!(out.contains("time limit of 4 s; 1 still queued: #2"), "{out}");
+    assert_eq!(code, 0);
+}
+
+#[test]
 fn without_a_remote_no_ref_changes() {
     let q = Queue::new("local", &[]);
     let head = git(&q.repo, &["commit-tree", "main^{tree}", "-p", "main", "-m", "pr"]);
@@ -287,10 +308,11 @@ fn an_interrupted_trial_leaves_no_worktree() {
     use std::os::unix::process::CommandExt;
     use std::time::{Duration, Instant};
 
-    let cases: [(&str, bool, &[&str]); 3] = [
+    let cases: [(&str, bool, &[&str]); 4] = [
         ("group", true, &[]),
         ("alone", false, &[]),
         ("limit", true, &["--test-timeout", "60"]),
+        ("stop-after", true, &["--stop-after", "600"]),
     ];
     for (name, group, extra) in cases {
         let q = Queue::new(&format!("int-{name}"), &[]);

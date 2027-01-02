@@ -50,6 +50,21 @@ pub fn would(step: &Step) -> Option<String> {
     }
 }
 
+/// At Ctrl-C, set `interrupted`, and end the run if that doesn't: then clean up
+/// `git`'s worktrees for it.
+pub fn on_stop_signal(git: &Git, interrupted: &Arc<AtomicBool>) -> Result<()> {
+    let flag = Arc::clone(interrupted);
+    let repo = git.repo.clone();
+    super::on_stop_signal(move || {
+        flag.store(true, Ordering::SeqCst);
+        // The step usually ends by itself, such as when the test command
+        // got the signal too. If it doesn't, clean up for it.
+        std::thread::sleep(GRACE);
+        remove_leftovers(&repo);
+        std::process::exit(INTERRUPTED);
+    })
+}
+
 /// A backend that lands nothing.
 pub struct WatchBackend<B> {
     inner: B,
@@ -59,24 +74,13 @@ pub struct WatchBackend<B> {
 }
 
 impl<B: Backend> WatchBackend<B> {
-    /// Wrap `inner`, and clean up `git`'s worktrees if Ctrl-C ends the run.
-    pub fn new(inner: B, git: &Git) -> Result<WatchBackend<B>> {
-        let interrupted = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&interrupted);
-        let repo = git.repo.clone();
-        super::on_stop_signal(move || {
-            flag.store(true, Ordering::SeqCst);
-            // The step usually ends by itself, such as when the test command
-            // got the signal too. If it doesn't, clean up for it.
-            std::thread::sleep(GRACE);
-            remove_leftovers(&repo);
-            std::process::exit(INTERRUPTED);
-        })?;
-        Ok(WatchBackend {
+    /// Wrap `inner`. `interrupted` is the flag of [`on_stop_signal`].
+    pub fn new(inner: B, interrupted: &Arc<AtomicBool>) -> WatchBackend<B> {
+        WatchBackend {
             inner,
             tip: None,
-            interrupted,
-        })
+            interrupted: Arc::clone(interrupted),
+        }
     }
 
     /// Run one call of the inner backend, and end the run here if Ctrl-C was

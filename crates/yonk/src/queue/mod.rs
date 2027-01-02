@@ -673,11 +673,16 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             // For the notes on what landed: the engine has `real`.
             let reader = backend(None, strict_check)?;
             let own_groups = train_mode || time_limit.is_some();
+            // One handler for the whole run: see `on_stop_signal`.
+            if watch_only {
+                watch::on_stop_signal(&git, &interrupted)?;
+            } else if own_groups {
+                let flag = Arc::clone(&interrupted);
+                on_stop_signal(move || flag.store(true, Ordering::SeqCst))?;
+            }
             if own_groups {
                 // The test commands run in process groups of their own, which
                 // Ctrl-C doesn't reach: the queue stops them.
-                let flag = Arc::clone(&interrupted);
-                on_stop_signal(move || flag.store(true, Ordering::SeqCst))?;
                 let slots = Slots::new(if train_mode { parallel } else { 1 });
                 real.inner.slots = slots.stop_on(Arc::clone(&interrupted));
             }
@@ -710,7 +715,7 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
             let reviews = reviews.as_ref();
             let mut backend: Box<dyn engine::Backend + '_> = match (watch_only, &record) {
                 (true, _) => {
-                    let trial = watch::WatchBackend::new(real, &git)?;
+                    let trial = watch::WatchBackend::new(real, &interrupted);
                     let trial = VerifyBackend::new(trial, verify.clone());
                     Box::new(judged(trial, &actors, reviews))
                 }
@@ -1196,9 +1201,18 @@ pub fn run(args: QueueArgs) -> Result<ExitCode> {
 
 /// Call `stop` on another thread at Ctrl-C and SIGTERM, and at a hangup unless
 /// this process was started with that ignored, as `nohup` does: then it stays
-/// ignored, here and in the commands the queue runs.
+/// ignored, here and in the commands the queue runs. Once in a process: Windows
+/// takes no second handler, so a second one is an error everywhere.
+fn on_stop_signal(stop: impl FnMut() + Send + 'static) -> Result<()> {
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    if INSTALLED.swap(true, Ordering::SeqCst) {
+        bail!("the Ctrl-C handler is installed already");
+    }
+    install_stop_handler(stop)
+}
+
 #[cfg(unix)]
-fn on_stop_signal(mut stop: impl FnMut() + Send + 'static) -> Result<()> {
+fn install_stop_handler(mut stop: impl FnMut() + Send + 'static) -> Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
     let mut signals = vec![SIGINT, SIGTERM];
     if !hangup_ignored() {
@@ -1215,7 +1229,7 @@ fn on_stop_signal(mut stop: impl FnMut() + Send + 'static) -> Result<()> {
 
 /// Windows has no SIGHUP to leave alone.
 #[cfg(not(unix))]
-fn on_stop_signal(stop: impl FnMut() + Send + 'static) -> Result<()> {
+fn install_stop_handler(stop: impl FnMut() + Send + 'static) -> Result<()> {
     ctrlc::set_handler(stop).context("installing the Ctrl-C handler")
 }
 
