@@ -7,10 +7,11 @@
 //! tree of every text again, and of every branch of its `#if`s. Here each tree is
 //! walked once, for all the rules that may find something.
 
-use super::doubled_members_csharp::{self as members, branch, in_any_branch, WRAPS};
+use super::doubled_members_csharp::{self as members, branch, in_any_branch, in_branch, WRAPS};
 use super::{doubled_methods as methods, local_cases, local_literal};
-use crate::parse::{parse_ahead, parse_with_tree};
+use crate::parse::{parse_ahead, parse_tree};
 use crate::Language;
+use std::cell::Cell;
 use std::collections::HashMap;
 use tree_sitter::Node;
 
@@ -73,12 +74,28 @@ impl Rule {
 /// Whether the clean merge `merged` of `texts` (`[base, ours, theirs]`: one unit
 /// or whole files) breaks one of `rules` where no input does.
 pub(super) fn doubled(lang: Language, rules: &[Rule], texts: [&str; 3], merged: &str) -> bool {
+    look(lang, rules, texts, merged) == Found::Twice
+}
+
+/// What the lists of a clean merge repeat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Found {
+    /// No list repeats a name, in any branch.
+    Nothing,
+    /// Not known to be nothing, and no reason to refuse the merge.
+    Explained,
+    /// More than the inputs explain.
+    Twice,
+}
+
+/// [`doubled`], telling also whether `merged` repeats anything.
+pub(super) fn look(lang: Language, rules: &[Rule], texts: [&str; 3], merged: &str) -> Found {
     if lang.name() != "csharp" {
-        return false;
+        return Found::Explained;
     }
     #[cfg(test)]
     if rules.iter().any(|r| r.stand_in(merged)) {
-        return true;
+        return Found::Twice;
     }
     let may_repeat = |rules: &[Rule], text: &str| -> Vec<Rule> {
         let rules = rules.iter().copied();
@@ -86,21 +103,68 @@ pub(super) fn doubled(lang: Language, rules: &[Rule], texts: [&str; 3], merged: 
     };
     let rules = may_repeat(rules, merged);
     if rules.is_empty() {
-        return false;
+        return Found::Nothing;
     }
     // Most results are fine, so all of their branches are looked at.
-    let in_branch = |n| branch(merged, n).filter(|text| !may_repeat(&rules, text).is_empty());
-    if let Some(second) = in_branch(1) {
-        match in_branch(2) {
+    let to_read = |n| branch(merged, n).filter(|text| !may_repeat(&rules, text).is_empty());
+    if let Some(second) = to_read(1) {
+        match to_read(2) {
             Some(third) => parse_ahead(lang, [merged, &second, &third].map(code)),
             None => parse_ahead(lang, [merged, &second].map(code)),
         }
     }
-    in_any_branch(texts, merged, |texts, merged| {
+    let nothing = Cell::new(true);
+    let twice = in_any_branch(texts, merged, |texts, merged| {
         // A branch holds less than the whole, so fewer rules may find something.
         let rules = may_repeat(&rules, merged);
-        !rules.is_empty() && unexplained(lang, &rules, texts, merged)
-    })
+        if rules.is_empty() {
+            return false;
+        }
+        let found = unexplained(lang, &rules, texts, merged);
+        nothing.set(nothing.get() && found == Found::Nothing);
+        found == Found::Twice
+    });
+    match (twice, nothing.get()) {
+        (true, _) => Found::Twice,
+        (false, true) => Found::Nothing,
+        (false, false) => Found::Explained,
+    }
+}
+
+/// The declarations whose lists are the same wherever they stand.
+const TYPES: [&str; 5] = [
+    "class_declaration",
+    "enum_declaration",
+    "interface_declaration",
+    "record_declaration",
+    "struct_declaration",
+];
+
+/// Whether `unit` is all of `merged` or one whole type in it, and most of it. Then
+/// its lists are lists of `merged`, and it repeats nothing where [`look`] found
+/// [`Found::Nothing`] in `merged`.
+pub(super) fn is_part(lang: Language, unit: &str, merged: &str) -> bool {
+    if unit == merged {
+        return true;
+    }
+    // Else parsing `merged` can cost more than it saves.
+    if unit.len() < merged.len() / 2 {
+        return false;
+    }
+    let unit = unit.trim();
+    let Some(at) = merged.find(unit) else {
+        return false;
+    };
+    // In a branch of an `#if`, those in the unit are looked at in other pairs.
+    if merged.get(..at).map_or(true, in_branch) {
+        return false;
+    }
+    let Ok(tree) = parse_tree(lang, merged) else {
+        return false;
+    };
+    let root = tree.root_node();
+    root.descendant_for_byte_range(at, at + unit.len())
+        .is_some_and(|n| n.byte_range() == (at..at + unit.len()) && TYPES.contains(&n.kind()))
 }
 
 /// `text` from where it can be parsed: a unit can start with the end of the block
@@ -109,18 +173,26 @@ fn code(text: &str) -> &str {
     text.trim_start_matches(|c: char| c.is_whitespace() || "})];,".contains(c))
 }
 
-fn unexplained(lang: Language, rules: &[Rule], texts: [&str; 3], merged: &str) -> bool {
+fn unexplained(lang: Language, rules: &[Rule], texts: [&str; 3], merged: &str) -> Found {
+    let Some(found) = repeats(lang, rules, merged) else {
+        return Found::Explained;
+    };
     // The inputs are parsed only when there is a repeat to explain.
-    let Some(found) = repeats(lang, rules, merged).filter(|f| !f.is_empty()) else {
-        return false;
-    };
+    if found.is_empty() {
+        return Found::Nothing;
+    }
     let [Some(base), Some(ours), Some(theirs)] = texts.map(|t| repeats(lang, rules, t)) else {
-        return false;
+        return Found::Explained;
     };
-    found.iter().any(|(key, &n)| {
+    let twice = found.iter().any(|(key, &n)| {
         let count = |m: &Repeats| m.get(key).copied().unwrap_or(0);
         n > (count(&ours) + count(&theirs)).saturating_sub(count(&base))
-    })
+    });
+    if twice {
+        Found::Twice
+    } else {
+        Found::Explained
+    }
 }
 
 /// For each name that a list of `text` repeats, how many lists do. `None` if
@@ -129,11 +201,11 @@ fn repeats(lang: Language, rules: &[Rule], text: &str) -> Option<Repeats> {
     let text = code(text);
     WRAPS.iter().find_map(|(before, after)| {
         let wrapped = [before, text, after].concat();
-        let parsed = parse_with_tree(lang, &wrapped).ok()?;
+        let tree = parse_tree(lang, &wrapped).ok()?;
         #[cfg(test)]
         WALKS.set(WALKS.get() + 1);
         let mut out = Repeats::new();
-        let mut cursor = parsed.tree.walk();
+        let mut cursor = tree.walk();
         loop {
             let node = cursor.node();
             // A list has nodes of its own in it, and a token has none.
@@ -229,5 +301,59 @@ mod tests {
         let ask = || super::super::repeated_entry(csharp, [&fine; 3], &fine);
         // The result, and the result with the second branch of its `#if`.
         assert_eq!(walks(ask), (2, false));
+    }
+
+    /// A large class is most of its file, and both were parsed and searched.
+    #[test]
+    fn a_class_is_not_searched_again_in_a_file_without_repeats() {
+        let edit = |text: &str, from: &str, to: &str| {
+            assert!(text.contains(from), "{from}");
+            text.replace(from, to)
+        };
+        let base = format!("using A;\n\n{}", file("m", "2", "y", "K"));
+        let ours = edit(&base, "int y;", "int y2;");
+        for (theirs, want) in [
+            // The result with each branch: of the file, and of the same file
+            // with the `#if` as a comment, which has no other branch.
+            (edit(&base, "return 0;", "return 3;"), 3),
+            // One method twice, as in base: each class is searched by itself.
+            (edit(&base, "void K(", "void F("), 0),
+        ] {
+            let opts = crate::MergeOptions::default();
+            let path = std::path::Path::new("A.cs");
+            let (n, got) =
+                walks(|| crate::merge::merge_files(path, &base, &ours, &theirs, &opts).unwrap());
+            let text = edit(&theirs, "int y;", "int y2;");
+            if want > 0 {
+                assert_eq!((n, got), (want, crate::MergeOutcome::Clean(text)));
+            } else {
+                assert!(n > 3, "{n}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_file_is_one_whole_type_outside_every_if() {
+        let csharp = Language::from_name("csharp").unwrap();
+        let class = file("m", "2", "y", "K");
+        let used = format!("using A;\n{class}");
+        let branch = format!("#if T\n{class}#endif\n");
+        let two = format!("{class}struct S {{ }}\n");
+        let inner = class.split_once('{').unwrap().1;
+        for (unit, merged, want) in [
+            (&*class, &*class, true),
+            (inner, inner, true),
+            (&class, &used, true),
+            (&format!("\n{class}\n"), &used, true),
+            (&class, &branch, false),
+            (&class, &format!("#if T\nusing A;\n#endif\n{class}"), true),
+            (&two, &format!("using A;\n{two}"), false),
+            (inner, &class, false),
+            (&class, &class.replace("int x", "int z"), false),
+            // Too small a part to be worth it.
+            (&class, &format!("{class}{}", "// b\n".repeat(200)), false),
+        ] {
+            assert_eq!(is_part(csharp, unit, merged), want, "{unit}\nin\n{merged}");
+        }
     }
 }

@@ -34,7 +34,7 @@ use tree_sitter::Node;
 
 use super::in_body::{self, Function, Statement};
 use super::{code_line, Sources};
-use crate::parse::{parse_with_tree, Parsed};
+use crate::parse::{parse_tree, Parsed};
 use crate::{EntityKind, Language};
 
 #[cfg(test)]
@@ -117,10 +117,10 @@ pub(super) fn lost_copy(
     }
     #[cfg(test)]
     tests::count();
-    let Ok(result) = parse_with_tree(lang, merged) else {
+    let Ok(result) = parse_tree(lang, merged) else {
         return false;
     };
-    let result = counts(&all(&result.tree, merged).0);
+    let result = counts(&all(&result, merged).0);
     least
         .iter()
         .any(|(key, n)| result.get(key).copied().unwrap_or(0) < *n)

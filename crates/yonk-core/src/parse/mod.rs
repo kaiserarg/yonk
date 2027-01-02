@@ -90,7 +90,7 @@ pub(crate) use ecma::{
 pub(crate) use escaped_adds::{beside_changed, only_spellings};
 pub(crate) use import_type::is_import;
 pub(crate) use kept::Kept;
-pub use kept::{reuse_trees, trees_reused};
+pub use kept::{reuse_trees, reuse_trees_until_exit, trees_reused};
 pub(crate) use member_spelling::written_key;
 pub use member_spelling::{
     canonical, is_ecma, last_part, member_key, member_keys, member_patterns, names_key, same_name,
@@ -431,7 +431,7 @@ pub(crate) fn parse_with_tree_many<const N: usize>(
 pub(crate) fn parse_ahead<const N: usize>(lang: Language, srcs: [&str; N]) {
     if Kept::here().is_on() {
         // A text that doesn't parse is parsed again when it is asked for.
-        drop(parse_many(lang, srcs, parse_items, false));
+        drop(parse_many(lang, srcs, parse_tree, false));
     }
 }
 
@@ -475,15 +475,7 @@ fn parse_many<T: Send, const N: usize>(
             ok => ok,
         }
     };
-    let threaded = match PARSE_THREADS.with(std::cell::Cell::get) {
-        ParseThreads::Auto => {
-            let total: usize = srcs.iter().map(|s| s.len()).sum();
-            threads_pay(total, cores(), load_average)
-        }
-        ParseThreads::Serial => false,
-        ParseThreads::Always => true,
-    };
-    if N < 2 || !threaded {
+    if N < 2 || !threaded(srcs.iter().map(|s| s.len()).sum()) {
         return srcs.map(one);
     }
     let one = &one;
@@ -511,6 +503,67 @@ fn parse_many<T: Send, const N: usize>(
                 None => one(srcs[i]),
             }
         })
+    })
+}
+
+/// Whether this thread starts helper threads to parse `total_bytes` of source.
+fn threaded(total_bytes: usize) -> bool {
+    match PARSE_THREADS.with(std::cell::Cell::get) {
+        ParseThreads::Auto => threads_pay(total_bytes, cores(), load_average),
+        ParseThreads::Serial => false,
+        ParseThreads::Always => true,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many helper threads [`beside`] started for this thread.
+    pub(crate) static BESIDE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Run `f`, which may ask for the answer of `ask`, work on `total_bytes` of
+/// other source. Where threads pay, `ask` starts at once on a helper thread; else
+/// it runs when `f` asks. The answer is `None` if the helper panicked. When `f`
+/// ends without asking, the helper's next parse is cancelled, so `ask` must not
+/// have any effect.
+pub(crate) fn beside<T: Send, R>(
+    total_bytes: usize,
+    ask: impl Fn() -> T + Sync,
+    f: impl FnOnce(&mut dyn FnMut() -> Option<T>) -> R,
+) -> R {
+    if !threaded(total_bytes) {
+        return f(&mut || Some(ask()));
+    }
+    #[cfg(test)]
+    BESIDE.set(BESIDE.get() + 1);
+    let stop = Arc::new(AtomicBool::new(false));
+    let kept = Kept::here().apart();
+    let mode = PARSE_THREADS.with(std::cell::Cell::get);
+    #[cfg(test)]
+    let no_clock = NO_PARSE_CLOCK.with(std::cell::Cell::get);
+    let (ask, flag) = (&ask, &stop);
+    std::thread::scope(|scope| {
+        let work = move || {
+            #[cfg(test)]
+            NO_PARSE_CLOCK.with(|c| c.set(no_clock));
+            kept.with(|| with_parse_threads(mode, || with_abort(flag, ask)))
+        };
+        let mut helper = std::thread::Builder::new()
+            .name("yonk-beside".into())
+            .stack_size(HELPER_STACK_BYTES)
+            .spawn_scoped(scope, work)
+            .ok();
+        let out = f(&mut || match helper.take() {
+            Some(helper) => helper.join().ok(),
+            // It could not start, or this is the second time.
+            None => Some(ask()),
+        });
+        stop.store(true, Ordering::Relaxed);
+        // Joined here, as the scope would pass a panic of the helper on.
+        if let Some(helper) = helper {
+            drop(helper.join());
+        }
+        out
     })
 }
 
@@ -749,14 +802,31 @@ pub(crate) fn parse_for_merge_many<const N: usize>(
     parse_many(lang, srcs, parse_for_merge, true)
 }
 
-/// One parse of `src` (retrying with the pack's fallback grammar on a
-/// syntax error): the tree and every item collected from it.
+/// One parse of `src`: the tree and every item collected from it.
 fn parse_items(lang: Language, src: &str) -> Result<(Tree, Vec<Item>), ParseError> {
+    let (grammar, tree) = tree_and_grammar(lang, src)?;
+    let mut items = Vec::new();
+    grammar.pack.collect(tree.root_node(), src, &mut items);
+    Ok((tree, items))
+}
+
+/// The tree of [`parse_with_tree`], for who needs no entities.
+pub(crate) fn parse_tree(lang: Language, src: &str) -> Result<Tree, ParseError> {
+    tree_and_grammar(lang, src).map(|(_, tree)| tree)
+}
+
+/// One parse of `src`, retrying with the pack's fallback grammar on a syntax
+/// error, and the grammar that read it.
+fn tree_and_grammar(lang: Language, src: &str) -> Result<(Grammar, Tree), ParseError> {
+    let parse = |grammar: Grammar| {
+        let tree = kept::tree(grammar.slot, src, || fresh_tree(lang, grammar, src))?;
+        Ok((grammar, tree))
+    };
     let grammar = grammar_for(lang).ok_or(ParseError::Grammar(lang))?;
-    match with_tree(lang, grammar, src) {
+    match parse(grammar) {
         Err(ParseError::Syntax { .. }) if grammar.pack.fallback().is_some() => {
             let retry = grammar.pack.fallback().and_then(grammar_for);
-            with_tree(lang, retry.ok_or(ParseError::Grammar(lang))?, src)
+            parse(retry.ok_or(ParseError::Grammar(lang))?)
         }
         other => other,
     }
@@ -853,16 +923,6 @@ fn with_parser<T>(
             }
         }
     }
-}
-
-/// Parse `src` with `grammar` and hand the root node to its pack's
-/// [`collect`](LanguagePack::collect). Returns the tree with the items.
-fn with_tree(lang: Language, grammar: Grammar, src: &str) -> Result<(Tree, Vec<Item>), ParseError> {
-    let tree = kept::tree(grammar.slot, src, || fresh_tree(lang, grammar, src))?;
-    let root = tree.root_node();
-    let mut items = Vec::new();
-    grammar.pack.collect(root, src, &mut items);
-    Ok((tree, items))
 }
 
 /// Parse `src` with `grammar`. The tree has no error or missing node.

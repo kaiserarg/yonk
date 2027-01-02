@@ -232,7 +232,7 @@ fn text<'a>(node: Node, src: &'a str) -> &'a str {
 }
 
 /// Calls `visit` on each node in order; it says whether to go into the node.
-fn walk<'t>(root: Node<'t>, mut visit: impl FnMut(Node<'t>) -> bool) {
+pub(super) fn walk<'t>(root: Node<'t>, mut visit: impl FnMut(Node<'t>) -> bool) {
     let mut cursor = root.walk();
     loop {
         if visit(cursor.node()) && cursor.goto_first_child() {

@@ -536,33 +536,48 @@ pub(super) fn bodies<'t>(node: Node<'t>, parent: &str) -> Vec<Body<'t>> {
     let mut found = Vec::new();
     // Java's `{ ... }` right in a class runs for each new object.
     let runs = parent == "class_body" && node.kind() == "block";
-    let mut open = vec![(node, runs, None)];
+    // The nodes around the cursor's, up to `node`.
+    let mut around: Vec<Node> = Vec::new();
     let mut cursor = node.walk();
-    while let Some((node, runs, name)) = open.pop() {
-        let kind = node.kind();
-        let mut span = node.byte_range();
-        if CASES.contains(&kind) {
-            let first = node.named_children(&mut cursor).find(|c| is_statement(*c));
-            let Some(first) = first else { continue };
-            span.start = first.start_byte();
-        } else if !BODIES.contains(&kind) {
-            if node.named_child_count() > 0 {
-                let (runs, name) = (FUNCTIONS.contains(&kind), node.child_by_field_name("name"));
-                let from = open.len();
-                let children = node.named_children(&mut cursor);
-                open.extend(children.map(|c| (c, runs, name)));
-                open[from..].reverse();
+    loop {
+        let node = cursor.node();
+        // `node` itself is looked at whatever it is.
+        if node.is_named() || around.is_empty() {
+            let kind = node.kind();
+            let start = if CASES.contains(&kind) {
+                let mut children = node.walk();
+                let mut children = node.named_children(&mut children);
+                Some(children.find(|c| is_statement(*c)).map(|c| c.start_byte()))
+            } else if BODIES.contains(&kind) {
+                Some(Some(node.start_byte()))
+            } else {
+                None
+            };
+            match start {
+                Some(Some(start)) => found.push(Body {
+                    node,
+                    span: start..node.end_byte(),
+                    runs: around
+                        .last()
+                        .map_or(runs, |n| FUNCTIONS.contains(&n.kind())),
+                    name: around.last().and_then(|n| n.child_by_field_name("name")),
+                }),
+                // A case without a statement.
+                Some(None) => {}
+                None if cursor.goto_first_child() => {
+                    around.push(node);
+                    continue;
+                }
+                None => {}
             }
-            continue;
         }
-        found.push(Body {
-            node,
-            span,
-            runs,
-            name,
-        });
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return found;
+            }
+            around.pop();
+        }
     }
-    found
 }
 
 /// The place of what stands in `body`, which has `header` before it.

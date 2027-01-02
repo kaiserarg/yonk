@@ -136,4 +136,45 @@ mod tests {
             }
         }
     }
+
+    /// Both merges take as long, so the second one runs on a thread of its own.
+    #[test]
+    fn the_members_merge_beside_the_file_with_the_same_answer() {
+        use crate::merge::{git_text, merge_files_report};
+        use crate::parse::{with_parse_threads, ParseThreads, BESIDE};
+        let class = |a: &str, members: &str| {
+            format!(
+                "class C\n{{\n    void A()\n    {{\n        {a}\n        log();\n    }}\n\n\
+                 #if T\n    int t;\n#endif\n\n    void Z()\n    {{\n        z();\n        \
+                 end();\n    }}\n{members}}}\n"
+            )
+        };
+        let added = |body: &str| format!("\n    void {body}()\n    {{\n    }}\n");
+        let base = class("a();", "");
+        for (ours, theirs, clean) in [
+            (class("b();", ""), class("a();", &added("N")), true),
+            (class("b();", ""), class("c();", ""), false),
+        ] {
+            let merge = |mode| {
+                let before = (git_text::RAN.get(), BESIDE.get());
+                let opts = crate::MergeOptions::default();
+                let path = std::path::Path::new("A.cs");
+                let merge = || merge_files_report(path, &base, &ours, &theirs, &opts).unwrap();
+                let r = with_parse_threads(mode, merge);
+                let ran = git_text::RAN.get() - before.0;
+                (ran, BESIDE.get() - before.1, r)
+            };
+            let (serial, _, want) = merge(ParseThreads::Serial);
+            let (beside, helpers, got) = merge(ParseThreads::Always);
+            assert_eq!(got, want);
+            assert_eq!(matches!(got.outcome, crate::MergeOutcome::Clean(_)), clean);
+            assert_eq!(
+                beside < serial,
+                clean,
+                "{beside} of {serial} line merges here"
+            );
+            // A merge that conflicts in git too never asks: no work is started.
+            assert_eq!(helpers, usize::from(clean));
+        }
+    }
 }

@@ -29,6 +29,7 @@
 //!
 //! One renamed override alone, and a rename of two words to one.
 
+use super::outdated_argument::walk;
 use crate::Language;
 use std::collections::HashMap;
 use tree_sitter::Node;
@@ -52,14 +53,13 @@ impl<'a> Inherited<'a> {
 
     pub(super) fn of(root: Node, src: &'a str) -> Self {
         let mut out: HashMap<&str, Vec<usize>> = HashMap::new();
-        let mut stack = vec![root];
-        while let Some(node) = stack.pop() {
+        walk(root, |node| {
             if let Some(name) = name_of(node, src) {
                 let text = src.get(name.byte_range()).unwrap_or("");
                 out.entry(text).or_default().push(name.start_byte());
             }
-            stack.extend(node.named_children(&mut node.walk()));
-        }
+            node.is_named()
+        });
         Self(out)
     }
 

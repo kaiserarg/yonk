@@ -5,6 +5,7 @@
 use std::path::Path;
 use yonk_core::line::DiffAlgorithm;
 use yonk_core::merge::merge_files;
+use yonk_core::parse::{with_parse_threads, ParseThreads};
 use yonk_core::{MergeOptions, MergeOutcome};
 
 fn method(name: &str, lines: &[&str]) -> String {
@@ -26,12 +27,17 @@ fn check(name: &str, [base, ours, theirs]: [&str; 3], want: Option<&str>) {
                 let mut opts = MergeOptions::default();
                 opts.line.diff_algorithm = diff;
                 let path = Path::new("A.cs");
-                let got = merge_files(path, &to(base), &to(ours), &to(theirs), &opts);
-                let got = match got.expect("merge never errors") {
-                    MergeOutcome::Clean(text) => Some(text),
-                    MergeOutcome::Conflict { .. } => None,
-                };
-                assert_eq!(got, want.map(to), "{name}, {diff:?}, {end:?}");
+                // The members merge after the file, or beside it.
+                for threads in [ParseThreads::Serial, ParseThreads::Always] {
+                    let got = with_parse_threads(threads, || {
+                        merge_files(path, &to(base), &to(ours), &to(theirs), &opts)
+                    });
+                    let got = match got.expect("merge never errors") {
+                        MergeOutcome::Clean(text) => Some(text),
+                        MergeOutcome::Conflict { .. } => None,
+                    };
+                    assert_eq!(got, want.map(to), "{name}, {diff:?}, {end:?}, {threads:?}");
+                }
             }
         }
     }

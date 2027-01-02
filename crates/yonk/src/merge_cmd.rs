@@ -145,7 +145,7 @@ pub struct MergeArgs {
 
 pub fn run(args: MergeArgs) -> Result<ExitCode> {
     // The merge, its rules and its packets all read the trees of a few texts.
-    yonk_core::parse::reuse_trees(|| merge_file(args))
+    yonk_core::parse::reuse_trees_until_exit(|| merge_file(args))
 }
 
 fn merge_file(args: MergeArgs) -> Result<ExitCode> {

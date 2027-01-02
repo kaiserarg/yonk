@@ -75,6 +75,11 @@ impl Kept {
         self.0.is_some()
     }
 
+    /// None yet, for a helper thread that reads other texts than this one.
+    pub(super) fn apart(&self) -> Self {
+        Kept(self.0.as_ref().map(|_| Arc::default()))
+    }
+
     /// Those of this thread, for a helper thread it starts.
     pub(crate) fn here() -> Self {
         KEPT.try_with(|k| k.borrow().clone()).unwrap_or_default()
@@ -99,6 +104,15 @@ impl Kept {
 /// are the same. The trees are freed at the end.
 pub fn reuse_trees<T>(f: impl FnOnce() -> T) -> T {
     Kept(Some(Arc::default())).with(f)
+}
+
+/// [`reuse_trees`] for a process that ends after `f`: the trees are not freed.
+/// For a large file that takes as long as parsing it, and gains nothing.
+pub fn reuse_trees_until_exit<T>(f: impl FnOnce() -> T) -> T {
+    let kept = Kept(Some(Arc::default()));
+    let out = kept.with(f);
+    std::mem::forget(kept);
+    out
 }
 
 /// The tree of `src` in the grammar at `slot`: a kept one, else from `parse`.

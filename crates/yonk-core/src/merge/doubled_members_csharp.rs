@@ -297,14 +297,7 @@ fn keep_branch(text: &str, n: usize) -> (String, usize) {
     let mut open: Vec<usize> = Vec::new();
     let mut most = 0;
     for line in text.split_inclusive('\n') {
-        let word = line.trim_start().strip_prefix('#').map(|rest| {
-            let rest = rest.trim_start();
-            let end = rest
-                .find(|c: char| !c.is_alphabetic())
-                .unwrap_or(rest.len());
-            rest.split_at(end).0
-        });
-        let keep = match word {
+        let keep = match directive(line) {
             Some("if") => {
                 let shown = open.iter().all(|&at| at == n);
                 open.push(0);
@@ -330,6 +323,26 @@ fn keep_branch(text: &str, n: usize) -> (String, usize) {
         }
     }
     (out, most)
+}
+
+/// The word of a directive line: `if` in `# if A`.
+fn directive(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix('#')?.trim_start();
+    let end = rest
+        .find(|c: char| !c.is_alphabetic())
+        .unwrap_or(rest.len());
+    Some(rest.split_at(end).0)
+}
+
+/// Whether an `#if` is open at the end of `text`.
+pub(super) fn in_branch(text: &str) -> bool {
+    let words = text.split_inclusive('\n').filter_map(directive);
+    let open = words.fold(0usize, |open, word| match word {
+        "if" => open + 1,
+        "endif" => open.saturating_sub(1),
+        _ => open,
+    });
+    open > 0
 }
 
 /// Words that a name can follow without being declared: `return n;`.

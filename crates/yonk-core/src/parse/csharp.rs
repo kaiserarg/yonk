@@ -201,7 +201,7 @@ impl<'s> File<'s> {
         }
         // `None` for an `#if`, the title for a `#region`; where it starts.
         let mut open: Vec<(Option<String>, usize)> = Vec::new();
-        for node in directives(root) {
+        for node in directives(root, src) {
             let line = file.directive_line(node);
             match node.kind() {
                 "preproc_if" => open.push((None, line.start)),
@@ -311,8 +311,15 @@ impl<'s> File<'s> {
 
 /// Every `#if`, `#else`, `#endif`, `#region` and `#endregion` under `root`,
 /// in source order.
-fn directives(root: Node) -> Vec<Node> {
+fn directives<'t>(root: Node<'t>, src: &str) -> Vec<Node<'t>> {
     let mut out = Vec::new();
+    let signs: Vec<usize> = src.match_indices('#').map(|(at, _)| at).collect();
+    // Some of these nodes begin after their `#`, on the same line.
+    let may_hold = |node: Node| {
+        let line = node.start_byte() - node.start_position().column.min(node.start_byte());
+        let next = signs.partition_point(|&at| at < line);
+        signs.get(next).is_some_and(|&at| at < node.end_byte())
+    };
     let mut cursor = root.walk();
     loop {
         let node = cursor.node();
@@ -327,7 +334,7 @@ fn directives(root: Node) -> Vec<Node> {
         if found {
             out.push(node);
         }
-        if !found && cursor.goto_first_child() {
+        if !found && may_hold(node) && cursor.goto_first_child() {
             continue;
         }
         while !cursor.goto_next_sibling() {

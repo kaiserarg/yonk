@@ -444,7 +444,7 @@ fn merge_code(
     ours: &str,
     theirs: &str,
     opts: &MergeOptions,
-    mut trace: Option<&mut crate::provenance::Trace>,
+    trace: Option<&mut crate::provenance::Trace>,
 ) -> Result<MergeReport, MergeError> {
     let src = Sources { base, ours, theirs };
     if [base, ours, theirs]
@@ -481,11 +481,43 @@ fn merge_code(
             });
         }
     }
+    let grouped = [gb, go, gt];
+    let Some(shown) = hidden_members_csharp::shown(lang, src, parses) else {
+        return merge_parsed(lang, src, parses, grouped, opts, trace, &mut || true);
+    };
+    let policy = bump::policy();
+    let clean = || shown_merge_clean(path, lang, &shown, opts, policy);
+    // Most merges that conflict do so in git's line merge too, and never ask.
+    if !line_merge(base, ours, theirs, &opts.line).is_clean() {
+        let mut shown_clean = || clean();
+        return merge_parsed(lang, src, parses, grouped, opts, trace, &mut shown_clean);
+    }
+    // The merge of the shown members takes as long as this one, and a clean
+    // merge needs both: they run side by side.
+    let size = shown.iter().map(String::len).sum();
+    crate::parse::beside(size, clean, |clean| {
+        let mut shown_clean = || clean().unwrap_or(false);
+        merge_parsed(lang, src, parses, grouped, opts, trace, &mut shown_clean)
+    })
+}
+
+/// [`merge_code`] from the parses of the three versions. `shown_clean` tells
+/// whether the members of C# types that an `#if` hides merge clean too.
+fn merge_parsed(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    grouped: [Vec<Entity>; 3],
+    opts: &MergeOptions,
+    mut trace: Option<&mut crate::provenance::Trace>,
+    shown_clean: &mut dyn FnMut() -> bool,
+) -> Result<MergeReport, MergeError> {
+    let Sources { base, ours, theirs } = src;
     let traced = trace.as_deref_mut();
-    let r = either_way::merge(lang, src, parses, [gb, go, gt], opts, traced)?;
+    let r = either_way::merge(lang, src, parses, grouped, opts, traced)?;
     let r = whole_file_rules(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_by_changes(lang, src, parses, &opts.line, r, trace.as_deref_mut());
-    let mut r = refuse_hidden(path, lang, src, parses, opts, r, trace.as_deref_mut());
+    let mut r = refuse_hidden(src, &opts.line, r, trace.as_deref_mut(), shown_clean);
     // A version with an error the grammar let pass (a Python `def` without a
     // body) has units that don't hold what they seem to, so a clean result
     // can have code where neither side put it: the line merge decides, as for
@@ -890,7 +922,7 @@ fn entity_merge(
     // Whether a definition both sides changed gets such a key or case when
     // merged by itself. Git's line merge of the file can hide that: it may put
     // one of the entries in similar code that a side added elsewhere.
-    let units_hold = |changes: &[EntityChange], wrong: UnitCheck| {
+    let units_hold = |changes: &[EntityChange], wrong: &UnitCheck| {
         changes.iter().any(|c| {
             if !c.ours.change.is_changed() || !c.theirs.change.is_changed() {
                 return false;
@@ -909,7 +941,26 @@ fn entity_merge(
             m.is_clean() && wrong(lang, c.kind, [b, o, t], &m.text)
         })
     };
-    let unit_doubles = |changes: &[EntityChange]| units_hold(changes, doubled_key);
+    let unit_doubles = |changes: &[EntityChange]| units_hold(changes, &doubled_key);
+    // `doubles` of a clean merge of the file, or `unit_doubles`. A unit is not
+    // searched again for names that the whole file was searched for.
+    let doubles_anywhere = |text: &str, changes: &[EntityChange]| {
+        if lang.name() != "csharp" {
+            return doubles(text) || unit_doubles(changes);
+        }
+        let found = doubled_csharp::look(lang, &doubled_csharp::ALL, [base, ours, theirs], text);
+        found == doubled_csharp::Found::Twice
+            || git_text::imports_clash(lang, [base, ours, theirs], text)
+            || array_fields::misplaced(lang, [base, ours, theirs], text)
+            || units_hold(changes, &|lang, kind, texts, merged| {
+                let known = found == doubled_csharp::Found::Nothing
+                    && doubled_csharp::is_part(lang, merged, text);
+                match known {
+                    true => doubled_key_past_names(lang, kind, texts, merged),
+                    false => doubled_key(lang, kind, texts, merged),
+                }
+            })
+    };
     // Whether git put a side's edit in another definition than that side did.
     let misplaced_edit = |changes: &[EntityChange], text: &str| {
         misplaced_edit::misplaced_edit(lang, src, parses, changes, [&b, &o, &t], text)
@@ -961,7 +1012,7 @@ fn entity_merge(
                 |m| {
                     let size = opts.line.marker_size;
                     // A misplaced list item conflicts in the localized result.
-                    !units_hold(changes, repeated_key)
+                    !units_hold(changes, &repeated_key)
                         && !renamed_doubles(&m.text)
                         && safe_parent_conflict(lang, src, units, changes, &m.text, size).is_some()
                 },
@@ -1024,8 +1075,7 @@ fn entity_merge(
             let mixed = match &r.outcome {
                 MergeOutcome::Clean(text) => {
                     !mixed_units(changes).is_empty()
-                        || doubles(text)
-                        || unit_doubles(changes)
+                        || doubles_anywhere(text, changes)
                         || matches!(r.strategy, MergeStrategy::Line(_)) && redefines(text)
                 }
                 MergeOutcome::Conflict { .. } => false,
@@ -1266,8 +1316,7 @@ fn entity_merge(
                 && !unbound(&lm.text).is_empty())
             && literal_clashes(lang, &changes, [&b, &o, &t], src) == 0
             && !(if both_changed {
-                doubles(&lm.text)
-                    || unit_doubles(&changes)
+                doubles_anywhere(&lm.text, &changes)
                     || entity_caught(
                         lang,
                         &changes,
@@ -1576,10 +1625,9 @@ fn entity_merge(
     let git_caught = |text: &str| {
         !mixed.is_empty()
             || delete_against_move(&changes, &b, src, text)
-            || doubles(text)
+            || doubles_anywhere(text, &changes)
             || strayed_definition::strayed(lang, src, parses, text)
             || repeated_places::misplaced(lang, src, parses, text)
-            || unit_doubles(&changes)
             || misplaced_edit(&changes, text)
             || entity_caught(
                 lang,
@@ -1720,7 +1768,7 @@ fn entity_merge(
                 false => (HashSet::new(), 0),
             };
             if force.is_empty() {
-                let doubled = lm.is_clean() && (doubles(&lm.text) || unit_doubles(&changes));
+                let doubled = lm.is_clean() && doubles_anywhere(&lm.text, &changes);
                 return Ok(check_parents(
                     MergeReport {
                         breaks: dangling,
@@ -3976,29 +4024,33 @@ fn refuse_by_changes(
 /// an `#if` between its members, and the merge of the same versions split into
 /// members conflicts ([`hidden_members_csharp`]).
 fn refuse_hidden(
-    path: &Path,
-    lang: Language,
     src: Sources,
-    parses: [&Parsed; 3],
-    opts: &MergeOptions,
+    opts: &line::MergeOptions,
     r: MergeReport,
     trace: Option<&mut crate::provenance::Trace>,
+    shown_clean: &mut dyn FnMut() -> bool,
 ) -> MergeReport {
-    if !matches!(r.outcome, MergeOutcome::Clean(_)) {
+    if !matches!(r.outcome, MergeOutcome::Clean(_)) || shown_clean() {
         return r;
     }
-    let Some([base, ours, theirs]) = hidden_members_csharp::shown(lang, src, parses) else {
-        return r;
-    };
-    let _runs = git_text::Scope::new(&base, &ours, &theirs);
-    // The bumps are `r`'s to report.
-    let (shown, _) = with_bump_policy(bump::policy(), || {
-        merge_code(path, lang, &base, &ours, &theirs, opts, None)
+    refused(src, opts, r, trace)
+}
+
+/// Whether the merge of `texts`, the versions that [`hidden_members_csharp::shown`]
+/// gives, is clean.
+fn shown_merge_clean(
+    path: &Path,
+    lang: Language,
+    [base, ours, theirs]: &[String; 3],
+    opts: &MergeOptions,
+    policy: bump::BumpPolicy,
+) -> bool {
+    let _runs = git_text::Scope::new(base, ours, theirs);
+    // The bumps are the caller's to report.
+    let (shown, _) = with_bump_policy(policy, || {
+        merge_code(path, lang, base, ours, theirs, opts, None)
     });
-    if shown.is_ok_and(|s| matches!(s.outcome, MergeOutcome::Clean(_))) {
-        return r;
-    }
-    refused(src, &opts.line, r, trace)
+    shown.is_ok_and(|s| matches!(s.outcome, MergeOutcome::Clean(_)))
 }
 
 /// The clean result `r` turned into a whole-file conflict. A fallback that
@@ -6813,8 +6865,22 @@ fn repeated_key(lang: Language, kind: EntityKind, texts: [&str; 3], merged: &str
             || keyed_list_items::doubled(lang, kind, texts, merged))
 }
 
+/// [`doubled_key`] of a C# unit in which no list repeats a name
+/// ([`doubled_csharp::is_part`]).
+fn doubled_key_past_names(
+    lang: Language,
+    kind: EntityKind,
+    texts: [&str; 3],
+    merged: &str,
+) -> bool {
+    kind != EntityKind::Import
+        && (git_text::imports_clash(lang, texts, merged)
+            || keyed_list_items::doubled(lang, kind, texts, merged)
+            || array_fields::misplaced(lang, texts, merged))
+}
+
 /// Whether the clean merge of one unit is wrong, such as [`doubled_key`].
-type UnitCheck = fn(Language, EntityKind, [&str; 3], &str) -> bool;
+type UnitCheck<'a> = dyn Fn(Language, EntityKind, [&str; 3], &str) -> bool + 'a;
 
 /// [`unit_merge`] before its result is checked for misplaced list items and
 /// slid insertions.

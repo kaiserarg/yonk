@@ -1204,6 +1204,48 @@ fn parse_threads_mode_routes_and_restores() {
 }
 
 #[test]
+fn work_beside_runs_on_a_helper_thread_where_threads_pay() {
+    let here = || std::thread::current().id();
+    let ask = |mode, n: usize| {
+        let ask = || (here(), PARSE_THREADS.with(std::cell::Cell::get));
+        with_parse_threads(mode, || beside(n, ask, |answer| [answer(), answer()]))
+    };
+    let (serial, always) = (ParseThreads::Serial, ParseThreads::Always);
+    assert_eq!(ask(serial, usize::MAX), [Some((here(), serial)); 2]);
+    assert_eq!(
+        ask(ParseThreads::Auto, 1)[0].map(|(at, _)| at),
+        Some(here())
+    );
+    let [first, second] = ask(always, 1);
+    assert!(first.is_some_and(|(at, mode)| at != here() && mode == always));
+    assert_eq!(second, Some((here(), always)));
+}
+
+#[test]
+fn work_beside_that_panics_gives_no_answer() {
+    let always = |f: &dyn Fn()| with_parse_threads(ParseThreads::Always, f);
+    always(&|| assert_eq!(beside(1, || panic!("boom"), |answer| answer()), None::<()>));
+    // Also when nothing asks.
+    always(&|| assert_eq!(beside(1, || panic!("boom"), |_| 1), 1));
+}
+
+/// A merge that conflicts doesn't wait for the parses of an answer it won't ask.
+#[test]
+fn work_beside_is_cancelled_when_nothing_asks() {
+    let src = big(PY);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let ask = || loop {
+        if let Err(e) = parse_entities(Language::Python, &src) {
+            tx.lock().unwrap().send(e).unwrap();
+            return;
+        }
+    };
+    with_parse_threads(ParseThreads::Always, || beside(1, ask, |_| ()));
+    assert!(matches!(rx.try_recv(), Ok(ParseError::Cancelled(_))));
+}
+
+#[test]
 fn python_definitions_nested_in_top_level_blocks() {
     let src = "\
 import typing as t
