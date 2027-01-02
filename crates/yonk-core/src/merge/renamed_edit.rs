@@ -12,6 +12,7 @@
 use super::{code_line, line, line_merge, mentions, moved, replace_word, slid_insert};
 use crate::matching::MatchOptions;
 use crate::{EntityKind, Language};
+use std::collections::HashMap;
 
 /// One definition: its own code in base, as the side that renamed it has it,
 /// and as the other side edited it, each from its header on.
@@ -27,6 +28,53 @@ pub(super) struct Renamed<'a> {
 /// A definition of fewer code lines after its header is too short to tell
 /// from another one.
 const MIN_LINES: usize = 5;
+
+/// A definition's code lines, and how often each one is in it. It is compared
+/// with every other definition of the file, and a class may be the whole file,
+/// so [`CodeLines::share`] reads a text once, not once for each line.
+struct CodeLines<'a> {
+    /// Each different line's place in `times`.
+    places: HashMap<&'a str, usize>,
+    times: Vec<usize>,
+    total: usize,
+}
+
+impl<'a> CodeLines<'a> {
+    fn of(body: &'a str) -> Self {
+        let (mut places, mut times, mut total) = (HashMap::new(), Vec::new(), 0);
+        for l in body.lines().filter_map(code_line) {
+            let at = *places.entry(l).or_insert(times.len());
+            if at == times.len() {
+                times.push(0);
+            }
+            times[at] += 1;
+            total += 1;
+        }
+        CodeLines {
+            places,
+            times,
+            total,
+        }
+    }
+
+    /// The share of the lines that `text` has at least as often.
+    fn share(&self, text: &str) -> f64 {
+        let mut missing = self.times.clone();
+        let mut held = 0;
+        for l in text.lines() {
+            let Some(&at) = self.places.get(l.trim()) else {
+                continue;
+            };
+            if missing[at] > 0 {
+                missing[at] -= 1;
+                if missing[at] == 0 {
+                    held += self.times[at];
+                }
+            }
+        }
+        held as f64 / self.total as f64
+    }
+}
 
 /// `text` split after its first line that names `name` and is no comment or
 /// decorator: the doc comment above a definition may name it too.
@@ -79,13 +127,11 @@ pub(super) fn landed<'a>(
     {
         return false;
     }
-    let lines: Vec<&str> = body.lines().filter_map(code_line).collect();
-    let count = |text: &str, l: &str| text.lines().filter(|t| t.trim() == l).count();
-    let share = |text: &str| {
-        let held = lines.iter().filter(|l| count(text, l) >= count(body, l));
-        held.count() as f64 / lines.len() as f64
-    };
-    if lines.len() < MIN_LINES || share(new_body) < 0.8 || others.any(|o| share(o) >= 0.5) {
+    let lines = CodeLines::of(body);
+    if lines.total < MIN_LINES
+        || lines.share(new_body) < 0.8
+        || others.any(|o| lines.share(o) >= 0.5)
+    {
         return false;
     }
     let texts = [body, new_body, edited];
@@ -225,6 +271,52 @@ mod tests {
             let opts = line::MergeOptions::default();
             let got = landed(lang, &d, std::iter::empty(), &[], &opts, &want);
             assert_eq!(got, ok, "{lang}");
+        }
+    }
+
+    /// A class can be the whole file, and is compared with all the rest of it
+    /// (webpack's `JavascriptParser.js`, 3,541 lines, took seconds). Counting
+    /// each line on its own takes over a minute here in a debug build.
+    #[test]
+    fn a_class_of_many_lines_is_compared_fast() {
+        const LINES: usize = 8_000;
+        let text = |name: &str, line: &str| {
+            let body: String = (0..LINES).map(|i| format!("    {line}({i})\n")).collect();
+            format!("def {name}():\n{body}")
+        };
+        let base = text("f", "a");
+        let copy = base.replace("f()", "h()").replace("a(9)", "b(9)");
+        let edited = base.replace("a(3000)", "n(3000)");
+        let want = copy.replace("a(3000)", "n(3000)");
+        let other = text("k", "z");
+        let d = Renamed {
+            kind: EntityKind::Function,
+            base: &base,
+            copy: &copy,
+            edited: &edited,
+            names: ["f", "h"],
+        };
+        let others = [other.as_str(); 3].into_iter();
+        let opts = line::MergeOptions::default();
+        let start = std::time::Instant::now();
+        assert!(landed(Language::Python, &d, others, &[], &opts, &want));
+        let took = start.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+    }
+
+    #[test]
+    fn a_share_counts_each_time_a_line_is_there() {
+        let lines = CodeLines::of("a()\n{\n  b()\n\n  a()\nc()\n");
+        assert_eq!(lines.total, 4);
+        for (text, held) in [
+            ("", 0),
+            ("a()\n{\n}\n", 0),
+            ("\ta()\nz()\na()\n", 2),
+            ("a()\na()\na()\n", 2),
+            ("b()\nb()\na()\n", 1),
+            ("c()\na()\nb()\na()\n", 4),
+        ] {
+            assert_eq!(lines.share(text), held as f64 / 4.0, "{text:?}");
         }
     }
 
