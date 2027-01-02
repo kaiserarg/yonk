@@ -12,7 +12,8 @@
 //! definition is a unit, and `delete_against_move` in the parent module tells
 //! when it moved past another one. Past a statement it counts as unmoved, so
 //! it is looked for here too. For the members of a class or a block, see
-//! [`member`]. One that was edited too is found by [`edited`].
+//! [`member`]. One that was edited too is found by [`edited`], and one in a
+//! function by [`in_body`].
 
 use std::collections::{HashMap, HashSet};
 
@@ -23,6 +24,7 @@ use crate::parse::{parse_with_tree, Parsed};
 use crate::{EntityKind, Language};
 
 mod edited;
+mod in_body;
 mod member;
 
 /// Whether `merged`, a clean text, has a statement or definition that stood
@@ -30,11 +32,13 @@ mod member;
 /// once. A 3-way merge never does, unless it mistook the other side's move for
 /// an addition. Imports are left out: they merge as a set. The same for a member
 /// of a class or a block ([`member::came_back`]), and for a statement that the
-/// other side edited ([`edited::came_back`]).
+/// other side edited ([`edited::came_back`]). And for a statement in a function
+/// ([`in_body::came_back`]).
 pub(super) fn came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
     statement_came_back(lang, src, parses, merged)
         || member::came_back(lang, src, parses, merged)
         || edited::came_back(lang, src, parses, merged)
+        || in_body::came_back(lang, src, parses, merged)
 }
 
 fn statement_came_back(lang: Language, src: Sources, parses: [&Parsed; 3], merged: &str) -> bool {
