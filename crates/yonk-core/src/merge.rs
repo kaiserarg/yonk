@@ -3435,9 +3435,13 @@ fn whole_file_rules(
         return r;
     };
     // First of the checks: the others find nothing in a text that doesn't parse.
-    let Ok(result) = crate::parse::parse_entities(lang, &text) else {
+    let Ok(result) = parse_with_tree(lang, &text) else {
         return r;
     };
+    if crate::parse::error_added(lang, parses, &result) {
+        return r;
+    }
+    let result = result.entities;
     let units = parses.map(|p| p.entities.as_slice());
     let [b, o, t] = units;
     let changes = match_entities_with(b, o, t, src, &MatchOptions::for_language(lang));

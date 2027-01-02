@@ -5,7 +5,9 @@
 //! re-parses the result once and rejects it when
 //!
 //! 1. it no longer parses ([`Rejection::ParseError`]; the inputs all parsed,
-//!    or the merge would not have gone entity by entity);
+//!    or the merge would not have gone entity by entity), or has an error that
+//!    the grammar lets pass and no input has, such as a Python `if` with
+//!    nothing but a comment in it;
 //! 2. code between entities was carried twice or lost, a line no side
 //!    touched was lost or rewritten, or a definition left its top-level
 //!    block or its class ([`Rejection::MisplacedCode`]);
@@ -35,7 +37,7 @@ use crate::matching::{Change, EntityChange, Sources};
 use crate::merge::{block_of, emptied_blocks, family, unkey};
 #[cfg(test)]
 use crate::parse::parse_entities;
-use crate::parse::{parse_with_tree, Parsed};
+use crate::parse::{error_added, parse_with_tree, Parsed};
 use crate::{Entity, EntityKind, Language};
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -102,6 +104,9 @@ pub(crate) fn validate(
     let Ok(parsed) = parse_with_tree(inputs.lang, merged) else {
         return Err(Rejection::ParseError);
     };
+    if error_added(inputs.lang, inputs.parsed, &parsed) {
+        return Err(Rejection::ParseError);
+    }
     let result = &parsed.entities;
     let [base, ours, theirs] = inputs.loose;
     // A block the merge took as plain code (`merge::unkey_emptied_blocks`)
@@ -724,6 +729,16 @@ mod tests {
                 ours: "import os\n\n\ndef foo():\n    return 2\n\n\ndef main():\n    return 0\n",
                 theirs: "import os\n\n\ndef foo():\n    return 1\n\n\ndef main():\n    return 3\n",
                 merged: "import os\n\n\ndef foo(:\n    return 2\n\n\ndef main():\n    return 3\n",
+                want: Err(Rejection::ParseError),
+            },
+            // Each side deleted one of the two statements; the grammar takes it.
+            Case {
+                name: "result has a block without a statement",
+                lang: Language::Python,
+                base: "def f():\n    if x:\n        a()\n        # note\n        b()\n    c()\n",
+                ours: "def f():\n    if x:\n        # note\n        b()\n    c()\n",
+                theirs: "def f():\n    if x:\n        a()\n        # note\n    c()\n",
+                merged: "def f():\n    if x:\n        # note\n    c()\n",
                 want: Err(Rejection::ParseError),
             },
             Case {

@@ -709,6 +709,13 @@ pub(crate) fn missed_error(lang: Language, parses: [&Parsed; 3]) -> bool {
     pack(lang).is_some_and(|p| parses.iter().any(|v| p.missed_error(v.tree.root_node())))
 }
 
+/// Whether `merged` has a syntax error that the grammar let pass and none of
+/// the three versions it was made from has one: each side deleted another
+/// statement of a Python `if`, and nothing but its comments is left.
+pub(crate) fn error_added(lang: Language, parses: [&Parsed; 3], merged: &Parsed) -> bool {
+    missed_error(lang, [merged; 3]) && !missed_error(lang, parses)
+}
+
 /// [`parse_for_merge`] on every source in `srcs`, on helper threads when
 /// they are big enough (see [`parse_entities_many`]).
 pub(crate) fn parse_for_merge_many<const N: usize>(
