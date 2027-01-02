@@ -46,13 +46,13 @@
 //! result that bind the same name where neither side had that, or a name
 //! that one side still uses but the result no longer binds (one side removed
 //! `import * as sinon` while the other added a test calling `sinon.spy()`;
-//! see `still_used`), that both sides still bind but the result does not (base
-//! imported it twice and each side removed another of the two; see
-//! `lost_by_both`), that the result binds to something else than the side
-//! whose new code uses it (see `Block::rebound`), or that the result binds
-//! while a side's new code reads it as something its imports do not bind, such
-//! as a builtin (see `captures`). A false clean merge is the worst bug, so
-//! every doubt falls back.
+//! see `still_used` and `SideCode::uncovers`), that both sides still bind but
+//! the result does not (base imported it twice and each side removed another of
+//! the two; see `lost_by_both`), that the result binds to something else than
+//! the side whose new code uses it (see `Block::rebound`), or that the result
+//! binds while a side's new code reads it as something its imports do not
+//! bind, such as a builtin (see `captures`). A false clean merge is the worst
+//! bug, so every doubt falls back.
 
 use crate::line::{merge_lines_with_options, DiffAlgorithm, Labels, MergeOptions};
 use crate::merge::unbound::{new_read, uncovered};
@@ -297,26 +297,16 @@ pub fn merge_imports(
         return None;
     }
     // A name one side binds and the result does not (the other side removed
-    // or changed its import) must not be used in code that side added.
-    for (side, file) in [(&o, files[1]), (&t, files[2])] {
-        let dropped: Vec<&str> = side
-            .stmts
-            .iter()
-            .flat_map(|s| s.names.iter())
-            .map(String::as_str)
-            .filter(|n| !nr.contains_key(n))
-            .chain(
-                side.stmts
-                    .iter()
-                    .flat_map(|s| s.packages.iter())
-                    .map(String::as_str)
-                    .filter(|p| !nr.contains_key(p) && !packages.contains(p)),
-            )
-            .chain(result.go_unsure(syn, side))
-            .collect();
-        if !dropped.is_empty() && still_used(syn, &dropped, [&b, side], [files[0], file]) {
+    // or changed its import) must not be used in code that side added, nor in
+    // code it kept but took the parameter or local of that name away from.
+    let dropped = [&o, &t].map(|side| result.dropped(syn, side));
+    for (names, (side, file)) in dropped.iter().zip([(&o, files[1]), (&t, files[2])]) {
+        if !names.is_empty() && still_used(syn, names, [&b, side], [files[0], file]) {
             return None;
         }
+    }
+    if uncovers_dropped((lang, syn), &dropped, [&b, &o, &t], files, &mut code) {
+        return None;
     }
     if lost_by_both(syn, &result, [&o, &t], [files[1], files[2]]) {
         return None;
@@ -339,11 +329,14 @@ pub fn merge_imports(
 /// theirs), binds a name that one side's new code uses to something else than
 /// that side does: to another import ([`new_code_rebound`]), or where that side
 /// has no import of the name at all ([`captures`]). Or whether it loses a name
-/// that both bind ([`lost_by_both`]). A block that does not split into
-/// statements has no answer: `false`.
+/// that both bind ([`lost_by_both`]), or one that a line a side kept came to
+/// use ([`uncovers_dropped`]). A block that does not split into statements has
+/// no answer: `false`.
 ///
 /// `respelled`: the result is known to write the same modules another way, so
-/// the first is not asked.
+/// the first is not asked. The others are: they go by the names a block binds,
+/// and another path leaves those as they are. A name that is gone from a
+/// respelled result is gone because a side removed it.
 pub(crate) fn rebinds(
     lang: Language,
     [base, ours, theirs]: [&str; 3],
@@ -359,17 +352,45 @@ pub(crate) fn rebinds(
         return false;
     };
     let blocks = [&b, &o, &t];
-    lost_by_both(syn, &r, [&o, &t], [files[1], files[2]])
-        || if respelled {
-            captures((lang, syn), &r, blocks, files, &mut None)
-        } else {
-            new_code_changed((lang, syn), &r, blocks, files, &mut None)
-        }
+    let syntax = (lang, syn);
+    let mut code = None;
+    if lost_by_both(syn, &r, [&o, &t], [files[1], files[2]]) {
+        return true;
+    }
+    let changed = if respelled {
+        captures(syntax, &r, blocks, files, &mut code)
+    } else {
+        new_code_changed(syntax, &r, blocks, files, &mut code)
+    };
+    changed || {
+        let dropped = [&o, &t].map(|side| r.dropped(syn, side));
+        uncovers_dropped(syntax, &dropped, blocks, files, &mut code)
+    }
+}
+
+/// Whether a side took away the parameter or local that hid one of the names
+/// it imports and the result does not: `dropped`, ours' and theirs' (see
+/// [`Block::dropped`]). A line the side kept then uses a name that is gone.
+/// `code` as in [`new_code_changed`].
+fn uncovers_dropped<'a>(
+    syntax: (Language, Syntax),
+    dropped: &[Vec<&str>; 2],
+    blocks: [&'a Block<'a>; 3],
+    files: [&'a str; 3],
+    code: &mut Option<[SideCode<'a>; 2]>,
+) -> bool {
+    if dropped.iter().all(Vec::is_empty) {
+        return false;
+    }
+    let code = code.get_or_insert_with(|| side_codes(syntax, blocks, files));
+    code.iter()
+        .zip(dropped)
+        .any(|(code, names)| code.uncovers_any(names))
 }
 
 /// Whether a side's new code uses a name that `result` binds to something else
 /// than that side does, for blocks that are split already. `code` is the sides'
-/// code, read and parsed once for both rules, and only when one needs it.
+/// code, read and parsed once for all rules, and only when one needs it.
 fn new_code_changed<'a>(
     syntax: (Language, Syntax),
     result: &Block,
@@ -838,8 +859,8 @@ impl<'a> SideCode<'a> {
     /// Whether code this side wrote may use `name`: a line it added, or any
     /// line of an entity it added, even one that a line diff matches to a
     /// line of the entity it replaced. So does a line it kept, when it took
-    /// away the parameter or local that `name` was there. With `edits`, any line of an entity
-    /// it edited counts too.
+    /// away the parameter or local that `name` was there. With `edits`, any
+    /// line of an entity it edited counts too.
     fn new_use(&self, name: &str, edits: bool) -> bool {
         if !self.uses(name) {
             return false;
@@ -850,9 +871,21 @@ impl<'a> SideCode<'a> {
                     .iter()
                     .any(|c| (edits || !c.edited) && uses(self.syn, c.text, name))
             })
-            || self.parsed().map_or(true, |parsed| {
-                uncovered(self.lang, self.files, parsed, name)
-            })
+            || self.uncovers(name)
+    }
+
+    /// Whether [`SideCode::uncovers`] holds for one of `names`.
+    fn uncovers_any(&self, names: &[&str]) -> bool {
+        names.iter().any(|n| self.uses(n) && self.uncovers(n))
+    }
+
+    /// Whether code this side kept now reads the top-level `name`, because
+    /// the side took away the parameter or local that hid it. `true` when a
+    /// version does not parse.
+    fn uncovers(&self, name: &str) -> bool {
+        self.parsed().map_or(true, |parsed| {
+            uncovered(self.lang, self.files, parsed, name)
+        })
     }
 }
 
@@ -1619,6 +1652,30 @@ impl<'a> Block<'a> {
             }
         }
         m
+    }
+
+    /// Names that `side` binds, or may bind, and this block does not.
+    fn dropped<'s>(&self, syn: Syntax, side: &'s Block) -> Vec<&'s str> {
+        let names = self.names();
+        let packages: HashSet<&str> = self
+            .stmts
+            .iter()
+            .flat_map(|s| s.packages.iter().map(String::as_str))
+            .collect();
+        let of_side = side.stmts.iter();
+        of_side
+            .clone()
+            .flat_map(|s| s.names.iter())
+            .map(String::as_str)
+            .filter(|n| !names.contains_key(n))
+            .chain(
+                of_side
+                    .flat_map(|s| s.packages.iter())
+                    .map(String::as_str)
+                    .filter(|p| !names.contains_key(p) && !packages.contains(p)),
+            )
+            .chain(self.go_unsure(syn, side))
+            .collect()
     }
 
     /// Names that both this block and `side` bind, where `side` has one stand

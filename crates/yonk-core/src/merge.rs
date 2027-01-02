@@ -6338,16 +6338,17 @@ fn unit_merge(
     let files = [src.base, src.ours, src.theirs];
     let (mut m, mut side) = unit_merge_unchecked(texts, names, kind, opts, lang, plain_ts, files);
     // `import_set` refuses a result that binds a name in a side's new code to
-    // something else; no merge made here or by a rule may bring it back
-    // (`header` takes the first import for a signature). Git's own clean merge
-    // stands.
+    // something else, or that drops one it came to use; no merge made here or by
+    // a rule may bring it back (`header` takes the first import for a
+    // signature). Git's own clean merge stands, so that is asked first:
+    // `rebinds` may have to parse the files.
     let refused = |text: &str, respelled: bool| {
         kind == EntityKind::Import && crate::imports::rebinds(lang, texts, text, files, respelled)
     };
-    if m.is_clean() && refused(&m.text, false) {
+    if kind == EntityKind::Import && m.is_clean() {
         let [b, o, t] = texts;
         let lines = line_merge(b, o, t, opts);
-        if !lines.is_clean() {
+        if !lines.is_clean() && refused(&m.text, false) {
             (m, side) = (lines, None);
         }
     }

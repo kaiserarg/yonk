@@ -531,6 +531,89 @@ fn a_kept_line_that_now_uses_the_rebound_import_stays_clean_as_in_git() {
     }
 }
 
+/// As [`rebound_c`], but theirs no longer imports `c` at all.
+fn dropped_c(path: &str) -> [&'static str; 3] {
+    let [base, ours, _] = rebound_c(path);
+    let theirs = match path.rsplit_once('.') {
+        Some((_, "py")) => "import json\nimport zz\n\n\n",
+        Some((_, "go")) => "package p\n\nimport (\n\t\"m/a\"\n\t\"m/z\"\n)\n\n",
+        _ => "import j from \"./j\";\nimport zz from \"./zz\";\n\n",
+    };
+    [base, ours, theirs]
+}
+
+/// Ours takes away what hid the import on a line it keeps: the line now uses
+/// the import, and theirs, where nothing did, drops it.
+#[test]
+fn a_kept_line_that_now_uses_the_dropped_import_conflicts() {
+    for u in UNCOVERED {
+        // Where base reads the import as well, theirs could not drop it.
+        if u.base.contains("def f()") {
+            continue;
+        }
+        let [base, ours, theirs] = dropped_c(u.path);
+        let base = format!("{base}{}", u.base);
+        let ours = format!("{ours}{}", u.ours);
+        let theirs = format!("{theirs}{}", u.base);
+        check(u.name, &[u.path], [&base, &ours, &theirs], None);
+    }
+}
+
+/// The same where the sides edit import lines next to each other, which the
+/// merge of imports as sets refuses and a later merge took.
+#[test]
+fn a_kept_line_conflicts_beside_an_import_the_side_removed() {
+    let body = "def g(c):\n    x = 2\n    return c.y\n";
+    let base = format!("from other import c\nimport json\nimport zz\n\n\n{body}");
+    let ours = base
+        .replace("import json\n", "")
+        .replace("def g(c)", "def g()");
+    let theirs = base.replace("from other import c", "from me import d");
+    check("adjacent", &["x.py"], [&base, &ours, &theirs], None);
+}
+
+/// The same where ours also writes every path with `@/`, which is known to be
+/// the same modules: `c` is gone all the same. Where `c` stays a parameter,
+/// both edits merge.
+#[test]
+fn a_kept_line_conflicts_where_the_imports_are_also_respelled() {
+    let imports = "import { a } from 'app/a';\nimport { c } from 'app/c';\n\n";
+    let body = "function g(c) {\n  const x = 2;\n  return c.y;\n}\n";
+    let base = format!("{imports}{body}");
+    let respelled = base.replace("'app/", "'@/app/");
+    let uncovered = respelled.replace("g(c)", "g()");
+    let dropped = base.replace("import { c } from 'app/c';\n", "");
+    check("respelled", JS_PATHS, [&base, &uncovered, &dropped], None);
+    let text = merge("x.ts", &base, &respelled, &dropped).expect("nothing uses the import");
+    assert_eq!(text, format!("import {{ a }} from '@/app/a';\n\n{body}"));
+}
+
+/// Ours edits `g`, where `c` stays a parameter or local: theirs may drop the
+/// import that nothing uses.
+#[test]
+fn a_dropped_import_that_stays_hidden_merges() {
+    for u in UNCOVERED {
+        if u.base.contains("def f()") {
+            continue;
+        }
+        let edited = u.base.replace("x = 1", "x = 2").replace("x := 1", "x := 2");
+        assert_ne!(edited, u.base, "{}", u.name);
+        let [base, ours, theirs] = dropped_c(u.path);
+        let base = format!("{base}{}", u.base);
+        let ours = format!("{ours}{edited}");
+        let theirs = format!("{theirs}{}", u.base);
+        for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+            let merged = merge(u.path, &base, o, t);
+            assert!(
+                merged.is_some_and(|m| m.contains(&edited)),
+                "{}: {}",
+                u.name,
+                u.path
+            );
+        }
+    }
+}
+
 /// A file of three parts: the import block, one side's new code, and a
 /// definition that every version has.
 fn parts(path: &str, imports: &str, new: &str) -> String {
