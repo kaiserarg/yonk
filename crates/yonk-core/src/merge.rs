@@ -84,6 +84,11 @@
 //! the owner's decision: the entity merge drops blank lines that git leaves
 //! where a side deleted a definition (`git_text::only_tidier`).
 //!
+//! Where git conflicts there is no such text to compare with, so the lines of
+//! a clean result are counted (`lines_kept`), and git's conflict is the answer
+//! if a deleted line is back or a line is doubled or lost
+//! ([`FallbackReason::LinesNotKept`]).
+//!
 //! A broken local, loop or `catch` variable (`checks::locals_ecma`) forces no
 //! conflict by itself. But top-level code is folded into the definition before
 //! it, so if one side deletes that definition and both edit the code, the
@@ -217,6 +222,10 @@ pub enum FallbackReason {
     /// The file merged cleanly, but added code uses an entity in conflict
     /// in another file. The driver kept Git’s line conflict in `cross_file_links`.
     CrossFileConflict,
+    /// The entity merge was clean where git conflicts, but a line that a side
+    /// deleted was back, or a line was there too often or not at all
+    /// (`lines_kept`), so git's conflict was used.
+    LinesNotKept,
 }
 
 /// A merge result plus the path that produced it.
@@ -494,8 +503,16 @@ fn merge_code(
     let r = refuse_lost_using(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_rewrapped_enum(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_rival_starts(lang, src, parses, &opts.line, r, trace.as_deref_mut());
-    let r = refuse_renamed_member(lang, src, parses, &opts.line, r, trace);
-    Ok(refuse_revived_comment(lang, src, &opts.line, r))
+    let r = refuse_renamed_member(lang, src, parses, &opts.line, r, trace.as_deref_mut());
+    // First, as its conflict is smaller than git's. Git's text needs it too.
+    let r = refuse_revived_comment(lang, src, &opts.line, r);
+    let r = refuse_line_counts(lang, src, parses, &opts.line, r, trace);
+    Ok(match r.strategy {
+        MergeStrategy::Line(FallbackReason::LinesNotKept) => {
+            refuse_revived_comment(lang, src, &opts.line, r)
+        }
+        _ => r,
+    })
 }
 
 /// [`crate::parse::types_kept_whole`] of three TypeScript versions.
@@ -3717,6 +3734,33 @@ fn refuse_rewrapped_enum(
         return refused(src, opts, r, trace);
     }
     r
+}
+
+/// `r`, or git's line merge where that conflicts and the clean text of `r` has
+/// a line more or less often than the versions allow ([`lines_kept`]).
+fn refuse_line_counts(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    let Sources { base, ours, theirs } = src;
+    let MergeOutcome::Clean(text) = &r.outcome else {
+        return r;
+    };
+    let lm = line_merge(base, ours, theirs, opts);
+    let entities = parses.map(|p| p.entities.as_slice());
+    if git_clean(lm, base, ours, theirs, opts).is_some()
+        || lines_kept::kept(lang, [base, ours, theirs], entities, text)
+    {
+        return r;
+    }
+    if let Some(trace) = trace {
+        trace.entities.clear();
+    }
+    line_report(base, ours, theirs, opts, FallbackReason::LinesNotKept)
 }
 
 /// `r`, or its clean text with a conflict where one side's code uses a member
@@ -7678,6 +7722,7 @@ mod keyword_args_python; // bead yonk-cw5k9.42
 mod left_behind;
 mod left_lines;
 mod line_endings; // bead yonk-cw5k9.2
+mod lines_kept;
 mod list_append; // bead yonk-slg.24
 mod list_removals; // bead yonk-cw5k9.2
 mod local_cases; // bead yonk-dmeoz

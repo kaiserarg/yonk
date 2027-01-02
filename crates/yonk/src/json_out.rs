@@ -328,6 +328,7 @@ fn strategy_parts(s: MergeStrategy) -> (&'static str, Option<&'static str>) {
                 FallbackReason::Ambiguous => "ambiguous",
                 FallbackReason::EntityConflict => "entity-conflict",
                 FallbackReason::CrossFileConflict => "cross-file-conflict",
+                FallbackReason::LinesNotKept => "lines-not-kept",
             }),
         ),
     }
@@ -482,6 +483,10 @@ mod tests {
                 MergeStrategy::Line(FallbackReason::CrossFileConflict),
                 ("line", Some("cross-file-conflict")),
             ),
+            (
+                MergeStrategy::Line(FallbackReason::LinesNotKept),
+                ("line", Some("lines-not-kept")),
+            ),
         ];
         for (s, want) in table {
             assert_eq!(strategy_parts(s), want, "{s:?}");
@@ -505,7 +510,8 @@ mod tests {
             InvalidResult(_) => Some(Ambiguous),
             Ambiguous => Some(EntityConflict),
             EntityConflict => Some(CrossFileConflict),
-            CrossFileConflict => None,
+            CrossFileConflict => Some(LinesNotKept),
+            LinesNotKept => None,
         };
         std::iter::successors(Some(UnsupportedLanguage), |r| next(*r)).collect()
     }

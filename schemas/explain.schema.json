@@ -41,7 +41,8 @@
             "line:invalid-result",
             "line:ambiguous",
             "line:entity-conflict",
-            "line:cross-file-conflict"
+            "line:cross-file-conflict",
+            "line:lines-not-kept"
           ]
         },
         "decision": { "$ref": "#/$defs/decision" },

@@ -1225,9 +1225,9 @@ impl<'a> Stmt<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Meaning<'a> {
-    local: &'a str,
-    path: &'a str,
+pub(super) struct Meaning<'a> {
+    pub(super) local: &'a str,
+    pub(super) path: &'a str,
     imported: &'a str,
     typed: bool,
 }
@@ -1693,7 +1693,14 @@ fn only_names_conflict(
 }
 
 /// A name with what it stands for, and whether Python exports it again.
-type Atom<'a> = (Meaning<'a>, bool);
+pub(super) type Atom<'a> = (Meaning<'a>, bool);
+
+/// The names that `text`, the whole lines of one import statement, binds.
+/// `None` for one that binds none, and for every form not known to be safe.
+pub(super) fn names_of(lang: Language, text: &str) -> Option<HashSet<Atom<'_>>> {
+    let names = Written::read(lang, text)?.atoms();
+    (!names.is_empty()).then_some(names)
+}
 
 /// The names the result must import. `None` when they are a guess.
 fn wanted<'a>(

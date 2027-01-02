@@ -347,6 +347,7 @@ pub fn strategy_name(s: MergeStrategy) -> &'static str {
             FallbackReason::Ambiguous => "line:ambiguous",
             FallbackReason::EntityConflict => "line:entity-conflict",
             FallbackReason::CrossFileConflict => "line:cross-file-conflict",
+            FallbackReason::LinesNotKept => "line:lines-not-kept",
         },
     }
 }

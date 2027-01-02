@@ -200,6 +200,7 @@ fn strategy_label(s: MergeStrategy) -> String {
                 FallbackReason::CrossFileConflict => {
                     "new code uses an entity in conflict in another file"
                 }
+                FallbackReason::LinesNotKept => "a line was lost, back or doubled",
             };
             format!("line ({reason})")
         }

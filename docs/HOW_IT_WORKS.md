@@ -348,6 +348,13 @@ twice, or a name that lost
 its import. Then Yonk's text stands if the same checks find nothing in it, and
 the whole file is a conflict if they do.
 
+Where Git conflicts and Yonk is clean, Yonk counts each line in the three
+versions and in its result, and takes Git's conflict if a line that a side
+deleted is back, or a line stands more or less often than both sides' edits
+allow ([`merge/lines_kept.rs`](../crates/yonk-core/src/merge/lines_kept.rs)).
+It can't see a line in the wrong place, a line that one side added and that is
+missing, or code that one side changed or renamed and the other deleted.
+
 Two small differences from Git stay:
 
 - Yonk drops blank lines that Git leaves where a side deleted a definition;
@@ -488,6 +495,7 @@ to the local stats file `.git/yonk/stats.jsonl` as `strategy`
 | `InvalidResult` | The entity merge was clean but failed validation (step 7): the result does not parse, a statement between entities was lost or doubled, or a definition left its block. |
 | `EntityConflict` | The entity merge conflicted but Git's line merge was clean and not a false clean merge Yonk caught (step 8), so Git's result was used. |
 | `CrossFileConflict` | Yonk merged the file cleanly, but new code uses an entity that conflicts in another file of the same merge, so Yonk kept Git's line conflict. |
+| `LinesNotKept` | The entity merge was clean where Git conflicts, but a line was back, doubled or lost (step 7), so Git's conflict was used. |
 
 Two more ways a file ends up merged line by line, without a `FallbackReason`:
 

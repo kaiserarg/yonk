@@ -40,6 +40,9 @@ Everything on `main` ahead of the first release (the workspace is at
 - Safety rules against false clean merges: deleting code on one side while
   the other side changes, moves or wraps it is always a conflict. So is a
   clean line merge that doesn't parse though all three versions do.
+- Where Git conflicts, a clean result must have every line as often as the
+  three versions allow. If a deleted line is back or a line is doubled or lost,
+  Git's conflict is the answer (`lines-not-kept` in `--json`).
 - Semantic checks after a merge: a reference to a symbol the other side
   renamed or deleted, a definition added twice, and a definition both sides
   edited, within a file and across the files of a merge.
