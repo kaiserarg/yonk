@@ -7,7 +7,8 @@
 //! the larger side proves nothing. Without a base there are no changes to
 //! compare (a line only one side has may be one the other removed), so a file
 //! both sides added stays a conflict. So does everything in doubt, and a longer
-//! insertion inside a function ([`longer_insert_in_body`]).
+//! insertion inside a function ([`longer_insert_in_body`]), and one more copy of
+//! lines that stand there already ([`only_copies`]).
 //!
 //! Where neither side holds the other, TypeScript and JavaScript have a second
 //! chance ([`by_token`], bead yonk-cw5k9.27): the edit both sides made is put
@@ -16,7 +17,7 @@
 use super::{code_line, line, MergeOptions, MergeOutcome, MergeStrategy};
 use crate::{EntityKind, Language};
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 use tree_sitter::Node;
@@ -497,6 +498,11 @@ impl<'a> ExportList<'a> {
 /// of them more than the other. `yonk why` calls that conflict `nested_insert`
 /// and sends it to `yonk restack` or a person: it is what a branch stacked on
 /// a squash-merged one looks like. A base that doesn't parse is in doubt.
+///
+/// A statement outside functions may hold a body too (`if ready:`, or a
+/// callback in a call). There only lines without a block of their own count:
+/// that both added `x += 1` doesn't show that they mean the same one, but a
+/// whole `it("…", () => { … })` of a test file does.
 fn longer_insert_in_body(
     lang: Language,
     base: &str,
@@ -514,13 +520,7 @@ fn longer_insert_in_body(
                     .iter()
                     .any(|(a, l)| a == at && l.len() > new.len())
         })
-        .map(|(at, _)| {
-            base_lines
-                .iter()
-                .take(at.start)
-                .map(|l| l.len())
-                .sum::<usize>()
-        })
+        .map(|(at, new)| (start_of(base_lines, at.start), new))
         .peekable();
     if places.peek().is_none() {
         return false;
@@ -528,13 +528,61 @@ fn longer_insert_in_body(
     let Ok(units) = crate::parse::parse_entities(lang, base) else {
         return true;
     };
-    places.any(|at| {
-        units.iter().any(|u| {
+    // Where the smaller side's code is, read from its own tree: base's may
+    // start or end a Python block just beside the place.
+    let side = std::cell::OnceCell::new();
+    places.any(|(at, new)| {
+        let in_function = units.iter().any(|u| {
             matches!(u.kind, EntityKind::Function | EntityKind::Method)
                 && u.span.start < at
                 && at < u.span.end
-        })
+        });
+        let plain = || {
+            let lines = small.lines.get(new.clone()).unwrap_or_default();
+            let Some(first) = lines.iter().position(|l| !l.trim().is_empty()) else {
+                return false;
+            };
+            let parsed = side.get_or_init(|| crate::parse::parse_with_tree(lang, small.text).ok());
+            one_level(lines)
+                && parsed.as_ref().map_or(true, |p| {
+                    let start = start_of(&small.lines, new.start + first);
+                    in_block(p.tree.root_node(), start + indent(lines[first]))
+                })
+        };
+        in_function || plain()
     })
+}
+
+/// The byte where line `n` starts.
+fn start_of(lines: &[&str], n: usize) -> usize {
+    lines.iter().take(n).map(|l| l.len()).sum()
+}
+
+/// Whether the code in `lines` is all indented alike, so that none of it is
+/// the body of other lines.
+fn one_level(lines: &[&str]) -> bool {
+    let mut depths = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| indent(l));
+    let first = depths.next();
+    depths.all(|d| Some(d) == first)
+}
+
+/// Whether the code at the byte `at` is in a block of statements.
+/// The `block` of a Python class holds its members.
+fn in_block(root: Node, at: usize) -> bool {
+    let inside = |n: &Node| n.byte_range().contains(&at);
+    let mut node = Some(root);
+    while let Some(n) = node {
+        let of_class = || n.parent().is_some_and(|p| p.kind() == "class_definition");
+        if matches!(n.kind(), "block" | "statement_block") && !of_class() {
+            return true;
+        }
+        let mut cursor = n.walk();
+        node = n.children(&mut cursor).find(inside);
+    }
+    false
 }
 
 /// One side: its lines, and its changes as (base lines, their new lines).
@@ -589,7 +637,7 @@ fn holds(base: &[&str], small: &Side, large: &Side, lang: Language) -> bool {
             base.get(..at.start).unwrap_or_default(),
             base.get(at.end..).unwrap_or_default(),
         ];
-        if !contains(around, s, l, lang) {
+        if !contains(around, s, l, lang) || (s != l && only_copies(base, around, s, small)) {
             return false;
         }
         gone.extend(removed.iter().filter_map(|r| code_line(r)));
@@ -603,6 +651,31 @@ fn holds(base: &[&str], small: &Side, large: &Side, lang: Language) -> bool {
     let (small, large) = (small.counts(), large.counts());
     let count = |side: &HashMap<&str, usize>, line| side.get(line).copied().unwrap_or(0);
     gone.iter().all(|r| count(&large, r) <= count(&small, r))
+}
+
+/// Whether all code in the new lines `s` of `side` is one more copy of lines
+/// that the block around the change (`above` and `below`, lines of base) has
+/// already. Then the same lines on the other side don't show that both made
+/// one edit: with `x += 1` in base, each side may well mean an `x += 1` of its
+/// own, and even the place of the new one is the diff's guess. Lines that the
+/// side only moved there are no copies.
+fn only_copies(base: &[&str], [above, below]: [&[&str]; 2], s: &[&str], side: &Side) -> bool {
+    let code = || s.iter().filter(|x| code_line(x).is_some());
+    let Some(depth) = code().map(|x| indent(x)).min() else {
+        return false;
+    };
+    let inside = |x: &&&str| x.trim().is_empty() || indent(x) >= depth;
+    let block: HashSet<&str> = above
+        .iter()
+        .rev()
+        .take_while(inside)
+        .chain(below.iter().take_while(inside))
+        .map(|x| x.trim_end())
+        .collect();
+    let times = |lines: &[&str], x: &str| lines.iter().filter(|l| l.trim() == x).count();
+    code().all(|x| {
+        block.contains(x.trim_end()) && times(&side.lines, x.trim()) > times(base, x.trim())
+    })
 }
 
 /// Whether the new lines `l` are the new lines `s` with only whole pieces of
@@ -1602,9 +1675,89 @@ mod tests {
         assert_eq!(ask(&f(""), &f(x), &f("  b();\n  c();\n")), None);
         let large = c("  b = 3;\n  c = 4;\n");
         assert_eq!(ask(&c(""), &c("  b = 3;\n"), &large), Some(large));
+        // A callback, and a whole test in one.
+        let d = |body: &str| format!("d('f', () => {{\n  a();\n{body}  z();\n}});\n");
+        assert_eq!(ask(&d(""), &d(x), &d("  b();\n  c();\n")), None);
+        let it = "  it('b', () => {\n    b();\n  });\n";
+        let large = d(&format!("{it}  c();\n"));
+        assert_eq!(ask(&d(""), &d(it), &large), Some(large));
+        // Python: in a statement, at the start and the end of its block, and
+        // not in a class.
+        let py =
+            |base: &str, small: &str, large: &str| ask_in(Language::Python, base, small, large);
+        for at in [
+            "if a:\n  p()\n#  z()\n",
+            "if a:\n#  z()\n",
+            "if a:\n  p()\n#",
+        ] {
+            let [base, small, large] =
+                ["", "  b()\n", "  b()\n  c()\n"].map(|new| at.replace('#', new));
+            assert_eq!(py(&base, &small, &large), None, "{at}");
+        }
+        let large = "class C:\n  a = 1\n  b = 2\n  c = 3\n  z = 4\n";
+        let small = "class C:\n  a = 1\n  b = 2\n  z = 4\n";
+        let base = "class C:\n  a = 1\n  z = 4\n";
+        assert_eq!(py(base, small, large).as_deref(), Some(large));
         // Replaced lines are not an insertion.
         let large = f("  b();\n  c();\n");
         assert_eq!(ask(&f("  q();\n"), &f(x), &large), Some(large));
+    }
+
+    /// `x()` is there already, so the `x()` of each side may be one of its own.
+    #[test]
+    fn declines_one_more_copy_of_a_line() {
+        for (name, base, small, large) in [
+            ("below it", "x()\np\n", "x()\nx()\np\n", "x()\nv\nx()\np\n"),
+            ("above it", "p\nx()\n", "p\nx()\nx()\n", "p\nx()\nv\nx()\n"),
+            (
+                "further down",
+                "x()\np\n",
+                "x()\np\nx()\n",
+                "x()\np\nv\nx()\n",
+            ),
+            (
+                "for another line",
+                "x()\np\nq\n",
+                "x()\np\nx()\n",
+                "x()\np\nv\nx()\n",
+            ),
+            (
+                "two lines",
+                "x()\ny()\np\n",
+                "x()\ny()\np\nx()\ny()\n",
+                "x()\ny()\np\nv\nx()\ny()\n",
+            ),
+            (
+                "in a block",
+                "class A {\n  x;\n  p;\n}\n",
+                "class A {\n  x;\n  x;\n  p;\n}\n",
+                "class A {\n  x;\n  v;\n  x;\n  p;\n}\n",
+            ),
+        ] {
+            assert_eq!(ask(base, small, large), None, "{name}");
+        }
+        for (name, base, small, large) in [
+            (
+                "with a new line",
+                "x()\np\n",
+                "x()\np\nx()\ny()\n",
+                "x()\np\nx()\ny()\nv\n",
+            ),
+            (
+                "in another block",
+                "class A {\n  x;\n}\nclass B {\n  p;\n}\n",
+                "class A {\n  x;\n}\nclass B {\n  p;\n  x;\n}\n",
+                "class A {\n  x;\n}\nclass B {\n  p;\n  v;\n  x;\n}\n",
+            ),
+            (
+                "moved by both",
+                "x()\np\nq\nr\n",
+                "p\nq\nr\nx()\n",
+                "p\nq\nr\nv\nx()\n",
+            ),
+        ] {
+            assert_eq!(ask(base, small, large).as_deref(), Some(large), "{name}");
+        }
     }
 
     #[test]
