@@ -341,6 +341,12 @@ A clean entity merge is not trusted until it passes three checks
 
 If any check fails, Yonk throws its result away and uses the line merge.
 
+Where Git conflicts in the file, a clean result is also searched for an import
+that one side added (TypeScript, JavaScript, Python, Go) of a name that the
+other side's new code reads without importing it, such as the builtin `open`.
+That import becomes a conflict
+([`imports/captured.rs`](../crates/yonk-core/src/imports/captured.rs)).
+
 A result that passes is then compared with Git's own merge of the whole file
 (`git merge-file`'s, or the histogram merge `git merge` runs). **Where Git's
 merge is clean, the answer is Git's text or a conflict, never a third text:**

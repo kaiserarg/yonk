@@ -62,6 +62,8 @@ use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+pub(crate) mod captured;
+
 /// Merge three versions of one import block (the text of an
 /// [`EntityKind::Import`] unit, which may carry a
 /// prefix such as a file header and a suffix of trailing code). `base` may be
@@ -1444,7 +1446,7 @@ impl Syntax {
 
 /// One import statement (one Go import spec): its exact text, newline
 /// included, and the identity it is merged by.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Stmt<'a> {
     text: &'a str,
     key: String,

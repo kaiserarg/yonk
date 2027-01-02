@@ -508,6 +508,7 @@ fn merge_code(
     let r = refuse_rewrapped_enum(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_rival_starts(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     let r = refuse_renamed_member(lang, src, parses, &opts.line, r, trace.as_deref_mut());
+    let r = refuse_captured_import(lang, src, parses, &opts.line, r, trace.as_deref_mut());
     // First, as its conflict is smaller than git's. Git's text needs it too.
     let r = refuse_revived_comment(lang, src, &opts.line, r);
     let r = refuse_line_counts(lang, src, parses, &opts.line, r, trace);
@@ -3831,6 +3832,53 @@ fn refuse_renamed_member(
         },
         entities: r.entities.map(|n| EntityCounts {
             conflicted: n.conflicted + found.conflicts,
+            ..n
+        }),
+        line_conflicts: Some(line_conflicts),
+        ..r
+    }
+}
+
+/// `r`, or its clean text with a conflict around an import that one side
+/// added of a name which the other side's new code reads as a builtin or a
+/// global, where git conflicts too ([`crate::imports::captured`]).
+fn refuse_captured_import(
+    lang: Language,
+    src: Sources,
+    parses: [&Parsed; 3],
+    opts: &line::MergeOptions,
+    r: MergeReport,
+    trace: Option<&mut crate::provenance::Trace>,
+) -> MergeReport {
+    use crate::imports::captured::{conflicts, Captured};
+    let MergeOutcome::Clean(text) = &r.outcome else {
+        return r;
+    };
+    if r.line_conflicts == Some(0) {
+        return r;
+    }
+    let Sources { base, ours, theirs } = src;
+    let Some(found) = conflicts(lang, [base, ours, theirs], parses, text, opts) else {
+        return r;
+    };
+    let lm = line_merge(base, ours, theirs, opts);
+    let line_conflicts = lm.conflicts;
+    if git_clean(lm, base, ours, theirs, opts).is_some() {
+        return r;
+    }
+    let (merged, conflicts) = match found {
+        Captured::Unplaced => return refused(src, opts, r, trace),
+        Captured::Conflict(merged, conflicts) => (merged, conflicts),
+    };
+    if let Some(trace) = trace {
+        for e in trace.entities.iter_mut().filter(|e| e.kind == "import") {
+            e.decision = crate::provenance::Decision::Conflict;
+        }
+    }
+    MergeReport {
+        outcome: MergeOutcome::Conflict { merged, conflicts },
+        entities: r.entities.map(|n| EntityCounts {
+            conflicted: n.conflicted + conflicts,
             ..n
         }),
         line_conflicts: Some(line_conflicts),
@@ -7701,7 +7749,7 @@ fn conflict(out: &mut Merged, opts: &line::MergeOptions, base: &str, ours: &str,
 /// Append one conflict block between whole texts, in `opts`' style and
 /// marker size. The `|||||||` section (diff3 and zdiff3) holds the base
 /// text, empty when the unit is new.
-fn whole_conflict(
+pub(crate) fn whole_conflict(
     text: &mut String,
     opts: &line::MergeOptions,
     base: &str,
