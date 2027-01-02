@@ -532,6 +532,36 @@ fn guide_adaptive_batch_table_is_what_the_queue_does() {
     assert_eq!(covered, (0..=20).collect::<Vec<_>>());
 }
 
+/// The command that brings the heads of squash landings works in git: it is
+/// run here against a remote with a pull request.
+#[test]
+fn guide_fetches_the_pull_request_heads() {
+    let guide = read(GUIDE);
+    let section = guide
+        .split_once("landings need their heads:")
+        .expect("the guide says how to get the heads")
+        .1;
+    let command = section.split('`').nth(1).expect("a command");
+    assert!(command.starts_with("git fetch origin "), "{command}");
+
+    let tmp = TempDir::new("guide-fetch-heads");
+    let sh = |script: &str| {
+        let mut cmd = Command::new("bash");
+        cmd.args(["-ec", script]).current_dir(tmp.path());
+        let out = isolate(&mut cmd, tmp.path()).output().expect("bash runs");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{script}: {err}");
+        stdout(&out).trim().to_string()
+    };
+    let head = sh("git init -q --bare remote && git init -q seed && cd seed
+        git -c user.name=a -c user.email=a@example.com commit -q --allow-empty -m one
+        git push -q ../remote HEAD:refs/pull/7/head
+        git rev-parse HEAD");
+    sh("git init -q clone && git -C clone remote add origin ../remote");
+    sh(&format!("cd clone && {command}"));
+    assert_eq!(sh(&format!("git -C clone cat-file -t {head}")), "commit");
+}
+
 #[test]
 fn guide_links_resolve() {
     let guide = read(GUIDE);

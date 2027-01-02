@@ -285,9 +285,9 @@ against its schema, and the exact shapes are pinned by snapshot tests in
 |---|---|
 | `path` | The repository path used for language detection. |
 | `output` | Where the merged text was written. |
-| `language` | `typescript`, `tsx`, `javascript`, `python`, `go` or `other`. |
+| `language` | `typescript`, `tsx`, `javascript`, `python`, `go`, `java`, `rust` or `other`. |
 | `strategy` | `trivial` (one side unchanged), `entity` (merged function by function), `git-identical` (git's own clean result: no structural change, or see `git_text_taken`) or `line` (whole-file line merge). |
-| `fallback_reason` | For `line`: `unsupported-language`, `too-large`, `parse-error`, `parse-cancelled` (a parse over its time or work budget), `invalid-result`, `ambiguous` or `entity-conflict`; otherwise `null`. |
+| `fallback_reason` | For `line`: `unsupported-language`, `too-large`, `parse-error`, `parse-cancelled` (a parse over its time or work budget), `invalid-result`, `ambiguous`, `entity-conflict` or `cross-file-conflict` (the code a side added uses something that another file of the merge has in conflict or deletes, so git's own conflict is kept); otherwise `null`. |
 | `clean` | `true` when no conflict markers remain. |
 | `conflicts` | Number of conflict blocks left. |
 | `git_text_taken` | `true` when git and Yonk both merged cleanly with different texts, so git's text is the result. |

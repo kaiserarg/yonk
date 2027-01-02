@@ -1295,8 +1295,8 @@ check are not run again.
 text; those without the line are counted and left out. `--json` prints one
 line, [described here](../../schemas/queue-recheck.schema.json). The exit code
 is 0 if nothing differs, 1 if something does, and 2 on an error. Squash
-landings need their heads: `git fetch origin 'refs/pull/*/head'` may bring
-them.
+landings need their heads:
+`git fetch origin '+refs/pull/*/head:refs/pull/*/head'` may bring them.
 
 ## Keep a record of every landing
 

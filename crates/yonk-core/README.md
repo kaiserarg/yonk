@@ -27,8 +27,8 @@ match merge_files(Path::new("app.py"), base, ours, theirs, &MergeOptions::defaul
 }
 ```
 
-Entity-level merging covers TypeScript/JavaScript, Python and Go
-(tree-sitter). Every other file, and any file the entity merge cannot handle,
+Entity-level merging covers TypeScript, TSX, JavaScript, Python, Go, Java and
+Rust (tree-sitter). Every other file, and any file the entity merge cannot handle,
 falls back to a normal three-way line merge.
 
 Licensed under Apache-2.0.

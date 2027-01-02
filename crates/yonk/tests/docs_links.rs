@@ -452,13 +452,81 @@ fn comparison_languages_cell_matches_the_packs() {
         .expect("languages row");
     let cell = strip_links(&cells[yonk]).to_lowercase();
     let named: HashSet<&str> = cell.split(|c: char| !c.is_alphanumeric()).collect();
-    let missing: Vec<&str> = yonk_core::Language::all()
+    let missing: Vec<&str> = shipped_languages().filter(|l| !named.contains(l)).collect();
+    assert!(missing.is_empty(), "languages not named: {missing:?}");
+}
+
+/// The names of the languages that yonk merges entity by entity.
+fn shipped_languages() -> impl Iterator<Item = &'static str> {
+    yonk_core::Language::all()
         .map(|l| l.name())
         // Only tests have this pack (feature `csharp`): what ships has not.
         .filter(|name| *name != "csharp")
-        .filter(|name| !named.contains(name))
-        .collect();
-    assert!(missing.is_empty(), "languages not named: {missing:?}");
+}
+
+/// So do the READMEs and the reference of `yonk merge --json`, each in the
+/// one passage that lists the languages.
+#[test]
+fn language_lists_match_the_packs() {
+    for (page, start, end) in [
+        ("README.md", "**Which languages?**", "entity by"),
+        (
+            "crates/yonk-core/README.md",
+            "Entity-level merging covers",
+            "(tree-sitter)",
+        ),
+        ("docs/EMBEDDING.md", "| `language` |", " |\n"),
+    ] {
+        let text = std::fs::read_to_string(repo_root().join(page)).expect("read");
+        let list = text
+            .split_once(start)
+            .and_then(|(_, rest)| rest.split_once(end))
+            .unwrap_or_else(|| panic!("{page}: no list from {start:?} to {end:?}"))
+            .0
+            .to_lowercase();
+        let named: HashSet<&str> = list.split(|c: char| !c.is_alphanumeric()).collect();
+        let missing: Vec<&str> = shipped_languages().filter(|l| !named.contains(l)).collect();
+        assert!(missing.is_empty(), "{page} doesn't name {missing:?}");
+    }
+}
+
+/// The Yonk cell of the merge queue table names what the queue can do: each
+/// `--method`, and the two places that check a pull request's approvals.
+#[test]
+fn comparison_queue_cells_match_the_queue() {
+    let text = std::fs::read_to_string(repo_root().join("docs/COMPARISON.md")).expect("read");
+    let rows = table_rows(section(&text, "Merge queues"));
+    let cell = |label: &str| {
+        let row = rows.iter().find(|(_, cells)| cells[0] == label);
+        let (_, cells) = row.unwrap_or_else(|| panic!("no row {label:?}"));
+        cells.last().expect("the Yonk column").clone()
+    };
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_yonk"))
+        .args(["queue", "run", "--help"])
+        .output()
+        .expect("yonk runs");
+    let help = String::from_utf8_lossy(&out.stdout).into_owned();
+    let methods = help
+        .split_once("--method <METHOD>")
+        .and_then(|(_, rest)| rest.split_once("[possible values: "))
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .expect("`queue run --help` lists the methods")
+        .0;
+    let method = cell("Merge method");
+    assert!(method.contains("--method"), "{method}");
+    for name in methods.split(',').map(str::trim) {
+        assert!(method.contains(name), "no method {name:?} in {method:?}");
+    }
+
+    let action = std::fs::read_to_string(repo_root().join("action/queue/action.yml"))
+        .expect("read action.yml");
+    let reviews = cell("Reviews and required checks");
+    assert!(action.contains("\n  verify-entries:\n"));
+    assert!(help.contains("--verify-cmd"));
+    for name in ["approvals", "`verify-entries`", "`review` rule", "--verify-cmd"] {
+        assert!(reviews.contains(name), "no {name:?} in {reviews:?}");
+    }
 }
 
 /// No invented benchmark numbers: until docs/BENCHMARK.md exists, the

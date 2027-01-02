@@ -494,6 +494,73 @@ mod tests {
         }
     }
 
+    /// Every fallback reason. A new one doesn't compile until `next` has it.
+    fn every_reason() -> Vec<FallbackReason> {
+        use FallbackReason::*;
+        let next = |r| match r {
+            UnsupportedLanguage => Some(TooLarge),
+            TooLarge => Some(ParseError),
+            ParseError => Some(ParseCancelled),
+            ParseCancelled => Some(InvalidResult(yonk_core::validate::Rejection::ParseError)),
+            InvalidResult(_) => Some(Ambiguous),
+            Ambiguous => Some(EntityConflict),
+            EntityConflict => Some(CrossFileConflict),
+            CrossFileConflict => None,
+        };
+        std::iter::successors(Some(UnsupportedLanguage), |r| next(*r)).collect()
+    }
+
+    /// The schemas and docs/EMBEDDING.md list exactly the strategies and
+    /// fallback reasons that the code prints.
+    #[test]
+    fn schemas_and_guide_list_every_reason() {
+        use std::collections::BTreeSet;
+        let read = |path: &str| {
+            let root = crate::test_support::manifest_dir().join("../..");
+            std::fs::read_to_string(root.join(path)).unwrap()
+        };
+        let listed = |schema: &str, at: &str| -> BTreeSet<Option<String>> {
+            let schema: Value = serde_json::from_str(&read(schema)).unwrap();
+            let names = schema.pointer(at).and_then(Value::as_array).unwrap();
+            names.iter().map(|v| v.as_str().map(Into::into)).collect()
+        };
+        let mut reasons = BTreeSet::from([None]);
+        let mut strategies: BTreeSet<Option<String>> = [
+            MergeStrategy::Trivial,
+            MergeStrategy::Entity,
+            MergeStrategy::GitIdentical,
+        ]
+        .map(|s| Some(stats::strategy_name(s).to_string()))
+        .into();
+        for reason in every_reason() {
+            let line = MergeStrategy::Line(reason);
+            reasons.insert(strategy_parts(line).1.map(Into::into));
+            strategies.insert(Some(stats::strategy_name(line).to_string()));
+        }
+        assert_eq!(
+            listed(
+                "schemas/merge.schema.json",
+                "/properties/fallback_reason/enum"
+            ),
+            reasons
+        );
+        assert_eq!(
+            listed(
+                "schemas/explain.schema.json",
+                "/$defs/file/properties/strategy/enum"
+            ),
+            strategies
+        );
+        let guide = read("docs/EMBEDDING.md");
+        let row = guide
+            .lines()
+            .find(|l| l.starts_with("| `fallback_reason` |"));
+        let row = row.expect("EMBEDDING.md has the field");
+        for reason in reasons.iter().flatten() {
+            assert!(row.contains(&format!("`{reason}`")), "no {reason} in {row}");
+        }
+    }
+
     #[test]
     fn claim_schema_snapshot() {
         let targets = [Target::parse("src/a.ts::foo").unwrap()];
