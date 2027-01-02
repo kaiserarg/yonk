@@ -15,6 +15,8 @@
 //!    ([`MatchOptions::for_language`]).
 //!    A function or method both sides replaced in place, each under another
 //!    name, needs less similarity to be a rename on both.
+//!    A Rust `impl` in which one side gave a lifetime another name is the same
+//!    `impl`, and so are its members (`matching/renamed_lifetimes.rs`).
 //! 3. Entities added on both sides with the same key are matched to each other.
 //! 4. A matched entity whose text is unchanged but whose position relative to
 //!    the other matched entities changed is [`Change::Moved`].
@@ -32,6 +34,8 @@ use crate::{Entity, EntityKind, Language};
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
+
+mod renamed_lifetimes;
 
 /// The source text of the three versions, which entity spans index into.
 #[derive(Debug, Clone, Copy)]
@@ -202,6 +206,12 @@ pub(crate) fn match_entities_unless(
         .collect();
 
     let base_keys = key_index(base);
+    let rust = opts.normalize_with.is_some_and(|l| l.name() == "rust");
+    let [ours_same, theirs_same] = if rust {
+        renamed_lifetimes::pairs([base, ours, theirs], src)
+    } else {
+        Default::default()
+    };
     let mut ours_group = match_side(
         &mut groups,
         base,
@@ -210,6 +220,7 @@ pub(crate) fn match_entities_unless(
         src.base,
         src.ours,
         opts,
+        &ours_same,
         SideSel::Ours,
     );
     let mut theirs_group = match_side(
@@ -220,6 +231,7 @@ pub(crate) fn match_entities_unless(
         src.base,
         src.theirs,
         opts,
+        &theirs_same,
         SideSel::Theirs,
     );
 
@@ -892,8 +904,8 @@ fn key_index(entities: &[Entity]) -> HashMap<(EntityKind, &str), usize> {
     map
 }
 
-/// Match one side's entities to base groups by key, then by rename
-/// similarity. Returns, per side entity, the base group it joined.
+/// Match one side's entities to base groups by key, then as `same` (base and
+/// side index) pairs them, then by rename similarity. Returns, per side entity, the base group it joined.
 #[allow(clippy::too_many_arguments)]
 fn match_side(
     groups: &mut [Group],
@@ -903,6 +915,7 @@ fn match_side(
     base_src: &str,
     side_src: &str,
     opts: &MatchOptions,
+    same: &[(usize, usize)],
     sel: SideSel,
 ) -> Vec<Option<usize>> {
     let mut out = vec![None; side.len()];
@@ -912,6 +925,13 @@ fn match_side(
                 groups[bi].set_side(sel, si, false);
                 out[si] = Some(bi);
             }
+        }
+    }
+
+    for &(bi, si) in same {
+        if groups[bi].side(sel).is_none() && out[si].is_none() {
+            groups[bi].set_side(sel, si, true);
+            out[si] = Some(bi);
         }
     }
 

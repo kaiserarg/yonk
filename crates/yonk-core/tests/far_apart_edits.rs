@@ -48,16 +48,6 @@ struct Refused {
 
 const REFUSED: &[Refused] = &[
     Refused {
-        shape: "a deleted line in a Go file's opening comment, with the other side editing it too",
-        why: "a merged comment passes only when both sides reworded lines in place: \
-              anything else may have lost a paragraph",
-        matches: |c| {
-            c.ext() == "go"
-                && c.edits.iter().any(|e| e.kind == "delete")
-                && c.edits.iter().all(|e| c.in_opening_comment(e.line))
-        },
-    },
-    Refused {
         shape: "a deleted `*/`",
         why: "the comment now runs on over code that the other side changed",
         matches: |c| {
@@ -130,14 +120,6 @@ impl Case {
 
     fn line(&self, at: usize) -> &str {
         self.base.split_inclusive('\n').nth(at).unwrap_or("")
-    }
-
-    /// Whether line `at` is in the comment (and blank) lines the file starts with.
-    fn in_opening_comment(&self, at: usize) -> bool {
-        self.base
-            .lines()
-            .take(at + 1)
-            .all(|l| l.trim().is_empty() || is_comment(l))
     }
 
     /// Whether one side renamed or removed a line that the other side's edit

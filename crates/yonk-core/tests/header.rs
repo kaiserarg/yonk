@@ -260,3 +260,98 @@ fn deleting_the_opening_comment_next_to_a_look_alike_still_conflicts() {
         conflicts_both_ways("a.py", &base, &ours, &theirs);
     }
 }
+
+/// Lines of a module's opening comment, as tokio's `sync/mod.rs` has them, with
+/// an inner attribute above it, one of its links twice, and other comments below.
+const MODULE: &str = "\
+#![cfg_attr(loom, allow(dead_code, unused_imports))]
+
+//! Ways to keep tasks in step.
+//!
+//! When a channel supports muliple consumers, many may receive.
+//!
+//! [`broadcast` channel]: crate::sync::broadcast
+//!
+//! // Receive the initial value. As this is the first time,
+//! // it will always complete immediately.
+//! let mut conf = rx.recv().await.unwrap();
+//!
+//! [`watch` channel]: crate::sync::watch
+//! [`broadcast` channel]: crate::sync::broadcast
+//!
+//! They operate in a similar way as their counterparts parts.
+
+// Channels
+mod watch;
+
+// Channels
+mod broadcast;
+";
+
+const LINKS: (&str, &str) = (
+    "crate::sync::watch\n//! [`broadcast` channel]: crate",
+    "mod@crate::sync::watch\n//! [`broadcast` channel]: mod@crate",
+);
+
+fn edited(text: &str, edits: &[(&str, &str)]) -> String {
+    edits.iter().fold(text.to_owned(), |text, (from, to)| {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text.replace(from, to)
+    })
+}
+
+/// tokio 2348f678e6: both sides made one edit, and ours some more, which
+/// changed the number of lines.
+#[test]
+fn an_opening_comment_keeps_the_edits_that_only_one_side_made() {
+    let typo = ("muliple", "multiple");
+    let fewer = (
+        "//! // Receive the initial value. As this is the first time,\n//! // it will always complete immediately.\n//! let mut conf = rx.recv().await.unwrap();\n",
+        "//! // Get the initial value.\n//! let mut conf = rx.borrow().clone();\n",
+    );
+    let gone = ("//! // it will always complete immediately.\n", "");
+    let added = ("in step.\n", "in step.\n//! Each has its own module.\n");
+    let parts = ("counterparts parts", "counterparts");
+    for (ours, theirs, both) in [
+        (
+            &[typo, fewer, LINKS, parts][..],
+            &[LINKS][..],
+            &[typo, fewer, LINKS, parts][..],
+        ),
+        (
+            &[typo, LINKS],
+            &[fewer, LINKS, parts],
+            &[typo, fewer, LINKS, parts],
+        ),
+        (&[fewer], &[parts], &[fewer, parts]),
+        (&[gone], &[typo], &[gone, typo]),
+        (&[added], &[parts], &[added, parts]),
+    ] {
+        let [ours, theirs, both] = [ours, theirs, both].map(|edits| edited(MODULE, edits));
+        merges_to("sync/mod.rs", MODULE, &ours, &theirs, &both);
+    }
+}
+
+#[test]
+fn edits_that_meet_in_an_opening_comment_still_conflict() {
+    let fewer = ("//! // it will always complete immediately.\n", "");
+    for (ours, theirs) in [
+        // Another edit of the same lines.
+        (LINKS, ("sync::watch\n", "sync::watch::channel\n")),
+        // The line below the one that the other side took out.
+        (fewer, ("rx.recv().await", "rx.borrow()")),
+        // One of two equal lines that stand together: which one is a guess.
+        (
+            ("//! Ways to", "//! Ways to keep tasks in step.\n//! Ways to"),
+            ("in step.\n", "in step, always.\n"),
+        ),
+        // A line put in where the other side edited the one above.
+        (
+            ("in step.\n", "in step.\n//! Each has its own module.\n"),
+            ("in step.\n", "together.\n"),
+        ),
+    ] {
+        let [ours, theirs] = [ours, theirs].map(|edit| edited(MODULE, &[edit]));
+        conflicts_both_ways("sync/mod.rs", MODULE, &ours, &theirs);
+    }
+}

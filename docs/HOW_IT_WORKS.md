@@ -238,7 +238,8 @@ three versions:
 
 1. by key, `(kind, name)`;
 2. leftover entities by body similarity (80% by default, ignoring the old
-   name), which detects renames;
+   name), which detects renames; a Rust `impl` whose lifetime one side renamed
+   (`impl<'a> Source<'a>`) pairs with itself, its members too;
 3. entities added on both sides under the same key are paired with each other;
 4. an entity whose text is unchanged but whose position moved is a move.
 
@@ -404,8 +405,9 @@ result is also refused when it puts something in the wrong place (`misplaced`
 in [`merge/comments.rs`](../crates/yonk-core/src/merge/comments.rs)). The
 file's opening comment starts with the same line on both sides whenever both
 edit further down, so it is left out of that check when the result is certain:
-both sides only reworded lines in place, never the same line or neighbouring
-ones, the result has both edits, and the opening comment can't be mistaken for
+there is one way to pair each side's lines with base's, the two sides made the
+same edit or have an unchanged line between theirs, the result has all of both,
+and the opening comment can't be mistaken for
 another: none of its lines (bare comment markers and rules aside) occurs
 anywhere else in any version or in the result.
 

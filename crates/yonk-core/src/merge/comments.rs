@@ -520,12 +520,13 @@ pub(super) fn misplaced(versions: [&str; 3], merged: &str, openers: &[&str]) -> 
             })
 }
 
-/// `versions` with their opening comment (the first paragraph, all comment
-/// lines) replaced by `merged`'s, when that one is the only way to read what
-/// both sides did: each only reworded lines in place, never the same line or
-/// neighbouring ones, and `merged` has all of both. [`misplaced`] would
-/// otherwise take the two rewordings for a paragraph that got lost. A line
-/// that was only moved is not reworded. `None` for anything else.
+/// `versions` with their opening comment (the first paragraph below any
+/// `#![...]` lines, all comment lines) replaced by `merged`'s, when that one is
+/// the only way to read what both sides did: each side's edits can be told for
+/// certain ([`comment_edits`]), edits of the two sides are the same one or have
+/// an unchanged line between them, and `merged` has all of both and nothing
+/// else. [`misplaced`] would otherwise take the two rewordings for a paragraph
+/// that got lost. `None` for anything else.
 ///
 /// It also has to be certain which comment the opening one is: were it
 /// deleted, a later comment that shares lines with it would become the first
@@ -535,7 +536,9 @@ pub(super) fn misplaced(versions: [&str; 3], merged: &str, openers: &[&str]) -> 
 /// count.
 fn settled_opening(versions: [&str; 3], merged: &str, openers: &[&str]) -> Option<[String; 3]> {
     let opening = |text| {
-        let first = *host_paragraphs(text).first()?;
+        let attributes = |p: &&str| p.lines().all(|l| l.starts_with("#![") && l.ends_with(']'));
+        let mut paragraphs = host_paragraphs(text).into_iter();
+        let first = paragraphs.find(|p| !attributes(p))?;
         let comment = openers.iter().any(|o| first.starts_with(o));
         (comment && only_comments(first, openers)).then_some(first)
     };
@@ -560,30 +563,97 @@ fn settled_opening(versions: [&str; 3], merged: &str, openers: &[&str]) -> Optio
         return None;
     }
     let [b, o, t, m] = paragraphs.map(|p| p.split_inclusive('\n').collect::<Vec<_>>());
-    if o.len() != b.len() || t.len() != b.len() || m.len() != b.len() {
-        return None;
-    }
-    let reworded = |side: &[&str]| {
-        let rows: Vec<usize> = (0..b.len()).filter(|&i| side[i] != b[i]).collect();
-        let in_place = rows
-            .iter()
-            .all(|&i| !b.contains(&side[i]) && !side.contains(&b[i]));
-        (in_place && !rows.is_empty()).then_some(rows)
-    };
-    let (by_ours, by_theirs) = (reworded(&o)?, reworded(&t)?);
+    let (by_ours, by_theirs) = (comment_edits(&b, &o)?, comment_edits(&b, &t)?);
+    let apart = |x: &CommentEdit, y: &CommentEdit| x.0.end < y.0.start || y.0.end < x.0.start;
     if by_ours
         .iter()
-        .any(|i| by_theirs.iter().any(|j| i.abs_diff(*j) < 2))
+        .any(|x| by_theirs.iter().any(|y| x != y && !apart(x, y)))
     {
         return None;
     }
-    let both = (0..b.len()).all(|i| m[i] == if o[i] != b[i] { o[i] } else { t[i] });
-    both.then(|| {
+    let mut edits = by_ours;
+    edits.extend(by_theirs);
+    edits.sort_by_key(|(rows, _)| rows.start);
+    edits.dedup();
+    let (mut both, mut at) = (Vec::with_capacity(m.len()), 0);
+    for (rows, lines) in edits {
+        both.extend_from_slice(&b[at..rows.start]);
+        both.extend_from_slice(lines);
+        at = rows.end;
+    }
+    both.extend_from_slice(&b[at..]);
+    (both == m).then(|| {
         versions.map(|v| match opening(v) {
             Some(first) => v.replacen(first, paragraphs[3], 1),
             None => v.to_owned(),
         })
     })
+}
+
+/// Lines of a comment that a side replaced, and what with. Either can be none.
+type CommentEdit<'a> = (Range<usize>, &'a [&'a str]);
+
+/// What a side did to the comment `base`, in order, if there is one way to
+/// tell: only one way to pair as many equal lines as possible, in order. `None`
+/// otherwise (one of two equal lines next to each other went), when a line
+/// moved, when nothing changed, and for a very long comment.
+fn comment_edits<'a>(base: &[&str], side: &'a [&'a str]) -> Option<Vec<CommentEdit<'a>>> {
+    const MAX_CELLS: usize = 1 << 20;
+    let (rows, width) = (base.len(), side.len() + 1);
+    if base == side || (rows + 1) * width > MAX_CELLS {
+        return None;
+    }
+    // How many lines pair up at most above, and from, `base[i]` and `side[j]`.
+    let mut above = vec![0u32; (rows + 1) * width];
+    let mut from = above.clone();
+    for i in 1..=rows {
+        for j in 1..width {
+            above[i * width + j] = if base[i - 1] == side[j - 1] {
+                above[(i - 1) * width + j - 1] + 1
+            } else {
+                above[(i - 1) * width + j].max(above[i * width + j - 1])
+            };
+        }
+    }
+    for i in (0..rows).rev() {
+        for j in (0..width - 1).rev() {
+            from[i * width + j] = if base[i] == side[j] {
+                from[(i + 1) * width + j + 1] + 1
+            } else {
+                from[(i + 1) * width + j].max(from[i * width + j + 1])
+            };
+        }
+    }
+    // Every pair that some best pairing has. Were there two, these would be
+    // more than one holds.
+    let most = from[0];
+    let mut pairs = Vec::with_capacity(most as usize + 1);
+    for i in 0..rows {
+        for j in 0..width - 1 {
+            let through = above[i * width + j] + 1 + from[(i + 1) * width + j + 1];
+            if base[i] == side[j] && through == most {
+                pairs.push((i, j));
+            }
+        }
+    }
+    if pairs.len() != most as usize {
+        return None;
+    }
+    pairs.push((rows, side.len()));
+    let mut edits = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    for (x, y) in pairs {
+        if i < x || j < y {
+            edits.push((i..x, &side[j..y]));
+        }
+        (i, j) = (x + 1, y + 1);
+    }
+    let added: HashSet<&str> = edits.iter().flat_map(|(_, new)| *new).copied().collect();
+    let moved = edits
+        .iter()
+        .flat_map(|(gone, _)| &base[gone.clone()])
+        .any(|l| l.chars().any(char::is_alphanumeric) && added.contains(l));
+    (!moved).then_some(edits)
 }
 
 /// Whether every line of the paragraph `text` is a comment.
