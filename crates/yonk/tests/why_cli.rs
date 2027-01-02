@@ -659,6 +659,26 @@ fn nested_insert_over_squashed_parent_points_to_restack() {
     assert!(!next.contains("longer side"), "{next}");
 }
 
+/// For an annotated tag `MERGE_HEAD` holds the id of the tag, not of the commit.
+#[test]
+fn nested_insert_merging_an_annotated_tag_points_to_restack() {
+    for (name, on, tagged) in [
+        ("nest-tag-stack", "main", "b"),
+        ("nest-tag-base", "b", "main"),
+    ] {
+        let r = stacked(name, true);
+        r.git(&["checkout", "-q", on]);
+        r.git(&["tag", "-a", "-m", "v1", "v1", tagged]);
+        assert!(!r.git_out(&["merge", "v1"]).status.success(), "{name}");
+        let (f, next) = why_next(&r);
+        assert_eq!(f["detail"], "nested_insert", "{name}: {f}");
+        assert!(
+            next.contains("yonk restack b --onto main"),
+            "{name}: {next}"
+        );
+    }
+}
+
 #[test]
 fn nested_insert_without_stack_leaves_it_to_a_person() {
     let r = stacked("nest-plain", false);

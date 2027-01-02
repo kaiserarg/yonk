@@ -371,7 +371,8 @@ fn branch_at(top: &Path, sha: &str) -> Option<String> {
 /// stacked on, whose parent the base side already holds as a squash merge
 /// (bead yonk-mips). Never fails: any git error is `None`.
 fn restack_hint(top: &Path) -> Option<RestackHint> {
-    let merge_head = git_line(top, &["rev-parse", "-q", "--verify", "MERGE_HEAD"])?;
+    // The commit: for an annotated tag MERGE_HEAD names the tag.
+    let merge_head = git_line(top, &["rev-parse", "-q", "--verify", "MERGE_HEAD^{commit}"])?;
     let head_sha = git_line(top, &["rev-parse", "-q", "--verify", "HEAD"])?;
     let current = git_line(top, &["symbolic-ref", "--short", "-q", "HEAD"]);
     // On the base branch, merging the stacked one.
