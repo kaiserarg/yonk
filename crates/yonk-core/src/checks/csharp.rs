@@ -179,9 +179,9 @@ impl Member<'_> {
 
 /// How many arguments a call may have: at least, at most.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Counts {
-    min: usize,
-    max: Option<usize>,
+pub(crate) struct Counts {
+    pub(crate) min: usize,
+    pub(crate) max: Option<usize>,
 }
 
 impl Counts {
@@ -419,7 +419,7 @@ fn add_type<'a>(node: Node, src: &'a str, frame: &Frame, out: &mut File<'a>) -> 
     Some(t)
 }
 
-fn type_param_count(node: Node) -> usize {
+pub(crate) fn type_param_count(node: Node) -> usize {
     child(node, "type_parameter_list").map_or(0, |list| {
         let params = named_children(list);
         params
@@ -488,7 +488,7 @@ fn add_member<'a>(node: Node, src: &'a str, frame: &Frame, out: &mut File<'a>) {
 
 /// The parameters of a list, each with its modifiers and type, and how many
 /// arguments they take.
-fn read_params(list: Node, src: &str) -> (Vec<String>, Counts) {
+pub(crate) fn read_params(list: Node, src: &str) -> (Vec<String>, Counts) {
     let compact = |n: Node| -> String {
         let text = text(n, src).unwrap_or_default();
         text.split_whitespace().collect()

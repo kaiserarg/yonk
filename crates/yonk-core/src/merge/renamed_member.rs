@@ -54,6 +54,12 @@
 //! the other side add a call with the old one: [`super::outdated_argument`]. Git
 //! has to conflict there as well.
 //!
+//! # Signatures
+//!
+//! A side can also keep a method's name and change its signature, and the other
+//! side add a call the old way. When no name is outdated, [`changed_signature`]
+//! looks for that, with the same conflicts of git.
+//!
 //! # What it doesn't see
 //!
 //! The same mistake where git is clean, a file that conflicts elsewhere (it
@@ -67,9 +73,12 @@ use super::whole_conflict;
 use crate::line::{self, diff_ranges, token_hunks};
 use crate::parse::{parse_with_tree, Parsed};
 use crate::Language;
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use tree_sitter::Node;
+
+mod changed_signature;
 
 /// A clean merge that got a conflict after all.
 pub(super) struct Found {
@@ -80,9 +89,10 @@ pub(super) struct Found {
 }
 
 /// The clean merge `merged` of `texts` (`[base, ours, theirs]`) with a conflict
-/// around the lines that use a member under the name the other side took from
-/// it; `None` when there are no such lines. `git` gives both resolutions of
-/// git's conflicts, or `None` when git is clean.
+/// around the lines that use what the other side renamed, or else around the
+/// calls of a method as it was ([`changed_signature`]); `None` when there are
+/// no such lines. `git` gives both resolutions of git's conflicts, or `None`
+/// when git is clean.
 pub(super) fn check(
     lang: Language,
     texts: [&str; 3],
@@ -90,6 +100,23 @@ pub(super) fn check(
     merged: &str,
     opts: &line::MergeOptions,
     git: impl FnOnce() -> Option<[String; 2]>,
+) -> Option<Found> {
+    // Both rules ask, and git merges once at most.
+    let git = LazyCell::new(git);
+    let git = || git.as_ref();
+    old_names(lang, texts, parses, merged, opts, git)
+        .or_else(|| changed_signature::check(lang, texts, parses, merged, opts, git))
+}
+
+/// The conflict around the lines that use a member, an override or an argument
+/// under the name the other side took from it.
+fn old_names<'g>(
+    lang: Language,
+    texts: [&str; 3],
+    parses: [&Parsed; 3],
+    merged: &str,
+    opts: &line::MergeOptions,
+    git: impl FnOnce() -> Option<&'g [String; 2]>,
 ) -> Option<Found> {
     let [base, ours, theirs] = texts;
     // Most merges stop here, before any tree is walked.
@@ -130,20 +157,39 @@ pub(super) fn check(
         }
         places
     });
+    let uses = [0, 1].map(|side| {
+        let used = after.iter().filter(|l| {
+            l.member.is_some_and(|m| names[side].contains(&(m, l.text)))
+                || places[side].contains(&l.at)
+        });
+        used.map(|l| (l.line, l.at)).collect()
+    });
+    conflicts_around(texts, merged, &tree, opts, git, uses)
+}
+
+/// `merged` with a conflict around each of `uses`, the lines and bytes where
+/// its text can't go with what ours (the first list) or theirs did; `None`
+/// when git settled them all. `git` has both resolutions of git's conflicts.
+fn conflicts_around(
+    texts: [&str; 3],
+    merged: &str,
+    tree: &Parsed,
+    opts: &line::MergeOptions,
+    git: &[String; 2],
+    uses: [Vec<(usize, usize)>; 2],
+) -> Option<Found> {
+    let base = texts[0];
     let rows: Vec<&str> = merged.split_inclusive('\n').collect();
     // Git settled a line that both resolutions of its conflicts have.
     let count = |text: &str, row: &str| text.split_inclusive('\n').filter(|l| *l == row).count();
     let contested = |row: &str| git.iter().any(|pick| count(pick, row) < count(merged, row));
     let mut entities = HashSet::new();
     let mut blocks: Vec<Block> = Vec::new();
-    for (side, names) in names.iter().enumerate() {
-        let used: Vec<&Leaf> = after
+    for (side, uses) in uses.iter().enumerate() {
+        let used: Vec<(usize, usize)> = uses
             .iter()
-            .filter(|l| {
-                l.member.is_some_and(|m| names.contains(&(m, l.text)))
-                    || places[side].contains(&l.at)
-            })
-            .filter(|l| rows.get(l.line).is_some_and(|row| contested(row)))
+            .copied()
+            .filter(|(line, _)| rows.get(*line).is_some_and(|row| contested(row)))
             .collect();
         if used.is_empty() {
             continue;
@@ -151,12 +197,12 @@ pub(super) fn check(
         let text = texts[side + 1];
         let to_base = diff_ranges(base, text, opts.diff_algorithm);
         for (from, to) in diff_ranges(text, merged, opts.diff_algorithm) {
-            let mut inside = used.iter().filter(|l| to.contains(&l.line)).peekable();
+            let mut inside = used.iter().filter(|u| to.contains(&u.0)).peekable();
             if inside.peek().is_none() {
                 continue;
             }
-            for l in inside {
-                let around = tree.entities.iter().filter(|e| e.span.contains(&l.at));
+            for (_, at) in inside {
+                let around = tree.entities.iter().filter(|e| e.span.contains(at));
                 entities.extend(around.map(|e| e.name.clone()));
             }
             blocks.push(Block {

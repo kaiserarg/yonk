@@ -154,7 +154,7 @@ mod const_ecma;
 mod const_fn_rust;
 mod context_python;
 pub mod crossfile_conflicts;
-mod csharp;
+pub(crate) mod csharp;
 mod css_modules;
 mod dataclass_python;
 mod deleted_file_import_ecma;

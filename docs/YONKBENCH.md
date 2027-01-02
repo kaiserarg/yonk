@@ -152,7 +152,7 @@ for both) and pairs where a clean merge breaks the code:
 | `py-docstring-and-body` | One agent documents a function, the other changes its body: a conflict for git; Yonk merges the docstring in before the rewritten `return`. |
 | `py-edit-vs-delete` | One agent fixes a function the other deletes: a modify/delete conflict in both modes. |
 | `py-rename-vs-new-caller`, `go-rename-vs-new-caller` | A rename in one file and a new caller of the old name in another: both modes merge cleanly, the check catches the break, and so does `yonk check` on the merge commit. |
-| `py-signature-vs-new-caller` | A new required parameter and a new caller with the old arity: git conflicts, Yonk merges the two functions cleanly, and the tests break in both modes. `yonk check` flags Yonk's clean merge. |
+| `py-signature-vs-new-caller` | A new required parameter and a new caller with the old arity: both modes conflict on the new caller. The mock agent's retry keeps the old call, so the tests break in both modes. |
 
 Checks: Python pairs run `unittest`, JavaScript pairs `node --test`, Go pairs
 `go vet` (offline: `GOPROXY=off`, `GOTOOLCHAIN=local`). TypeScript pairs have
@@ -522,7 +522,8 @@ keeps the 5 true ones (same line, modify/delete). The three broken merges land
 in both modes; `yonk check` flags the two cross-file renames in both modes,
 and the arity change in `py-signature-vs-new-caller` only on Yonk's clean
 merge (after git's retry the agent's branch already holds `main`, so the
-landing merge has no two-sided change left to check).
+landing merge has no two-sided change left to check). Since then Yonk leaves a
+conflict in that pair too, so its row above is out of date.
 
 ### Heads-up mock run (not a result)
 

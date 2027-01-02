@@ -48,8 +48,8 @@
     },
     "yonk": {
       "tasks_merged": 2,
-      "conflicts": 0,
-      "retries": 0,
+      "conflicts": 1,
+      "retries": 1,
       "broken_merges": 1,
       "final_check_passed": false
     }
