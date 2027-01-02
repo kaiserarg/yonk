@@ -19,7 +19,7 @@ in code and in the lockfiles, manifests and changelogs around it, and it
 catches the broken merges git lets through silently, before CI does.
 
 **On 493 files that git left in conflict in real pull requests by AI agents,
-Yonk merged 237. Mergiraf merged 178, weave 133.** All 237 of Yonk's results were
+Yonk merged 241. Mergiraf merged 178, weave 133.** All 241 of Yonk's results were
 read one by one, and none was found wrong ([the numbers](#the-numbers)).
 
 ```bash
@@ -143,16 +143,16 @@ pre-edit radar hook runs twice.
 **On agents' own pull requests, Yonk clears nearly half of git's conflicts, more
 than any other merge tool we ran.** These are the 493 files git left conflicted
 in agent pull requests from 18 repositories, VS Code, Next.js, Sentry, Grafana
-and Supabase among them, replayed on December 30, 2026:
+and Supabase among them, replayed on January 2, 2027:
 
 | Tool | Conflicts cleared | Source code only | Found wrong, of those read | Unclear |
 | --- | ---: | ---: | ---: | ---: |
-| **Yonk** | **237 of 493 (48%)** | **168 of 330 (51%)** | **0 of 237** | 2 |
+| **Yonk** | **241 of 493 (49%)** | **170 of 330 (52%)** | **0 of 241** | 2 |
 | Mergiraf 0.20.0 | 178 (36%) | 155 (47%) | 20 of 155 | 5 |
 | weave 0.7.1 | 133 (27%) | 110 (33%) | 4 of 122 | 0 |
 | Git | 0 | 0 | | |
 
-That is a third more conflicts cleared than Mergiraf, and 78% more than weave.
+That is a third more conflicts cleared than Mergiraf, and 81% more than weave.
 Claude, working for Yonk, read the results, and every verdict is public. Yonk's 2
 unclear merges are an airbyte changelog that lists one version twice, because both
 sides took the same number, and an mlflow workflow that runs the same lint twice.

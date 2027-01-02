@@ -565,7 +565,7 @@ class SiteTest(unittest.TestCase):
 
     def test_agent_code_counts_are_the_run(self):
         d = json.loads((SITE / "data" / "agent-prs.json").read_text())
-        run = json.loads((ROOT / "bench/runs/20261230T043347Z-agent-conflicts-19-repos/replay.json").read_text())
+        run = json.loads((ROOT / "bench/runs/20270102T085429Z-agent-conflicts-19-repos/replay.json").read_text())
         code = [f for f in run["files"] if re.search(r"\.([cm]?[jt]sx?|py|go)$", f["path"])]
         self.assertEqual(d["code_files"], len(code))
         for t in d["tools"]:
@@ -696,7 +696,8 @@ class SiteTest(unittest.TestCase):
     def test_unclear_merges_are_colored_and_named_and_git_is_last(self):
         d = json.loads((SITE / "data" / "agent-prs.json").read_text())
         runs = ROOT / "bench/runs"
-        checks = [c for r in ("20261225T164533Z-agent-prs-19-repos", "20261230T043347Z-agent-conflicts-19-repos")
+        checks = [c for r in ("20261225T164533Z-agent-prs-19-repos", "20261230T043347Z-agent-conflicts-19-repos",
+                            "20270102T085429Z-agent-conflicts-19-repos")
                   for c in json.loads((runs / r / "checks.json").read_text())]
         unsure = {(c["repo"].split("+")[0], c["merge"][:12], c["path"].rsplit("/", 1)[-1])
                   for c in checks if c["tool"] == "yonk" and c["verdict"] == "unsure"}

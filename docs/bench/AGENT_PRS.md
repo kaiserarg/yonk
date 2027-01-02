@@ -15,16 +15,16 @@ The run of 2026-12-25 adds repos the rerun left out; its loss table is in
 added later: see [grafana's](#2026-12-25-grafana-added-bead-yonk-5yb3j) and
 [litellm's](#2026-12-25-litellm-added-bead-yonk-l9lm5).
 
-**The newest totals** are from the run of 2026-12-30
-([BENCHMARK.md](../BENCHMARK.md#2026-12-30-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-conflicted-files-again-on-main-21c0a1b3)):
-of the 493 conflicted files, Yonk removes 237 (48%), Mergiraf 178 (36.1%) and
-weave 133 (26.9%). Claude, working for Yonk, read the results: all 237 of Yonk's,
+**The newest totals** are from the run of 2027-01-02
+([BENCHMARK.md](../BENCHMARK.md#2027-01-02-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-conflicted-files-again-on-main-3a6ec2b2)):
+of the 493 conflicted files, Yonk removes 241 (48.8%), Mergiraf 178 (36.1%) and
+weave 133 (26.9%). Claude, working for Yonk, read the results: all 241 of Yonk's,
 155 of Mergiraf's and 122 of weave's. Among those, 20 of Mergiraf's and 4 of
 weave's are false clean merges. None of Yonk's was found to be one in this run,
 and 2 are unsure. Some of Yonk's newer rules were tested on files of this corpus,
-so it is not a fresh test of them. Random tests found other wrong merges in Yonk
-after this run, and not all are fixed yet. Mergiraf removes 34 files that Yonk
-leaves and weave 20.
+so it is not a fresh test of them. Random tests have found other wrong merges in Yonk,
+and they may not all be fixed. Mergiraf removes 32 files that Yonk
+leaves and weave 21.
 
 The loss tables below are from older runs on older Yonk builds; the newest of
 them is in [the last section](#2026-12-25-all-19-repos-on-one-build-bead-yonk-2f8rn),

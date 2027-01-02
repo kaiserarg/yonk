@@ -1,7 +1,7 @@
 {
-  "source": "docs/BENCHMARK.md#2026-12-30-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-conflicted-files-again-on-main-21c0a1b3",
+  "source": "docs/BENCHMARK.md#2027-01-02-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-conflicted-files-again-on-main-3a6ec2b2",
   "note": "Transcribed from the tool table of that section; test_site.py checks every row against it. repos counts the repositories the files are in, of 19 replayed. code is the TypeScript/JavaScript, Python and Go files among them, counted from the run's replay.json.",
-  "date": "December 30, 2026",
+  "date": "January 2, 2027",
   "files": 493,
   "code_files": 330,
   "repos": 18,
@@ -10,7 +10,7 @@
     {"repo": "mlflow/mlflow", "merge": "20e6e109ed68", "file": "docs.yml", "why": "and an mlflow workflow that both sides added runs the same lint twice."}
   ],
   "tools": [
-    {"name": "Yonk", "removed": 237, "code": 168, "share": "48%", "checked": 237, "wrong": 0, "unsure": 2},
+    {"name": "Yonk", "removed": 241, "code": 170, "share": "48.8%", "checked": 241, "wrong": 0, "unsure": 2},
     {"name": "Mergiraf 0.20.0", "removed": 178, "code": 155, "share": "36.1%", "checked": 155, "wrong": 20, "unsure": 5},
     {"name": "weave 0.7.1", "removed": 133, "code": 110, "share": "26.9%", "checked": 122, "wrong": 4, "unsure": 0}
   ]

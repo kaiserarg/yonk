@@ -1,0 +1,47 @@
+[
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "ad15e7c87b210f99353b0f847830c206edb87710",
+  "path": "litellm/model_prices_and_context_window_backup.json",
+  "verdict": "right",
+  "reason": "compared key by key with base, ours and theirs: every entry is the one the side that changed it left, none lost or doubled",
+  "result_sha256": "213f524edbfa66b59cefc4f51fdd0411966c0e0bf63e162d7687277fe539bd8b"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "ad15e7c87b210f99353b0f847830c206edb87710",
+  "path": "model_prices_and_context_window.json",
+  "verdict": "right",
+  "reason": "compared key by key with base, ours and theirs: every entry is the one the side that changed it left, none lost or doubled",
+  "result_sha256": "213f524edbfa66b59cefc4f51fdd0411966c0e0bf63e162d7687277fe539bd8b"
+ },
+ {
+  "tool": "yonk",
+  "repo": "BerriAI/litellm+pairs",
+  "merge": "e1981b453b95fbe956f3cdf3f8a2c2ee5d540445",
+  "path": "tests/unit/litellm_core_utils/test_redact_messages.py",
+  "verdict": "right",
+  "reason": "ours added imports and fixtures, theirs imports and a test: each name is imported once and both additions are whole",
+  "result_sha256": "8921ba6543ad5bbfe54ba1e4a0707e01247ae327d99477482f4cc586a4bea3a7"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "31e5ad97e653876f471257083512e54f06c839d4",
+  "path": "packages/features/bookings/repositories/BookingRepository.ts",
+  "verdict": "right",
+  "reason": "ours' import order with theirs' split of Prisma into a value import; each name once",
+  "result_sha256": "943efc331ff22cd13206d6de9898df7f200cbc8534b04d695e9a9d976bc5d9e9"
+ },
+ {
+  "tool": "yonk",
+  "repo": "calcom/cal.com+pairs",
+  "merge": "35f94ea9d1a054f1c4e6e4c90758e538fd13224f",
+  "path": "packages/features/selectedCalendar/repositories/SelectedCalendarRepository.test.ts",
+  "verdict": "right",
+  "reason": "one vitest import with theirs' added name, theirs' new imports and tests, ours' changed tests",
+  "result_sha256": "3e738f2aa0fd421156a72f10b7072dbb22a8fcd7a4d4a3917ed9a764ea0c8311"
+ }
+]

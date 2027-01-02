@@ -151,6 +151,82 @@ other code.
 Both merged clean: 4,785. Both left a conflict: 1,219. Only yonk merged clean:
 441, of which 292 equal the committed file; the rest were not read.
 
+## 2027-01-02: git, Yonk, weave and Mergiraf on all 19 agent-PR repos, conflicted files again, on main 3a6ec2b2
+
+The per-file replay of the [2026-12-30 run](#2026-12-30-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-conflicted-files-again-on-main-21c0a1b3), made again on Yonk main
+`3a6ec2b2ed49989c4decf6b4e4f80a8f868ba2bf`: every file git leaves conflicted in the 1,354
+entries of the corpus. All 19 repos were replayed; the 493 files are in 18 of them. Only
+Yonk was run: weave 0.7.1 and Mergiraf 0.20.0 had no newer release, so their saved results
+of that run are reused. **Yonk now removes the most conflicts, 241 (48.8%). Mergiraf
+removes 178 (36.1%) and weave 133 (26.9%).** Of the results read, Mergiraf has 20 false
+clean merges, weave 4 and Yonk none. Yonk's 2 unsure results are below, and so are the
+wrong merges Yonk is known to make or to have made.
+
+| Tool | Removed | Of 493 | Hand-checked | False clean, by hand | Unsure |
+|---|--:|--:|--:|--:|--:|
+| git | 0 | 0% | | | |
+| Yonk | 241 | 48.8% | 241 | 0 | 2 |
+| weave 0.7.1 | 133 | 26.9% | 122 | 4 | 0 |
+| Mergiraf 0.20.0 | 178 | 36.1% | 155 | 20 | 5 |
+
+- **Against the 2026-12-30 run.** Yonk went from 237 to 241: it newly removes 5 files and
+  now leaves 1 that it merged then. The new ones are two model price lists of litellm
+  `ad15e7c87b21`, `test_redact_messages.py` of litellm `e1981b453b95`,
+  `BookingRepository.ts` of cal.com `31e5ad97e653` and
+  `SelectedCalendarRepository.test.ts` of cal.com `35f94ea9d1a0`. The other 236 results
+  have the same bytes as then.
+- **The one lost** is `insights-call-history-view.tsx` of cal.com `fb53fa4c3068`, read as
+  right then. Commit `8267227` does it: it conflicts when one side's new code uses an
+  import name that the other side bound to something else, and it counts a line that was
+  only laid out again as new code. Here the refusal is not needed.
+- **Mergiraf and weave still merge files that Yonk leaves**: 32 files that Mergiraf removes
+  and 21 that weave removes stay conflicted with Yonk. Yonk removes 95 files that Mergiraf
+  leaves and 129 that weave leaves.
+- **Hand-checked.** All 241 of Yonk's results were read: 5 newly, against base, ours and
+  theirs, and 236 by a verdict of an earlier run, reused only because the bytes are the
+  same. All 5 new ones read as right. These files are of pairs of open PRs, so nothing
+  landed to compare with. The 122 of weave and 155 of Mergiraf are verdicts of earlier runs
+  on the same bytes; 11 of weave's results and 23 of Mergiraf's were not read, so their
+  false clean counts can be too low. The checker is Claude, working for Yonk. The new
+  verdicts are in `bench/runs/20270102T085429Z-agent-conflicts-19-repos/checks.json`, the reused
+  ones in `bench/runs/20261230T043347Z-agent-conflicts-19-repos/checks.json` and
+  `bench/runs/20261225T164533Z-agent-prs-19-repos/checks.json`.
+
+**Every wrong merge Yonk made.**
+
+- Among the 241 files it removes here, none was read as wrong. 2 are unsure:
+
+| Tool | Verdict | Repo and merge | File | Why |
+|---|---|---|---|---|
+| Yonk | unsure | airbytehq/airbyte `6e07803ba696` | `airbyte-cdk/bulk/core/load/changelog.md` | both rows kept, but both PRs took version 1.0.5, so the changelog lists it twice |
+| Yonk | unsure | mlflow/mlflow `20e6e109ed68` | `.github/workflows/docs.yml` | both sides added the workflow; nothing is lost and it is valid, but its two jobs run the same lint twice |
+
+- The 2026-12-25 build merged 2 files of this corpus wrongly: litellm `ad95a9a7cd0a` and
+  vscode `613fe2ad5a63`. Both are left in conflict here.
+- Open when [last replayed](#2026-12-30-the-open-wrong-clean-merges-replayed-on-main-cd3e0519),
+  on the older main `cd3e0519`, and not replayed again on this build: temporal
+  `7d9a9c94209c` (`tasks_test.go`, which git merges wrongly too, so this replay does not
+  cover it) and, on human merges, flask `daca74d93a0e`, where git conflicts and Yonk does
+  not.
+- The weave and Mergiraf false clean and unsure results are on the same files with the same
+  bytes as in the [2026-12-25 table](#false-clean-and-unsure-results-on-the-19-repos).
+
+**What this run can't see.**
+
+- Only files git leaves conflicted were merged. It does not show a conflict a tool adds
+  over git, or a wrong merge in a file git merges cleanly. The full bench was not run again.
+- Each file was merged in a small repo that holds only the files both sides changed, so a
+  break that depends on a file one side changed is not visible.
+- `yonk check` was not run on this build. Nothing read was compiled or type-checked, and no
+  real `git merge` of the two heads was made.
+- No time is measured.
+
+**How it was run.** `agent_conflicts_replay.py`'s replay of each entry, with the Yonk driver
+only, on `bench/agent-prs/corpus.toml`, with `cargo build --release -p yonk --locked` of
+the commit above (sha256 `8782a1aeb3b1`) and git 2.43.0. The records, with the reused
+weave-driver 0.7.1 and Mergiraf 0.20.0 results, are in
+`bench/runs/20270102T085429Z-agent-conflicts-19-repos/replay.json`.
+
 ## 2026-12-30: git, Yonk, weave and Mergiraf on all 19 agent-PR repos, conflicted files again, on main 21c0a1b3
 
 The per-file replay of the [2026-12-25 run](#2026-12-25-git-yonk-weave-and-mergiraf-on-all-19-agent-pr-repos-on-one-newer-commit-bead-yonk-2f8rn), made again on Yonk main

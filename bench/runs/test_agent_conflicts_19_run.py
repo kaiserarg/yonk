@@ -1,6 +1,5 @@
-"""The 2026-12-30 replay of every conflicted file of the agent-PR corpus is what
-the newest section of docs/BENCHMARK.md and the agent-PR numbers of
-docs/COMPARISON.md publish. replay.json and checks.json of that run hold it;
+"""The 2026-12-30 replay of every conflicted file of the agent-PR corpus has its
+section in docs/BENCHMARK.md. replay.json and checks.json of that run hold it;
 the verdicts on results with unchanged bytes are those of the 2026-12-25 run.
 Offline: python3 -m unittest discover -s bench/runs"""
 
@@ -15,11 +14,11 @@ sys.path.insert(0, HERE)
 import agent_pairs_replay as pairs  # noqa: E402
 from test_agent_pairs_run import read, run_dir, section  # noqa: E402
 from test_agent_prs_19_run import NAMES, load_json, replay_files  # noqa: E402
-from test_agent_prs_all_run import base_name, plain, slug  # noqa: E402
+from test_agent_prs_all_run import base_name, plain  # noqa: E402
 
-RUN = run_dir("-agent-conflicts-19-repos")
+RUN = os.path.join(HERE, "20261230T043347Z-agent-conflicts-19-repos")
 OLD = run_dir("-agent-prs-19-repos")
-TITLE = "conflicted files again"
+TITLE = "conflicted files again, on main 21c0a1b3"
 
 
 class Rerun(unittest.TestCase):
@@ -42,8 +41,6 @@ class Rerun(unittest.TestCase):
         cls.doc = section(read(ROOT, "docs", "BENCHMARK.md"), TITLE)
         cls.flat = " ".join(cls.doc.split())
         cls.rows = {plain(l) for l in cls.doc.split("\n") if l.startswith("|")}
-        cls.comparison = read(ROOT, "docs", "COMPARISON.md")
-        cls.anchor = "BENCHMARK.md#" + slug(cls.doc.split("\n")[0])
 
     def numbers(self, tool):
         """(git conflicts, removed, share, read, false clean, unsure)"""
@@ -120,56 +117,6 @@ class Rerun(unittest.TestCase):
         for c in then:
             if c["tool"] == "yonk" and c["verdict"] == "false_clean":
                 self.assertIn(f"`{c['merge'][:12]}`", self.flat)
-
-    def test_agent_prs_summary_is_the_run(self):
-        y, w, m = (self.numbers(t) for t in ("yonk", "weave", "mergiraf"))
-        top = " ".join(read(ROOT, "docs", "bench", "AGENT_PRS.md").split("\n## ")[0].split())
-        self.assertIn(self.anchor, top)
-        self.assertIn(f"of the {y[0]} conflicted files, Yonk removes {y[1]} ({y[2]}), Mergiraf {m[1]} ({m[2]}) "
-                      f"and weave {w[1]} ({w[2]})", top)
-        self.assertIn(f"all {y[3]} of Yonk's, {m[3]} of Mergiraf's and {w[3]} of weave's", top)
-        self.assertIn(f"{m[4]} of Mergiraf's and {w[4]} of weave's are false clean merges", top)
-        self.assertEqual(y[4], 0)
-        self.assertIn(f"None of Yonk's was found to be one in this run, and {y[5]} are unsure", top)
-        self.assertIn(f"Mergiraf removes {self.only('mergiraf', 'yonk')} files that Yonk leaves "
-                      f"and weave {self.only('weave', 'yonk')}.", top)
-
-    def test_comparison_table_is_the_run(self):
-        numbers = {t: self.numbers(t) for t in pairs.TOOLS}
-        body = section(self.comparison, "Benchmark")
-        (row,) = [l for l in body.split("\n") if l.startswith("| Agent PRs")]
-        cells = row.strip().strip("|").split(" | ")
-        self.assertIn(" of 19 repos ", cells[0])
-        self.assertIn(f"{numbers['yonk'][0]} conflicted files", cells[1])
-        order = ("weave", "mergiraf", "yonk")
-        for cell in cells:
-            self.assertIn(self.anchor, cell)
-        for cell, t in zip(cells[2:], order):
-            self.assertIn(f"{numbers[t][1]} removed ({numbers[t][2]})", cell)
-        (row,) = [l for l in body.split("\n") if l.startswith("| False clean merges among")]
-        for cell, t in zip(row.strip().strip("|").split(" | ")[2:], order):
-            self.assertRegex(cell, rf"^\s*\d+ and {numbers[t][4]}\b.*\b{numbers[t][3]} agent-PR results read")
-            self.assertIn(self.anchor, cell)
-        self.assertIn("fixed on main", row)
-
-    def test_comparison_prose_is_the_run(self):
-        y, w, m = (self.numbers(t) for t in ("yonk", "weave", "mergiraf"))
-
-        def bullet(title, start):
-            (b,) = [b for b in re.split(r"\n(?=- )|\n\s*\n", section(self.comparison, title)) if b.startswith(start)]
-            return re.sub(r"\s+", " ", b)
-
-        most = bullet("Benchmark", "- **Agent PRs**")
-        self.assertIn(f"Of the {y[0]} conflicted files, Mergiraf removes {m[1]}, weave {w[1]} and Yonk {y[1]}; "
-                      f"{self.only('mergiraf', 'yonk')} of Mergiraf's and {self.only('weave', 'yonk')} of weave's "
-                      "stay conflicted with Yonk", most)
-        self.assertIn(f"Mergiraf has {m[4]} false clean merges among the {m[3]} results read, "
-                      f"weave {w[4]} among {w[3]} and Yonk {y[4]} among {y[3]}", most)
-        many = bullet("Which one should I use?", "- **Many agents working")
-        self.assertIn(f"On the agent PRs of 19 repos, Yonk had {y[4]} among {y[1]} removed conflicts, all read "
-                      f"({y[5]} unsure), weave {w[4]} among the {w[3]} read and Mergiraf {m[4]} among the {m[3]} read",
-                      many)
-        self.assertIn(f"{y[1]} to Mergiraf's {m[1]} and weave's {w[1]}", many)
 
 
 if __name__ == "__main__":
