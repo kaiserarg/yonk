@@ -156,7 +156,8 @@ pub fn diff_raw_and_submodules(
     Ok((parse_raw(&out)?, submodules))
 }
 
-/// The output of `git diff --raw -z <options>` between two commits.
+/// The output of `git diff --raw -z <options>` between two commits: the whole
+/// change, with paths from the top of the repo, wherever in it `repo` is.
 fn raw_diff(
     repo: &Path,
     from: &str,
@@ -168,7 +169,9 @@ fn raw_diff(
         Renames::Off => &["--no-renames"],
         Renames::Detect => &["--find-renames", "-l7000"],
     };
-    let mut args = vec!["diff", "--raw", "-z"];
+    // Or in a subdirectory the setting hides what changed outside it. Git before
+    // 2.28 has neither the setting nor `--no-relative`, which it would refuse.
+    let mut args = vec!["-c", "diff.relative=false", "diff", "--raw", "-z"];
     args.extend_from_slice(renames);
     args.extend_from_slice(options);
     args.extend_from_slice(&[
@@ -728,6 +731,30 @@ mod tests {
         assert_eq!(blobs[ids[1]], None, "not UTF-8");
         assert_eq!(blobs[ids[2]], None, "missing");
         assert!(cat_blobs(&dir, &[]).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_diff_from_a_subdirectory_is_whole_whatever_diff_relative_says() {
+        let dir = repo_with("relative", &[("lib/a.txt", "one\n"), ("sub/b.txt", "b\n")]);
+        std::fs::write(dir.join("lib/a.txt"), "two\n").unwrap();
+        let user = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+        git(&dir, &[&user[..], &["commit", "-qam", "edit"]].concat()).unwrap();
+        for relative in ["false", "true"] {
+            git(&dir, &["config", "diff.relative", relative]).unwrap();
+            for from in ["", "lib", "sub"] {
+                let at = dir.join(from);
+                let (files, _) = diff_raw_and_submodules(&at, "HEAD^", "HEAD").unwrap();
+                for renames in [Renames::Off, Renames::Detect] {
+                    let one = diff_raw(&at, "HEAD^", "HEAD", renames).unwrap();
+                    let all = diff_raw_with_submodules(&at, "HEAD^", "HEAD", renames).unwrap();
+                    for found in [&one, &all, &files] {
+                        let paths: Vec<&str> = found.iter().map(|e| e.path.as_str()).collect();
+                        assert_eq!(paths, ["lib/a.txt"], "{relative}, {from:?}, {renames:?}");
+                    }
+                }
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -75,9 +75,14 @@ impl Repo {
     }
 
     fn yonk(&self, args: &[&str]) -> Output {
+        self.yonk_in("", args)
+    }
+
+    /// Run `yonk` in the directory `dir` of the repo.
+    fn yonk_in(&self, dir: &str, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_yonk"))
             .args(args)
-            .current_dir(&self.0)
+            .current_dir(self.0.join(dir))
             .env_remove("GIT_DIR")
             .env_remove("GIT_COMMON_DIR")
             .env_remove("GIT_WORK_TREE")
@@ -352,4 +357,31 @@ fn a_submodule_is_a_changed_path() {
         "policy", "check", "--base", "bump", "--history", "1", "--json",
     ]);
     assert_eq!(json(&out)["changes"][0]["verdict"], "deny", "{out:?}");
+}
+
+/// `diff.relative` makes `git diff` in a subdirectory leave out every path
+/// outside it.
+#[test]
+fn a_subdirectory_checks_the_whole_change_whatever_diff_relative_says() {
+    let repo = Repo::new("relative", Some(POLICY));
+    repo.branch(
+        "agent/charge",
+        &[
+            ("payments/charge.py", "def charge(amount):\n    return 0\n"),
+            ("src/auth.ts", "export function logout(): void {}\n"),
+        ],
+    );
+    let args = ["policy", "check", "--base", "main", "--head"];
+    let args = [&args[..], &["agent/charge", "--actor", "agent", "--json"]].concat();
+    let root = repo.yonk_in("", &args);
+    assert_eq!(root.status.code(), Some(1), "{root:?}");
+    for relative in ["false", "true"] {
+        repo.git(&["config", "diff.relative", relative]);
+        // `src` has one of the two changed files, `payments` the denied one.
+        for dir in ["", "src", "payments"] {
+            let o = repo.yonk_in(dir, &args);
+            assert_eq!(o.status.code(), Some(1), "{relative}, {dir:?}: {o:?}");
+            assert_eq!(json(&o), json(&root), "{relative}, {dir:?}");
+        }
+    }
 }
